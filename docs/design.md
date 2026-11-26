@@ -18,7 +18,7 @@ A block declares named inputs and outputs. Depending on the block, it may also d
 
 A saved diagram can move between clients. A user can build it in Python, edit it graphically, then reopen the edited model from a terminal script. Numerical regression tests use the same Python workflow to run a model and check its outputs.
 
-Users can define blocks with differential equations. In the pilot, the author declares each continuous state and writes one explicit first-order derivative equation for it. For the spring and damper, the author declares position `q` and velocity `v` as separate states and supplies initial values for both. The [pilot plant](pilot.md#diagram) shows the two equations. Direct higher-order equations are future work. The surface syntax remains open, with a small Lua-like notation as one candidate. For a derivative of a signal from another block, the pilot uses an explicit differentiator block.
+Users can define blocks with differential equations. In the pilot, the author declares each continuous state and writes one explicit first-order derivative equation for it. For the spring and damper, the author declares position `q` and velocity `v` as separate states and supplies initial values for both. The [pilot plant](pilot.md#diagram) shows the equation source. Direct higher-order equations are future work. For a derivative of a signal from another block, the pilot uses an explicit differentiator block.
 
 A group of connected blocks can become a named, reusable subsystem with exposed inputs and outputs. A diagram can contain multiple instances of its definition. For example, two axes of a larger installation can use the same controller definition with separate measurements and commands. Each instance owns its state, including the state of any integrator inside it. The editor and Python must both be able to address signals from a particular instance.
 
@@ -36,6 +36,14 @@ An executable version-1 built-in definition names one of the operations below. E
 | `differentiator` | `u` | None | None | Backward difference over accepted samples |
 
 The signed sum, gain, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
+
+### Equation block source
+
+An equation definition stores the declared inputs, outputs, parameter defaults, and continuous-state initial values alongside its source. Write one assignment per nonblank line. Use `state' = expression` once for each state and `output = expression` once for each output. Names start with an ASCII letter or underscore and can also contain ASCII digits after the first character.
+
+Expressions use input, parameter, and state names, finite decimal literals with optional exponents, parentheses, unary signs, and the binary operators `+`, `-`, `*`, and `/`. Multiplication and division take precedence over addition and subtraction. Operators of equal precedence associate to the left. The parser bounds nesting of unary signs and parentheses. Input, parameter, and state names must be distinct. An output can share a state name, as in `q = q`, where the right side reads the state.
+
+Compilation resolves names and records the current inputs used by each output. Instances share the compiled expressions and resolve their own parameters and initial state. An output that uses only state and parameters is available before inputs used by other outputs or derivatives.
 
 ### Differentiator
 

@@ -16,14 +16,21 @@ flowchart LR
 
 Build the proportional-integral (PI) controller as a reusable subsystem. Its input is the position error `e`. Inside it, a gain produces `Kp*e`, an integrator accumulates `z' = e`, and a second gain produces `Ki*z`. Their sum is the controller output. Put the disturbance sum outside the subsystem so the controller can be reused with another plant.
 
-Define the plant as a custom equation block. It takes total force `F` as input, exposes position `q` and velocity `v`, and has parameters for mass `m`, damping `b`, and stiffness `k`. The states `q` and `v` each default to zero. A plant instance can override either initial value. The design notation below describes the physics. The custom-block syntax is still open.
+The controller and force sum implement these relationships.
 
 ```text
 e  = r - q
 z' = e
 F  = Kp*e + Ki*z + d
+```
+
+Define the plant as a custom equation block. It takes total force `F` as input, exposes position `q` and velocity `v`, and has parameters for mass `m`, damping `b`, and stiffness `k`. The states `q` and `v` each default to zero. A plant instance can override either initial value. The [equation source](design.md#equation-block-source) defines the state derivatives and outputs.
+
+```text
 q' = v
 v' = (F - b*v - k*q) / m
+q = q
+v = v
 ```
 
 ## Reference run

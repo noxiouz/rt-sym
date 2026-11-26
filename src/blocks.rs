@@ -285,7 +285,7 @@ fn check_names<'a>(
     }
 }
 
-fn resolve_values(
+pub(crate) fn resolve_values(
     operation: &str,
     kind: &str,
     defaults: &Values,
@@ -309,7 +309,7 @@ fn validate_signs(parameters: &Values) -> Result<(), BlockError> {
     Ok(())
 }
 
-fn value(values: &Values, kind: &str, name: &str) -> Result<f64, BlockError> {
+pub(crate) fn value(values: &Values, kind: &str, name: &str) -> Result<f64, BlockError> {
     match values.get(name) {
         Some(value) if value.is_finite() => Ok(*value),
         Some(_) => Err(error(format_args!("non-finite {kind} {name:?}"))),
