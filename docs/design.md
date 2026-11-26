@@ -4,11 +4,11 @@ rt-sym models continuous-time control systems as connected blocks. A user should
 
 ## Simulation server and clients
 
-Clients connect directly to a configurable server address. One server runs the entire simulation on its host. For a larger model, that host can be a compute machine while Python and the browser run on a laptop. The pilot exercises the same connection on one machine using a loopback address.
+Clients connect directly to a configurable server address. One server runs the entire simulation on its host. For a larger model, that host can be a compute machine while Python and the browser run on a laptop. The pilot exercises the same connection on one machine using a loopback address. Local clients on Unix can also use a Unix-domain socket. The server can expose both listeners for the same run, allowing a local controller to use the socket while a browser observes over TCP.
 
 The server owns the model graph, solver, simulation clock, block states, and recorded samples. Clients send model edits and run commands and receive time-stamped samples for the signals they select. The solver advances between commands independently of network round trips.
 
-A terminal script can build and run a model headlessly through the Python client. In the pilot, a browser can attach to that same run after it starts. It reads the current simulation time and block values and plots incoming samples. The browser has read-only access to that run. The server accepts run commands and parameter changes only from the controlling Python client.
+A terminal script can build and run a model headlessly through the Python client. In the pilot, a browser can attach to that same run after it starts. It reads the current simulation time and block values and plots incoming samples. The browser has read-only access to that run. The server accepts run commands and parameter changes only from the controlling Python client. The [simulation HTTP API](http-api.md) specifies the run credentials, control requests, and sample cursors.
 
 A graphical editor can use the same API to build diagrams and control runs it starts itself. The platform and delivery milestone for the full editor are open. Both a browser editor and a native client fit the design.
 
@@ -62,11 +62,11 @@ For example, pause on the accepted sample at 1 s with a constant input of 0, the
 | Run | Start at the configured initial state and advance simulation time. Show current block values and plot selected signals as samples arrive. |
 | Pause | Keep the current time, state, and recorded samples available for inspection. |
 | Edit and continue | Accept parameter changes at the pause time and advance from the retained state. Append samples to the existing traces. |
-| Restart | Start a fresh trace generation at time zero with the current parameter settings and configured initial values. Keep the current running or paused mode. |
+| Restart | Start a fresh trace generation at time zero with the current parameter settings and configured initial values. The core run preserves its running or paused mode. A successful HTTP restart cancels its batch and leaves it paused. |
 
 Several traces can share a time axis, for example the commanded and measured positions. The server advances simulation time according to the integration step. A client can redraw the incoming samples at its own refresh rate.
 
-The run controller advances synchronously by one accepted step at a time. A paused edit addresses an individual leaf instance by its qualified path and updates the live observation after successful evaluation at the paused time and state. Recorded samples keep their original values, including the sample at the paused timestamp. Continuation appends one sample at each later accepted timestamp.
+The run controller advances synchronously by one accepted step at a time. A paused edit addresses an individual leaf instance by its qualified path and updates the live observation after successful evaluation at the paused time and state. Recorded samples keep their original values, including the sample at the paused timestamp. Continuation appends one sample at each later accepted timestamp. The HTTP restart and its pause take effect together at an accepted boundary, and a failed restart preserves the run and its outstanding batch.
 
 ## Numerical execution
 

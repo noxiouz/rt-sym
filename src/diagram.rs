@@ -172,6 +172,10 @@ impl CompiledDiagram {
         self.state_slots.get(name).copied()
     }
 
+    pub(crate) fn state_slots(&self) -> impl Iterator<Item = (&QualifiedName, usize)> {
+        self.state_slots.iter().map(|(name, &slot)| (name, slot))
+    }
+
     pub(crate) fn edit_parameter(
         &mut self,
         parameter: &QualifiedName,

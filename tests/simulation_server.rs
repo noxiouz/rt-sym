@@ -1,0 +1,790 @@
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::{
+    fs,
+    os::unix::fs::{symlink, DirBuilderExt, FileTypeExt, MetadataExt},
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+enum Endpoint {
+    Tcp(SocketAddr),
+    #[cfg(unix)]
+    Unix(PathBuf),
+}
+
+struct Server {
+    _process: Process,
+    endpoint: Endpoint,
+}
+
+struct Credentials {
+    path: String,
+    controller: String,
+    observer: String,
+}
+
+impl Server {
+    fn launch() -> Self {
+        let (process, lines) = launch_at(&["--listen", "127.0.0.1:0"], 1);
+        Self {
+            _process: process,
+            endpoint: Endpoint::Tcp(tcp_endpoint(&lines[0])),
+        }
+    }
+
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        credential: Option<&str>,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        match &self.endpoint {
+            Endpoint::Tcp(address) => {
+                let stream = TcpStream::connect_timeout(address, TIMEOUT).unwrap();
+                stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+                stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+                request(stream, &address.to_string(), method, path, credential, body)
+            }
+            #[cfg(unix)]
+            Endpoint::Unix(pathname) => {
+                let stream = UnixStream::connect(pathname).unwrap();
+                stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+                stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+                request(stream, "localhost", method, path, credential, body)
+            }
+        }
+    }
+
+    fn create(&self, model: Value, step_size: f64) -> Credentials {
+        let (status, body) = self.request(
+            "POST",
+            "/v1/runs",
+            None,
+            Some(json!({"model": model, "step_size": step_size})),
+        );
+        assert_eq!(status, 201);
+        let controller = body["controller"].as_str().unwrap().to_owned();
+        let observer = body["observer"].as_str().unwrap().to_owned();
+        assert!(controller != observer);
+        Credentials {
+            path: format!("/v1/runs/{}", body["run_id"].as_u64().unwrap()),
+            controller,
+            observer,
+        }
+    }
+
+    fn read(&self, credentials: &Credentials, resource: &str) -> Value {
+        let (status, body) = self.request(
+            "GET",
+            &format!("{}/{}", credentials.path, resource),
+            Some(&credentials.observer),
+            None,
+        );
+        assert_eq!(status, 200, "{body}");
+        body
+    }
+
+    fn control(
+        &self,
+        credentials: &Credentials,
+        command: &str,
+        body: Option<Value>,
+        expected: u16,
+    ) -> Value {
+        let (status, body) = self.request(
+            "POST",
+            &format!("{}/{}", credentials.path, command),
+            Some(&credentials.controller),
+            body,
+        );
+        assert_eq!(status, expected, "{body}");
+        body
+    }
+
+    fn wait_snapshot(&self, credentials: &Credentials, done: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let snapshot = self.read(credentials, "snapshot");
+            if done(&snapshot) {
+                return snapshot;
+            }
+            assert!(Instant::now() < deadline, "condition never met: {snapshot}");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+fn launch_at(args: &[&str], count: usize) -> (Process, Vec<String>) {
+    let mut process = spawn(args);
+    let stdout = process.0.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let result = BufReader::new(stdout)
+            .lines()
+            .take(count)
+            .collect::<Result<Vec<_>, _>>();
+        let _ = send.send(result);
+    });
+    let endpoints = receive.recv_timeout(TIMEOUT).unwrap().unwrap();
+    assert_eq!(
+        endpoints.len(),
+        count,
+        "server did not print its bound endpoint(s)"
+    );
+    (process, endpoints)
+}
+
+fn spawn(args: &[&str]) -> Process {
+    Process(
+        Command::new(env!("CARGO_BIN_EXE_rt-sym-server"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+fn tcp_endpoint(endpoint: &str) -> SocketAddr {
+    let address: SocketAddr = endpoint.strip_prefix("http://").unwrap().parse().unwrap();
+    assert!(address.ip().is_loopback() && address.port() != 0);
+    address
+}
+
+fn request(
+    mut stream: impl Read + Write,
+    host: &str,
+    method: &str,
+    path: &str,
+    credential: Option<&str>,
+    body: Option<Value>,
+) -> (u16, Value) {
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
+    )
+    .unwrap();
+    if let Some(credential) = credential {
+        write!(stream, "Authorization: Bearer {credential}\r\n").unwrap();
+    }
+    let body = body.map(|value| value.to_string());
+    if let Some(body) = &body {
+        write!(
+            stream,
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        )
+        .unwrap();
+    }
+    stream.write_all(b"\r\n").unwrap();
+    if let Some(body) = &body {
+        stream.write_all(body.as_bytes()).unwrap();
+    }
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
+    assert!(headers
+        .to_ascii_lowercase()
+        .contains("cache-control: no-store"));
+    (
+        status,
+        serde_json::from_str(body)
+            .unwrap_or_else(|_| panic!("expected JSON response, HTTP {status}")),
+    )
+}
+
+fn integrator_model() -> Value {
+    json!({
+        "version": 1,
+        "definitions": {
+            "source": {
+                "kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"],
+                "parameters": {"value": 2}, "initial_state": {}
+            },
+            "integrator": {
+                "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+                "parameters": {}, "initial_state": {"x": 0}
+            }
+        },
+        "root": {
+            "instances": {
+                "source.with.dot": {"definition": "source", "parameters": {}, "initial_state": {}},
+                "integral": {"definition": "integrator", "parameters": {}, "initial_state": {}}
+            },
+            "connections": [{
+                "source": {"instance": "source.with.dot", "port": "y"},
+                "destination": {"instance": "integral", "port": "u"}
+            }]
+        }
+    })
+}
+
+fn signal(snapshot: &Value, instance: &str) -> f64 {
+    snapshot["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|signal| signal["instance"] == json!([instance]) && signal["member"] == "y")
+        .unwrap()["value"]
+        .as_f64()
+        .unwrap()
+}
+
+#[test]
+fn observer_joins_an_advancing_run_and_reads_the_paused_boundary() {
+    let server = Server::launch();
+    let model = integrator_model();
+    let credentials = server.create(model.clone(), 0.001);
+    assert_eq!(server.read(&credentials, "model"), model);
+    let start = server.control(&credentials, "start", Some(json!({"steps": 10000})), 202);
+    assert_eq!(start["mode"], "running");
+    assert_eq!(start["time"], 0.);
+
+    let attached = server.wait_snapshot(&credentials, |snapshot| {
+        snapshot["time"].as_f64().unwrap() > 0.
+    });
+    assert_eq!(attached["mode"], "running");
+    let index = attached["sample_count"].as_u64().unwrap();
+    let later = server.wait_snapshot(&credentials, |snapshot| {
+        snapshot["sample_count"].as_u64().unwrap() > index
+    });
+    assert_eq!(later["mode"], "running");
+    let page = server.read(
+        &credentials,
+        &format!("samples?generation=0&index={index}&limit=1"),
+    );
+    assert_eq!(page["samples"][0]["index"], index);
+    assert!(page["samples"][0]["time"].as_f64().unwrap() > attached["time"].as_f64().unwrap());
+
+    let denied = server.request(
+        "POST",
+        &format!("{}/pause", credentials.path),
+        Some(&credentials.observer),
+        None,
+    );
+    assert_eq!(denied.0, 403);
+    assert_eq!(server.read(&credentials, "snapshot")["mode"], "running");
+    let paused = server.control(&credentials, "pause", None, 200);
+    assert_eq!(paused["mode"], "paused");
+    assert_eq!(paused["remaining_steps"], 0);
+    assert_eq!(server.read(&credentials, "snapshot"), paused);
+
+    let edited = server.control(
+        &credentials,
+        "parameter",
+        Some(json!({"instance": ["source.with.dot"], "member": "value", "value": 4})),
+        200,
+    );
+    assert_eq!(edited["time"], paused["time"]);
+    assert_eq!(edited["state"], paused["state"]);
+    assert_eq!(signal(&edited, "source.with.dot"), 4.);
+    let paused_index = paused["sample_count"].as_u64().unwrap() - 1;
+    let stored = server.read(
+        &credentials,
+        &format!("samples?generation=0&index={paused_index}&limit=1"),
+    );
+    assert_eq!(signal(&stored["samples"][0], "source.with.dot"), 2.);
+    assert_eq!(server.read(&credentials, "model"), model);
+
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    let continued = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    assert_eq!(
+        continued["sample_count"].as_u64().unwrap(),
+        paused_index + 2
+    );
+    assert!(continued["time"].as_f64().unwrap() > paused["time"].as_f64().unwrap());
+    let actual_delta = continued["time"].as_f64().unwrap() - paused["time"].as_f64().unwrap();
+    assert!(
+        (signal(&continued, "integral") - signal(&paused, "integral") - 4. * actual_delta).abs()
+            < 1e-12
+    );
+    let restart = server.control(&credentials, "restart", None, 200);
+    assert_eq!(restart["time"], 0.);
+    assert_eq!(restart["generation"], 1);
+    assert_eq!(restart["mode"], "paused");
+    assert_eq!(signal(&restart, "source.with.dot"), 4.);
+    let reset = server.read(
+        &credentials,
+        &format!("samples?generation=0&index={}&limit=1", paused_index + 2),
+    );
+    assert_eq!(reset["generation"], 1);
+    assert_eq!(reset["reset"], true);
+    assert_eq!(reset["next_index"], 1);
+    assert_eq!(reset["samples"][0]["index"], 0);
+    assert_eq!(reset["samples"][0]["time"], 0.);
+}
+
+#[test]
+fn retrieve_the_exact_3000th_step_after_server_driven_completion() {
+    let server = Server::launch();
+    let credentials = server.create(integrator_model(), 0.001);
+    server.control(&credentials, "start", Some(json!({"steps": 3000})), 202);
+    let last = server.wait_snapshot(&credentials, |snapshot| snapshot["mode"] == "paused");
+    assert_eq!(last["sample_count"], 3001);
+    assert!(last["failure"].is_null());
+    let page = server.read(&credentials, "samples?generation=0&index=2999&limit=2");
+    assert_eq!(page["reset"], false);
+    assert_eq!(page["next_index"], 3001);
+    let sample = &page["samples"][1];
+    assert_eq!(sample["index"], 3000);
+    assert!((sample["time"].as_f64().unwrap() - 3.).abs() < 1e-12);
+    assert!((signal(sample, "integral") - 6.).abs() < 1e-6);
+    assert_eq!(sample["time"], last["time"]);
+    let empty = server.read(&credentials, "samples?generation=0&index=3001");
+    assert_eq!(empty["next_index"], 3001);
+    assert_eq!(empty["samples"], json!([]));
+}
+
+#[test]
+fn reject_cross_run_credentials_and_invalid_commands() {
+    let server = Server::launch();
+    let mut unsupported = integrator_model();
+    unsupported["version"] = json!(2);
+    let rejected = server.request(
+        "POST",
+        "/v1/runs",
+        None,
+        Some(json!({"model": unsupported, "step_size": 0.001})),
+    );
+    assert_eq!(rejected.0, 422);
+    assert!(rejected.1["error"]
+        .as_str()
+        .unwrap()
+        .contains("unsupported model format version"));
+    let first = server.create(integrator_model(), 0.001);
+    let second = server.create(integrator_model(), 0.001);
+    let path = format!("{}/snapshot", first.path);
+    assert_eq!(server.request("GET", &path, None, None).0, 401);
+    assert_eq!(
+        server
+            .request("GET", &path, Some(&second.controller), None)
+            .0,
+        401
+    );
+    assert_eq!(
+        server.request("GET", &path, Some(&second.observer), None).0,
+        401
+    );
+
+    let initial = server.read(&first, "snapshot");
+    for (command, body) in [
+        ("start", Some(json!({"steps": 1}))),
+        (
+            "parameter",
+            Some(json!({"instance": ["source.with.dot"], "member": "value", "value": 4})),
+        ),
+        ("restart", None),
+    ] {
+        let denied = server.request(
+            "POST",
+            &format!("{}/{command}", first.path),
+            Some(&first.observer),
+            body,
+        );
+        assert_eq!(denied.0, 403);
+    }
+    server.control(&first, "start", Some(json!({"steps": 0})), 400);
+    server.control(&first, "start", Some(json!({"steps": 10001})), 400);
+    server.control(
+        &first,
+        "parameter",
+        Some(json!({"instance": ["source.with.dot"], "member": "missing", "value": 4})),
+        422,
+    );
+    assert_eq!(server.read(&first, "snapshot"), initial);
+}
+
+#[test]
+fn expose_step_failure_and_preserve_the_last_accepted_boundary() {
+    let server = Server::launch();
+    let model = json!({
+        "version": 1,
+        "definitions": {
+            "guard": {
+                "kind": "equation", "source": "x' = rate/x\ny = x",
+                "inputs": [], "outputs": ["y"], "parameters": {"rate": -1}, "initial_state": {"x": 1}
+            }
+        },
+        "root": {
+            "instances": {"guard": {"definition": "guard", "parameters": {}, "initial_state": {}}},
+            "connections": []
+        }
+    });
+    let credentials = server.create(model, 1.);
+    server.control(&credentials, "start", Some(json!({"steps": 2})), 202);
+    let failed = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    assert_eq!(failed["sample_count"], 1);
+    assert_eq!(failed["time"], 0.);
+    assert_eq!(
+        failed["state"],
+        json!([{"instance":["guard"],"member":"x","value":1.}])
+    );
+    assert_eq!(failed["remaining_steps"], 0);
+    assert!(failed["failure"]
+        .as_str()
+        .unwrap()
+        .contains("division by zero"));
+    server.control(
+        &credentials,
+        "parameter",
+        Some(json!({"instance": ["guard"], "member": "rate", "value": 0})),
+        200,
+    );
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    let recovered = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    assert_eq!(recovered["time"], 1.);
+    assert_eq!(recovered["sample_count"], 2);
+    assert!(recovered["failure"].is_null());
+}
+
+#[test]
+fn restart_fences_an_active_worker_and_resets_the_observer_cursor() {
+    let server = Server::launch();
+    let credentials = server.create(integrator_model(), 0.001);
+    server.control(&credentials, "start", Some(json!({"steps": 10000})), 202);
+    let active = server.wait_snapshot(&credentials, |snapshot| {
+        snapshot["time"].as_f64().unwrap() > 0.
+    });
+    assert_eq!(active["mode"], "running");
+    let old_index = active["sample_count"].as_u64().unwrap();
+
+    let restarted = server.control(&credentials, "restart", None, 200);
+    assert_eq!(restarted["generation"], 1);
+    assert_eq!(restarted["time"], 0.);
+    assert_eq!(restarted["mode"], "paused");
+    assert_eq!(restarted["remaining_steps"], 0);
+    assert_eq!(restarted["sample_count"], 1);
+
+    let reset = server.read(
+        &credentials,
+        &format!("samples?generation=0&index={old_index}"),
+    );
+    assert_eq!(reset["generation"], 1);
+    assert_eq!(reset["reset"], true);
+    assert_eq!(reset["next_index"], 1);
+    assert_eq!(reset["samples"].as_array().unwrap().len(), 1);
+    assert_eq!(reset["samples"][0]["index"], 0);
+    assert_eq!(reset["samples"][0]["time"], 0.);
+    thread::sleep(Duration::from_millis(20));
+    assert_eq!(server.read(&credentials, "snapshot"), restarted);
+
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    let resumed = server.wait_snapshot(&credentials, |snapshot| snapshot["mode"] == "paused");
+    assert_eq!(resumed["generation"], 1);
+    assert_eq!(resumed["time"], 0.001);
+    assert_eq!(resumed["sample_count"], 2);
+}
+
+#[test]
+fn expose_qualified_states_for_independent_nested_instances_and_hidden_equations() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["hidden"] = json!({
+        "kind": "equation", "source": "z'=2",
+        "inputs": [], "outputs": [], "initial_state": {"z": 7}, "parameters": {}
+    });
+    model["definitions"]["wrapper"] = json!({
+        "kind": "subsystem", "inputs": ["u"], "outputs": ["y"],
+        "initial_state": {}, "parameters": {},
+        "graph": {
+            "instances": {
+                "nested.integral": {"definition":"integrator","parameters":{},"initial_state":{"x":3}},
+                "hidden": {"definition":"hidden","parameters":{},"initial_state":{}}
+            },
+            "connections": []
+        },
+        "bindings": {
+            "inputs": {"u": [{"instance":"nested.integral","port":"u"}]},
+            "outputs": {"y": {"instance":"nested.integral","port":"y"}}
+        }
+    });
+    model["root"] = json!({
+        "instances": {
+            "left": {"definition": "wrapper", "parameters": {}, "initial_state": {}},
+            "right": {"definition": "wrapper", "parameters": {}, "initial_state": {}},
+            "one": {"definition": "source", "parameters": {"value":1}, "initial_state": {}},
+            "two": {"definition": "source", "parameters": {}, "initial_state": {}}
+        },
+        "connections": [
+            {"source":{"instance":"one","port":"y"},"destination":{"instance":"left","port":"u"}},
+            {"source":{"instance":"two","port":"y"},"destination":{"instance":"right","port":"u"}}
+        ]
+    });
+    let credentials = server.create(model, 0.5);
+    let initial = server.read(&credentials, "snapshot");
+    assert_eq!(
+        initial["state"],
+        json!([
+            {"instance":["left","hidden"],"member":"z","value":7.},
+            {"instance":["left","nested.integral"],"member":"x","value":3.},
+            {"instance":["right","hidden"],"member":"z","value":7.},
+            {"instance":["right","nested.integral"],"member":"x","value":3.}
+        ])
+    );
+    assert!(!initial["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|signal| signal["instance"] == json!(["left", "hidden"])));
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    let stepped = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    assert_eq!(
+        stepped["state"],
+        json!([
+            {"instance":["left","hidden"],"member":"z","value":8.},
+            {"instance":["left","nested.integral"],"member":"x","value":3.5},
+            {"instance":["right","hidden"],"member":"z","value":8.},
+            {"instance":["right","nested.integral"],"member":"x","value":4.}
+        ])
+    );
+}
+
+#[test]
+fn failed_http_restart_leaves_the_active_batch_and_generation_intact() {
+    let server = Server::launch();
+    let model = json!({
+        "version": 1,
+        "definitions": {
+            "guard": {
+                "kind": "equation", "source": "x'=1\ny=1/(x-offset)",
+                "inputs": [], "outputs": ["y"], "parameters": {"offset": 0}, "initial_state": {"x": 1}
+            }
+        },
+        "root": {
+            "instances": {"guard": {"definition": "guard", "parameters": {}, "initial_state": {}}},
+            "connections": []
+        }
+    });
+    let credentials = server.create(model, 1.);
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    server.control(
+        &credentials,
+        "parameter",
+        Some(json!({"instance": ["guard"], "member": "offset", "value": 1})),
+        200,
+    );
+    server.control(&credentials, "start", Some(json!({"steps": 10000})), 202);
+    let active = server.wait_snapshot(&credentials, |snapshot| {
+        snapshot["time"].as_f64().unwrap() > 1.
+    });
+    assert_eq!(active["mode"], "running");
+    let failure = server.control(&credentials, "restart", None, 422);
+    assert!(failure["error"]
+        .as_str()
+        .unwrap()
+        .contains("division by zero"));
+    let continued = server.wait_snapshot(&credentials, |snapshot| {
+        snapshot["time"].as_f64().unwrap() > active["time"].as_f64().unwrap()
+    });
+    assert_eq!(continued["mode"], "running");
+    assert_eq!(continued["generation"], 0);
+    let first_sample = server.read(&credentials, "samples?generation=0&index=0&limit=1");
+    assert_eq!(first_sample["samples"][0]["time"], 0.);
+    server.control(&credentials, "pause", None, 200);
+}
+
+#[cfg(unix)]
+mod unix_transport {
+    use super::*;
+
+    struct SocketDirectory(PathBuf);
+
+    impl SocketDirectory {
+        fn new() -> Self {
+            static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+            loop {
+                let count = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+                let path =
+                    std::env::temp_dir().join(format!("rt-sym-{}-{count}", std::process::id()));
+                match fs::DirBuilder::new().mode(0o700).create(&path) {
+                    Ok(()) => return Self(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => panic!("could not create socket test directory: {error}"),
+                }
+            }
+        }
+
+        fn socket(&self) -> PathBuf {
+            self.0.join("server.sock")
+        }
+    }
+
+    impl Drop for SocketDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn wait_for_exit(process: &mut Process) -> std::process::ExitStatus {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if let Some(status) = process.0.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "server did not exit");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn signal_shutdown(process: &mut Process, signal: &str) {
+        assert!(Command::new("kill")
+            .args([signal, &process.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success());
+        assert!(wait_for_exit(process).success());
+    }
+
+    fn assert_failed_start(args: &[&str]) {
+        let mut process = spawn(args);
+        assert!(!wait_for_exit(&mut process).success());
+        let mut stdout = String::new();
+        process
+            .0
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut stdout)
+            .unwrap();
+        assert!(
+            stdout.is_empty(),
+            "published readiness before all listeners bound"
+        );
+    }
+
+    #[test]
+    fn unix_only_serves_http_and_removes_its_socket_after_sigterm() {
+        let directory = SocketDirectory::new();
+        let socket = directory.socket();
+        let pathname = socket.to_str().unwrap();
+        let (process, endpoints) = launch_at(&["--unix-socket", pathname], 1);
+        assert_eq!(endpoints, [format!("unix:{pathname}")]);
+        let mut server = Server {
+            _process: process,
+            endpoint: Endpoint::Unix(socket.clone()),
+        };
+
+        let credentials = server.create(integrator_model(), 0.5);
+        server.control(&credentials, "start", Some(json!({"steps": 2})), 202);
+        let ended = server.wait_snapshot(&credentials, |snapshot| snapshot["mode"] == "paused");
+        assert_eq!(ended["time"], 1.);
+        assert_eq!(signal(&ended, "integral"), 2.);
+        let page = server.read(&credentials, "samples?generation=0&index=2&limit=1");
+        assert_eq!(signal(&page["samples"][0], "integral"), 2.);
+
+        signal_shutdown(&mut server._process, "-TERM");
+        assert!(fs::symlink_metadata(&socket).is_err());
+    }
+
+    #[test]
+    fn dual_listeners_share_models_runs_and_permissions() {
+        let directory = SocketDirectory::new();
+        let socket = directory.socket();
+        let pathname = socket.to_str().unwrap();
+        let (process, endpoints) =
+            launch_at(&["--unix-socket", pathname, "--listen", "127.0.0.1:0"], 2);
+        assert_eq!(endpoints[1], format!("unix:{pathname}"));
+        let mut server = Server {
+            _process: process,
+            endpoint: Endpoint::Unix(socket.clone()),
+        };
+        let model = integrator_model();
+        let credentials = server.create(model.clone(), 0.25);
+        server.control(&credentials, "start", Some(json!({"steps": 2})), 202);
+
+        server.endpoint = Endpoint::Tcp(tcp_endpoint(&endpoints[0]));
+        assert_eq!(server.read(&credentials, "model"), model);
+        let snapshot = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+        assert_eq!(snapshot["time"], 0.5);
+        assert_eq!(signal(&snapshot, "integral"), 1.);
+        assert_eq!(
+            server
+                .request(
+                    "POST",
+                    &format!("{}/restart", credentials.path),
+                    Some(&credentials.observer),
+                    None
+                )
+                .0,
+            403
+        );
+        assert_eq!(server.read(&credentials, "snapshot"), snapshot);
+        signal_shutdown(&mut server._process, "-INT");
+        assert!(fs::symlink_metadata(&socket).is_err());
+    }
+
+    #[test]
+    fn refuse_files_symlinks_and_active_or_stale_sockets() {
+        let directory = SocketDirectory::new();
+        let socket = directory.socket();
+        let pathname = socket.to_str().unwrap();
+        let args = ["--unix-socket", pathname];
+        fs::write(&socket, "keep me").unwrap();
+        assert_failed_start(&args);
+        assert_eq!(fs::read_to_string(&socket).unwrap(), "keep me");
+        fs::remove_file(&socket).unwrap();
+
+        let target = directory.0.join("missing");
+        symlink(&target, &socket).unwrap();
+        assert_failed_start(&args);
+        assert_eq!(fs::read_link(&socket).unwrap(), target);
+        fs::remove_file(&socket).unwrap();
+
+        let listener = UnixListener::bind(&socket).unwrap();
+        let original = fs::symlink_metadata(&socket).unwrap();
+        assert_failed_start(&args);
+        assert_eq!(fs::symlink_metadata(&socket).unwrap().ino(), original.ino());
+        UnixStream::connect(&socket).unwrap();
+        drop(listener);
+        assert_failed_start(&args);
+        let stale = fs::symlink_metadata(&socket).unwrap();
+        assert!(stale.file_type().is_socket());
+        assert_eq!(stale.ino(), original.ino());
+    }
+
+    #[test]
+    fn clean_up_partial_startup_and_leave_a_replacement_socket_intact() {
+        let directory = SocketDirectory::new();
+        let socket = directory.socket();
+        let pathname = socket.to_str().unwrap();
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert_failed_start(&[
+            "--unix-socket",
+            pathname,
+            "--listen",
+            &tcp.local_addr().unwrap().to_string(),
+        ]);
+        assert!(fs::symlink_metadata(&socket).is_err());
+
+        let (mut process, endpoints) = launch_at(&["--unix-socket", pathname], 1);
+        assert_eq!(endpoints, [format!("unix:{pathname}")]);
+        fs::rename(&socket, directory.0.join("original.sock")).unwrap();
+        let _replacement = UnixListener::bind(&socket).unwrap();
+        let inode = fs::symlink_metadata(&socket).unwrap().ino();
+        signal_shutdown(&mut process, "-TERM");
+        let entry = fs::symlink_metadata(&socket).unwrap();
+        assert!(entry.file_type().is_socket());
+        assert_eq!(entry.ino(), inode);
+    }
+}

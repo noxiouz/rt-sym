@@ -74,6 +74,13 @@ impl<S: Stepper> Run<S> {
         self.diagram.state_slot(name)
     }
 
+    /// The current continuous states paired with their qualified names.
+    pub fn named_state(&self) -> impl Iterator<Item = (&QualifiedName, f64)> {
+        self.diagram
+            .state_slots()
+            .map(|(name, slot)| (name, self.state[slot]))
+    }
+
     pub fn observation(&self) -> &Snapshot {
         &self.live
     }

@@ -1,0 +1,122 @@
+# Simulation HTTP API
+
+Start the server on the address clients will use.
+
+```sh
+cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
+```
+
+With neither listener option, the default address is `127.0.0.1:8080`. Pass `--listen 127.0.0.1:0` to let the OS choose a loopback port. The TCP readiness line is `http://ADDRESS:PORT`.
+
+On Unix, start a socket-only server by supplying a path in a private directory that you own.
+
+```sh
+socket_dir=$(mktemp -d /tmp/rt-sym.XXXXXX)
+cargo run --locked --bin rt-sym-server -- --unix-socket "$socket_dir/server.sock"
+```
+
+The Unix readiness line is `unix:PATH`. To expose both transports, supply both options explicitly, for example `--unix-socket "$socket_dir/server.sock" --listen 127.0.0.1:0`. The process binds all requested listeners before printing the readiness lines or serving requests. In dual mode it prints the TCP line first. Both listeners share the same API, runs, and credentials. A browser uses the TCP URL.
+
+The socket path must be unoccupied. Startup preserves existing files, symlinks, and active or stale sockets. On Unix, SIGINT and SIGTERM request bounded graceful shutdown. The server removes its own socket entry on shutdown or a later startup failure when the entry still matches the type, device, and inode recorded at bind. A forced exit can leave the path occupied.
+
+This pilot service uses HTTP/1 and JSON. Runs, uploaded models, and samples live in memory for the life of the process. Every run has two independent bearer credentials, scoped to its run ID. The controller can read and change the run. The observer can read it. Send the credential in `Authorization: Bearer TOKEN`.
+
+## Create a run
+
+Send `POST /v1/runs` with `Content-Type: application/json`. The body has a complete version-1 `model` object and a positive finite `step_size` in simulation seconds. The server checks the model, compiles it, and accepts the configured initial state at time zero. The run starts paused with one recorded sample and trace generation zero.
+
+The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.
+
+```sh
+cat > /tmp/rt-sym-integrator.json <<'JSON'
+{
+  "version": 1,
+  "definitions": {
+    "source": {
+      "kind": "built_in", "operation": "constant",
+      "inputs": [], "outputs": ["y"],
+      "parameters": {"value": 2}, "initial_state": {}
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator",
+      "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 0}
+    }
+  },
+  "root": {
+    "instances": {
+      "constant": {"definition": "source", "parameters": {}, "initial_state": {}},
+      "integral": {"definition": "integrator", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {
+        "source": {"instance": "constant", "port": "y"},
+        "destination": {"instance": "integral", "port": "u"}
+      }
+    ]
+  }
+}
+JSON
+
+base=http://127.0.0.1:8080
+jq -n --slurpfile model /tmp/rt-sym-integrator.json \
+  '{model: $model[0], step_size: 0.001}' |
+  curl -fsS "$base/v1/runs" -H 'Content-Type: application/json' -d @-
+```
+
+The response is HTTP 201 with `run_id`, `controller`, and `observer`. Put the returned ID in `run_id` and the returned tokens in `controller` and `observer` before making the remaining requests.
+
+The Unix socket accepts the same HTTP requests. For example, use the same saved model to create a run through the socket.
+
+```sh
+jq -n --slurpfile model /tmp/rt-sym-integrator.json \
+  '{model: $model[0], step_size: 0.001}' |
+  curl --unix-socket "$socket_dir/server.sock" -fsS http://localhost/v1/runs \
+  -H 'Content-Type: application/json' -d @-
+```
+
+## Read and control a run
+
+The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `Content-Type: application/json`.
+
+| Request | Credential | Success |
+| --- | --- | --- |
+| `GET /model` | Either | HTTP 200 with the uploaded model object. Runtime parameter edits are kept in the run. |
+| `GET /snapshot` | Either | HTTP 200 with the current observation. |
+| `GET /samples` | Either | HTTP 200 with a page of accepted samples. |
+| `POST /start` | Controller | HTTP 202 with the accepted observation at scheduling time. Body `{"steps": 3000}` starts or resumes a batch of 1 to 10,000 steps. |
+| `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
+| `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller","proportional"],"member":"gain","value":3}`. The run must be paused. |
+| `POST /restart` | Controller | HTTP 200 with the new generation at time zero, using the current runtime parameters and configured initial state. A successful restart cancels any active budget and leaves the run paused. The request has no body. |
+
+Each path segment inside `instance` is one exact instance identifier. A name such as `"axis.left"` stays in one segment. Parameter edits target a leaf instance.
+
+The observation has `time`, `mode` (`running` or `paused`), `generation`, `sample_count` including time zero, `remaining_steps`, `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits.
+
+The server advances the batch independently of further requests and releases the run lock at accepted boundaries. It pauses when the budget runs out or a step fails. Failures retain the last accepted boundary and report the error in `failure`. A successful start or restart clears that field. The core run preserves its mode on restart. The HTTP restart accepts the new initial sample, cancels the outstanding batch, and pauses the run as one operation. A failed restart preserves the previous run and batch. A successful parameter edit can refresh live values at the paused timestamp. Recorded samples keep their original values.
+
+```sh
+curl -fsS "$base/v1/runs/$run_id/start" \
+  -H "Authorization: Bearer $controller" -H 'Content-Type: application/json' \
+  -d '{"steps":3000}'
+
+curl -fsS "$base/v1/runs/$run_id/snapshot" \
+  -H "Authorization: Bearer $observer"
+```
+
+## Read accepted samples
+
+Use `GET /samples?generation=G&index=I&limit=N`. Start with index zero. The default page limit is 128 and the maximum is 512. Each response gives `generation`, `reset`, `next_index`, and `samples`. Each sample has its zero-based `index`, accepted `time`, and `signals` with the same fields as the live observation.
+
+Use the returned generation and next index on the next request. A request at the current end returns an empty page and the same index. A cursor from a different generation returns `reset: true` and a page beginning at index zero in the current generation. Replace the previous trace when this happens.
+
+Once the 3,000-step batch has finished, retrieve step 3,000 directly. Its simulation time is approximately 3 s and its integrator output is approximately 6.
+
+```sh
+curl -fsS "$base/v1/runs/$run_id/samples?generation=0&index=3000&limit=1" \
+  -H "Authorization: Bearer $observer"
+```
+
+## Errors
+
+API errors return a JSON object with an `error` string. HTTP 400 identifies malformed input or an out-of-range step count, limit, or index. HTTP 401 identifies a missing or invalid run credential. HTTP 403 identifies an observer attempting a controller command. HTTP 409 identifies an active batch when a second start or a parameter edit was requested. HTTP 422 covers invalid models, solver configuration, parameter edits, and restart evaluations. A malformed request body can also return HTTP 413 for the body size limit or HTTP 415 for the content type. Failed commands leave the run's prior accepted boundary and trace available.
