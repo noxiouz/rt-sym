@@ -27,4 +27,4 @@ The primary agent acts as team lead. Choose a ticket whose prerequisites are met
 
 For documentation changes, resolve relative links from each changed file and run `git diff --cached --check` on the staged changes. When documenting a numerical result, check it against the equations and initial conditions in the example.
 
-When implementation lands, record its runnable build and test commands here. The [pilot checks](docs/pilot.md#pilot-checks) describe the behavior future editor and Python tests should exercise.
+Build the Rust library with `cargo build --locked` and run the model tests with `cargo test --locked`. The [pilot checks](docs/pilot.md#pilot-checks) describe the behavior future editor and Python tests should exercise.
