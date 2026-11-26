@@ -1,0 +1,113 @@
+# Python client
+
+The `rt_sym` package supports Python 3.9 or later. Its runtime uses the Python standard library. Run it from a checkout with `PYTHONPATH=python`, or install it locally with `python3 -m pip install .`. The installation provides the `rt-sym-example` command.
+
+## Run the integrator example
+
+Start the server from the repository root.
+
+```sh
+cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
+```
+
+Run the example from a second terminal.
+
+```sh
+PYTHONPATH=python python3 -m rt_sym \
+  --base-url http://127.0.0.1:8080 --model /tmp/rt-sym-integrator.json
+```
+
+The example builds, saves, and reloads the diagram, then asks the server to advance 3,000 steps. The accepted sample at index 3,000 reports `time=3.000000000 integral=6.000000000`. Supply the address printed by the server if you use an OS-assigned port.
+
+On Unix the same example can connect by local socket. Start a socket-only server in a private directory you own.
+
+```sh
+socket_dir=$(mktemp -d /tmp/rt-sym.XXXXXX)
+cargo run --locked --bin rt-sym-server -- --unix-socket "$socket_dir/server.sock"
+```
+
+Use that socket path in the client terminal.
+
+```sh
+PYTHONPATH=python python3 -m rt_sym \
+  --socket-path /tmp/rt-sym.XXXXXX/server.sock --model /tmp/rt-sym-integrator.json
+```
+
+## Author a model
+
+Use `Diagram` for the version-1 document and its shared definition table. A `Graph` contains instances and connections. For `connect` and subsystem bindings, an endpoint is the pair `(instance, port)` within that graph.
+
+```python
+from rt_sym import Diagram, Graph
+
+diagram = Diagram()
+diagram.add_builtin("source", "constant", parameters={"value": 2})
+diagram.add_equation(
+    "accumulator", "x' = u * scale\ny = x",
+    inputs=["u"], outputs=["y"],
+    parameters={"scale": 1}, initial_state={"x": 0},
+)
+internal = Graph()
+internal.add_instance("integral", "accumulator", initial_state={"x": 1})
+diagram.add_subsystem(
+    "axis", internal,
+    inputs={"command": [("integral", "u")]},
+    outputs={"position": ("integral", "y")},
+)
+diagram.root.add_instance("command", "source")
+diagram.root.add_instance("left.axis", "axis")
+diagram.root.add_instance("right", "axis")
+diagram.root.connect(("command", "y"), ("left.axis", "command"))
+diagram.root.connect(("command", "y"), ("right", "command"))
+diagram.save("model.json")
+diagram = Diagram.load("model.json")
+```
+
+`add_subsystem` stores a copy of the supplied graph. Use `diagram.subsystem_graph("axis")` to edit the saved internal graph. An input can bind to multiple internal endpoints. Use `add_instance`, `set_parameter`, and `set_initial_state` to set instance overrides. `from_dict` and `to_dict` exchange detached version-1 objects. Saving atomically replaces the previous file after the complete UTF-8 model has been written. It preserves an existing file's mode and follows symbolic links to the file to update. The server checks model references and executable definitions when creating a run.
+
+## Control and observe a run
+
+```python
+from rt_sym import Client
+
+client = Client(base_url="http://127.0.0.1:8080")
+# On Unix, use Client(socket_path="/path/to/server.sock") instead.
+run = client.create_run(diagram, step_size=0.001)
+finished = run.advance(100, timeout=10)
+paused = run.pause()
+edited = run.edit_parameter(("left.axis", "integral"), "scale", 2)
+assert edited.time == paused.time
+later = run.advance(100)
+position = later.signal("left.axis", "position")
+integral_state = later.state(("left.axis", "integral"), "x")
+```
+
+A string instance name is one path segment, so `"left.axis"` keeps the dot. A tuple or list specifies multiple segments. Each snapshot includes model time, mode, trace generation, recorded sample count, remaining step budget, any stepping failure, and named states and signals.
+
+`start(steps)` schedules work and returns a `Batch` with an ID, its issuing run's scope, and the observation at scheduling time. Pass that acknowledgement to `wait`, or call `advance` to start and wait. A reattached controller can wait for the same batch over either listener of the issuing server. A successful wait returns the snapshot captured when that batch completed. One deadline covers polling, reading, and decoding responses. The wait raises `TimeoutError` when its deadline passes, `RunFailed` when that batch's step fails, and `BatchInterrupted` when the run is paused before it completes. Starting a newer batch or successfully restarting the run supersedes the previous receipt, so waiting for it raises `BatchSuperseded`.
+
+Use `pause` to stop at an accepted boundary. An edit changes the live observation at that time and preserves recorded samples and the completed batch's endpoint. A restart starts a new trace at time zero with the edited parameters.
+
+`run.observer()` returns a read-only handle. To attach from another process or transport, share its `run_id` and `credential` and call `other_client.observer(run_id, credential)`. Use `client.controller(run_id, credential)` to reconnect with an existing controller credential. The server enforces the credential's role. `observer.model()` returns the uploaded diagram, including its original configuration.
+
+```python
+observer = run.observer()
+page = observer.samples(limit=64)
+more = observer.samples(page.cursor, limit=64)
+accepted = observer.sample(100, generation=finished.generation)
+matching = observer.sample_at_time(0.1, tolerance=1e-9)
+assert accepted.index == matching.index
+```
+
+A page includes its generation, samples, next index, and a reset flag. When `reset` is true, replace the old trace and continue from the returned cursor. A direct indexed or time-based lookup raises `TraceResetError` if its requested generation has changed. `sample_at_time` finds the nearest accepted timestamp within its explicit absolute tolerance.
+
+HTTP command rejections raise `ServerError` with a `status` field. Connection failures raise `TransportError`. Invalid server responses raise `ProtocolError`. [Simulation HTTP API](http-api.md) documents the endpoint behavior.
+
+## Run the client tests
+
+```sh
+cargo build --locked --bin rt-sym-server
+PYTHONPATH=python python3 -m unittest discover -s tests -p test_python_client.py -v
+```
+
+The tests start real server processes on OS-assigned loopback ports and, on Unix, temporary local sockets. Set `RT_SYM_SERVER` to use a server binary outside `target/debug`.

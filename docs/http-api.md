@@ -84,7 +84,8 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `GET /model` | Either | HTTP 200 with the uploaded model object. Runtime parameter edits are kept in the run. |
 | `GET /snapshot` | Either | HTTP 200 with the current observation. |
 | `GET /samples` | Either | HTTP 200 with a page of accepted samples. |
-| `POST /start` | Controller | HTTP 202 with the accepted observation at scheduling time. Body `{"steps": 3000}` starts or resumes a batch of 1 to 10,000 steps. |
+| `POST /start` | Controller | HTTP 202 with an observation at scheduling time, a `batch_id`, and a `run_scope`. Body `{"steps": 3000}` starts or resumes a batch of 1 to 10,000 steps. |
+| `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
 | `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller","proportional"],"member":"gain","value":3}`. The run must be paused. |
 | `POST /restart` | Controller | HTTP 200 with the new generation at time zero, using the current runtime parameters and configured initial state. A successful restart cancels any active budget and leaves the run paused. The request has no body. |
@@ -104,6 +105,14 @@ curl -fsS "$base/v1/runs/$run_id/snapshot" \
   -H "Authorization: Bearer $observer"
 ```
 
+### Track a batch
+
+Poll `GET /batches/{batch_id}?run_scope=SCOPE` using both values from the start acknowledgement. The run scope identifies the issuing run across server processes and stays the same across transports. The request also requires the run's bearer credential. After authenticating the request, the server returns HTTP 409 if the supplied scope belongs to another run.
+
+The receipt contains `batch_id`, `status`, `endpoint`, and `failure`. A batch is `active` while the server advances it. A `completed` batch carries an immutable `endpoint` observation captured at its last accepted step. A pause before completion marks it `interrupted`. A step error marks it `failed` and supplies that batch's error in `failure`. Other statuses use null for those two fields.
+
+The server retains only the latest receipt for the run. Starting a newer batch or successfully restarting the run makes earlier IDs report `superseded`. Paused parameter edits and failed restarts preserve the latest receipt. An ID that the run has never issued returns HTTP 404.
+
 ## Read accepted samples
 
 Use `GET /samples?generation=G&index=I&limit=N`. Start with index zero. The default page limit is 128 and the maximum is 512. Each response gives `generation`, `reset`, `next_index`, and `samples`. Each sample has its zero-based `index`, accepted `time`, and `signals` with the same fields as the live observation.
@@ -119,4 +128,4 @@ curl -fsS "$base/v1/runs/$run_id/samples?generation=0&index=3000&limit=1" \
 
 ## Errors
 
-API errors return a JSON object with an `error` string. HTTP 400 identifies malformed input or an out-of-range step count, limit, or index. HTTP 401 identifies a missing or invalid run credential. HTTP 403 identifies an observer attempting a controller command. HTTP 409 identifies an active batch when a second start or a parameter edit was requested. HTTP 422 covers invalid models, solver configuration, parameter edits, and restart evaluations. A malformed request body can also return HTTP 413 for the body size limit or HTTP 415 for the content type. Failed commands leave the run's prior accepted boundary and trace available.
+API errors return a JSON object with an `error` string. HTTP 400 identifies malformed input or an out-of-range step count, limit, or index. HTTP 401 identifies a missing or invalid run credential. HTTP 403 identifies an observer attempting a controller command. HTTP 409 identifies a run-scope mismatch or an active batch when a second start or a parameter edit was requested. HTTP 422 covers invalid models, solver configuration, parameter edits, and restart evaluations. A malformed request body can also return HTTP 413 for the body size limit or HTTP 415 for the content type. Failed commands leave the run's prior accepted boundary and trace available.

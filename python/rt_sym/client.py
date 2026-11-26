@@ -1,0 +1,362 @@
+"""Read and control runs on an rt-sym server."""
+
+from __future__ import annotations
+
+import math
+import os
+import time
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Mapping, Optional, Sequence, Union
+from urllib.parse import urlencode
+
+from .model import Diagram
+from .transport import ClientError, ProtocolError, TransportError, _Transport
+
+QualifiedName = tuple[tuple[str, ...], str]
+Path = Union[str, Sequence[str]]
+
+
+def _segments(path: Path) -> tuple[str, ...]:
+    return (path,) if isinstance(path, str) else tuple(path)
+
+
+def _lookup(values: Mapping[QualifiedName, float], path: Path, member: str) -> float:
+    return values[(_segments(path), member)]
+
+
+def _named_values(records: list) -> Mapping[QualifiedName, float]:
+    return MappingProxyType(
+        {(tuple(record["instance"]), record["member"]): record["value"] for record in records}
+    )
+
+
+def _decode(decoder, payload):
+    try:
+        return decoder(payload)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ProtocolError(f"invalid server response: {error}") from error
+
+
+class RunFailed(ClientError):
+    """The server failed to advance the scheduled batch."""
+
+
+class BatchInterrupted(ClientError):
+    """The controller paused the batch before it completed."""
+
+
+class BatchSuperseded(ClientError):
+    """A new batch or restart replaced the requested result."""
+
+
+class TraceResetError(ClientError):
+    """The requested generation has been replaced by a restart."""
+
+    def __init__(self, requested: int, current: int) -> None:
+        self.requested = requested
+        self.current = current
+        super().__init__(f"trace generation changed from {requested} to {current}")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    time: float
+    mode: str
+    generation: int
+    sample_count: int
+    remaining_steps: int
+    failure: Optional[str]
+    states: Mapping[QualifiedName, float]
+    signals: Mapping[QualifiedName, float]
+
+    def signal(self, path: Path, member: str) -> float:
+        return _lookup(self.signals, path, member)
+
+    def state(self, path: Path, member: str) -> float:
+        return _lookup(self.states, path, member)
+
+    @classmethod
+    def _parse(cls, payload: dict) -> Snapshot:
+        return cls(
+            time=payload["time"],
+            mode=payload["mode"],
+            generation=payload["generation"],
+            sample_count=payload["sample_count"],
+            remaining_steps=payload["remaining_steps"],
+            failure=payload["failure"],
+            states=_named_values(payload["state"]),
+            signals=_named_values(payload["signals"]),
+        )
+
+
+@dataclass(frozen=True)
+class Batch:
+    """Acknowledgement of a specific step batch within a run."""
+
+    run_id: int
+    batch_id: int
+    run_scope: str
+    snapshot: Snapshot
+
+
+@dataclass(frozen=True)
+class Cursor:
+    """The index of the next page within one trace generation."""
+
+    generation: int
+    index: int
+
+
+@dataclass(frozen=True)
+class Sample:
+    index: int
+    generation: int
+    time: float
+    signals: Mapping[QualifiedName, float]
+
+    def signal(self, path: Path, member: str) -> float:
+        return _lookup(self.signals, path, member)
+
+
+@dataclass(frozen=True)
+class SamplePage:
+    generation: int
+    reset: bool
+    next_index: int
+    samples: tuple[Sample, ...]
+
+    @property
+    def cursor(self) -> Cursor:
+        return Cursor(self.generation, self.next_index)
+
+    @classmethod
+    def _parse(cls, payload: dict) -> SamplePage:
+        generation = payload["generation"]
+        return cls(
+            generation,
+            payload["reset"],
+            payload["next_index"],
+            tuple(
+                Sample(
+                    record["index"], generation, record["time"],
+                    _named_values(record["signals"]),
+                )
+                for record in payload["samples"]
+            ),
+        )
+
+
+class Client:
+    """A connection to an HTTP/JSON server over TCP or a local Unix socket."""
+
+    def __init__(
+        self,
+        *,
+        base_url: Optional[str] = None,
+        socket_path: Optional[Union[str, os.PathLike]] = None,
+        timeout: float = 5.0,
+    ) -> None:
+        self._transport = _Transport(base_url, socket_path, timeout)
+
+    def create_run(self, diagram: Diagram, step_size: float) -> Controller:
+        result = self._transport.request(
+            "POST", "/v1/runs", data={"model": diagram.to_dict(), "step_size": step_size}
+        )
+        return _decode(
+            lambda data: Controller(
+                self._transport, data["run_id"], data["controller"], data["observer"]
+            ),
+            result,
+        )
+
+    def observer(self, run_id: int, credential: str) -> Observer:
+        """Attach using an observer handle obtained when the run was created."""
+        return Observer(self._transport, run_id, credential)
+
+    def controller(self, run_id: int, credential: str) -> Controller:
+        """Attach using an existing controller handle."""
+        return Controller(self._transport, run_id, credential)
+
+
+class Observer:
+    """Read current observations and accepted samples from a run."""
+
+    def __init__(self, transport: _Transport, run_id: int, credential: str) -> None:
+        if type(run_id) is not int or run_id < 1:
+            raise ValueError("run_id must be a positive integer")
+        if not isinstance(credential, str) or len(credential) == 0 or any(
+            not (33 <= ord(char) <= 126) for char in credential
+        ):
+            raise ValueError("credential must be a nonempty printable ASCII token")
+        self._transport = transport
+        self.run_id = run_id
+        self.credential = credential
+
+    def _request(self, method: str, resource: str, **kwargs) -> dict:
+        return self._transport.request(
+            method, f"/v1/runs/{self.run_id}/{resource}",
+            credential=self.credential, **kwargs,
+        )
+
+    def model(self) -> Diagram:
+        """Retrieve the uploaded model, including its saved initial configuration."""
+        return _decode(Diagram.from_dict, self._request("GET", "model"))
+
+    def snapshot(self) -> Snapshot:
+        return _decode(Snapshot._parse, self._request("GET", "snapshot"))
+
+    def samples(
+        self, cursor: Optional[Cursor] = None, *, limit: int = 128
+    ) -> SamplePage:
+        """Read one page. A stale cursor yields a reset page from the new trace."""
+        generation = cursor.generation if cursor else None
+        index = cursor.index if cursor else 0
+        return self._page(index, generation, limit)
+
+    def _page(self, index: int, generation: Optional[int], limit: int) -> SamplePage:
+        query = {"index": index, "limit": limit}
+        if generation is not None:
+            query["generation"] = generation
+        return _decode(
+            SamplePage._parse,
+            self._request("GET", f"samples?{urlencode(query)}"),
+        )
+
+    def sample(self, index: int, *, generation: Optional[int] = None) -> Sample:
+        """Read one accepted sample by its index in the requested generation."""
+        page = self._page(index, generation, 1)
+        if page.reset:
+            raise TraceResetError(generation, page.generation)
+        if not page.samples:
+            raise IndexError(f"accepted sample {index} is not available")
+        return page.samples[0]
+
+    def sample_at_time(
+        self,
+        model_time: float,
+        *,
+        tolerance: float,
+        generation: Optional[int] = None,
+    ) -> Sample:
+        """Return the nearest accepted sample within the given absolute tolerance."""
+        if not math.isfinite(model_time) or not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("model_time and nonnegative tolerance must be finite")
+        snapshot = self.snapshot()
+        if generation is not None and snapshot.generation != generation:
+            raise TraceResetError(generation, snapshot.generation)
+        low, high = 0, snapshot.sample_count
+        nearest = None
+        distance = math.inf
+        while low < high:
+            index = (low + high) // 2
+            sample = self.sample(index, generation=snapshot.generation)
+            difference = abs(sample.time - model_time)
+            if nearest is None or (difference, sample.index) < (distance, nearest.index):
+                nearest, distance = sample, difference
+            if sample.time < model_time:
+                low = index + 1
+            elif sample.time > model_time:
+                high = index
+            else:
+                break
+        if nearest is None or distance > tolerance:
+            raise LookupError(f"no accepted sample within {tolerance} of time {model_time}")
+        return nearest
+
+
+class Controller(Observer):
+    """Read a run and issue controller commands."""
+
+    def __init__(
+        self,
+        transport: _Transport,
+        run_id: int,
+        credential: str,
+        observer_credential: Optional[str] = None,
+    ) -> None:
+        super().__init__(transport, run_id, credential)
+        self._observer_credential = observer_credential
+
+    def observer(self) -> Observer:
+        if self._observer_credential is None:
+            raise ValueError("use the observer credential returned when creating the run")
+        return Observer(self._transport, self.run_id, self._observer_credential)
+
+    def _control(self, command: str, data: Optional[dict] = None) -> Snapshot:
+        return _decode(Snapshot._parse, self._request("POST", command, data=data))
+
+    def start(self, steps: int) -> Batch:
+        """Schedule a bounded batch, either at creation or after a pause."""
+        payload = self._request("POST", "start", data={"steps": steps})
+        return _decode(
+            lambda data: Batch(
+                self.run_id, data["batch_id"], data["run_scope"], Snapshot._parse(data)
+            ),
+            payload,
+        )
+
+    def pause(self) -> Snapshot:
+        return self._control("pause")
+
+    def edit_parameter(self, path: Path, member: str, value: float) -> Snapshot:
+        return self._control(
+            "parameter", {"instance": _segments(path), "member": member, "value": value}
+        )
+
+    def restart(self) -> Snapshot:
+        return self._control("restart")
+
+    def advance(
+        self, steps: int, *, timeout: float = 10.0, poll_interval: float = 0.01
+    ) -> Snapshot:
+        """Start a batch and wait for its accepted endpoint."""
+        self._validate_wait(timeout, poll_interval)
+        return self.wait(self.start(steps), timeout=timeout, poll_interval=poll_interval)
+
+    def wait(
+        self, started: Batch, *, timeout: float = 10.0, poll_interval: float = 0.01
+    ) -> Snapshot:
+        """Wait for the endpoint of a batch acknowledged by start()."""
+        self._validate_wait(timeout, poll_interval)
+        if started.run_id != self.run_id:
+            raise ValueError("the batch was issued for a different run")
+        description = f"batch {started.batch_id}"
+        timeout_message = f"{description} did not finish in time"
+        deadline = time.monotonic() + timeout
+        query = urlencode({"run_scope": started.run_scope})
+        resource = f"batches/{started.batch_id}?{query}"
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(timeout_message)
+            try:
+                receipt = self._request("GET", resource, deadline=deadline)
+            except (TimeoutError, TransportError) as error:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(timeout_message) from error
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError(timeout_message)
+            if receipt.get("batch_id") != started.batch_id:
+                raise ProtocolError("server returned a receipt for a different batch")
+            status = receipt.get("status")
+            if status == "completed":
+                snapshot = _decode(Snapshot._parse, receipt.get("endpoint"))
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(timeout_message)
+                return snapshot
+            if status == "interrupted":
+                raise BatchInterrupted(f"{description} was paused before it completed")
+            if status == "superseded":
+                raise BatchSuperseded(f"{description} was superseded")
+            if status == "failed":
+                raise RunFailed(receipt.get("failure") or f"{description} failed")
+            if status != "active":
+                raise ProtocolError("server returned an unknown batch status")
+            time.sleep(min(poll_interval, max(0, deadline - time.monotonic())))
+
+    @staticmethod
+    def _validate_wait(timeout: float, poll_interval: float) -> None:
+        if not all(math.isfinite(value) and value > 0 for value in (timeout, poll_interval)):
+            raise ValueError("wait timeout and poll interval must be finite and positive")

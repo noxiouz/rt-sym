@@ -36,6 +36,7 @@ fn router() -> Router {
         .route("/v1/runs/{id}/snapshot", get(snapshot))
         .route("/v1/runs/{id}/samples", get(samples))
         .route("/v1/runs/{id}/start", post(start))
+        .route("/v1/runs/{id}/batches/{batch}", get(batch_receipt))
         .route("/v1/runs/{id}/pause", post(pause))
         .route("/v1/runs/{id}/parameter", post(edit))
         .route("/v1/runs/{id}/restart", post(restart))
@@ -60,6 +61,7 @@ struct Server {
 struct HostedRun {
     controller: String,
     observer: String,
+    scope: String,
     model: Box<RawValue>,
     execution: Mutex<Execution>,
 }
@@ -67,12 +69,27 @@ struct HostedRun {
 struct Execution {
     run: Run<ForwardEuler>,
     batch: Option<Batch>,
-    failure: Option<String>,
+    last_batch_id: u64,
 }
 
 struct Batch {
-    identity: Arc<()>,
-    remaining: usize,
+    id: u64,
+    status: BatchStatus,
+}
+
+enum BatchStatus {
+    Active { remaining: usize },
+    Completed(BatchEndpoint),
+    Interrupted,
+    Failed(String),
+}
+
+struct BatchEndpoint {
+    time: f64,
+    generation: u64,
+    sample_count: usize,
+    state: Vec<(QualifiedName, f64)>,
+    snapshot: Arc<Snapshot>,
 }
 
 #[derive(Clone, Copy)]
@@ -146,8 +163,9 @@ async fn create(
 
     let controller = token()?;
     let observer = token()?;
+    let scope = token()?;
     // A run must never grant its observer the controller's authority.
-    if controller == observer {
+    if controller == observer || scope == controller || scope == observer {
         return Err(ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "could not create distinct credentials",
@@ -156,11 +174,12 @@ async fn create(
     let hosted = HostedRun {
         controller: controller.clone(),
         observer: observer.clone(),
+        scope,
         model: request.model,
         execution: Mutex::new(Execution {
             run,
             batch: None,
-            failure: None,
+            last_batch_id: 0,
         }),
     };
     let mut runs = server.runs.lock().unwrap();
@@ -229,45 +248,127 @@ async fn start(
             "steps must be between 1 and {MAX_STEPS}"
         )));
     }
-    let identity = Arc::new(());
-    let response = {
+    let (batch_id, response) = {
         let mut execution = run.execution.lock().unwrap();
-        if execution.batch.is_some() {
+        if execution.remaining_steps() != 0 {
             return Err(ApiError::conflict("a step batch is already active"));
         }
+        let batch_id = execution
+            .last_batch_id
+            .checked_add(1)
+            .ok_or_else(|| ApiError::conflict("step batch identifier exhausted"))?;
+        execution.last_batch_id = batch_id;
         execution.run.resume();
-        execution.failure = None;
         execution.batch = Some(Batch {
-            identity: identity.clone(),
-            remaining: request.steps,
+            id: batch_id,
+            status: BatchStatus::Active {
+                remaining: request.steps,
+            },
         });
-        execution.response(StatusCode::ACCEPTED)
+        let response = (
+            StatusCode::ACCEPTED,
+            Json(StartAcknowledgement {
+                batch_id,
+                run_scope: &run.scope,
+                observation: execution.observation(),
+            }),
+        )
+            .into_response();
+        (batch_id, response)
     };
-    tokio::spawn(drive(run, identity));
+    tokio::spawn(drive(run, batch_id));
     Ok(response)
 }
 
-async fn drive(run: Arc<HostedRun>, identity: Arc<()>) {
+#[derive(Serialize)]
+struct StartAcknowledgement<'a> {
+    batch_id: u64,
+    run_scope: &'a str,
+    #[serde(flatten)]
+    observation: Observation<'a>,
+}
+
+#[derive(Serialize)]
+struct BatchReceipt<'a> {
+    batch_id: u64,
+    status: &'static str,
+    endpoint: Option<Observation<'a>>,
+    failure: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct ReceiptQuery {
+    run_scope: String,
+}
+
+async fn batch_receipt(
+    State(server): State<Server>,
+    Path((id, batch)): Path<(String, String)>,
+    headers: HeaderMap,
+    request: Result<Query<ReceiptQuery>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let run = server.authorized_run(&id, &headers, Role::Reader)?;
+    let Query(request) = request.map_err(|error| ApiError::bad_request(error.body_text()))?;
+    if request.run_scope != run.scope {
+        return Err(ApiError::conflict(
+            "batch acknowledgement belongs to another run",
+        ));
+    }
+    let batch_id = batch
+        .parse::<u64>()
+        .map_err(|_| ApiError::bad_request("invalid batch id"))?;
+    let execution = run.execution.lock().unwrap();
+    if batch_id == 0 || batch_id > execution.last_batch_id {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "unknown batch id"));
+    }
+    let current = execution
+        .batch
+        .as_ref()
+        .filter(|batch| batch.id == batch_id);
+    let (status, endpoint, failure) = match current.map(|batch| &batch.status) {
+        Some(BatchStatus::Active { .. }) => ("active", None, None),
+        Some(BatchStatus::Completed(endpoint)) => ("completed", Some(endpoint.observation()), None),
+        Some(BatchStatus::Interrupted) => ("interrupted", None, None),
+        Some(BatchStatus::Failed(error)) => ("failed", None, Some(error.as_str())),
+        None => ("superseded", None, None),
+    };
+    Ok(Json(BatchReceipt {
+        batch_id,
+        status,
+        endpoint,
+        failure,
+    })
+    .into_response())
+}
+
+async fn drive(run: Arc<HostedRun>, batch_id: u64) {
     loop {
         for _ in 0..STEPS_PER_TURN {
             let mut execution = run.execution.lock().unwrap();
-            let Some(batch) = &execution.batch else {
+            let Some(Batch {
+                id,
+                status: BatchStatus::Active { remaining },
+            }) = execution.batch.as_ref()
+            else {
                 return;
             };
-            if !Arc::ptr_eq(&identity, &batch.identity) {
+            if batch_id != *id {
                 return;
             }
-            let remaining = batch.remaining - 1;
-            if let Err(error) = execution.run.step() {
-                execution.failure = Some(error.to_string());
-                execution.pause();
+            let remaining = *remaining - 1;
+            let status = match execution.run.step() {
+                Err(error) => BatchStatus::Failed(error.to_string()),
+                Ok(_) if remaining == 0 => {
+                    BatchStatus::Completed(BatchEndpoint::capture(&execution.run))
+                }
+                Ok(_) => BatchStatus::Active { remaining },
+            };
+            let stop = !matches!(status, BatchStatus::Active { .. });
+            execution.batch.as_mut().expect("active batch").status = status;
+            if stop {
+                execution.run.pause();
                 return;
             }
-            if remaining == 0 {
-                execution.pause();
-                return;
-            }
-            execution.batch.as_mut().expect("active batch").remaining = remaining;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
@@ -301,7 +402,7 @@ async fn edit(
     let run = server.authorized_run(&id, &headers, Role::Controller)?;
     let Json(edit) = request.map_err(ApiError::json)?;
     let mut execution = run.execution.lock().unwrap();
-    if execution.batch.is_some() {
+    if execution.remaining_steps() != 0 {
         return Err(ApiError::conflict("parameter edits require a paused run"));
     }
     let parameter = QualifiedName {
@@ -324,8 +425,8 @@ async fn restart(
     let mut execution = run.execution.lock().unwrap();
     // The core restart preserves the mode. Cancel this HTTP batch only after it succeeds.
     execution.run.restart().map_err(ApiError::invalid)?;
-    execution.pause();
-    execution.failure = None;
+    execution.batch = None;
+    execution.run.pause();
     Ok(execution.response(StatusCode::OK))
 }
 
@@ -410,12 +511,16 @@ fn signals(snapshot: &Snapshot) -> Vec<NamedValue<'_>> {
     snapshot
         .signals
         .iter()
-        .map(|(name, &value)| NamedValue {
-            instance: &name.instance,
-            member: &name.member,
-            value,
-        })
+        .map(|(name, &value)| named_value(name, value))
         .collect()
+}
+
+fn named_value(name: &QualifiedName, value: f64) -> NamedValue<'_> {
+    NamedValue {
+        instance: &name.instance,
+        member: &name.member,
+        value,
+    }
 }
 
 #[derive(Serialize)]
@@ -430,39 +535,86 @@ struct Observation<'a> {
     signals: Vec<NamedValue<'a>>,
 }
 
+impl BatchEndpoint {
+    fn capture(run: &Run<ForwardEuler>) -> Self {
+        let sample = run
+            .trace()
+            .last()
+            .expect("completed batch has an accepted sample");
+        Self {
+            time: sample.time,
+            generation: run.trace_generation(),
+            sample_count: run.trace().len(),
+            state: run
+                .named_state()
+                .map(|(name, value)| (name.clone(), value))
+                .collect(),
+            snapshot: Arc::clone(&sample.snapshot),
+        }
+    }
+
+    fn observation(&self) -> Observation<'_> {
+        Observation {
+            time: self.time,
+            mode: "paused",
+            generation: self.generation,
+            sample_count: self.sample_count,
+            remaining_steps: 0,
+            failure: None,
+            state: self
+                .state
+                .iter()
+                .map(|(name, value)| named_value(name, *value))
+                .collect(),
+            signals: signals(&self.snapshot),
+        }
+    }
+}
+
 impl Execution {
+    fn remaining_steps(&self) -> usize {
+        match self.batch.as_ref().map(|batch| &batch.status) {
+            Some(BatchStatus::Active { remaining }) => *remaining,
+            _ => 0,
+        }
+    }
+
     fn pause(&mut self) {
-        self.batch = None;
+        if let Some(batch) = &mut self.batch {
+            if matches!(batch.status, BatchStatus::Active { .. }) {
+                batch.status = BatchStatus::Interrupted;
+            }
+        }
         self.run.pause();
     }
 
-    fn response(&self, status: StatusCode) -> Response {
+    fn observation(&self) -> Observation<'_> {
         let mode = match self.run.mode() {
             RunMode::Paused => "paused",
             RunMode::Running => "running",
         };
-        (
-            status,
-            Json(Observation {
-                time: self.run.time(),
-                mode,
-                generation: self.run.trace_generation(),
-                sample_count: self.run.trace().len(),
-                remaining_steps: self.batch.as_ref().map_or(0, |batch| batch.remaining),
-                failure: self.failure.as_deref(),
-                state: self
-                    .run
-                    .named_state()
-                    .map(|(name, value)| NamedValue {
-                        instance: &name.instance,
-                        member: &name.member,
-                        value,
-                    })
-                    .collect(),
-                signals: signals(self.run.observation()),
-            }),
-        )
-            .into_response()
+        let failure = match self.batch.as_ref().map(|batch| &batch.status) {
+            Some(BatchStatus::Failed(error)) => Some(error.as_str()),
+            _ => None,
+        };
+        Observation {
+            time: self.run.time(),
+            mode,
+            generation: self.run.trace_generation(),
+            sample_count: self.run.trace().len(),
+            remaining_steps: self.remaining_steps(),
+            failure,
+            state: self
+                .run
+                .named_state()
+                .map(|(name, value)| named_value(name, value))
+                .collect(),
+            signals: signals(self.run.observation()),
+        }
+    }
+
+    fn response(&self, status: StatusCode) -> Response {
+        (status, Json(self.observation())).into_response()
     }
 }
 

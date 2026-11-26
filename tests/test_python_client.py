@@ -1,0 +1,447 @@
+"""Exercise the public Python API against the built rt-sym server."""
+
+import json
+import os
+import queue
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from rt_sym import (
+    Batch,
+    BatchInterrupted,
+    BatchSuperseded,
+    Client,
+    Diagram,
+    Graph,
+    RunFailed,
+    ServerError,
+    Snapshot,
+    TraceResetError,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = Path(os.environ.get("RT_SYM_SERVER", ROOT / "target" / "debug" / "rt-sym-server")).resolve()
+
+
+@contextmanager
+def server(*, tcp=True, socket_path=None):
+    args = [str(SERVER)]
+    if tcp:
+        args.extend(["--listen", "127.0.0.1:0"])
+    if socket_path is not None:
+        args.extend(["--unix-socket", str(socket_path)])
+    if not SERVER.is_file():
+        raise RuntimeError("build the server first with cargo build --locked --bin rt-sym-server")
+    process = subprocess.Popen(
+        args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    endpoints = queue.Queue()
+
+    def read_endpoint():
+        for _ in range(int(tcp) + int(socket_path is not None)):
+            endpoints.put(process.stdout.readline().strip())
+
+    startup = threading.Thread(target=read_endpoint, daemon=True)
+    startup.start()
+    try:
+        endpoint = endpoints.get(timeout=10) if tcp else None
+        if tcp and not endpoint.startswith("http://127.0.0.1:"):
+            raise RuntimeError(f"server did not publish a TCP address: {endpoint!r}")
+        if socket_path is not None:
+            actual = endpoints.get(timeout=10)
+            if actual != f"unix:{socket_path}":
+                raise RuntimeError(f"server did not publish its socket: {actual!r}")
+        yield endpoint
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        startup.join(timeout=1)
+        process.stdout.close()
+        process.stderr.close()
+
+
+def controllers():
+    diagram = Diagram()
+    diagram.add_builtin("constant", "constant", parameters={"value": 1})
+    diagram.add_builtin("gain", "gain", inputs=["u"], parameters={"gain": 1})
+    diagram.add_builtin("integrator", "integrator", inputs=["u"], initial_state={"x": 0})
+    diagram.add_equation(
+        "force_probe", "y = u * scale",
+        inputs=["u"], outputs=["y"], parameters={"scale": 2},
+    )
+    graph = Graph()
+    graph.add_instance("gain", "gain")
+    graph.add_instance("accumulator", "integrator", initial_state={"x": 4})
+    graph.add_instance("probe", "force_probe", parameters={"scale": 3})
+    graph.connect(("gain", "y"), ("accumulator", "u"))
+    diagram.add_subsystem(
+        "controller", graph,
+        inputs={"error": [("gain", "u"), ("probe", "u")]},
+        outputs={"value": ("accumulator", "y"), "probe": ("probe", "y")},
+    )
+    diagram.root.add_instance("source.left", "constant")
+    diagram.root.add_instance("source.right", "constant")
+    diagram.root.set_parameter("source.right", "value", 2)
+    for side in ("left", "right"):
+        diagram.root.add_instance(side, "controller")
+        diagram.root.connect((f"source.{side}", "y"), (side, "error"))
+    return diagram
+
+
+class PythonClientTests(unittest.TestCase):
+    def test_terminal_example_builds_saves_reopens_and_runs_over_tcp(self):
+        with TemporaryDirectory() as temporary, server() as endpoint:
+            model_file = Path(temporary) / "integrator.json"
+            example = subprocess.run(
+                [
+                    sys.executable, "-m", "rt_sym", "--base-url", endpoint,
+                    "--model", str(model_file),
+                ],
+                cwd=ROOT, text=True, capture_output=True, check=True, timeout=15,
+            )
+            self.assertIn("time=3.000000000 integral=6.000000000", example.stdout)
+            saved = Diagram.load(model_file)
+            self.assertEqual(saved.to_dict()["version"], 1)
+
+    def test_model_persistence_preserves_subsystems_bindings_and_overrides(self):
+        original = controllers().to_dict()
+        with TemporaryDirectory() as temporary:
+            file = Path(temporary) / "controller.json"
+            diagram = Diagram.from_dict(original)
+            diagram.save(file)
+            loaded = Diagram.load(file)
+            self.assertEqual(loaded.to_dict(), original)
+            loaded.subsystem_graph("controller").set_initial_state("accumulator", "x", 6)
+            loaded.subsystem_graph("controller").set_parameter("probe", "scale", 5)
+            loaded.save(file)
+            reopened = Diagram.load(file).to_dict()
+            instance = reopened["definitions"]["controller"]["graph"]["instances"]
+            self.assertEqual(instance["accumulator"]["initial_state"]["x"], 6)
+            self.assertEqual(instance["probe"]["parameters"]["scale"], 5)
+            self.assertEqual(instance["probe"]["definition"], "force_probe")
+            self.assertEqual(reopened["definitions"]["force_probe"]["source"], "y = u * scale")
+            self.assertEqual(diagram.to_dict(), original)
+            file.write_text('{"version":2,"definitions":{},"root":{}}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unsupported model format"):
+                Diagram.load(file)
+
+    def test_save_publishes_complete_replacements_and_preserves_prior_file_on_failure(self):
+        with TemporaryDirectory() as temporary:
+            file = Path(temporary) / "controller.json"
+            original = Diagram()
+            original.save(file)
+            original_bytes = file.read_bytes()
+
+            invalid = Diagram()
+            invalid.add_builtin("\ud800", "constant", parameters={"value": 2})
+            with self.assertRaises(UnicodeEncodeError):
+                invalid.save(file)
+            self.assertEqual(file.read_bytes(), original_bytes)
+
+            updated = controllers()
+            with patch("rt_sym.model.os.replace", side_effect=OSError("cannot publish")):
+                with self.assertRaisesRegex(OSError, "cannot publish"):
+                    updated.save(file)
+            self.assertEqual(file.read_bytes(), original_bytes)
+            self.assertEqual(list(file.parent.iterdir()), [file])
+
+            updated.save(file)
+            self.assertEqual(Diagram.load(file).to_dict(), updated.to_dict())
+            self.assertEqual(list(file.parent.iterdir()), [file])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX file modes")
+    def test_save_keeps_existing_file_permissions(self):
+        with TemporaryDirectory() as temporary:
+            file = Path(temporary) / "model.json"
+            Diagram().save(file)
+            file.chmod(0o640)
+            updated = controllers()
+            updated.save(file)
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o640)
+            self.assertEqual(Diagram.load(file).to_dict(), updated.to_dict())
+
+    @unittest.skipUnless(os.name == "posix", "requires local symbolic links")
+    def test_save_updates_the_symlink_target_and_preserves_the_link(self):
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "models").mkdir()
+            relative_target = Path("models/controller.json")
+            target = folder / relative_target
+            Diagram().save(target)
+            target.chmod(0o640)
+            link = folder / "current.json"
+            link.symlink_to(relative_target)
+
+            updated = controllers()
+            updated.save(link)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(link.readlink(), relative_target)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+            self.assertEqual(Diagram.load(target).to_dict(), updated.to_dict())
+            self.assertEqual(list(target.parent.iterdir()), [target])
+
+    def test_nested_states_and_paused_edits_preserve_trace_and_other_instance(self):
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            diagram = controllers()
+            run = client.create_run(diagram, 0.25)
+            observer = run.observer()
+            self.assertEqual(observer.model().to_dict(), diagram.to_dict())
+            self.assertFalse(hasattr(observer, "pause"))
+            initial = observer.snapshot()
+            self.assertEqual(initial.signal("source.left", "y"), 1)
+            self.assertEqual(initial.signal("left", "probe"), 3)
+            self.assertEqual(initial.signal("right", "probe"), 6)
+            self.assertEqual(initial.state(("left", "accumulator"), "x"), 4)
+            self.assertEqual(initial.state(("right", "accumulator"), "x"), 4)
+            reached = run.advance(2)
+            self.assertEqual(reached.time, 0.5)
+            self.assertEqual(reached.state(("left", "accumulator"), "x"), 4.5)
+            self.assertEqual(reached.state(("right", "accumulator"), "x"), 5)
+            paused = run.pause()
+            edited = run.edit_parameter(("left", "gain"), "gain", 2)
+            self.assertEqual(edited.time, paused.time)
+            self.assertEqual(edited.states, paused.states)
+            self.assertEqual(paused.signal(("left", "gain"), "y"), 1)
+            self.assertEqual(edited.signal(("left", "gain"), "y"), 2)
+            self.assertEqual(
+                edited.signal(("right", "gain"), "y"), paused.signal(("right", "gain"), "y")
+            )
+            page = observer.samples(limit=3)
+            self.assertEqual([sample.time for sample in page.samples], [0, 0.25, 0.5])
+            self.assertEqual(page.samples[-1].signal(("left", "gain"), "y"), 1)
+            self.assertEqual(observer.sample(2, generation=page.generation), page.samples[-1])
+
+            resumed = run.advance(2)
+            self.assertEqual(resumed.time, 1)
+            self.assertEqual(resumed.state(("left", "accumulator"), "x"), 5.5)
+            self.assertEqual(resumed.state(("right", "accumulator"), "x"), 6)
+            self.assertEqual(
+                observer.sample_at_time(0.5000000001, tolerance=1e-8), page.samples[-1]
+            )
+            with self.assertRaises(LookupError):
+                observer.sample_at_time(0.51, tolerance=1e-3)
+            continuation = observer.samples(page.cursor)
+            self.assertEqual([sample.time for sample in continuation.samples], [0.75, 1])
+            restarted = run.restart()
+            self.assertEqual(restarted.time, 0)
+            self.assertEqual(restarted.state(("left", "accumulator"), "x"), 4)
+            self.assertEqual(restarted.signal(("left", "gain"), "y"), 2)
+            reset = observer.samples(continuation.cursor)
+            self.assertTrue(reset.reset)
+            self.assertEqual(reset.generation, page.generation + 1)
+            self.assertEqual([sample.index for sample in reset.samples], [0])
+            with self.assertRaises(TraceResetError):
+                observer.sample(2, generation=page.generation)
+
+    def test_client_errors_and_stopped_batch_wait(self):
+        with self.assertRaises(ValueError):
+            Client()
+        with self.assertRaises(ValueError):
+            Client(base_url="http://127.0.0.1:8080", socket_path="/tmp/unused.sock")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(controllers(), 0.25)
+            with self.assertRaises(ServerError) as denied:
+                client.controller(run.run_id, run.observer().credential).pause()
+            self.assertEqual(denied.exception.status, 403)
+            with self.assertRaises(ServerError) as invalid:
+                run.edit_parameter(("left", "gain"), "missing", 1)
+            self.assertEqual(invalid.exception.status, 422)
+            started = run.start(10000)
+            with self.assertRaises(TimeoutError):
+                run.wait(started, timeout=1e-12)
+            run.pause()
+            with self.assertRaises(BatchInterrupted):
+                run.wait(started)
+
+    def test_wait_returns_captured_endpoint_after_edits_and_failed_restart(self):
+        with server() as endpoint:
+            diagram = Diagram()
+            diagram.add_equation(
+                "guard", "x' = 1\ny = 1/(x-offset)", outputs=["y"],
+                parameters={"offset": 0}, initial_state={"x": 1},
+            )
+            diagram.root.add_instance("guard", "guard")
+            run = Client(base_url=endpoint).create_run(diagram, 1)
+            batch = run.start(1)
+            before = run.wait(batch)
+            self.assertEqual(before.signal("guard", "y"), 0.5)
+            live = run.edit_parameter("guard", "offset", 1)
+            self.assertEqual(live.time, before.time)
+            self.assertEqual(live.signal("guard", "y"), 1)
+            self.assertEqual(run.wait(batch), before)
+            with self.assertRaisesRegex(ServerError, "division by zero"):
+                run.restart()
+            self.assertEqual(run.snapshot(), live)
+            self.assertEqual(run.wait(batch), before)
+            run.edit_parameter("guard", "offset", 0)
+            self.assertEqual(run.restart().generation, before.generation + 1)
+            with self.assertRaises(BatchSuperseded):
+                run.wait(batch)
+
+    def test_interrupted_batch_cannot_be_completed_by_another_controller(self):
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(controllers(), 0.25)
+            other = client.controller(run.run_id, run.credential)
+            old = run.start(10000)
+            deadline = time.monotonic() + 10
+            while other.snapshot().time <= 0:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.002)
+            halted = other.pause()
+            self.assertEqual(halted.generation, old.snapshot.generation)
+            self.assertGreater(halted.sample_count, old.snapshot.sample_count)
+            with self.assertRaises(BatchInterrupted):
+                run.wait(old)
+            new = other.start(10000)
+            finished = other.wait(new)
+            self.assertEqual(finished.generation, old.snapshot.generation)
+            self.assertGreater(finished.sample_count, old.snapshot.sample_count + 10000)
+            with self.assertRaises(BatchSuperseded):
+                run.wait(old)
+
+    def test_a_later_batch_failure_cannot_poison_an_earlier_wait(self):
+        with server() as endpoint:
+            diagram = Diagram()
+            diagram.add_equation(
+                "guard", "x' = rate/x", parameters={"rate": 0}, initial_state={"x": 1},
+            )
+            diagram.root.add_instance("guard", "guard")
+            run = Client(base_url=endpoint).create_run(diagram, 1)
+            original = run.start(1)
+            run.wait(original)
+            run.edit_parameter("guard", "rate", -1)
+            replacement = run.start(1)
+            with self.assertRaisesRegex(RunFailed, "division by zero"):
+                run.wait(replacement)
+            with self.assertRaises(BatchSuperseded):
+                run.wait(original)
+
+    def test_batch_acknowledgements_do_not_cross_independent_servers(self):
+        with server() as first, server() as second:
+            original = Client(base_url=first).create_run(controllers(), 0.25)
+            other = Client(base_url=second).create_run(controllers(), 0.25)
+            acknowledgement = original.start(1)
+            own = other.start(1)
+            self.assertEqual(acknowledgement.run_id, own.run_id)
+            self.assertEqual(acknowledgement.batch_id, own.batch_id)
+            self.assertNotEqual(acknowledgement.run_scope, own.run_scope)
+            self.assertTrue(original.credential not in repr(acknowledgement))
+            self.assertTrue(original.observer().credential not in repr(acknowledgement))
+            with self.assertRaisesRegex(ServerError, "belongs to another run") as mismatch:
+                other.wait(acknowledgement)
+            self.assertEqual(mismatch.exception.status, 409)
+            self.assertEqual(original.wait(acknowledgement).time, 0.25)
+            self.assertEqual(other.wait(own).time, 0.25)
+
+    def test_wait_deadline_bounds_a_drip_fed_http_response(self):
+        started = Snapshot(0, "running", 0, 1, 1, None, {}, {})
+        acknowledgement = Batch(1, 1, "test-scope", started)
+        body = json.dumps({
+            "batch_id": 1, "status": "completed", "failure": None,
+            "endpoint": {
+                "time": 1, "mode": "paused", "generation": 0, "sample_count": 2,
+                "remaining_steps": 0, "failure": None, "state": [], "signals": [],
+            },
+        }).encode()
+        headers = (
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+        )
+        stopping = threading.Event()
+        chunks_sent = []
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(2)
+
+            def drip():
+                with listener.accept()[0] as connection:
+                    connection.settimeout(2)
+                    with connection.makefile("rb") as request:
+                        while request.readline() not in (b"\r\n", b""):
+                            pass
+                    try:
+                        connection.sendall(headers)
+                        for index in range(0, len(body), 5):
+                            connection.sendall(body[index:index + 5])
+                            chunks_sent.append(index)
+                            if stopping.wait(0.025):
+                                break
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+
+            worker = threading.Thread(target=drip, daemon=True)
+            worker.start()
+            try:
+                port = listener.getsockname()[1]
+                controller = Client(base_url=f"http://127.0.0.1:{port}").controller(1, "token")
+                before = time.monotonic()
+                with self.assertRaises(TimeoutError):
+                    controller.wait(acknowledgement, timeout=0.125)
+                self.assertLess(time.monotonic() - before, 0.5)
+                self.assertGreater(len(chunks_sent), 1)
+            finally:
+                stopping.set()
+                worker.join(timeout=3)
+
+    def test_wait_reports_a_failed_endpoint_and_retains_the_last_sample(self):
+        with server() as endpoint:
+            diagram = Diagram()
+            diagram.add_equation("guard", "x' = -1/x", initial_state={"x": 1})
+            diagram.root.add_instance("guard", "guard")
+            run = Client(base_url=endpoint).create_run(diagram, 1)
+            with self.assertRaisesRegex(RunFailed, "division by zero"):
+                run.advance(1)
+            self.assertEqual(run.snapshot().time, 0)
+            self.assertEqual(run.snapshot().state("guard", "x"), 1)
+            self.assertEqual([sample.index for sample in run.samples().samples], [0])
+
+    @unittest.skipUnless(os.name == "posix", "Unix-domain sockets require Unix")
+    def test_unix_controller_and_tcp_observer_use_the_same_run(self):
+        with TemporaryDirectory(prefix="rtsym-") as temporary:
+            socket_path = Path(temporary) / "run.sock"
+            with server(socket_path=socket_path) as endpoint:
+                local = Client(socket_path=socket_path)
+                run = local.create_run(controllers(), 0.25)
+                batch = run.start(4)
+                attached = run.observer()
+                remote = Client(base_url=endpoint)
+                reattached = remote.controller(run.run_id, run.credential)
+                self.assertEqual(reattached.wait(batch).time, 1)
+                observer = remote.observer(attached.run_id, attached.credential)
+                self.assertEqual(observer.snapshot(), run.snapshot())
+                self.assertEqual(observer.sample(4), run.sample(4))
+                self.assertEqual(observer.snapshot().state(("right", "accumulator"), "x"), 6)
+            self.assertFalse(socket_path.exists())
+
+    @unittest.skipUnless(os.name == "posix", "Unix-domain sockets require Unix")
+    def test_terminal_example_runs_over_socket_only_server(self):
+        with TemporaryDirectory(prefix="rtsym-") as temporary:
+            socket_path = Path(temporary) / "run.sock"
+            model_path = Path(temporary) / "model.json"
+            with server(tcp=False, socket_path=socket_path):
+                result = subprocess.run(
+                    [
+                        sys.executable, "-m", "rt_sym", "--socket-path", str(socket_path),
+                        "--model", str(model_path),
+                    ],
+                    cwd=ROOT, text=True, capture_output=True, check=True, timeout=15,
+                )
+                self.assertIn("time=3.000000000 integral=6.000000000", result.stdout)

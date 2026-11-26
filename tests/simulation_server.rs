@@ -584,7 +584,9 @@ fn failed_http_restart_leaves_the_active_batch_and_generation_intact() {
         Some(json!({"instance": ["guard"], "member": "offset", "value": 1})),
         200,
     );
-    server.control(&credentials, "start", Some(json!({"steps": 10000})), 202);
+    let started = server.control(&credentials, "start", Some(json!({"steps": 10000})), 202);
+    let scope = started["run_scope"].as_str().unwrap();
+    let batch = format!("batches/{}?run_scope={scope}", started["batch_id"]);
     let active = server.wait_snapshot(&credentials, |snapshot| {
         snapshot["time"].as_f64().unwrap() > 1.
     });
@@ -599,9 +601,61 @@ fn failed_http_restart_leaves_the_active_batch_and_generation_intact() {
     });
     assert_eq!(continued["mode"], "running");
     assert_eq!(continued["generation"], 0);
+    assert_eq!(server.read(&credentials, &batch)["status"], "active");
     let first_sample = server.read(&credentials, "samples?generation=0&index=0&limit=1");
     assert_eq!(first_sample["samples"][0]["time"], 0.);
     server.control(&credentials, "pause", None, 200);
+    assert_eq!(server.read(&credentials, &batch)["status"], "interrupted");
+}
+
+#[test]
+fn completed_batch_receipt_keeps_accepted_values_and_is_superseded_by_restart() {
+    let server = Server::launch();
+    let credentials = server.create(integrator_model(), 0.5);
+    let started = server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    let id = started["batch_id"].as_u64().unwrap();
+    let scope = started["run_scope"].as_str().unwrap();
+    assert!(scope != credentials.controller && scope != credentials.observer);
+    let batch = format!("batches/{id}?run_scope={scope}");
+    let completed = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    let wrong_run = server.request(
+        "GET",
+        &format!("{}/batches/{id}?run_scope=wrong", credentials.path),
+        Some(&credentials.observer),
+        None,
+    );
+    assert_eq!(wrong_run.0, 409);
+    let no_scope = server.request(
+        "GET",
+        &format!("{}/batches/{id}", credentials.path),
+        Some(&credentials.observer),
+        None,
+    );
+    assert_eq!(no_scope.0, 400);
+    let receipt = server.read(&credentials, &batch);
+    assert_eq!(receipt["status"], "completed");
+    assert_eq!(receipt["endpoint"], completed);
+    assert_eq!(
+        server
+            .request("GET", &format!("{}/{batch}", credentials.path), None, None)
+            .0,
+        401
+    );
+    let live = server.control(
+        &credentials,
+        "parameter",
+        Some(json!({"instance": ["source.with.dot"], "member": "value", "value": 4})),
+        200,
+    );
+    assert_eq!(signal(&live, "source.with.dot"), 4.);
+    assert_eq!(signal(&receipt["endpoint"], "source.with.dot"), 2.);
+    assert_eq!(server.read(&credentials, &batch), receipt);
+    server.control(&credentials, "restart", None, 200);
+    let now = server.read(&credentials, &batch);
+    assert_eq!(now["status"], "superseded");
+    assert!(now["endpoint"].is_null());
+    let started = server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    assert_eq!(started["batch_id"], id + 1);
 }
 
 #[cfg(unix)]
