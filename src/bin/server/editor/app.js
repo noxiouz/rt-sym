@@ -1,0 +1,810 @@
+import {
+  availableName, emptyDocument, endpoint, endpointKey, entries, group, initialLayout,
+  readDocument, setEntry, starters, wire, wirePath, wouldRecurse,
+} from "./model.js";
+
+const byId = (id) => document.getElementById(id);
+const viewport = byId("viewport");
+const surface = byId("surface");
+const wires = byId("wires");
+const inspector = byId("inspector");
+const monitor = byId("monitor");
+const palette = byId("palette");
+const svgNamespace = "http://www.w3.org/2000/svg";
+
+let draft = emptyDocument();
+let layouts = new WeakMap();
+let scope = [];
+let chosen = null;
+let selected = new Set();
+let placing = false;
+let pendingWire = null;
+let run = null;
+let busy = false;
+let fileName = "diagram.json";
+let portElements = new Map();
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function button(text, action) {
+  const node = element("button", text);
+  node.type = "button";
+  node.addEventListener("click", action);
+  return node;
+}
+
+function message(text, error = false) {
+  byId("message").textContent = text;
+  byId("message").toggleAttribute("data-error", error);
+}
+
+function graphAt(path) {
+  let graph = draft.root;
+  let definition = null;
+  let definitionId = null;
+  for (const id of path) {
+    definitionId = graph.instances[id].definition;
+    definition = draft.definitions[definitionId];
+    graph = definition.graph;
+  }
+  return { graph, definition, definitionId };
+}
+
+function currentGraph() {
+  return graphAt(scope);
+}
+
+function positions(graph) {
+  if (!layouts.has(graph)) layouts.set(graph, initialLayout(graph, draft.definitions));
+  return layouts.get(graph);
+}
+
+function namePath(path) {
+  return path.map((part) => /^[\p{L}\p{N}_-]+$/u.test(part) ? part : JSON.stringify(part)).join(" / ");
+}
+
+function setScope(path) {
+  scope = path;
+  chosen = null;
+  selected = new Set();
+  pendingWire = null;
+  placing = false;
+  render();
+  viewport.scrollTo(0, 0);
+}
+
+function setDocument(document, name) {
+  draft = document;
+  fileName = name;
+  layouts = new WeakMap();
+  setScope([]);
+}
+
+function canEdit() {
+  return run === null && !busy;
+}
+
+byId("new-document").addEventListener("click", () => {
+  if (!canEdit()) return;
+  if (Object.keys(draft.definitions).length && !confirm("Replace the current draft with an empty diagram?")) return;
+  setDocument(emptyDocument(), "diagram.json");
+  message("New empty diagram.");
+});
+
+byId("open-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file || !canEdit()) return;
+  const original = draft;
+  try {
+    const document = readDocument(await file.text());
+    if (!canEdit() || draft !== original) return;
+    if (Object.keys(draft.definitions).length && !confirm("Replace the current draft with this file?")) return;
+    setDocument(document, file.name);
+    message(`Opened ${file.name}.`);
+  } catch (error) {
+    message(error.message, true);
+  }
+});
+
+byId("save-document").addEventListener("click", () => {
+  if (!canEdit()) return;
+  const file = new Blob([JSON.stringify(draft, null, 2) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(file);
+  const link = element("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+  message(`Saved ${fileName}.`);
+});
+
+byId("up").addEventListener("click", () => setScope(scope.slice(0, -1)));
+
+function showPalette(definitionId) {
+  const previous = palette.value;
+  const builtins = element("optgroup");
+  builtins.label = "Starter blocks";
+  for (const key of Object.keys(starters)) {
+    const option = element("option", key.replaceAll("_", " "));
+    option.value = JSON.stringify(["starter", key]);
+    builtins.append(option);
+  }
+  const definitions = element("optgroup");
+  definitions.label = "Saved definitions";
+  for (const [id] of entries(draft.definitions)) {
+    if (wouldRecurse(draft.definitions, id, definitionId)) continue;
+    const option = element("option", id);
+    option.value = JSON.stringify(["definition", id]);
+    definitions.append(option);
+  }
+  palette.replaceChildren(builtins);
+  if (definitions.children.length) palette.append(definitions);
+  if (Array.from(palette.options).some((option) => option.value === previous)) palette.value = previous;
+}
+
+function placeAt(position) {
+  if (!placing || !canEdit()) return;
+  const { graph } = currentGraph();
+  const [kind, key] = JSON.parse(palette.value);
+  let definitionId = key;
+  if (kind === "starter") {
+    definitionId = availableName(draft.definitions, key);
+    setEntry(draft.definitions, definitionId, structuredClone(starters[key]));
+  }
+  const id = availableName(graph.instances, key);
+  const layout = positions(graph);
+  setEntry(graph.instances, id, { definition: definitionId, parameters: {}, initial_state: {} });
+  layout.set(id, position);
+  placing = false;
+  chosen = id;
+  selected.clear();
+  render();
+  message(`Placed ${id}.`);
+}
+
+byId("place").addEventListener("click", () => {
+  if (!canEdit()) return;
+  placing = !placing;
+  pendingWire = null;
+  updateTools();
+  viewport.focus({ preventScroll: true });
+  message(placing ? "Click the diagram or press Enter to place the block." : "Placement cancelled.");
+});
+
+surface.addEventListener("click", (event) => {
+  if (event.target.closest(".block")) return;
+  const area = surface.getBoundingClientRect();
+  if (placing) {
+    placeAt({ x: Math.max(16, event.clientX - area.left), y: Math.max(16, event.clientY - area.top) });
+  } else {
+    chosen = null;
+    pendingWire = null;
+    updateTools();
+    renderInspector();
+  }
+});
+
+viewport.addEventListener("keydown", (event) => {
+  if (event.target === viewport && event.key === "Enter" && placing) {
+    event.preventDefault();
+    const { graph } = currentGraph();
+    const layout = positions(graph);
+    const y = Math.max(viewport.scrollTop + 35, ...Array.from(layout.values(), (position) => position.y + 130));
+    placeAt({ x: viewport.scrollLeft + 32, y });
+    viewport.scrollTop = Math.max(0, y - 40);
+  } else if (event.key === "Escape") {
+    placing = false;
+    pendingWire = null;
+    updateTools();
+  }
+});
+
+byId("group").addEventListener("click", () => {
+  if (!canEdit() || !selected.size) return;
+  const id = prompt("Name the new subsystem");
+  if (id === null) return;
+  const { graph, definition } = currentGraph();
+  const layout = positions(graph);
+  const origin = {
+    x: Math.min(...Array.from(selected, (name) => layout.get(name).x)),
+    y: Math.min(...Array.from(selected, (name) => layout.get(name).y)),
+  };
+  try {
+    const wrapper = group(draft, graph, definition, selected, id.trim());
+    for (const name of selected) layout.delete(name);
+    layout.set(wrapper, origin);
+    selected.clear();
+    pendingWire = null;
+    chosen = wrapper;
+    render();
+    message(`Grouped blocks into ${wrapper}.`);
+  } catch (error) {
+    message(error.message, true);
+  }
+});
+
+byId("delete-block").addEventListener("click", () => {
+  if (!canEdit() || chosen === null) return;
+  const { graph, definition } = currentGraph();
+  if (definition && (
+    Object.values(definition.bindings.inputs).some((targets) => targets.some((target) => target.instance === chosen))
+    || Object.values(definition.bindings.outputs).some((target) => target.instance === chosen)
+  )) {
+    message("This block participates in an exposed subsystem binding.", true);
+    return;
+  }
+  graph.connections = graph.connections.filter(({ source, destination }) =>
+    source.instance !== chosen && destination.instance !== chosen);
+  delete graph.instances[chosen];
+  positions(graph).delete(chosen);
+  selected.delete(chosen);
+  chosen = null;
+  pendingWire = null;
+  render();
+  message("Deleted the block and its connections.");
+});
+
+function pickPort(side, pointer) {
+  if (!canEdit()) return;
+  if (side === "out") {
+    pendingWire = pointer;
+    placing = false;
+    updateTools();
+    message(`Selected output ${pointer.instance} / ${pointer.port}. Select the destination input.`);
+  } else if (pendingWire) {
+    const { graph, definition } = currentGraph();
+    try {
+      const replaced = wire(graph, pendingWire, pointer, definition);
+      pendingWire = null;
+      updateTools();
+      drawWires();
+      message(replaced ? "Replaced the input's previous connection." : "Connected the ports.");
+    } catch (error) {
+      message(error.message, true);
+    }
+  }
+}
+
+let wireDrag = null;
+document.addEventListener("pointerup", (event) => {
+  const source = wireDrag;
+  wireDrag = null;
+  if (!source) return;
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("button.port.in");
+  if (target && target !== source.button) {
+    pendingWire = source.pointer;
+    pickPort("in", endpoint(target.dataset.instance, target.dataset.port));
+  }
+});
+document.addEventListener("pointercancel", () => { wireDrag = null; });
+
+function portButton(side, id, name) {
+  const pointer = endpoint(id, name);
+  const control = button(undefined, () => pickPort(side, pointer));
+  control.className = `port ${side}`;
+  control.dataset.instance = id;
+  control.dataset.port = name;
+  control.title = name;
+  control.setAttribute("aria-label", `${id} ${side === "out" ? "output" : "input"} ${name}`);
+  control.disabled = run !== null;
+  control.append(element("i"), element("span", name));
+  if (side === "out") {
+    control.addEventListener("pointerdown", () => {
+      if (canEdit()) wireDrag = { button: control, pointer };
+    });
+  }
+  portElements.set(`${side}:${endpointKey(pointer)}`, control);
+  return control;
+}
+
+let blockDrag = null;
+
+document.addEventListener("pointermove", (event) => {
+  const drag = blockDrag;
+  if (!drag || drag.pointer !== event.pointerId) return;
+  const x = Math.max(15, event.clientX - drag.offsetX);
+  const y = Math.max(15, event.clientY - drag.offsetY);
+  if (!drag.moved && Math.abs(x - drag.position.x) + Math.abs(y - drag.position.y) < 4) return;
+  drag.moved = true;
+  drag.position.x = x;
+  drag.position.y = y;
+  moveBlock(drag.block, drag.position);
+  sizeSurface();
+  drawWires();
+});
+for (const event of ["pointerup", "pointercancel"]) {
+  document.addEventListener(event, (pointer) => {
+    if (blockDrag?.pointer === pointer.pointerId) blockDrag = null;
+  });
+}
+
+function attachDrag(handle, block, position) {
+  let action = null;
+  handle.addEventListener("pointerdown", (event) => {
+    if (!canEdit() || event.button !== 0) return;
+    action = blockDrag = {
+      block, position, pointer: event.pointerId, moved: false,
+      offsetX: event.clientX - position.x, offsetY: event.clientY - position.y,
+    };
+  });
+  handle.addEventListener("click", (event) => {
+    if (action?.moved && event.detail > 0) event.stopImmediatePropagation();
+    action = null;
+  }, true);
+}
+
+function moveBlock(block, { x, y }) {
+  block.style.left = `${x}px`;
+  block.style.top = `${y}px`;
+}
+
+const blockMarks = new Map([
+  ["constant", { path: "M3 18V4 M3 18H21 M6 8H20" }],
+  ["step", { path: "M3 18V4 M3 18H21 M5 14H11V7H20" }],
+  ["signed_sum", { text: "Σ" }],
+  ["gain", { path: "M4 4L20 11 4 18Z" }],
+  ["integrator", { text: "∫" }],
+  ["differentiator", { text: "d/dt", compact: true }],
+]);
+
+function blockType(definition, id) {
+  const builtIn = definition.kind === "built_in";
+  const label = builtIn ? definition.operation.replaceAll("_", " ") : `${definition.kind} · ${id}`;
+  const row = element("p", undefined, "block-type");
+  const mark = builtIn ? blockMarks.get(definition.operation) : undefined;
+  if (mark) {
+    const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
+    if (mark.path) icon.append(svg("path", { d: mark.path }));
+    else {
+      const text = svg("text", { x: 12, y: 15, class: mark.compact ? "compact" : "" });
+      text.textContent = mark.text;
+      icon.append(text);
+    }
+    row.append(icon);
+  }
+  row.append(element("span", label));
+  return row;
+}
+
+function blockElement(id, instance, position) {
+  const definition = draft.definitions[instance.definition];
+  const block = element("article", undefined, "block");
+  block.dataset.instance = id;
+  moveBlock(block, position);
+  const header = element("div", undefined, "block-head");
+  const name = button(id, () => {
+    chosen = id;
+    updateTools();
+    renderInspector();
+  });
+  name.className = "block-name";
+  name.title = id;
+  header.append(name);
+  if (run === null) {
+    const checkbox = element("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = selected.has(id);
+    checkbox.setAttribute("aria-label", `Select ${id} for grouping`);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selected.add(id);
+      else selected.delete(id);
+      updateTools();
+    });
+    header.append(checkbox);
+  }
+  const ports = element("div", undefined, "ports");
+  const inputs = element("div");
+  const outputs = element("div");
+  for (const input of new Set(definition.inputs)) inputs.append(portButton("in", id, input));
+  for (const output of new Set(definition.outputs)) outputs.append(portButton("out", id, output));
+  ports.append(inputs, outputs);
+  block.append(header, blockType(definition, instance.definition), ports);
+  attachDrag(name, block, position);
+  return block;
+}
+
+function sizeSurface() {
+  const { graph } = currentGraph();
+  let width = viewport.clientWidth;
+  let height = viewport.clientHeight;
+  for (const block of byId("blocks").children) {
+    const { x, y } = positions(graph).get(block.dataset.instance);
+    width = Math.max(width, x + block.offsetWidth + 36);
+    height = Math.max(height, y + block.offsetHeight + 36);
+  }
+  surface.style.width = `${width}px`;
+  surface.style.height = `${height}px`;
+}
+
+function svg(tag, attributes) {
+  const node = document.createElementNS(svgNamespace, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+function drawWires() {
+  const origin = surface.getBoundingClientRect();
+  const cardRects = new Map(Array.from(byId("blocks").children, (block) => {
+    const rect = block.getBoundingClientRect();
+    return [block.dataset.instance, {
+      left: rect.left - origin.left, right: rect.right - origin.left,
+      top: rect.top - origin.top, bottom: rect.bottom - origin.top,
+    }];
+  }));
+  const cards = Array.from(cardRects.values());
+  const defs = svg("defs", {});
+  const arrow = svg("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 8, refY: 4,
+    markerWidth: 5, markerHeight: 5, orient: "auto" });
+  arrow.append(svg("path", { d: "M0 0L8 4L0 8Z", fill: "#527e85" }));
+  defs.append(arrow);
+  const output = [defs];
+  const occupied = [];
+  for (const { source, destination } of currentGraph().graph.connections) {
+    const from = portElements.get(`out:${endpointKey(source)}`)?.querySelector("i");
+    const to = portElements.get(`in:${endpointKey(destination)}`)?.querySelector("i");
+    if (!from || !to) continue;
+    const a = from.getBoundingClientRect();
+    const b = to.getBoundingClientRect();
+    const start = { x: a.right - origin.left, y: a.top + a.height / 2 - origin.top,
+      card: cardRects.get(source.instance) };
+    const end = { x: b.left - origin.left, y: b.top + b.height / 2 - origin.top,
+      card: cardRects.get(destination.instance) };
+    const route = wirePath(start, end, cards, origin.width, origin.height, occupied);
+    occupied.push(...route.segments);
+    output.push(svg("path", { class: "wire", d: route.path,
+      "marker-end": "url(#arrow)" }));
+  }
+  wires.replaceChildren(...output);
+}
+
+function updateTools() {
+  surface.classList.toggle("placing", placing);
+  byId("place").setAttribute("aria-pressed", String(placing));
+  byId("group").disabled = selected.size === 0;
+  byId("delete-block").disabled = chosen === null;
+  for (const block of byId("blocks").children) {
+    const inspected = block.dataset.instance === chosen;
+    block.classList.toggle("selected", inspected || selected.has(block.dataset.instance));
+    block.querySelector(".block-name").setAttribute("aria-pressed", String(inspected));
+  }
+  const key = pendingWire && `out:${endpointKey(pendingWire)}`;
+  for (const [port, control] of portElements) control.classList.toggle("pending", key === port);
+}
+
+function render() {
+  const { graph, definitionId } = currentGraph();
+  byId("up").hidden = scope.length === 0;
+  byId("graph-title").textContent = scope.length ? namePath(scope) : "Root diagram";
+  byId("empty-graph").hidden = Object.keys(graph.instances).length > 0;
+  byId("edit-tools").hidden = run !== null;
+  byId("graph-instructions").textContent = run
+    ? "Select a block to inspect its live values. Open a subsystem to inspect its instance."
+    : "Drag block headers to arrange them. Select an output, then an input, to connect.";
+  if (!run) showPalette(definitionId);
+  portElements = new Map();
+  const layout = positions(graph);
+  byId("blocks").replaceChildren(...entries(graph.instances).map(([id, instance]) =>
+    blockElement(id, instance, layout.get(id))));
+  sizeSurface();
+  drawWires();
+  updateTools();
+  renderInspector();
+}
+
+const numericText = (value) => value === undefined ? "—" : Number(value.toPrecision(11)).toString();
+const samePath = (a, b) => a.length === b.length && a.every((part, index) => part === b[index]);
+
+function numberField(parent, path, name, start, placeholder, change) {
+  const label = element("label", name, "inspect-value");
+  const field = element("input");
+  field.type = "number";
+  field.step = "any";
+  field.value = start === undefined ? "" : String(start);
+  field.placeholder = placeholder === undefined ? "" : String(placeholder);
+  field.setAttribute("aria-label", `${path} ${name}`);
+  field.addEventListener("change", async () => {
+    const before = start === undefined ? "" : String(start);
+    if (field.validity.badInput || (field.value && !Number.isFinite(field.valueAsNumber))) {
+      message("Enter a finite number.", true);
+      field.value = before;
+      return;
+    }
+    const value = field.value === "" ? undefined : field.valueAsNumber;
+    if (await change(value, field)) start = value;
+    else field.value = before;
+  });
+  label.append(field);
+  parent.append(label);
+  return field;
+}
+
+function draftFields(title, table, overrides, optional, description) {
+  const fields = entries(table);
+  if (!fields.length) return;
+  inspector.append(element("h3", title), element("p", description));
+  for (const [name, value] of fields) {
+    const current = Object.hasOwn(overrides, name) ? overrides[name] : undefined;
+    const field = numberField(inspector, title, name, current, optional ? value : undefined, (number) => {
+      if (!canEdit()) return false;
+      if (number === undefined) {
+        if (!optional) {
+          message("Enter a numeric default.", true);
+          return false;
+        }
+        delete overrides[name];
+      } else {
+        setEntry(overrides, name, number);
+        if (!optional) {
+          const otherTitle = title.replace("Definition", "Instance");
+          for (const input of inspector.querySelectorAll("[data-default-group]")) {
+            if (input.dataset.defaultGroup === otherTitle && input.dataset.member === name) {
+              input.placeholder = String(number);
+            }
+          }
+        }
+      }
+      message("Updated the draft.");
+      return true;
+    });
+    if (optional) {
+      field.dataset.defaultGroup = title;
+      field.dataset.member = name;
+    }
+  }
+}
+
+function driver(path, id, port) {
+  const { graph, definition } = graphAt(path);
+  const connection = graph.connections.find(({ destination }) =>
+    destination.instance === id && destination.port === port);
+  if (connection) return { path: [...path, connection.source.instance], member: connection.source.port };
+  if (!definition) return null;
+  for (const [exposed, targets] of entries(definition.bindings.inputs)) {
+    if (targets.some((target) => target.instance === id && target.port === port)) {
+      return driver(path.slice(0, -1), path[path.length - 1], exposed);
+    }
+  }
+  return null;
+}
+
+function updateSelectedLive() {
+  const values = byId("selected-live");
+  if (!run || !values || chosen === null) return;
+  const { graph } = currentGraph();
+  const definition = draft.definitions[graph.instances[chosen].definition];
+  const path = [...scope, chosen];
+  const read = (records, target, member) =>
+    records.find((record) => record.member === member && samePath(record.instance, target))?.value;
+  const snapshot = run.snapshot;
+  values.replaceChildren();
+  function item(label, value) {
+    values.append(element("dt", label), element("dd", numericText(value)));
+  }
+  for (const port of new Set(definition.inputs)) {
+    const source = driver(scope, chosen, port);
+    item(`Input ${port}`, source ? read(snapshot.signals, source.path, source.member) : undefined);
+  }
+  for (const output of new Set(definition.outputs)) item(`Output ${output}`, read(snapshot.signals, path, output));
+  for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(snapshot.state, path, name));
+}
+
+function renderInspector() {
+  inspector.replaceChildren();
+  if (chosen === null) {
+    inspector.append(element("p", "Select a block on the diagram."));
+    return;
+  }
+  const { graph } = currentGraph();
+  const instance = graph.instances[chosen];
+  const definition = draft.definitions[instance.definition];
+  const path = [...scope, chosen];
+  inspector.append(element("h3", namePath(path)), element("p", `Definition ${instance.definition}`));
+  if (definition.kind === "subsystem") {
+    inspector.append(button("Open subsystem", () => setScope(path)));
+  }
+  if (run) {
+    const live = element("dl", undefined, "live-values");
+    live.id = "selected-live";
+    inspector.append(element("h3", "Live block values"), live);
+    updateSelectedLive();
+    if (definition.kind !== "subsystem" && Object.keys(definition.parameters).length) {
+      inspector.append(element("h3", "Runtime parameters"), element("p", "Pause to edit this instance."));
+      for (const [name, value] of entries(definition.parameters)) {
+        const key = JSON.stringify([path, name]);
+        const unconfirmed = run.unconfirmed.has(key);
+        const effective = run.parameters.get(key) ?? (Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value);
+        const visible = () => Array.from(inspector.querySelectorAll(".runtime-parameter"))
+          .some((input) => input.dataset.parameterKey === key);
+        const field = numberField(inspector, "Runtime parameter", name, unconfirmed ? undefined : effective, undefined, (number, control) => {
+          if (number === undefined || run.snapshot.mode !== "paused" || busy) return false;
+          const thisRun = run;
+          return command("parameter", { instance: path, member: name, value: number }, () => {
+            thisRun.parameters.set(key, number);
+            if ((thisRun.unconfirmed.delete(key) || !control.isConnected) && visible()) renderInspector();
+          }, (error) => {
+            if (error instanceof RequestRejected) return;
+            thisRun.unconfirmed.add(key);
+            if (visible()) renderInspector();
+            message("The parameter edit was not confirmed. Enter the desired value again while paused.", true);
+          });
+        });
+        field.classList.add("runtime-parameter");
+        field.dataset.parameterKey = key;
+        if (unconfirmed) {
+          field.placeholder = "Unconfirmed";
+          const help = element("p", "Enter a value while paused to confirm this parameter.");
+          help.id = `unconfirmed-parameter-${inspector.childElementCount}`;
+          field.setAttribute("aria-describedby", help.id);
+          inspector.append(help);
+        }
+      }
+      updateRunControls();
+    }
+    return;
+  }
+  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.");
+  draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, "Leave blank to use the definition default.");
+  draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.");
+  draftFields("Definition initial state", definition.initial_state, definition.initial_state, false, "Applies to instances without overrides.");
+}
+
+class RequestRejected extends Error {}
+
+async function request(path, method = "GET", data, credential) {
+  const headers = { Accept: "application/json" };
+  if (data !== undefined) headers["Content-Type"] = "application/json";
+  if (credential) headers.Authorization = `Bearer ${credential}`;
+  const response = await fetch(path, {
+    method, headers, credentials: "omit", cache: "no-store", redirect: "error",
+    body: data === undefined ? undefined : JSON.stringify(data),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (response.status >= 400 && response.status < 500) {
+    const body = await response.json().catch(() => ({}));
+    throw new RequestRejected(body.error || `HTTP ${response.status}`);
+  }
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  return body;
+}
+
+function runRequest(current, action, method = "GET", data) {
+  return request(`/v1/runs/${current.id}/${action}`, method, data, current.controller);
+}
+
+function monitorSession() {
+  const data = run ? { type: "rt-sym-monitor-run", runId: run.id, credential: run.observer }
+    : { type: "rt-sym-monitor-clear" };
+  monitor.contentWindow.postMessage(data, location.origin);
+}
+
+monitor.addEventListener("load", monitorSession);
+
+function updateRunControls() {
+  const mode = run?.snapshot.mode;
+  byId("draft-tools").hidden = run !== null;
+  byId("run-tools").hidden = run === null;
+  byId("monitor-section").hidden = run === null;
+  document.body.classList.toggle("run-mode", run !== null);
+  byId("start-run").disabled = busy || mode !== "paused";
+  byId("pause-run").disabled = busy || mode !== "running";
+  byId("restart-run").disabled = busy;
+  byId("return-draft").disabled = busy;
+  byId("create-run").querySelector("button").disabled = busy;
+  inspector.querySelectorAll(".runtime-parameter").forEach((field) => {
+    field.disabled = busy || mode !== "paused";
+  });
+}
+
+function updateSnapshot(snapshot) {
+  run.snapshot = snapshot;
+  byId("run-summary").textContent =
+    `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation}`;
+  if (snapshot.failure) message(snapshot.failure, true);
+  updateRunControls();
+  updateSelectedLive();
+}
+
+async function pollRun(current) {
+  if (current !== run) return;
+  const revision = current.revision;
+  try {
+    const snapshot = await runRequest(current, "snapshot");
+    if (current === run && revision === current.revision && !busy) updateSnapshot(snapshot);
+  } catch (error) {
+    if (current === run && revision === current.revision && !busy) message(`${error.message} Retrying…`, true);
+  }
+  if (current === run) current.timer = setTimeout(() => pollRun(current), 240);
+}
+
+byId("create-run").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canEdit()) return;
+  busy = true;
+  updateRunControls();
+  const stepSize = byId("step-size").valueAsNumber;
+  try {
+    if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
+    const credentials = await request("/v1/runs", "POST", { model: draft, step_size: stepSize });
+    const current = {
+      id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
+      snapshot: null, revision: 0, parameters: new Map(), unconfirmed: new Set(), timer: null,
+    };
+    current.snapshot = await runRequest(current, "snapshot");
+    run = current;
+    setScope([]);
+    byId("run-title").textContent = `Editor run ${run.id}`;
+    updateSnapshot(run.snapshot);
+    monitorSession();
+    pollRun(current);
+    message("Run created from the draft.");
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    busy = false;
+    updateRunControls();
+  }
+});
+
+async function command(action, data, success, failure) {
+  if (!run || busy) return false;
+  const current = run;
+  current.revision += 1;
+  busy = true;
+  updateRunControls();
+  try {
+    const snapshot = await runRequest(current, action, "POST", data);
+    updateSnapshot(snapshot);
+    message(action === "parameter" ? "Updated this run's parameter." : "");
+    if (success) success(snapshot);
+    return true;
+  } catch (error) {
+    message(error.message, true);
+    if (failure) failure(error);
+    return false;
+  } finally {
+    current.revision += 1;
+    busy = false;
+    updateRunControls();
+  }
+}
+
+byId("start-run").addEventListener("click", () => {
+  const steps = byId("run-steps").valueAsNumber;
+  if (!Number.isInteger(steps) || steps < 1 || steps > 10000) {
+    message("Enter an integer from 1 to 10000.", true);
+    return;
+  }
+  command("start", { steps });
+});
+byId("pause-run").addEventListener("click", () => command("pause"));
+byId("restart-run").addEventListener("click", () => command("restart"));
+byId("return-draft").addEventListener("click", () => {
+  command("pause", undefined, (snapshot) => {
+    if (snapshot.mode !== "paused") throw new Error("The server did not acknowledge the pause.");
+    const previous = run;
+    run = null;
+    clearTimeout(previous.timer);
+    previous.controller = "";
+    previous.observer = "";
+    monitorSession();
+    setScope([]);
+    message(`Left run ${previous.id} paused at ${numericText(snapshot.time)} s.`);
+  });
+});
+
+new ResizeObserver(() => {
+  sizeSurface();
+  drawWires();
+}).observe(viewport);
+
+render();
+updateRunControls();

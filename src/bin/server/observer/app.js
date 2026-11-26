@@ -32,23 +32,49 @@ form.addEventListener("submit", (event) => {
     setConnection("Enter the run ID and observer credential.", true);
     return;
   }
+  credential.value = "";
+  attach(runId, token);
+});
+
+function detach() {
   if (active) {
     active.abort.abort();
     clearTimeout(active.timer);
+    active.token = "";
   }
-  credential.value = "";
+  active = null;
+  byId("observation").hidden = true;
+  signalList.replaceChildren();
+}
+
+function attach(runId, token) {
+  detach();
   const session = {
     runId, token, abort: new AbortController(), timer: null,
     generation: null, samples: [], signalInfo: new Map(), selected: new Set(),
     live: new Map(), available: 0, followLatest: true,
   };
   active = session;
-  signalList.replaceChildren();
-  byId("observation").hidden = true;
   byId("trace-status").textContent = "";
   setConnection("Connecting…");
   poll(session);
-});
+}
+
+if (location.pathname === "/editor/monitor" && window.parent !== window) {
+  document.body.classList.add("embedded-monitor");
+  window.addEventListener("message", (event) => {
+    if (event.origin !== location.origin || event.source !== window.parent) return;
+    const message = event.data;
+    if (message?.type === "rt-sym-monitor-clear") {
+      detach();
+    } else if (
+      message?.type === "rt-sym-monitor-run" &&
+      /^[1-9][0-9]*$/.test(String(message.runId)) && typeof message.credential === "string"
+    ) {
+      attach(String(message.runId), message.credential);
+    }
+  });
+}
 
 function setConnection(message, error = false) {
   const status = byId("connection");

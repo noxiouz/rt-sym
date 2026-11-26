@@ -10,7 +10,9 @@ The server owns the model graph, solver, simulation clock, block states, and rec
 
 A terminal script can build and run a model headlessly through the Python client. In the pilot, a browser can attach to that same run after it starts. It reads the current simulation time and block values and plots incoming samples. The browser has read-only access to that run. The server accepts run commands and parameter changes only from the controlling Python client. The [simulation HTTP API](http-api.md) specifies the run credentials, control requests, and sample cursors.
 
-A graphical editor can use the same API to build diagrams and control runs it starts itself. The platform and delivery milestone for the full editor are open. Both a browser editor and a native client fit the design.
+The [browser editor](graphical-editor.md) uses the same API to build diagrams and controls runs it starts itself. Its saved files contain the executable version-1 model. The editor keeps diagram positions for the current session and arranges blocks when it opens a file.
+
+The editor connects ports with horizontal and vertical wire segments and shows the direction with an arrow at the input. Wires follow the ports when blocks move and route around block bodies where space allows. Starter blocks show schematic symbols alongside their operation names.
 
 ## Authoring a model
 

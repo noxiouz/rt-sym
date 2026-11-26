@@ -28,6 +28,9 @@ mod transport;
 #[path = "server/observer.rs"]
 mod observer;
 
+#[path = "server/editor.rs"]
+mod editor;
+
 fn main() -> Result<(), Box<dyn Error>> {
     transport::run(router())
 }
@@ -35,6 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn router() -> Router {
     Router::new()
         .merge(observer::routes())
+        .merge(editor::routes())
         .route("/v1/runs", post(create))
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))

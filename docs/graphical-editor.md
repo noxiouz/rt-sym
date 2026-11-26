@@ -1,0 +1,80 @@
+# Graphical editor
+
+Start the local server and open `/editor` at its printed HTTP address.
+
+```sh
+cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
+```
+
+## Build and save a diagram
+
+The editor opens on an empty diagram. Choose a starter block, select **Place block**, and click a location on the diagram. Keyboard users can press Enter while the diagram has focus. Drag a block header to move it. The editor keeps positions for the current session and arranges blocks when it opens a saved file.
+
+Choose an output and then an input to connect them. You can also drag from an output to an input. Wires use horizontal and vertical segments with right-angle turns and an arrow into the input. They update as blocks move. Starter block symbols appear next to their type names. Connecting to an already driven input replaces its previous driver. Select a block header to inspect and edit its numeric parameters or initial state. The inspector shows definition defaults separately from instance overrides. Clear an override to use its definition's value.
+
+For the small integration check, place a constant and an integrator, wire `constant / y` to `integrator / u`, set the source value to 2 and the integrator initial value to 0, and choose **Save JSON**. The downloaded file is a complete version-1 model. **Open JSON** accepts models saved by [Python](python-client.md), including equation source and shared subsystem definitions. Author equation source in Python and reopen it in the editor.
+
+To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
+
+```sh
+PYTHONPATH=python python3 - <<'PY'
+from rt_sym import Client, Diagram
+
+client = Client(base_url="http://127.0.0.1:8080")
+run = client.create_run(Diagram.load("/tmp/diagram.json"), step_size=0.001)
+run.advance(3000)
+sample = run.sample(3000)
+assert abs(sample.time - 3) < 1e-6
+assert abs(sample.signal("integrator", "y") - 6) < 1e-6
+print(sample.time, sample.signal("integrator", "y"))
+PY
+```
+
+## Group blocks and reuse a definition
+
+Check the grouping boxes on the blocks to include, choose **Group**, and enter a new subsystem name. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
+
+Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Choose the new definition under **Saved definitions** in the palette to place another instance. Each instance has independent continuous state when the diagram runs.
+
+## Run from a draft
+
+Choose a step size and select **Create run**. The server accepts the draft at time zero. Use **Start / continue** to request a step batch. The schematic remains visible. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.
+
+The trace panel uses the read-only observer for accepted samples. Select signals and copy the zero-based sample index to compare values with Python. Pause before editing a runtime parameter on the selected block. The change applies to that qualified instance for this run and preserves the accepted trace. If the edit response is lost, the field is unconfirmed. Enter the desired value while paused to confirm it. **Restart** starts a new generation at time zero with the run's effective parameters and configured initial state.
+
+**Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
+
+## Check the pilot round trip
+
+Save a full PI model with a nonzero disturbance from Python.
+
+```sh
+PYTHONPATH=python python3 - <<'PY'
+from rt_sym.pilot import build_pilot
+build_pilot(disturbance=1).save("/tmp/pilot.json")
+PY
+```
+
+Open the model in the editor. Place a gain in the disturbance path, connect the disturbance to its input, and connect its output to `force / b`. Set its gain to 3 and save. Use the downloaded file in the following check.
+
+```sh
+PYTHONPATH=python python3 - <<'PY'
+from rt_sym import Client, Diagram
+
+client = Client(base_url="http://127.0.0.1:8080")
+run = client.create_run(Diagram.load("/tmp/downloaded-pilot.json"), step_size=0.001)
+assert run.sample(0).signal("force", "y") == 5
+run.advance(1000)
+sample = run.sample(1000)
+assert abs(sample.signal("error", "y") - (1 - sample.signal("plant", "q"))) < 1e-9
+print(sample.time, sample.signal("plant", "q"))
+PY
+```
+
+With a zero-disturbance pilot, compare editor and Python traces at the same accepted index. Pause, edit `controller / proportional`, and continue. Restart after changing the proportional gain to 3 and compare with a fresh Python run built with `build_pilot(kp=3)`.
+
+Run the editor's model and routing regression tests with Node.js 24.
+
+```sh
+node --test tests/editor_model.mjs
+```

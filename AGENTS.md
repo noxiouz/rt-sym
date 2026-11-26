@@ -30,3 +30,5 @@ For documentation changes, resolve relative links from each changed file and run
 Build the Rust library and server with `cargo build --locked` and run the Rust tests with `cargo test --locked`. Run the [Python client tests](docs/python-client.md#run-the-client-tests) against the built server. The [pilot checks](docs/pilot.md#pilot-checks) describe the behavior future editor and Python tests should exercise.
 
 Verify observer changes in a real browser using the [browser observer check](docs/browser-observer.md#verify-in-a-browser).
+
+Run the editor model tests with `node --test tests/editor_model.mjs` and verify browser changes with the [graphical editor workflow](docs/graphical-editor.md).

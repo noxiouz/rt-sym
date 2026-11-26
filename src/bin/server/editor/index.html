@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diagram editor · rt-sym</title>
+  <link rel="stylesheet" href="/editor/style.css">
+  <script type="module" src="/editor/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="header">
+      <div><p class="brand">rt-sym</p><h1>Diagram editor</h1></div>
+      <a href="/observer" target="_blank" rel="noopener noreferrer">Open read-only observer</a>
+    </header>
+    <div id="draft-tools" class="toolbar panel">
+      <div class="actions">
+        <button type="button" id="new-document">New</button>
+        <label class="button file-button">Open JSON<input id="open-file" type="file" accept=".json,application/json"></label>
+        <button type="button" id="save-document">Save JSON</button>
+      </div>
+      <form id="create-run" class="actions" method="post">
+        <label for="step-size">Step (s)</label>
+        <input id="step-size" type="number" min="0" step="any" value="0.001" required>
+        <button type="submit" class="primary">Create run</button>
+      </form>
+    </div>
+    <section id="run-tools" class="toolbar panel" aria-label="Run controls" hidden>
+      <div class="actions">
+        <strong id="run-title"></strong><span id="run-summary"></span>
+      </div>
+      <div class="actions">
+        <label for="run-steps">Steps</label><input id="run-steps" type="number" min="1" max="10000" value="1000">
+        <button type="button" id="start-run" class="primary">Start / continue</button>
+        <button type="button" id="pause-run">Pause</button>
+        <button type="button" id="restart-run">Restart</button>
+        <button type="button" id="return-draft">Return to draft</button>
+      </div>
+    </section>
+    <p id="message" role="status"></p>
+
+    <section class="workspace" aria-label="Diagram workspace">
+      <div class="panel drawing">
+        <div class="drawing-bar">
+          <div class="actions">
+            <button id="up" type="button" hidden>Up</button>
+            <h2 id="graph-title">Root diagram</h2>
+          </div>
+          <div id="edit-tools" class="actions">
+            <label class="visually-hidden" for="palette">Block to place</label><select id="palette"></select>
+            <button id="place" type="button">Place block</button>
+            <button id="group" type="button" disabled>Group</button>
+            <button id="delete-block" type="button" disabled>Delete</button>
+          </div>
+        </div>
+        <div id="viewport" tabindex="0" aria-label="Scrollable diagram">
+          <div id="surface">
+            <svg id="wires" aria-hidden="true"></svg>
+            <div id="blocks"></div>
+            <p id="empty-graph">Choose a block to place on the diagram.</p>
+          </div>
+        </div>
+        <p id="graph-instructions">Drag block headers to arrange them. Select an output, then an input, to connect.</p>
+      </div>
+      <aside class="panel inspector" aria-labelledby="inspector-title">
+        <h2 id="inspector-title">Inspector</h2>
+        <div id="inspector"></div>
+      </aside>
+    </section>
+
+    <section id="monitor-section" class="panel monitor" aria-labelledby="monitor-title" hidden>
+      <h2 id="monitor-title">Run traces</h2>
+      <iframe id="monitor" src="/editor/monitor" title="Read-only plots and named states for this editor run"></iframe>
+    </section>
+  </main>
+</body>
+</html>

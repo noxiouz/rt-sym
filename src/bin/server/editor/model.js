@@ -1,0 +1,346 @@
+export const endpoint = (instance, port) => ({ instance, port });
+export const endpointKey = ({ instance, port }) => JSON.stringify([instance, port]);
+export const emptyGraph = () => ({ instances: {}, connections: [] });
+export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
+const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+export const entries = (table) => Object.entries(table).sort(([a], [b]) => order(a, b));
+const owns = (table, name) => Object.hasOwn(table, name);
+
+export function setEntry(table, name, value) {
+  Object.defineProperty(table, name, { value, enumerable: true, configurable: true, writable: true });
+}
+
+export function availableName(table, base) {
+  let candidate = base;
+  for (let index = 2; owns(table, candidate); index += 1) candidate = `${base}_${index}`;
+  return candidate;
+}
+
+const builtin = (operation, inputs, parameters, initial_state = {}) =>
+  ({ kind: "built_in", operation, inputs, outputs: ["y"], parameters, initial_state });
+
+export const starters = {
+  constant: builtin("constant", [], { value: 1 }),
+  step: builtin("step", [], { time: 0, before: 0, after: 1 }),
+  signed_sum: builtin("signed_sum", ["a", "b"], { a: 1, b: -1 }),
+  gain: builtin("gain", ["u"], { gain: 1 }),
+  integrator: builtin("integrator", ["u"], {}, { x: 0 }),
+  differentiator: builtin("differentiator", ["u"], {}),
+};
+
+export function wire(graph, source, destination, enclosing) {
+  const destinationKey = endpointKey(destination);
+  let replacedBinding = false;
+  if (enclosing) {
+    for (const [name, targets] of entries(enclosing.bindings.inputs)) {
+      const remaining = targets.filter((target) => endpointKey(target) !== destinationKey);
+      if (remaining.length !== targets.length) {
+        setEntry(enclosing.bindings.inputs, name, remaining);
+        replacedBinding = true;
+      }
+    }
+  }
+  const connection = { source, destination };
+  const previous = graph.connections.findIndex((existing) =>
+    endpointKey(existing.destination) === destinationKey);
+  if (previous < 0) {
+    graph.connections.push(connection);
+    return replacedBinding;
+  }
+  graph.connections.splice(previous, 1, connection);
+  return true;
+}
+
+export function wouldRecurse(definitions, candidate, enclosingId) {
+  if (enclosingId === null) return false;
+  const seen = new Set();
+  const pending = [candidate];
+  while (pending.length) {
+    const id = pending.pop();
+    if (id === enclosingId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const definition = definitions[id];
+    if (definition.kind === "subsystem") {
+      for (const child of Object.values(definition.graph.instances)) pending.push(child.definition);
+    }
+  }
+  return false;
+}
+
+export function group(document, graph, enclosing, selected, definitionId) {
+  if (!selected.size) throw new Error("Select at least one block to group.");
+  if (!definitionId || owns(document.definitions, definitionId)) {
+    throw new Error("Choose a new subsystem definition name.");
+  }
+  const wrapper = availableName(graph.instances, definitionId);
+  const inner = emptyGraph();
+  const inputs = {};
+  const outputs = {};
+  const incoming = new Map();
+  const outgoing = new Map();
+  const internal = (target) => selected.has(target.instance);
+  const externalPort = (port) => endpoint(wrapper, port);
+  const allocInput = (name, targets) => {
+    const port = availableName(inputs, name);
+    setEntry(inputs, port, targets);
+    return port;
+  };
+  const exposeOutput = (source) => {
+    const key = endpointKey(source);
+    if (!outgoing.has(key)) {
+      const port = availableName(outputs, source.port);
+      setEntry(outputs, port, source);
+      outgoing.set(key, port);
+    }
+    return externalPort(outgoing.get(key));
+  };
+
+  for (const [id, instance] of entries(graph.instances)) {
+    if (selected.has(id)) setEntry(inner.instances, id, instance);
+  }
+  const remaining = [];
+  for (const connection of graph.connections) {
+    const { source, destination } = connection;
+    if (internal(source) && internal(destination)) {
+      inner.connections.push(connection);
+    } else if (internal(source)) {
+      remaining.push({ ...connection, source: exposeOutput(source) });
+    } else if (internal(destination)) {
+      const key = endpointKey(source);
+      if (!incoming.has(key)) {
+        const port = allocInput(destination.port, []);
+        incoming.set(key, port);
+        remaining.push({ ...connection, destination: externalPort(port) });
+      }
+      inputs[incoming.get(key)].push(destination);
+    } else {
+      remaining.push(connection);
+    }
+  }
+
+  if (enclosing) {
+    for (const [name, targets] of entries(enclosing.bindings.inputs)) {
+      const hidden = targets.filter(internal);
+      if (!hidden.length) continue;
+      const replacement = externalPort(allocInput(name, hidden));
+      const unaffected = targets.filter((target) => !internal(target));
+      unaffected.splice(targets.findIndex(internal), 0, replacement);
+      setEntry(enclosing.bindings.inputs, name, unaffected);
+    }
+    for (const [name, source] of entries(enclosing.bindings.outputs)) {
+      if (internal(source)) setEntry(enclosing.bindings.outputs, name, exposeOutput(source));
+    }
+  }
+
+  for (const id of selected) delete graph.instances[id];
+  graph.connections = remaining;
+  setEntry(document.definitions, definitionId, {
+    kind: "subsystem", inputs: Object.keys(inputs), outputs: Object.keys(outputs),
+    parameters: {}, initial_state: {}, graph: inner, bindings: { inputs, outputs },
+  });
+  setEntry(graph.instances, wrapper, { definition: definitionId, parameters: {}, initial_state: {} });
+  return wrapper;
+}
+
+const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const names = (value) => Array.isArray(value) && value.every((name) => typeof name === "string");
+const numbers = (value) => object(value) && Object.values(value).every(Number.isFinite);
+
+export function readDocument(text) {
+  const document = JSON.parse(text);
+  if (!object(document) || document.version !== 1 || !object(document.definitions)) {
+    throw new Error("Open a version-1 rt-sym diagram.");
+  }
+  for (const [id, definition] of entries(document.definitions)) {
+    if (!object(definition) || !names(definition.inputs) || !names(definition.outputs) ||
+        !numbers(definition.parameters) || !numbers(definition.initial_state) ||
+        !["built_in", "equation", "subsystem"].includes(definition.kind)) {
+      throw new Error(`Invalid definition ${JSON.stringify(id)}.`);
+    }
+    if ((definition.kind === "built_in" && typeof definition.operation !== "string") ||
+        (definition.kind === "equation" && typeof definition.source !== "string")) {
+      throw new Error(`Invalid source for definition ${JSON.stringify(id)}.`);
+    }
+  }
+  function graphShape(graph, label) {
+    if (!object(graph) || !object(graph.instances) || !Array.isArray(graph.connections)) {
+      throw new Error(`Invalid graph in ${label}.`);
+    }
+    for (const [id, instance] of entries(graph.instances)) {
+      if (!object(instance) || typeof instance.definition !== "string" ||
+          !owns(document.definitions, instance.definition) ||
+          !numbers(instance.parameters) || !numbers(instance.initial_state)) {
+        throw new Error(`Invalid block ${JSON.stringify(id)} in ${label}.`);
+      }
+    }
+    const checkEndpoint = (entry, side) => {
+      const instance = object(entry) && typeof entry.instance === "string" &&
+        owns(graph.instances, entry.instance) && graph.instances[entry.instance];
+      if (!instance || !document.definitions[instance.definition][side].includes(entry.port)) {
+        throw new Error(`Unknown ${side === "inputs" ? "input" : "output"} port in ${label}.`);
+      }
+    };
+    for (const connection of graph.connections) {
+      if (!object(connection)) throw new Error(`Invalid connection in ${label}.`);
+      checkEndpoint(connection.source, "outputs");
+      checkEndpoint(connection.destination, "inputs");
+    }
+    return checkEndpoint;
+  }
+  graphShape(document.root, "the root diagram");
+  for (const [id, definition] of entries(document.definitions)) {
+    if (definition.kind !== "subsystem") continue;
+    const label = `subsystem ${JSON.stringify(id)}`;
+    const check = graphShape(definition.graph, label);
+    const bindings = definition.bindings;
+    if (!object(bindings) || !object(bindings.inputs) || !object(bindings.outputs)) {
+      throw new Error(`Invalid bindings in ${label}.`);
+    }
+    for (const [name, targets] of entries(bindings.inputs)) {
+      if (!definition.inputs.includes(name) || !Array.isArray(targets)) {
+        throw new Error(`Invalid input binding in ${label}.`);
+      }
+      targets.forEach((target) => check(target, "inputs"));
+    }
+    if (Object.keys(bindings.outputs).length !== new Set(definition.outputs).size ||
+        definition.outputs.some((name) => !owns(bindings.outputs, name))) {
+      throw new Error(`Invalid output bindings in ${label}.`);
+    }
+    for (const source of Object.values(bindings.outputs)) check(source, "outputs");
+  }
+  return document;
+}
+
+export function initialLayout(graph, definitions) {
+  const nodes = entries(graph.instances);
+  const indegree = new Map(nodes.map(([id]) => [id, 0]));
+  const wireTo = new Map(nodes.map(([id]) => [id, []]));
+  for (const { source, destination } of graph.connections) {
+    indegree.set(destination.instance, indegree.get(destination.instance) + 1);
+    wireTo.get(source.instance).push(destination.instance);
+  }
+  const columns = new Map();
+  const queue = nodes.filter(([id]) => indegree.get(id) === 0).map(([id]) => id);
+  for (const id of queue) columns.set(id, 0);
+  for (let index = 0; index < queue.length; index += 1) {
+    const id = queue[index];
+    for (const target of wireTo.get(id)) {
+      if (columns.has(target)) continue;
+      columns.set(target, columns.get(id) + 1);
+      queue.push(target);
+    }
+  }
+  const nextRow = new Map();
+  return new Map(nodes.map(([id, instance]) => {
+    const column = columns.get(id) ?? 0;
+    const y = nextRow.get(column) ?? 28;
+    const definition = definitions[instance.definition];
+    const ports = Math.max(new Set(definition.inputs).size, new Set(definition.outputs).size, 1);
+    nextRow.set(column, y + 102 + ports * 27);
+    return [id, { x: 30 + column * 255, y }];
+  }));
+}
+
+// Length of a line segment inside a card. A zero-length touch at a corner is clear.
+function blockedLength(from, to, card) {
+  let enter = 0;
+  let leave = 1;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  for (const [origin, delta, minimum, maximum] of [
+    [from.x, dx, card.left, card.right],
+    [from.y, dy, card.top, card.bottom],
+  ]) {
+    if (delta === 0) {
+      if (origin <= minimum || origin >= maximum) return 0;
+    } else {
+      const a = (minimum - origin) / delta;
+      const b = (maximum - origin) / delta;
+      enter = Math.max(enter, Math.min(a, b));
+      leave = Math.min(leave, Math.max(a, b));
+      if (leave <= enter) return 0;
+    }
+  }
+  return (leave - enter) * Math.hypot(dx, dy);
+}
+
+function sharedLength(a, b, c, d) {
+  if (a.x === b.x && c.x === d.x && a.x === c.x) {
+    return Math.max(0, Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)) -
+      Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)));
+  }
+  if (a.y === b.y && c.y === d.y && a.y === c.y) {
+    return Math.max(0, Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) -
+      Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)));
+  }
+  return 0;
+}
+
+export function wirePath(from, to, cards, width, height, occupied) {
+  const forwardClear = from.y === to.y && from.card.right < to.card.left &&
+    !cards.some((card) => card !== from.card && card !== to.card && blockedLength(from, to, card)) &&
+    !occupied.some(([a, b]) => sharedLength(from, to, a, b));
+  if (forwardClear) {
+    return { path: `M ${from.x},${from.y} H ${to.x}`, segments: [[from, to]] };
+  }
+
+  const clamp = (value, limit) => Math.max(4, Math.min(limit - 4, value));
+  const lanes = new Set([
+    10, height - 10, from.y, to.y,
+    ...cards.flatMap((card) => [card.top - 14, card.bottom + 14]),
+    ...occupied.flatMap(([a, b]) => a.y === b.y ? [a.y - 9, a.y + 9] : []),
+  ].map((lane) => clamp(lane, height)));
+  const stubPositions = (edge, direction) => {
+    let nearest = Infinity;
+    for (const card of cards) {
+      const facing = direction > 0 ? card.left : card.right;
+      const distance = (facing - edge) * direction;
+      if (distance > 0) nearest = Math.min(nearest, distance);
+    }
+    const gaps = nearest < 24 ? [nearest / 2, 12, 20, 30] : [12, 20, 30];
+    return new Set(gaps.map((gap) => clamp(edge + direction * gap, width)));
+  };
+  const sourceStubs = stubPositions(from.card.right, 1);
+  const destinationStubs = stubPositions(to.card.left, -1);
+  let best = null;
+  for (const lane of lanes) {
+    for (const right of sourceStubs) {
+      for (const left of destinationStubs) {
+        const points = [
+          from, { x: right, y: from.y }, { x: right, y: lane },
+          { x: left, y: lane }, { x: left, y: to.y }, to,
+        ];
+        let blocked = 0;
+        let shared = 0;
+        let length = 0;
+        let bends = 0;
+        let previousDirection = null;
+        for (let index = 1; index < points.length; index += 1) {
+          const a = points[index - 1];
+          const b = points[index];
+          if (a.x === b.x && a.y === b.y) continue;
+          const direction = a.y === b.y ? "horizontal" : "vertical";
+          if (previousDirection && previousDirection !== direction) bends += 1;
+          previousDirection = direction;
+          length += Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+          for (const card of cards) {
+            if ((index === 1 && card === from.card) || (index === points.length - 1 && card === to.card)) continue;
+            blocked += blockedLength(a, b, card);
+          }
+          for (const [c, d] of occupied) shared += sharedLength(a, b, c, d);
+        }
+        // A long shared segment makes unrelated drivers look like a junction.
+        const cost = length + 2 * shared;
+        if (!best || blocked < best.blocked || (blocked === best.blocked &&
+            (cost < best.cost || (cost === best.cost && bends < best.bends)))) {
+          best = { points, blocked, cost, bends };
+        }
+      }
+    }
+  }
+  return {
+    path: best.points.map(({ x, y }, index) => `${index ? "L" : "M"} ${x},${y}`).join(" "),
+    segments: best.points.slice(1).map((point, index) => [best.points[index], point]),
+  };
+}

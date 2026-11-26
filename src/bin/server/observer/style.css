@@ -81,3 +81,6 @@ td { font-variant-numeric: tabular-nums; }
   .metrics dd { font-size: 1rem; }
   th:first-child { width: 36%; }
 }
+.embedded-monitor { background: var(--surface); }
+.embedded-monitor main { width: calc(100% - 24px); margin: 12px auto; }
+.embedded-monitor .page-title, .embedded-monitor .attachment { display: none; }
