@@ -27,6 +27,7 @@ from rt_sym import (
     Snapshot,
     TraceResetError,
 )
+from rt_sym.pilot import build_pilot
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = Path(os.environ.get("RT_SYM_SERVER", ROOT / "target" / "debug" / "rt-sym-server")).resolve()
@@ -116,6 +117,33 @@ class PythonClientTests(unittest.TestCase):
             self.assertIn("time=3.000000000 integral=6.000000000", example.stdout)
             saved = Diagram.load(model_file)
             self.assertEqual(saved.to_dict()["version"], 1)
+
+    def test_pilot_terminal_workflows_use_the_configurable_server(self):
+        with TemporaryDirectory() as temporary, server() as endpoint:
+            model_path = Path(temporary) / "pilot.json"
+            command = [
+                sys.executable, "-m", "rt_sym.pilot", "--base-url", endpoint,
+                "--model", str(model_path),
+            ]
+            report = subprocess.run(
+                command, cwd=ROOT, text=True, capture_output=True, check=True, timeout=30,
+            )
+            self.assertIn("Initial force 2.000000000 N", report.stdout)
+            self.assertIn("matched all 1,001 accepted samples", report.stdout)
+            self.assertIn("Disturbance velocity after one step 0.001000000", report.stdout)
+            self.assertIn("Independent PI integrals 1.000000000 and 0.000000000", report.stdout)
+            self.assertIn("Restart matched a fresh tuned run", report.stdout)
+            self.assertEqual(Diagram.load(model_path).to_dict(), build_pilot().to_dict())
+
+            interactive = subprocess.run(
+                [*command, "--observe"],
+                input="start 1000\npause\ngain 3\ncontinue 100\nrestart\nsample 0\nquit\n",
+                cwd=ROOT, text=True, capture_output=True, check=True, timeout=15,
+            )
+            self.assertIn(f"Open {endpoint}/observer", interactive.stdout)
+            self.assertIn("running at t=", interactive.stdout)
+            self.assertIn("paused at t=0.000000000 s, generation 1, 1 samples", interactive.stdout)
+            self.assertIn("Generation 1, sample 0, t=0.000000000 s", interactive.stdout)
 
     def test_model_persistence_preserves_subsystems_bindings_and_overrides(self):
         original = controllers().to_dict()

@@ -199,9 +199,12 @@ function render(session) {
   slider.disabled = count === 0;
   slider.max = String(Math.max(0, count - 1));
   if (session.followLatest) slider.value = slider.max;
-  const inspected = session.samples[Number(slider.value)];
+  const index = Number(slider.value);
+  const inspected = session.samples[index];
   const time = inspected ? `${displayNumber(inspected.time)} s` : "No samples";
-  slider.setAttribute("aria-valuetext", time);
+  const sampleNumber = inspected ? `Index ${index}` : "";
+  slider.setAttribute("aria-valuetext", inspected ? `${sampleNumber}, ${time}` : time);
+  byId("sample-number").textContent = sampleNumber;
   byId("sample-time").textContent = time;
   const loaded = count.toLocaleString("en-US");
   const available = session.available.toLocaleString("en-US");

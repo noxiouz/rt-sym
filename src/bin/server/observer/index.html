@@ -49,7 +49,10 @@
             <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
             <p id="plot-empty">Select a signal to plot its accepted samples.</p>
           </div>
-          <label class="sample-label" for="sample-index">Inspect accepted sample <output id="sample-time" for="sample-index"></output></label>
+          <div class="sample-label">
+            <label for="sample-index">Inspect accepted sample</label>
+            <output class="sample-selection" for="sample-index"><span id="sample-number"></span><span id="sample-time"></span></output>
+          </div>
           <input id="sample-index" type="range" min="0" max="0" value="0" disabled>
           <div class="table-wrap">
             <table>
