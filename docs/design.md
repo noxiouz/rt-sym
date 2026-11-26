@@ -91,6 +91,12 @@ A cycle of outputs that depend on current inputs creates simultaneous equations.
 
 A sample delay block is future work. An author would insert one explicitly to model an output that takes the previous sample's input and uses a configured initial value at the first sample. Inserting a delay in the sum and gain loop would change its equations and response.
 
+### Compiled diagrams
+
+Compilation resolves subsystem connections to their internal blocks and preserves exposed output names as aliases. Each signal and continuous-state slot uses a sequence of instance identifiers and a separate member name. Subsystem state and parameters belong to its internal block instances.
+
+At a supplied time and state snapshot, the compiled diagram computes outputs in dependency order, then computes all state derivatives from that same snapshot. Candidate evaluation leaves sampled history unchanged. Accepting a sample commits each differentiator's history after the entire graph succeeds. Restart uses fresh sampled history and commits it after the same checks.
+
 ## Standalone execution
 
 A longer-term goal is to compile a diagram to native code or WebAssembly and run it independently of the simulation server and its clients. A native artifact should expose model values through exported variables or an inspection API. The first target and its external interface remain to be chosen.

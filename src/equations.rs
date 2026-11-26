@@ -108,6 +108,10 @@ impl EquationInstance {
         &self.initial_state
     }
 
+    pub(crate) fn derivative_inputs(&self, state: &str) -> Result<&BTreeSet<String>, BlockError> {
+        Ok(&self.expression(Target::Derivative, state)?.inputs)
+    }
+
     fn expression(&self, target: Target, name: &str) -> Result<&Expression, BlockError> {
         let equation = &self.equation.0;
         let expressions = match target {

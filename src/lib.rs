@@ -1,6 +1,7 @@
 //! The versioned block diagram and scalar block evaluation for rt-sym clients.
 
 pub mod blocks;
+pub mod diagram;
 pub mod equations;
 
 use serde::{Deserialize, Serialize};

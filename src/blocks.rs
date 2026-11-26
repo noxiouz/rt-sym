@@ -60,10 +60,10 @@ enum Operation {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Sample {
+pub(crate) struct Sample {
     time: f64,
     input: f64,
-    output: f64,
+    pub(crate) output: f64,
 }
 
 impl BuiltIn {
@@ -133,10 +133,8 @@ impl BuiltIn {
     /// Commit the sampled behavior of this instance at an accepted timestamp.
     /// Repeated calls at that timestamp leave the committed sample unchanged.
     pub fn accept_sample(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
-        if let Operation::Differentiator = self.operation {
-            if let SampleEvaluation::Candidate(sample) = self.differentiator_sample(values)? {
-                self.last_sample = Some(sample);
-            }
+        if let Some(sample) = self.stage_sample(values, false)? {
+            self.commit_sample(sample);
         }
         Ok(())
     }
@@ -144,33 +142,41 @@ impl BuiltIn {
     /// Seed the differentiator from the current input at a new run's start time.
     /// Continuous state is initialized separately by the caller.
     pub fn restart(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
-        if let Operation::Differentiator = self.operation {
-            self.last_sample = Some(Sample {
-                time: finite_time(values.time)?,
-                input: value(values.inputs, "input", "u")?,
-                output: 0.0,
-            });
+        if let Some(sample) = self.stage_sample(values, true)? {
+            self.commit_sample(sample);
         }
         Ok(())
     }
 
-    fn differentiator_sample(
+    pub(crate) fn derivative_input(&self) -> Option<&'static str> {
+        matches!(self.operation, Operation::Integrator).then_some("u")
+    }
+
+    pub(crate) fn commit_sample(&mut self, sample: Sample) {
+        self.last_sample = Some(sample);
+    }
+
+    pub(crate) fn stage_sample(
         &self,
         values: &Evaluation<'_>,
-    ) -> Result<SampleEvaluation, BlockError> {
+        restart: bool,
+    ) -> Result<Option<Sample>, BlockError> {
+        if !matches!(self.operation, Operation::Differentiator) {
+            return Ok(None);
+        }
         let time = finite_time(values.time)?;
-        let previous = match self.last_sample {
-            Some(previous) if time == previous.time => {
-                return Ok(SampleEvaluation::Accepted(previous.output));
+        let previous = if restart { None } else { self.last_sample };
+        if let Some(previous) = previous {
+            if time == previous.time {
+                return Ok(Some(previous));
             }
-            Some(previous) if time < previous.time => {
+            if time < previous.time {
                 return Err(error(format_args!(
                     "sample time {time} precedes accepted time {}",
                     previous.time
                 )));
             }
-            previous => previous,
-        };
+        }
         let input = value(values.inputs, "input", "u")?;
         let output = if let Some(previous) = previous {
             let elapsed = time - previous.time;
@@ -181,17 +187,12 @@ impl BuiltIn {
         } else {
             0.0
         };
-        Ok(SampleEvaluation::Candidate(Sample {
+        Ok(Some(Sample {
             time,
             input,
             output,
         }))
     }
-}
-
-enum SampleEvaluation {
-    Accepted(f64),
-    Candidate(Sample),
 }
 
 impl BlockEvaluator for BuiltIn {
@@ -222,10 +223,11 @@ impl BlockEvaluator for BuiltIn {
             }
             Operation::Gain => self.parameters["gain"] * value(values.inputs, "input", "u")?,
             Operation::Integrator => value(values.state, "state", "x")?,
-            Operation::Differentiator => match self.differentiator_sample(values)? {
-                SampleEvaluation::Accepted(output) => output,
-                SampleEvaluation::Candidate(sample) => sample.output,
-            },
+            Operation::Differentiator => {
+                self.stage_sample(values, false)?
+                    .expect("differentiator sample")
+                    .output
+            }
         };
         finite_result(result)
     }
