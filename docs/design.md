@@ -62,9 +62,11 @@ For example, pause on the accepted sample at 1 s with a constant input of 0, the
 | Run | Start at the configured initial state and advance simulation time. Show current block values and plot selected signals as samples arrive. |
 | Pause | Keep the current time, state, and recorded samples available for inspection. |
 | Edit and continue | Accept parameter changes at the pause time and advance from the retained state. Append samples to the existing traces. |
-| Restart | Start a fresh trace at time zero with the current parameter settings and configured initial values. |
+| Restart | Start a fresh trace generation at time zero with the current parameter settings and configured initial values. Keep the current running or paused mode. |
 
 Several traces can share a time axis, for example the commanded and measured positions. The server advances simulation time according to the integration step. A client can redraw the incoming samples at its own refresh rate.
+
+The run controller advances synchronously by one accepted step at a time. A paused edit addresses an individual leaf instance by its qualified path and updates the live observation after successful evaluation at the paused time and state. Recorded samples keep their original values, including the sample at the paused timestamp. Continuation appends one sample at each later accepted timestamp.
 
 ## Numerical execution
 

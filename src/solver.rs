@@ -66,19 +66,7 @@ pub fn advance(
     state: &[f64],
     step_size: f64,
 ) -> Result<AcceptedStep, BlockError> {
-    if !time.is_finite() {
-        return Err(BlockError::new("step start time must be finite"));
-    }
-    if !step_size.is_finite() || step_size <= 0.0 {
-        return Err(BlockError::new("step size must be finite and positive"));
-    }
-    let end_time = time + step_size;
-    let elapsed = end_time - time;
-    if !end_time.is_finite() || !elapsed.is_finite() || elapsed <= 0.0 {
-        return Err(BlockError::new(format!(
-            "step size {step_size} cannot advance time {time} to a finite later time"
-        )));
-    }
+    let (end_time, elapsed) = step_endpoint(time, step_size)?;
     let state_len = diagram.initial_state().len();
     validate_state("current", state, state_len)?;
     let candidate = stepper.step(
@@ -98,6 +86,23 @@ pub fn advance(
         state: candidate,
         snapshot,
     })
+}
+
+pub(crate) fn step_endpoint(time: f64, step_size: f64) -> Result<(f64, f64), BlockError> {
+    if !time.is_finite() {
+        return Err(BlockError::new("step start time must be finite"));
+    }
+    if !step_size.is_finite() || step_size <= 0.0 {
+        return Err(BlockError::new("step size must be finite and positive"));
+    }
+    let end_time = time + step_size;
+    let elapsed = end_time - time;
+    if !end_time.is_finite() || !elapsed.is_finite() || elapsed <= 0.0 {
+        return Err(BlockError::new(format!(
+            "step size {step_size} cannot advance time {time} to a finite later time"
+        )));
+    }
+    Ok((end_time, elapsed))
 }
 
 fn validate_state(kind: &str, state: &[f64], expected: usize) -> Result<(), BlockError> {

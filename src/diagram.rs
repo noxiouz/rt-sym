@@ -67,6 +67,13 @@ impl Executable {
         }
     }
 
+    fn replace_parameter(&mut self, name: &str, value: f64) -> Result<f64, BlockError> {
+        match self {
+            Self::BuiltIn(block) => block.replace_parameter(name, value),
+            Self::Equation(block) => block.replace_parameter(name, value),
+        }
+    }
+
     fn validate_derivative_inputs(&self, leaf: &Leaf, state: &str) -> Result<(), BlockError> {
         match self {
             Self::BuiltIn(block) => {
@@ -163,6 +170,34 @@ impl CompiledDiagram {
 
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
         self.state_slots.get(name).copied()
+    }
+
+    pub(crate) fn edit_parameter(
+        &mut self,
+        parameter: &QualifiedName,
+        value: f64,
+        time: f64,
+        state: &[f64],
+    ) -> Result<Snapshot, BlockError> {
+        let index = self
+            .leaves
+            .iter()
+            .position(|leaf| leaf.path == parameter.instance)
+            .ok_or_else(|| {
+                BlockError::new(format!("unknown executable leaf {:?}", parameter.instance))
+            })?;
+        let previous = self.leaves[index]
+            .block
+            .replace_parameter(&parameter.member, value)
+            .map_err(|error| at(format!("parameter {parameter}"), error))?;
+        let result = self.evaluate(time, state);
+        if result.is_err() {
+            self.leaves[index]
+                .block
+                .replace_parameter(&parameter.member, previous)
+                .expect("previous parameter is valid");
+        }
+        result.map_err(|error| at(format!("parameter {parameter}"), error))
     }
 
     /// Evaluate without changing any sampled history.

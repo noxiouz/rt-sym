@@ -130,6 +130,14 @@ impl BuiltIn {
         &self.initial_state
     }
 
+    pub(crate) fn replace_parameter(&mut self, name: &str, value: f64) -> Result<f64, BlockError> {
+        let parameter = parameter_mut(&mut self.parameters, name, value)?;
+        if matches!(self.operation, Operation::SignedSum) {
+            validate_sign(name, value)?;
+        }
+        Ok(std::mem::replace(parameter, value))
+    }
+
     /// Commit the sampled behavior of this instance at an accepted timestamp.
     /// Repeated calls at that timestamp leave the committed sample unchanged.
     pub fn accept_sample(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
@@ -301,14 +309,32 @@ pub(crate) fn resolve_values(
 }
 
 fn validate_signs(parameters: &Values) -> Result<(), BlockError> {
-    for (input, sign) in parameters {
-        if *sign != -1.0 && *sign != 1.0 {
-            return Err(error(format_args!(
-                "signed_sum sign for input {input:?} must be -1 or 1"
-            )));
-        }
+    for (input, &sign) in parameters {
+        validate_sign(input, sign)?;
     }
     Ok(())
+}
+
+fn validate_sign(input: &str, sign: f64) -> Result<(), BlockError> {
+    if sign != -1.0 && sign != 1.0 {
+        return Err(error(format_args!(
+            "signed_sum sign for input {input:?} must be -1 or 1"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn parameter_mut<'a>(
+    parameters: &'a mut Values,
+    name: &str,
+    value: f64,
+) -> Result<&'a mut f64, BlockError> {
+    if !value.is_finite() {
+        return Err(error(format_args!("non-finite parameter {name:?}")));
+    }
+    parameters
+        .get_mut(name)
+        .ok_or_else(|| error(format_args!("undeclared parameter {name:?}")))
 }
 
 pub(crate) fn value(values: &Values, kind: &str, name: &str) -> Result<f64, BlockError> {

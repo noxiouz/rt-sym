@@ -1,6 +1,8 @@
 //! Compilation and evaluation of first-order equation blocks.
 
-use crate::blocks::{resolve_values, value, BlockError, BlockEvaluator, Evaluation, Values};
+use crate::blocks::{
+    parameter_mut, resolve_values, value, BlockError, BlockEvaluator, Evaluation, Values,
+};
 use crate::{Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -106,6 +108,11 @@ impl EquationInstance {
     /// The caller uses these values to initialize or restart its continuous state.
     pub fn initial_state(&self) -> &Values {
         &self.initial_state
+    }
+
+    pub(crate) fn replace_parameter(&mut self, name: &str, value: f64) -> Result<f64, BlockError> {
+        let parameter = parameter_mut(&mut self.parameters, name, value)?;
+        Ok(std::mem::replace(parameter, value))
     }
 
     pub(crate) fn derivative_inputs(&self, state: &str) -> Result<&BTreeSet<String>, BlockError> {
