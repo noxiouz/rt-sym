@@ -14,10 +14,10 @@ Run a user-defined plant from its equations through the same model interface as 
 
 ## Proposed approach
 
-Parse declarations and arithmetic expressions when loading the block. Resolve names to port, parameter, or state references and expose evaluators for outputs and state derivatives. First-order equations written explicitly by the author are a candidate for the pilot. If 0001 selects higher-order notation, lower it into the same state representation and map the stated initial conditions to those states.
+Parse declarations and arithmetic expressions when loading the block. Resolve names to port, parameter, or state references and expose evaluators for outputs and state derivatives. Each continuous state has a default initial value, an optional instance override, and one explicit first-order derivative equation. The pilot plant has separate position and velocity states.
 
 ## Acceptance criteria
 
 - [ ] Load the [pilot plant](../docs/pilot.md#diagram) from a model definition. At zero position and velocity, mass 1 and input force 2, it gives position derivative 0 and acceleration 2.
-- [ ] A nonzero initial velocity is visible as an output and as the position derivative at time zero.
+- [ ] An instance that overrides the default initial velocity with a nonzero value reports that value as its velocity output and position derivative at time zero.
 - [ ] An unknown name or incomplete state definition produces a diagnostic that identifies the offending declaration or expression.

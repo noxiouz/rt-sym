@@ -14,13 +14,23 @@ A graphical editor can use the same API to build diagrams and control runs it st
 
 ## Authoring a model
 
-A block declares named inputs and outputs. Depending on the block, it may also declare parameters and continuous state with initial values. A connection carries a signal from an output to an input. The same output can feed a feedback path and a plot. The proposed starter library includes constant and step sources, signed sums, gains, integrators, and differentiators.
+A block declares named inputs and outputs. Depending on the block, it may also declare parameters and continuous states with default initial values. An instance can override each state's initial value by name. A connection carries a signal from an output to an input. The same output can feed a feedback path and a plot. The pilot starter library contains a constant source, a step source, a signed sum, a gain, an integrator, and a differentiator.
 
 A saved diagram can move between clients. A user can build it in Python, edit it graphically, then reopen the edited model from a terminal script. Numerical regression tests use the same Python workflow to run a model and check its outputs.
 
-Users can define blocks with differential equations. A small Lua-like notation is a candidate. The surface syntax and supported equation forms are open. For a derivative of a signal from another block, the pilot uses an explicit differentiator block.
+Users can define blocks with differential equations. In the pilot, the author declares each continuous state and writes one explicit first-order derivative equation for it. For the spring and damper, the author declares position `q` and velocity `v` as separate states and supplies initial values for both. The [pilot plant](pilot.md#diagram) shows the two equations. Direct higher-order equations are future work. The surface syntax remains open, with a small Lua-like notation as one candidate. For a derivative of a signal from another block, the pilot uses an explicit differentiator block.
 
 A group of connected blocks can become a named, reusable subsystem with exposed inputs and outputs. A diagram can contain multiple instances of its definition. For example, two axes of a larger installation can use the same controller definition with separate measurements and commands. Each instance owns its state, including the state of any integrator inside it. The editor and Python must both be able to address signals from a particular instance.
+
+### Differentiator
+
+The differentiator outputs zero at startup and restart. At that timestamp it seeds its sample history with the current input. For a new candidate timestamp `t_n`, its output depends on the current candidate input `u_n` through the backward difference `(u_n - u_prev) / (t_n - t_prev)`. Here `u_prev` is the input at the most recent accepted timestamp strictly before `t_n`.
+
+Accepting a timestamp commits its input sample and freezes the differentiator output for that timestamp. Repeated reads return that output. Rejected candidate evaluations leave the committed sample unchanged. Pause and continuation retain the committed input and output. A parameter edit can affect other blocks immediately, while the differentiator uses the edited input when evaluating a later candidate timestamp.
+
+For a ramp of slope 3, the first output is 0 and later outputs are 3 within numerical tolerance. For a unit step that jumps at an accepted sample after startup with step size `h`, the output is `1/h` at the jump and returns to 0 at the next sample. Restart outputs 0 and seeds the history with the input at time zero.
+
+For example, pause on the accepted sample at 1 s with a constant input of 0, then edit the constant to 1. Reads of the differentiator at 1 s still give 0. With a 0.25 s step, the accepted output at 1.25 s is 4 on every read, and the output at 1.50 s is 0. Restart with the edited constant seeds the history with input 1 and gives output 0 both initially and at the next sample.
 
 ## Running an experiment
 
@@ -44,7 +54,7 @@ A proposed implementation translates the connected model into equations for the 
 
 Here `m` is the mass, `b` is the damping coefficient, `k` is the spring stiffness, and `F` is the applied force. The matrix is diagonal. For positive mass the evaluator reads `q' = v` and obtains `v'` by dividing the net force by `m`. The assembled equations stay in the numerical core. The pilot UI exposes block values and plots.
 
-If a supported block or feedback loop introduces a small, dense, nonsingular linear system, LU factorization with partial pivoting is a candidate. The factors can be reused for different right-hand sides while the coefficient matrix stays constant. The choice of a general matrix solver and the scope of instantaneous loop support are open. [LAPACK factorization](https://netlib.org/lapack/explore-html/db/d04/group__getrf_gaea332d65e208d833716b405ea2a1ab69.html) and [solve](https://netlib.org/lapack/explore-html/df/d36/group__getrs_gaacd7a8465c8cc0e4e8b88ba4b453630c.html)
+For a later extension that requires solving a small, dense, nonsingular linear system, LU factorization with partial pivoting is a candidate. The factors can be reused for different right-hand sides while the coefficient matrix stays constant. [LAPACK factorization](https://netlib.org/lapack/explore-html/db/d04/group__getrf_gaea332d65e208d833716b405ea2a1ab69.html) and [solve](https://netlib.org/lapack/explore-html/df/d36/group__getrs_gaacd7a8465c8cc0e4e8b88ba4b453630c.html)
 
 Keep the solver interchangeable behind the simulation API. Fixed-step forward Euler is a candidate for the first implementation. It would advance the state by adding the step size times the current derivative. The diagram, block equations, and experiment controls should be reusable with another solver. Rust is the preferred candidate for the core.
 
@@ -52,9 +62,11 @@ The performance priority after the pilot is one run of a large control diagram. 
 
 ### Feedback semantics
 
-In the pilot, the load's current position is already part of its state. At each step the controller uses that position to compute a force, which determines the next state. This closes the loop without inserting a delay into the measurement.
+In the pilot, the load's position output reads its current state. At each step the controller uses that position to compute a force. The force determines the state derivative, and the solver uses that derivative to advance the state. This feedback path can be evaluated at the current timestamp.
 
-A loop made entirely of instantaneous blocks raises a different question. With a sum `e = r - y` and a gain `y = 2*e`, the same-time values at `r = 3` are `e = 1` and `y = 2`. Substituting the previous sample of `y` would introduce a one-step delay and change the response. Whether the pilot solves such loops directly or reports them when assembling the diagram is open.
+A cycle of outputs that depend on current inputs creates simultaneous equations. With a sum `e = r - y` and a gain `y = 2*e`, the same-time values at `r = 3` are `e = 1` and `y = 2`. The pilot detects this cycle when compiling the diagram and reports the sum and gain before integration starts.
+
+A sample delay block is future work. An author would insert one explicitly to model an output that takes the previous sample's input and uses a configured initial value at the first sample. Inserting a delay in the sum and gain loop would change its equations and response.
 
 ## Standalone execution
 
@@ -62,7 +74,4 @@ A longer-term goal is to compile a diagram to native code or WebAssembly and run
 
 ## Open design questions
 
-- Which equation forms should the first custom-block language accept, and how should authors specify initial conditions for higher-order equations?
-- How should a differentiator initialize its output and handle a discontinuous input?
-- Which instantaneous feedback loops, if any, should the first solver support?
 - Does a pilot installation need vector signals and a multiplexer? The reference experiment uses sums for forces and overlays separate traces for comparison.
