@@ -1,11 +1,32 @@
 # Task tracker
 
-Each task lives in its own Markdown file in this directory. Use the next unused numeric ID and a short English title, for example `0001-agree-pilot-scope.md`. Keep the ID and filename stable as work progresses. List new tasks below.
+Each task lives in its own Markdown file. Start with the model format while the architect works through the remaining scope decisions. The Python client and browser observer can proceed separately once the server API is available.
 
-## Tasks
+## Model and solver
 
 - [0001 · Agree on the pilot scope](0001-agree-pilot-scope.md)
+- [0002 · Define and round-trip a block diagram](0002-model-format.md)
+- [0003 · Implement the starter block library](0003-starter-blocks.md)
+- [0004 · Evaluate user-defined equation blocks](0004-equation-blocks.md)
+- [0005 · Compile subsystems and feedback](0005-compile-diagrams.md)
+- [0006 · Advance the model with a replaceable solver](0006-solver-interface.md)
+
+## Run the pilot
+
+- [0007 · Control the simulation lifecycle](0007-run-lifecycle.md)
+- [0008 · Expose runs through the simulation server](0008-simulation-server.md)
+- [0009 · Build and run a diagram from Python](0009-python-client.md)
+- [0010 · Observe a running model in the browser](0010-browser-observer.md)
+- [0011 · Verify the closed-loop pilot end to end](0011-pilot-experiment.md)
+
+## Follow-up work
+
+- [0012 · Edit block diagrams graphically](0012-graphical-editor.md)
+- [0013 · Export a standalone model](0013-standalone-export.md)
+- [0014 · Measure CPU and GPU execution for one large model](0014-large-model-performance.md)
 
 ## Writing a task
 
-Use the task title as the first heading. Give it one status from `Open`, `In progress`, or `Done`. Describe the outcome, link to the design passage that explains it, and list acceptance criteria a contributor can check. Keep status and acceptance updates in the task file.
+Use the next unused numeric ID and a short English filename. Keep that ID and filename stable. List the ticket here and track its status in the file as `Open`, `In progress`, or `Done`.
+
+Each ticket has a description, a goal, a proposed approach, and observable acceptance criteria. Link any prerequisite tickets and relevant design passages. The [architect](../.codex/agents/architect.toml) writes the approach, evaluates viable alternatives, and identifies decisions that affect implementation. The coder and reviewer use those same checks when working on the ticket.

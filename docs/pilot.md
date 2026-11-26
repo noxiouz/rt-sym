@@ -34,7 +34,9 @@ Overlay reference and measured position. In a separate run, apply a disturbance 
 
 ## Pilot checks
 
-- Start the local simulation server and connect from a Python script in a terminal. Build the diagram, save it, run it, and read the time and position samples with the graphical client closed. Using a proposed fixed step of 0.001 s, check the position at one second against the reference within 0.001 m.
+Run the server, Python client, and browser on one machine. Start the server on a loopback address with a port chosen for this run, and supply that address and port to both clients.
+
+- Connect from a Python script in a terminal. Build the diagram, save it, run it, and read the time and position samples with the graphical client closed. Using a proposed fixed step of 0.001 s, check the position at one second against the reference within 0.001 m.
 - During a Python-controlled run, connect a browser after the load has started to move. Display the reference and measured position. Compare a position sample in both clients at the same simulation time. Verify that the server rejects a pause command submitted by the observer.
 - Pause from Python, change a gain, and resume. The browser follows the pause and continuation of the same trace. The clock and accumulated states continue from the pause point, and earlier samples remain available. Restart from Python and check the initial conditions and trace origin.
 - When the graphical editor is available, open the saved diagram and start a run from the editor. Save a parameter edit and verify that a headless Python run of that diagram uses the edited value.

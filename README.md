@@ -1,12 +1,12 @@
 # rt-sym
 
-rt-sym is a simulator for control systems described by differential equations. A local server runs the model and exposes an API for building diagrams and controlling experiments. A Python script can run an experiment headlessly, and a browser can connect to observe its signals live.
+rt-sym is a simulator for control systems described by differential equations. Clients connect to the address of the server that runs the model. A Python script can build a diagram and run it headlessly, and a browser can connect to observe its signals live.
 
 The project is in the design stage. The first pilot follows a position controller from a change in its setpoint to the motion of a spring-mounted load.
 
 - [Product design](docs/design.md) covers model authoring, simulation controls, numerical execution, and standalone export.
 - [Pilot experiment](docs/pilot.md) gives the diagram, parameters, and expected results.
-- [Task tracker](tasks/README.md) holds project tasks as Markdown files.
+- [Task tracker](tasks/README.md) lists the pilot work in dependency order and links to each ticket.
 - [Agent instructions](AGENTS.md) describe how to work in this repository.
 
 rt-sym uses the [MIT license](LICENSE).

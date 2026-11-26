@@ -4,7 +4,9 @@ rt-sym models continuous-time control systems as connected blocks. A user should
 
 ## Simulation server and clients
 
-The simulation server runs as a separate process and can run on the user's machine. It owns the model graph and the active run, including the solver, simulation clock, block states, and recorded signal samples. Its API lets a client create and connect blocks, start and control a run, change parameters while paused, and read time-stamped samples as the calculation advances.
+Clients connect directly to a configurable server address. One server runs the entire simulation on its host. For a larger model, that host can be a compute machine while Python and the browser run on a laptop. The pilot exercises the same connection on one machine using a loopback address.
+
+The server owns the model graph, solver, simulation clock, block states, and recorded samples. Clients send model edits and run commands and receive time-stamped samples for the signals they select. The solver advances between commands independently of network round trips.
 
 A terminal script can build and run a model headlessly through the Python client. In the pilot, a browser can attach to that same run after it starts. It reads the current simulation time and block values and plots incoming samples. The browser has read-only access to that run. The server accepts run commands and parameter changes only from the controlling Python client.
 
@@ -40,9 +42,13 @@ A proposed implementation translates the connected model into equations for the 
 [0  m] [v'] = [F - b*v - k*q]
 ```
 
-Here `m` is the mass, `b` is the damping coefficient, `k` is the spring stiffness, and `F` is the applied force. At a given state the right-hand side can be evaluated, the derivatives obtained, and the state advanced. The matrix representation and how much of the diagram to assemble together are internal design decisions. The pilot UI exposes block values and plots. Equation and matrix inspection are outside its scope.
+Here `m` is the mass, `b` is the damping coefficient, `k` is the spring stiffness, and `F` is the applied force. The matrix is diagonal. For positive mass the evaluator reads `q' = v` and obtains `v'` by dividing the net force by `m`. The assembled equations stay in the numerical core. The pilot UI exposes block values and plots.
+
+If a supported block or feedback loop introduces a small, dense, nonsingular linear system, LU factorization with partial pivoting is a candidate. The factors can be reused for different right-hand sides while the coefficient matrix stays constant. The choice of a general matrix solver and the scope of instantaneous loop support are open. [LAPACK factorization](https://netlib.org/lapack/explore-html/db/d04/group__getrf_gaea332d65e208d833716b405ea2a1ab69.html) and [solve](https://netlib.org/lapack/explore-html/df/d36/group__getrs_gaacd7a8465c8cc0e4e8b88ba4b453630c.html)
 
 Keep the solver interchangeable behind the simulation API. Fixed-step forward Euler is a candidate for the first implementation. It would advance the state by adding the step size times the current derivative. The diagram, block equations, and experiment controls should be reusable with another solver. Rust is the preferred candidate for the core.
+
+The performance priority after the pilot is one run of a large control diagram. Profile the CPU implementation first to identify time spent evaluating blocks, solving any coupled equations, and recording outputs. A GPU experiment should use the same diagram, numerical accuracy, and recorded signals and include data transfer in its timing. [Large-model performance ticket](../tasks/0014-large-model-performance.md)
 
 ### Feedback semantics
 

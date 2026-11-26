@@ -6,11 +6,22 @@ Use a separate Git worktree for every new session. Reuse the worktree already at
 
 ## Repository records
 
-Write all repository documentation and project records in English, including design notes, task files, commit messages, and pull request text.
+Write all repository documentation and project records in English, including design notes, task files, commit messages, and pull request text. Use plain, factual language.
+
+Land documentation and task updates directly on local `main` from the session worktree. Pull requests are optional for features, for example when reviewers need to compare a layout change. A reviewer can also review the local diff.
 
 Start with the [product design](docs/design.md) and the [pilot experiment](docs/pilot.md). Keep agreed behavior, implementation proposals, and open questions distinct. When a decision changes, update the relevant design passage and any affected task.
 
 Track work in [tasks/](tasks/README.md), with one Markdown file per task. Follow the naming and status conventions there. For work covered by an existing task, update that file as its status or acceptance criteria change.
+
+## Working from a ticket
+
+The primary agent acts as team lead. Choose a ticket whose prerequisites are met, coordinate the handoffs, and keep the task record and final checks together.
+
+1. Delegate the technical approach for a new or materially revised ticket to the [architect](.codex/agents/architect.toml). The architect compares viable solutions and writes the proposed approach and technical acceptance checks in the ticket.
+2. Use a [specialist](.codex/agents/specialist.toml) when a specific question needs domain evidence, such as a numerical reference value. The architect or reviewer uses that evidence in their decision.
+3. Assign implementation to the [coder](.codex/agents/coder.toml). The coder works against the ticket and returns the changes and verification results.
+4. Assign the resulting diff to a separate [reviewer](.codex/agents/reviewer.toml). The reviewer checks the acceptance criteria and reports findings. The lead marks the ticket done after the checks pass and the findings are addressed.
 
 ## Verification
 
