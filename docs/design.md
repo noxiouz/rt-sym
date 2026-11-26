@@ -22,6 +22,21 @@ Users can define blocks with differential equations. In the pilot, the author de
 
 A group of connected blocks can become a named, reusable subsystem with exposed inputs and outputs. A diagram can contain multiple instances of its definition. For example, two axes of a larger installation can use the same controller definition with separate measurements and commands. Each instance owns its state, including the state of any integrator inside it. The editor and Python must both be able to address signals from a particular instance.
 
+### Starter block declarations
+
+An executable version-1 built-in definition names one of the operations below. Each operation declares its exact set of input names, parameters, and continuous states. Every operation declares one output named `y`. Definition values supply defaults, and instances can override them by name.
+
+| Operation | Inputs | Parameters | Continuous states | Output |
+| --- | --- | --- | --- | --- |
+| `constant` | None | `value` | None | `value` at every time |
+| `step` | None | `time`, `before`, `after` | None | `before` for times strictly earlier than `time`, then `after` |
+| `signed_sum` | One or more named inputs | A parameter of the same name for each input with a value of -1 or 1 | None | Sum of each input multiplied by its sign |
+| `gain` | `u` | `gain` | None | `gain * u` |
+| `integrator` | `u` | None | `x` | Current state `x`, with state derivative `x' = u` |
+| `differentiator` | `u` | None | None | Backward difference over accepted samples |
+
+The signed sum, gain, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
+
 ### Differentiator
 
 The differentiator outputs zero at startup and restart. At that timestamp it seeds its sample history with the current input. For a new candidate timestamp `t_n`, its output depends on the current candidate input `u_n` through the backward difference `(u_n - u_prev) / (t_n - t_prev)`. Here `u_prev` is the input at the most recent accepted timestamp strictly before `t_n`.

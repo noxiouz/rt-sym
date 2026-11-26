@@ -1,0 +1,338 @@
+//! Scalar block evaluation for the pilot.
+
+use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+pub type Values = BTreeMap<String, f64>;
+
+/// Values supplied by the caller at one evaluation time.
+pub struct Evaluation<'a> {
+    pub time: f64,
+    pub inputs: &'a Values,
+    pub state: &'a Values,
+}
+
+/// Named evaluations and same-time output dependencies for an executable block.
+pub trait BlockEvaluator {
+    fn output_inputs(&self, output: &str) -> Result<&BTreeSet<String>, BlockError>;
+
+    fn output(&self, output: &str, values: &Evaluation<'_>) -> Result<f64, BlockError>;
+
+    fn derivative(&self, state: &str, values: &Evaluation<'_>) -> Result<f64, BlockError>;
+}
+
+#[derive(Debug)]
+pub struct BlockError(String);
+
+impl BlockError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for BlockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BlockError {}
+
+/// One resolved instance of a pilot built-in block.
+#[derive(Debug)]
+pub struct BuiltIn {
+    operation: Operation,
+    parameters: Values,
+    initial_state: Values,
+    output_inputs: BTreeSet<String>,
+    last_sample: Option<Sample>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Operation {
+    Constant,
+    Step,
+    SignedSum,
+    Gain,
+    Integrator,
+    Differentiator,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    time: f64,
+    input: f64,
+    output: f64,
+}
+
+impl BuiltIn {
+    /// Resolve the instance's definition and apply its overrides.
+    pub fn resolve(document: &Document, instance: &Instance) -> Result<Self, BlockError> {
+        let definition = document
+            .definitions
+            .get(&instance.definition)
+            .ok_or_else(|| error(format_args!("unknown definition {:?}", instance.definition)))?;
+        let DefinitionKind::BuiltIn { operation } = &definition.kind else {
+            return Err(error(format_args!(
+                "definition {:?} is not built-in",
+                instance.definition
+            )));
+        };
+        let kind = match operation.as_str() {
+            "constant" => Operation::Constant,
+            "step" => Operation::Step,
+            "signed_sum" => Operation::SignedSum,
+            "gain" => Operation::Gain,
+            "integrator" => Operation::Integrator,
+            "differentiator" => Operation::Differentiator,
+            _ => {
+                return Err(error(format_args!(
+                    "unsupported built-in operation {operation:?}"
+                )))
+            }
+        };
+        kind.validate_declarations(operation, definition)?;
+
+        let parameters = resolve_values(
+            operation,
+            "parameter",
+            &definition.parameters,
+            &instance.parameters,
+        )?;
+        let initial_state = resolve_values(
+            operation,
+            "initial state",
+            &definition.initial_state,
+            &instance.initial_state,
+        )?;
+        if let Operation::SignedSum = kind {
+            validate_signs(&definition.parameters)?;
+            validate_signs(&parameters)?;
+        }
+        let output_inputs = match kind {
+            Operation::SignedSum | Operation::Gain | Operation::Differentiator => {
+                definition.inputs.clone()
+            }
+            _ => BTreeSet::new(),
+        };
+        Ok(Self {
+            operation: kind,
+            parameters,
+            initial_state,
+            output_inputs,
+            last_sample: None,
+        })
+    }
+
+    /// The caller uses these values to initialize or restart its continuous state.
+    pub fn initial_state(&self) -> &Values {
+        &self.initial_state
+    }
+
+    /// Commit the sampled behavior of this instance at an accepted timestamp.
+    /// Repeated calls at that timestamp leave the committed sample unchanged.
+    pub fn accept_sample(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
+        if let Operation::Differentiator = self.operation {
+            if let SampleEvaluation::Candidate(sample) = self.differentiator_sample(values)? {
+                self.last_sample = Some(sample);
+            }
+        }
+        Ok(())
+    }
+
+    /// Seed the differentiator from the current input at a new run's start time.
+    /// Continuous state is initialized separately by the caller.
+    pub fn restart(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
+        if let Operation::Differentiator = self.operation {
+            self.last_sample = Some(Sample {
+                time: finite_time(values.time)?,
+                input: value(values.inputs, "input", "u")?,
+                output: 0.0,
+            });
+        }
+        Ok(())
+    }
+
+    fn differentiator_sample(
+        &self,
+        values: &Evaluation<'_>,
+    ) -> Result<SampleEvaluation, BlockError> {
+        let time = finite_time(values.time)?;
+        let previous = match self.last_sample {
+            Some(previous) if time == previous.time => {
+                return Ok(SampleEvaluation::Accepted(previous.output));
+            }
+            Some(previous) if time < previous.time => {
+                return Err(error(format_args!(
+                    "sample time {time} precedes accepted time {}",
+                    previous.time
+                )));
+            }
+            previous => previous,
+        };
+        let input = value(values.inputs, "input", "u")?;
+        let output = if let Some(previous) = previous {
+            let elapsed = time - previous.time;
+            if !elapsed.is_finite() {
+                return Err(error("non-finite elapsed sample time"));
+            }
+            finite_result((input - previous.input) / elapsed)?
+        } else {
+            0.0
+        };
+        Ok(SampleEvaluation::Candidate(Sample {
+            time,
+            input,
+            output,
+        }))
+    }
+}
+
+enum SampleEvaluation {
+    Accepted(f64),
+    Candidate(Sample),
+}
+
+impl BlockEvaluator for BuiltIn {
+    fn output_inputs(&self, output: &str) -> Result<&BTreeSet<String>, BlockError> {
+        if output != "y" {
+            return Err(error(format_args!("unknown output {output:?}")));
+        }
+        Ok(&self.output_inputs)
+    }
+
+    fn output(&self, output: &str, values: &Evaluation<'_>) -> Result<f64, BlockError> {
+        self.output_inputs(output)?;
+        let result = match self.operation {
+            Operation::Constant => self.parameters["value"],
+            Operation::Step => {
+                if finite_time(values.time)? < self.parameters["time"] {
+                    self.parameters["before"]
+                } else {
+                    self.parameters["after"]
+                }
+            }
+            Operation::SignedSum => {
+                let mut sum = 0.0;
+                for (input, sign) in &self.parameters {
+                    sum += sign * value(values.inputs, "input", input)?;
+                }
+                sum
+            }
+            Operation::Gain => self.parameters["gain"] * value(values.inputs, "input", "u")?,
+            Operation::Integrator => value(values.state, "state", "x")?,
+            Operation::Differentiator => match self.differentiator_sample(values)? {
+                SampleEvaluation::Accepted(output) => output,
+                SampleEvaluation::Candidate(sample) => sample.output,
+            },
+        };
+        finite_result(result)
+    }
+
+    fn derivative(&self, state: &str, values: &Evaluation<'_>) -> Result<f64, BlockError> {
+        match self.operation {
+            Operation::Integrator if state == "x" => value(values.inputs, "input", "u"),
+            _ => Err(error(format_args!("unknown continuous state {state:?}"))),
+        }
+    }
+}
+
+impl Operation {
+    fn validate_declarations(self, name: &str, definition: &Definition) -> Result<(), BlockError> {
+        let (inputs, parameters, states): (&[&str], &[&str], &[&str]) = match self {
+            Self::Constant => (&[], &["value"], &[]),
+            Self::Step => (&[], &["after", "before", "time"], &[]),
+            Self::SignedSum => (&[], &[], &[]),
+            Self::Gain => (&["u"], &["gain"], &[]),
+            Self::Integrator => (&["u"], &[], &["x"]),
+            Self::Differentiator => (&["u"], &[], &[]),
+        };
+        check_names(name, "outputs", definition.outputs.iter(), &["y"])?;
+        check_names(
+            name,
+            "continuous states",
+            definition.initial_state.keys(),
+            states,
+        )?;
+        if let Self::SignedSum = self {
+            if definition.inputs.is_empty() || !definition.parameters.keys().eq(&definition.inputs)
+            {
+                return Err(error(
+                    "signed_sum requires at least one input and a sign parameter for each input",
+                ));
+            }
+        } else {
+            check_names(name, "inputs", definition.inputs.iter(), inputs)?;
+            check_names(name, "parameters", definition.parameters.keys(), parameters)?;
+        }
+        Ok(())
+    }
+}
+
+fn check_names<'a>(
+    operation: &str,
+    field: &str,
+    names: impl Iterator<Item = &'a String>,
+    expected: &[&str],
+) -> Result<(), BlockError> {
+    if names.map(String::as_str).eq(expected.iter().copied()) {
+        Ok(())
+    } else {
+        Err(error(format_args!(
+            "operation {operation:?} requires {field} {expected:?}"
+        )))
+    }
+}
+
+fn resolve_values(
+    operation: &str,
+    kind: &str,
+    defaults: &Values,
+    overrides: &Values,
+) -> Result<Values, BlockError> {
+    validate_values(operation, kind, defaults, None).map_err(error)?;
+    validate_values(operation, kind, overrides, Some(defaults)).map_err(error)?;
+    let mut values = defaults.clone();
+    values.extend(overrides.iter().map(|(name, value)| (name.clone(), *value)));
+    Ok(values)
+}
+
+fn validate_signs(parameters: &Values) -> Result<(), BlockError> {
+    for (input, sign) in parameters {
+        if *sign != -1.0 && *sign != 1.0 {
+            return Err(error(format_args!(
+                "signed_sum sign for input {input:?} must be -1 or 1"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn value(values: &Values, kind: &str, name: &str) -> Result<f64, BlockError> {
+    match values.get(name) {
+        Some(value) if value.is_finite() => Ok(*value),
+        Some(_) => Err(error(format_args!("non-finite {kind} {name:?}"))),
+        None => Err(error(format_args!("missing {kind} {name:?}"))),
+    }
+}
+
+fn finite_time(time: f64) -> Result<f64, BlockError> {
+    if time.is_finite() {
+        Ok(time)
+    } else {
+        Err(error("non-finite evaluation time"))
+    }
+}
+
+fn finite_result(result: f64) -> Result<f64, BlockError> {
+    if result.is_finite() {
+        Ok(result)
+    } else {
+        Err(error("non-finite block output"))
+    }
+}
+
+fn error(message: impl fmt::Display) -> BlockError {
+    BlockError::new(message.to_string())
+}

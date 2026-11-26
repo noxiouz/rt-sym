@@ -1,4 +1,6 @@
-//! The versioned block diagram exchanged by rt-sym clients.
+//! The versioned block diagram and scalar block evaluation for rt-sym clients.
+
+pub mod blocks;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
