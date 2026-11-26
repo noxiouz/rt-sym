@@ -1,0 +1,116 @@
+//! Replaceable numerical steps over a compiled diagram.
+
+use crate::blocks::BlockError;
+use crate::diagram::{CompiledDiagram, Snapshot};
+
+/// A read-only evaluator for derivatives at a trial time and continuous state.
+pub type DerivativeEvaluator<'a> = dyn Fn(f64, &[f64]) -> Result<Vec<f64>, BlockError> + 'a;
+
+/// A stepping algorithm that proposes the continuous state after the realized elapsed time.
+pub trait Stepper {
+    fn step(
+        &self,
+        derivatives: &DerivativeEvaluator<'_>,
+        time: f64,
+        state: &[f64],
+        elapsed: f64,
+    ) -> Result<Vec<f64>, BlockError>;
+}
+
+/// Fixed-step forward Euler.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ForwardEuler;
+
+impl Stepper for ForwardEuler {
+    fn step(
+        &self,
+        derivatives: &DerivativeEvaluator<'_>,
+        time: f64,
+        state: &[f64],
+        elapsed: f64,
+    ) -> Result<Vec<f64>, BlockError> {
+        let rates = derivatives(time, state)?;
+        if rates.len() != state.len() {
+            return Err(BlockError::new(format!(
+                "expected {} derivatives, received {}",
+                state.len(),
+                rates.len()
+            )));
+        }
+        Ok(state
+            .iter()
+            .zip(rates)
+            .map(|(&value, rate)| value + elapsed * rate)
+            .collect())
+    }
+}
+
+/// An accepted endpoint and the diagram snapshot at that point.
+#[derive(Debug)]
+pub struct AcceptedStep {
+    pub time: f64,
+    pub state: Vec<f64>,
+    pub snapshot: Snapshot,
+}
+
+/// Propose and accept one step, retaining the prior sampled history on failure.
+///
+/// Initialize the diagram with [CompiledDiagram::restart] at the starting
+/// time and state before advancing. Adopt the returned time and state on success.
+/// The requested step size selects the floating-point endpoint. The stepper
+/// receives the representable elapsed time between the start and that endpoint.
+pub fn advance(
+    diagram: &mut CompiledDiagram,
+    stepper: &dyn Stepper,
+    time: f64,
+    state: &[f64],
+    step_size: f64,
+) -> Result<AcceptedStep, BlockError> {
+    if !time.is_finite() {
+        return Err(BlockError::new("step start time must be finite"));
+    }
+    if !step_size.is_finite() || step_size <= 0.0 {
+        return Err(BlockError::new("step size must be finite and positive"));
+    }
+    let end_time = time + step_size;
+    let elapsed = end_time - time;
+    if !end_time.is_finite() || !elapsed.is_finite() || elapsed <= 0.0 {
+        return Err(BlockError::new(format!(
+            "step size {step_size} cannot advance time {time} to a finite later time"
+        )));
+    }
+    let state_len = diagram.initial_state().len();
+    validate_state("current", state, state_len)?;
+    let candidate = stepper.step(
+        &|trial_time, trial_state| {
+            diagram
+                .evaluate(trial_time, trial_state)
+                .map(|snapshot| snapshot.derivatives)
+        },
+        time,
+        state,
+        elapsed,
+    )?;
+    validate_state("candidate", &candidate, state_len)?;
+    let snapshot = diagram.accept_sample(end_time, &candidate)?;
+    Ok(AcceptedStep {
+        time: end_time,
+        state: candidate,
+        snapshot,
+    })
+}
+
+fn validate_state(kind: &str, state: &[f64], expected: usize) -> Result<(), BlockError> {
+    if state.len() != expected {
+        return Err(BlockError::new(format!(
+            "expected {expected} {kind} state values, received {}",
+            state.len()
+        )));
+    }
+    if let Some(slot) = state.iter().position(|value| !value.is_finite()) {
+        return Err(BlockError::new(format!(
+            "non-finite {kind} state value at slot {slot}"
+        )));
+    }
+    Ok(())
+}
