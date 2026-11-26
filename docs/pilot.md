@@ -34,8 +34,9 @@ Overlay reference and measured position. In a separate run, apply a disturbance 
 
 ## Pilot checks
 
-- Build the diagram in Python from a terminal, save it, run it, and read the time and position samples. Using a proposed fixed step of 0.001 s, check the position at one second against the reference within 0.001 m.
-- Open the saved diagram in the editor, inspect a block's current value, and watch the two position traces appear during the run. Save a parameter edit and verify that a headless Python run of that diagram uses the edited value.
-- Pause after the load has started to move, change a gain, and resume. The clock and accumulated states continue from the pause point, and earlier samples remain available. Restart and check the initial conditions and trace origin.
+- Start the local simulation server and connect from a Python script in a terminal. Build the diagram, save it, run it, and read the time and position samples with the graphical client closed. Using a proposed fixed step of 0.001 s, check the position at one second against the reference within 0.001 m.
+- During a Python-controlled run, connect a browser after the load has started to move. Display the reference and measured position. Compare a position sample in both clients at the same simulation time. Verify that the server rejects a pause command submitted by the observer.
+- Pause from Python, change a gain, and resume. The browser follows the pause and continuation of the same trace. The clock and accumulated states continue from the pause point, and earlier samples remain available. Restart from Python and check the initial conditions and trace origin.
+- When the graphical editor is available, open the saved diagram and start a run from the editor. Save a parameter edit and verify that a headless Python run of that diagram uses the edited value.
 - Place two instances of the same PI subsystem in one diagram and drive them independently. Driving one with a nonzero error while the other receives zero must leave the second instance's initially zero integral at zero.
 - As a small independent Python check, drive an integrator with a constant input of 2 from an initial state of zero. Its output at 3 s should be 6 within numerical tolerance.

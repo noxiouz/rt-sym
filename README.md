@@ -1,6 +1,6 @@
 # rt-sym
 
-rt-sym is a simulator for control systems described by differential equations. The aim is to build a block diagram in a graphical editor or from Python, run the same model through either interface, and inspect how its signals evolve over time.
+rt-sym is a simulator for control systems described by differential equations. A local server runs the model and exposes an API for building diagrams and controlling experiments. A Python script can run an experiment headlessly, and a browser can connect to observe its signals live.
 
 The project is in the design stage. The first pilot follows a position controller from a change in its setpoint to the motion of a spring-mounted load.
 
