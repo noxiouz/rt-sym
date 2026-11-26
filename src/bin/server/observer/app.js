@@ -1,0 +1,336 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const form = byId("connect-form");
+const credential = byId("credential");
+const slider = byId("sample-index");
+const canvas = byId("plot");
+const signalList = byId("signal-list");
+const requestTimeout = 3000;
+const colors = ["#0c7771", "#9a471a", "#5555a0", "#a33164", "#356326", "#30618f"];
+const number = new Intl.NumberFormat("en-US", {maximumSignificantDigits: 10, useGrouping: false});
+function displayNumber(value) {
+  if (!Number.isFinite(value)) return "—";
+  const absolute = Math.abs(value);
+  return absolute >= 1e8 || (absolute > 0 && absolute < 1e-6)
+    ? value.toExponential(6)
+    : number.format(value);
+}
+const keyOf = (signal) => JSON.stringify([signal.instance, signal.member]);
+const valuesOf = (signals) => new Map(signals.map((signal) => [keyOf(signal), signal.value]));
+const labelOf = (signal) => [...signal.instance, signal.member]
+  .map((part) => /^[\p{L}\p{N}_-]+$/u.test(part) ? part : JSON.stringify(part))
+  .join(" / ");
+
+let active = null;
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const runId = byId("run-id").value;
+  const token = credential.value.trim();
+  if (!/^[1-9][0-9]*$/.test(runId) || !token) {
+    setConnection("Enter the run ID and observer credential.", true);
+    return;
+  }
+  if (active) {
+    active.abort.abort();
+    clearTimeout(active.timer);
+  }
+  credential.value = "";
+  const session = {
+    runId, token, abort: new AbortController(), timer: null,
+    generation: null, samples: [], signalInfo: new Map(), selected: new Set(),
+    live: new Map(), available: 0, followLatest: true,
+  };
+  active = session;
+  signalList.replaceChildren();
+  byId("observation").hidden = true;
+  byId("trace-status").textContent = "";
+  setConnection("Connecting…");
+  poll(session);
+});
+
+function setConnection(message, error = false) {
+  const status = byId("connection");
+  if (status.textContent !== message) status.textContent = message;
+  status.toggleAttribute("data-error", error);
+}
+
+async function read(session, resource) {
+  const request = new AbortController();
+  const cancel = () => request.abort();
+  if (session.abort.signal.aborted) cancel();
+  session.abort.signal.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => request.abort(new Error("Request timed out.")), requestTimeout);
+  try {
+    const response = await fetch(`/v1/runs/${session.runId}/${resource}`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: request.signal,
+    });
+    if (!response.ok) {
+      const error = new Error(response.status === 401 || response.status === 403
+        ? "The credential could not open this run."
+        : `The server returned HTTP ${response.status}.`);
+      error.credentialRejected = response.status === 401 || response.status === 403;
+      throw error;
+    }
+    return await response.json();
+  } catch (error) {
+    throw request.signal.reason ?? error;
+  } finally {
+    clearTimeout(timer);
+    session.abort.signal.removeEventListener("abort", cancel);
+  }
+}
+
+function setGeneration(session, generation) {
+  if (session.generation === generation) return;
+  if (session.generation !== null) {
+    byId("trace-status").textContent = `Trace restarted. Showing generation ${generation}.`;
+  }
+  session.generation = generation;
+  session.samples = [];
+  session.followLatest = true;
+  slider.value = "0";
+  byId("generation").textContent = generation;
+}
+
+async function poll(session) {
+  try {
+    const snapshot = await read(session, "snapshot");
+    if (session !== active) return;
+    const generation = snapshot.generation;
+    const start = generation === session.generation ? session.samples.length : 0;
+    const fetched = [];
+    for (let page = 0; page < 4; page += 1) {
+      const index = start + fetched.length;
+      const limit = Math.min(256, snapshot.sample_count - index);
+      if (limit <= 0) break;
+      const result = await read(session, `samples?generation=${generation}&index=${index}&limit=${limit}`);
+      if (session !== active) return;
+      if (result.reset || result.generation !== generation) {
+        session.timer = setTimeout(() => poll(session), 0);
+        return;
+      }
+      if (result.next_index !== index + result.samples.length ||
+          result.samples.some((sample, offset) => sample.index !== index + offset)) {
+        throw new Error("The server returned an inconsistent sample page.");
+      }
+      for (const sample of result.samples) {
+        fetched.push({ time: sample.time, values: valuesOf(sample.signals) });
+      }
+      if (result.samples.length < limit) break;
+    }
+    setGeneration(session, generation);
+    session.samples.push(...fetched);
+    showSnapshot(session, snapshot);
+    render(session);
+    setConnection(`Connected to run ${session.runId}`);
+  } catch (error) {
+    if (session !== active || session.abort.signal.aborted) return;
+    if (error.credentialRejected) {
+      session.token = "";
+      byId("observation").hidden = true;
+      setConnection(error.message, true);
+      return;
+    }
+    setConnection(`${error.message} Retrying…`, true);
+  }
+  session.timer = setTimeout(() => poll(session), 250);
+}
+
+function showSnapshot(session, snapshot) {
+  session.live = valuesOf(snapshot.signals);
+  session.available = snapshot.sample_count;
+  byId("mode").textContent = snapshot.mode === "running" ? "Running" : "Paused";
+  byId("model-time").textContent = displayNumber(snapshot.time);
+  const failure = byId("run-failure");
+  failure.hidden = !snapshot.failure;
+  failure.textContent = snapshot.failure || "";
+  byId("no-signals").hidden = snapshot.signals.length !== 0;
+  byId("outputs").hidden = snapshot.signals.length === 0;
+  byId("no-state").hidden = snapshot.state.length !== 0;
+  byId("state-table").hidden = snapshot.state.length === 0;
+  byId("state-values").replaceChildren(...snapshot.state.map((state) => {
+    const row = document.createElement("tr");
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.textContent = labelOf(state);
+    const value = document.createElement("td");
+    value.textContent = displayNumber(state.value);
+    row.append(name, value);
+    return row;
+  }));
+  for (const signal of snapshot.signals) {
+    const key = keyOf(signal);
+    if (session.signalInfo.has(key)) continue;
+    const label = document.createElement("label");
+    label.className = "signal-option";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.setAttribute("aria-hidden", "true");
+    const name = document.createElement("span");
+    name.textContent = labelOf(signal);
+    label.append(checkbox, swatch, name);
+    signalList.append(label);
+    session.signalInfo.set(key, { name: name.textContent, swatch });
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) session.selected.add(key);
+      else session.selected.delete(key);
+      render(session);
+    });
+  }
+  byId("observation").hidden = false;
+}
+
+slider.addEventListener("input", () => {
+  if (!active) return;
+  active.followLatest = Number(slider.value) === active.samples.length - 1;
+  render(active);
+});
+
+function render(session) {
+  const count = session.samples.length;
+  slider.disabled = count === 0;
+  slider.max = String(Math.max(0, count - 1));
+  if (session.followLatest) slider.value = slider.max;
+  const inspected = session.samples[Number(slider.value)];
+  const time = inspected ? `${displayNumber(inspected.time)} s` : "No samples";
+  slider.setAttribute("aria-valuetext", time);
+  byId("sample-time").textContent = time;
+  const loaded = count.toLocaleString("en-US");
+  const available = session.available.toLocaleString("en-US");
+  byId("sample-count").textContent = count < session.available
+    ? `${loaded} of ${available} accepted samples`
+    : `${loaded} accepted ${count === 1 ? "sample" : "samples"}`;
+
+  for (const item of session.signalInfo.values()) item.swatch.className = "swatch";
+  const rows = [];
+  const series = [...session.selected];
+  for (const [index, key] of series.entries()) {
+    const info = session.signalInfo.get(key);
+    info.swatch.classList.add(`series-${index % colors.length}`);
+    const row = document.createElement("tr");
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.textContent = info.name;
+    row.append(name);
+    for (const value of [session.live.get(key), inspected?.values.get(key)]) {
+      const cell = document.createElement("td");
+      cell.textContent = displayNumber(value);
+      row.append(cell);
+    }
+    rows.push(row);
+  }
+  byId("values").replaceChildren(...rows);
+  draw(session, series, inspected);
+}
+
+function draw(session, series, inspected) {
+  const { width, height } = canvas.getBoundingClientRect();
+  if (width === 0 || height === 0) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+
+  const empty = byId("plot-empty");
+  empty.hidden = series.length > 0 && session.samples.length > 0;
+  empty.textContent = series.length ? "Waiting for accepted samples." : "Select a signal to plot its accepted samples.";
+  if (!empty.hidden) return;
+
+  let lower = Infinity;
+  let upper = -Infinity;
+  for (const sample of session.samples) {
+    for (const key of series) {
+      const value = sample.values.get(key);
+      if (!Number.isFinite(value)) continue;
+      lower = Math.min(lower, value);
+      upper = Math.max(upper, value);
+    }
+  }
+  if (!Number.isFinite(lower)) {
+    empty.hidden = false;
+    empty.textContent = "The selected signals have no accepted values.";
+    return;
+  }
+
+  const magnitude = Math.max(Math.abs(lower), Math.abs(upper), Number.MIN_VALUE);
+  lower /= magnitude;
+  upper /= magnitude;
+  if (lower === upper) { lower -= 0.05; upper += 0.05; }
+  const left = width < 430 ? 58 : 74;
+  const top = 20;
+  const right = width - 18;
+  const bottom = height - 52;
+  const first = session.samples[0].time;
+  const last = session.samples[session.samples.length - 1].time;
+  const span = last - first;
+  const x = (time) => left + ((span ? (time - first) / span : 0) * (right - left));
+  const y = (value) => bottom - ((value / magnitude - lower) / (upper - lower)) * (bottom - top);
+  const tick = new Intl.NumberFormat("en-US", {maximumSignificantDigits: 4, notation: "compact"});
+  ctx.font = "12px system-ui";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#4a5d6b";
+  ctx.strokeStyle = "#d6e0e3";
+  ctx.lineWidth = 1;
+  ctx.textAlign = "right";
+  for (let i = 0; i <= 4; i += 1) {
+    const pixel = bottom - (i / 4) * (bottom - top);
+    ctx.beginPath();
+    ctx.moveTo(left, pixel);
+    ctx.lineTo(right, pixel);
+    ctx.stroke();
+    ctx.fillText(tick.format((lower + (i / 4) * (upper - lower)) * magnitude), left - 7, pixel, left - 9);
+  }
+  ctx.textAlign = "center";
+  const divisions = width < 430 ? 3 : 5;
+  for (let i = 0; i <= (span ? divisions : 0); i += 1) {
+    ctx.fillText(tick.format(first + span * i / divisions), left + (right - left) * i / divisions, bottom + 16);
+  }
+  ctx.fillText("Model time (s)", (left + right) / 2, bottom + 39);
+  ctx.textAlign = "left";
+  ctx.fillText("Value", left, 7);
+
+  if (inspected) {
+    ctx.strokeStyle = "#7b8d98";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x(inspected.time), top);
+    ctx.lineTo(x(inspected.time), bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  for (const [index, key] of series.entries()) {
+    ctx.strokeStyle = ctx.fillStyle = colors[index % colors.length];
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    let drawing = false;
+    for (const sample of session.samples) {
+      const value = sample.values.get(key);
+      if (!Number.isFinite(value)) { drawing = false; continue; }
+      if (drawing) ctx.lineTo(x(sample.time), y(value));
+      else ctx.moveTo(x(sample.time), y(value));
+      drawing = true;
+    }
+    ctx.stroke();
+    const value = inspected?.values.get(key);
+    if (Number.isFinite(value)) {
+      ctx.beginPath();
+      ctx.arc(x(inspected.time), y(value), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+new ResizeObserver(() => {
+  if (active) draw(active, [...active.selected], active.samples[Number(slider.value)]);
+}).observe(canvas.parentElement);

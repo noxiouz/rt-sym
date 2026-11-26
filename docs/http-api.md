@@ -15,7 +15,7 @@ socket_dir=$(mktemp -d /tmp/rt-sym.XXXXXX)
 cargo run --locked --bin rt-sym-server -- --unix-socket "$socket_dir/server.sock"
 ```
 
-The Unix readiness line is `unix:PATH`. To expose both transports, supply both options explicitly, for example `--unix-socket "$socket_dir/server.sock" --listen 127.0.0.1:0`. The process binds all requested listeners before printing the readiness lines or serving requests. In dual mode it prints the TCP line first. Both listeners share the same API, runs, and credentials. A browser uses the TCP URL.
+The Unix readiness line is `unix:PATH`. To expose both transports, supply both options explicitly, for example `--unix-socket "$socket_dir/server.sock" --listen 127.0.0.1:0`. The process binds all requested listeners before printing the readiness lines or serving requests. In dual mode it prints the TCP line first. Both listeners share the same API, runs, and credentials. Open the [browser observer](browser-observer.md) at the TCP URL followed by `/observer`.
 
 The socket path must be unoccupied. Startup preserves existing files, symlinks, and active or stale sockets. On Unix, SIGINT and SIGTERM request bounded graceful shutdown. The server removes its own socket entry on shutdown or a later startup failure when the entry still matches the type, device, and inode recorded at bind. A forced exit can leave the path occupied.
 

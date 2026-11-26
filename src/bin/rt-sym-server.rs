@@ -25,12 +25,16 @@ const MAX_PAGE_SIZE: usize = 512;
 #[path = "server/transport.rs"]
 mod transport;
 
+#[path = "server/observer.rs"]
+mod observer;
+
 fn main() -> Result<(), Box<dyn Error>> {
     transport::run(router())
 }
 
 fn router() -> Router {
     Router::new()
+        .merge(observer::routes())
         .route("/v1/runs", post(create))
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))

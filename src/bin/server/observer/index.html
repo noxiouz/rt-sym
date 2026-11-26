@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Run observer · rt-sym</title>
+  <link rel="stylesheet" href="/observer/style.css">
+  <script defer src="/observer/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-title">
+      <div><p class="brand">rt-sym</p><h1>Run observer</h1></div>
+      <p>Follow a run controlled from Python.</p>
+    </header>
+    <section class="panel attachment" aria-labelledby="attach-title">
+      <div class="attach-heading"><h2 id="attach-title">Connect to a run</h2><p>Use the run ID and its read-only credential.</p></div>
+      <form id="connect-form" method="post" autocomplete="off">
+        <label for="run-id">Run ID<input id="run-id" type="text" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
+        <label for="credential">Observer credential<input id="credential" type="password" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+        <button type="submit">Connect</button>
+      </form>
+      <p id="connection" role="status">Disconnected</p>
+    </section>
+
+    <section id="observation" aria-label="Run observation" hidden>
+      <dl class="metrics panel">
+        <div><dt>Run mode</dt><dd id="mode"></dd></div>
+        <div><dt>Live model time</dt><dd><span id="model-time"></span> <span class="unit">s</span></dd></div>
+        <div><dt>Trace generation</dt><dd id="generation"></dd></div>
+      </dl>
+      <p id="run-failure" class="failure" hidden></p>
+      <p id="trace-status" class="trace-status" role="status"></p>
+
+      <p id="no-signals" class="trace-status" hidden>This run declares no output signals.</p>
+      <div id="outputs" class="workspace">
+        <section class="panel signals-panel" aria-labelledby="signals-title">
+          <h2 id="signals-title">Signals</h2>
+          <p>Choose signals to compare on the plot.</p>
+          <fieldset id="signal-controls">
+            <legend class="visually-hidden">Signals to plot</legend>
+            <div id="signal-list"></div>
+          </fieldset>
+        </section>
+
+        <section class="panel plot-panel" aria-labelledby="trace-title">
+          <div class="plot-heading"><h2 id="trace-title">Accepted trace</h2><span id="sample-count"></span></div>
+          <div class="chart">
+            <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
+            <p id="plot-empty">Select a signal to plot its accepted samples.</p>
+          </div>
+          <label class="sample-label" for="sample-index">Inspect accepted sample <output id="sample-time" for="sample-index"></output></label>
+          <input id="sample-index" type="range" min="0" max="0" value="0" disabled>
+          <div class="table-wrap">
+            <table>
+              <caption class="visually-hidden">Live values and values at the inspected accepted sample</caption>
+              <thead><tr><th scope="col">Signal</th><th scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>
+              <tbody id="values"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      <section class="panel state-panel" aria-labelledby="state-title">
+        <h2 id="state-title">Live continuous state</h2>
+        <p id="no-state" hidden>This run declares no continuous state.</p>
+        <table id="state-table" hidden>
+          <thead><tr><th scope="col">State</th><th scope="col">Live value</th></tr></thead>
+          <tbody id="state-values"></tbody>
+        </table>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
