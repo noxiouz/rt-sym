@@ -1,11 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  emptyDocument, emptyGraph, endpoint, group, readDocument, starters, wire, wirePath,
+  emptyDocument, emptyGraph, endpoint, group, identifierLabel, readDocument, scopeDefinition, starters, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("visible qualified names distinguish whitespace, controls and literal escapes", () => {
+  const ids = ["pump A", "pump  A", String.raw`pump\u0020\u0020A`, "pump\tA", String.raw`pump\tA`, "pump\n", "channel/1"];
+  const labels = ids.map(identifierLabel);
+  assert.equal(labels[0], "pump A");
+  assert.equal(labels[1], String.raw`"pump\u0020\u0020A"`);
+  assert.equal(new Set(labels).size, ids.length);
+  for (const [index, label] of labels.entries()) {
+    assert.equal(label.startsWith('"') ? JSON.parse(label) : label, ids[index]);
+  }
+});
+
+test("grouping a Scope preserves shared source fan-out and optional channels", () => {
+  const model = emptyDocument();
+  model.definitions.source = starters.constant;
+  model.definitions.scope = scopeDefinition(3);
+  model.root.instances = { source: instance("source"), scope: instance("scope") };
+  for (const port of ["in1", "in2"]) {
+    assert.equal(wire(model.root, endpoint("source", "y"), endpoint("scope", port)), "connected");
+  }
+  const existing = model.root.connections[0];
+  assert.equal(wire(model.root, endpoint("source", "y"), endpoint("scope", "in1")), "unchanged");
+  assert.equal(model.root.connections[0], existing);
+  group(model, model.root, null, new Set(["scope"]), "measurement");
+  const grouped = model.definitions.measurement;
+  assert.deepEqual(grouped.outputs, []);
+  assert.equal(grouped.inputs.length, 1);
+  assert.deepEqual(grouped.bindings.inputs[grouped.inputs[0]], [
+    endpoint("scope", "in1"), endpoint("scope", "in2"),
+  ]);
+  assert.deepEqual(readDocument(JSON.stringify(model)), model);
+});
 
 test("v1 imports preserve duplicate declaration arrays and reject undefined ports", () => {
   const model = emptyDocument();
@@ -54,7 +86,7 @@ test("grouping preserves the enclosing binding and both internal and external fa
   assert.deepEqual(enclosing.bindings.inputs.u, [endpoint("pi", "u"), endpoint("side", "u")]);
   assert.deepEqual(enclosing.bindings.outputs.y, endpoint("pi", "y"));
   assert.deepEqual(graph.connections.map(({ source }) => source), [endpoint("pi", "y"), endpoint("pi", "y")]);
-  assert(wire(graph, endpoint("pi", "y"), endpoint("side", "u"), enclosing));
+  assert.equal(wire(graph, endpoint("pi", "y"), endpoint("side", "u"), enclosing), "replaced");
   assert.deepEqual(enclosing.bindings.inputs.u, [endpoint("pi", "u")]);
   assert.deepEqual(readDocument(JSON.stringify(model)), model);
 });

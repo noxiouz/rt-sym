@@ -7,6 +7,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/observer", get(page))
         .route("/editor/monitor", get(monitor))
+        .route("/editor/scope", get(page))
         .route("/observer/app.js", get(script))
         .route("/observer/style.css", get(styles))
 }

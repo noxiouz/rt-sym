@@ -44,6 +44,29 @@ The trace panel uses the read-only observer for accepted samples. Select signals
 
 **Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
 
+## Plot signals with Scope
+
+Choose **Scope** in the block library and place it on the schematic. It starts with inputs `in1` and `in2`. Set **Scope channels** before choosing the starter to create a different number of inputs. A saved Scope definition keeps its existing ports. Any input can remain unwired.
+
+Wire the signals you want to compare, then click the Scope block title or activate it with Enter or Space. A separate browser tab opens with the connected channels selected. Click the same Scope again to return to its existing tab. If the browser blocks the new tab, allow pop-ups for the editor and try again. The legend identifies each channel and its qualified source. Two channels wired to the same source still have separate legend entries. Use the slider to inspect an accepted sample by index. The trace includes samples before you opened the Scope. Restart begins a fresh trace generation. The editor stays open with its run controls and general trace selection.
+
+After **Return to draft**, the Scope tab can still inspect the last paused run. The trace belongs to the draft you ran. Moving blocks keeps it available. Rewiring, changing a draft value, or opening a document clears existing Scope tabs. Creating a run attaches open Scope tabs for the unchanged draft. A Scope tab that is already connected can keep observing its run after you close the editor.
+
+Open this instrumented pilot in the editor, create a run, and advance 1000 steps. The Scope shows the reference at 1 and position at about 0.4483 m at accepted index 1000.
+
+```sh
+PYTHONPATH=python python3 - <<'PYTHON'
+from rt_sym.pilot import build_pilot
+
+diagram = build_pilot()
+diagram.add_builtin("position_scope", "scope", inputs=["reference", "position"], outputs=[])
+diagram.root.add_instance("position_scope", "position_scope")
+diagram.root.connect(("reference", "y"), ("position_scope", "reference"))
+diagram.root.connect(("plant", "q"), ("position_scope", "position"))
+diagram.save("/tmp/pilot-with-scope.json")
+PYTHON
+```
+
 ## Check the pilot round trip
 
 Save a full PI model with a nonzero disturbance from Python.

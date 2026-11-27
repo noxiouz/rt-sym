@@ -164,6 +164,7 @@ fn generate(diagram: &CompiledDiagram) -> Result<String, crate::blocks::BlockErr
             Executable::BuiltIn(block) => {
                 let (operation, parameters) = block.resolved_operation();
                 match operation {
+                    Operation::Scope => unreachable!("scope has no scheduled output"),
                     Operation::Differentiator => {
                         let input = output_input(output, "u");
                         writeln!(source, "    let sample = sample_at(time, {input}, history[{sampled}])?;\n    {destination} = sample.output;\n    endpoint.history[{sampled}] = Some(sample);").unwrap();

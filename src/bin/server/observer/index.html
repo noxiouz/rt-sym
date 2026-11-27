@@ -5,11 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Run observer · rt-sym</title>
   <link rel="stylesheet" href="/observer/style.css">
-  <script defer src="/observer/app.js"></script>
+  <script type="module" src="/observer/app.js"></script>
 </head>
 <body>
   <main>
-    <header class="page-title">
+    <header id="scope-heading" class="page-title" hidden>
+      <div><p class="brand">rt-sym</p><h1 id="scope-name">Scope</h1></div>
+    </header>
+    <p id="scope-status" class="trace-status" role="status" hidden></p>
+    <header class="page-title observer-heading">
       <div><p class="brand">rt-sym</p><h1>Run observer</h1></div>
       <p>Follow a run controlled from Python.</p>
     </header>

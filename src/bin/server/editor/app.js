@@ -1,6 +1,6 @@
 import {
-  availableName, emptyDocument, endpoint, endpointKey, entries, group, initialLayout,
-  readDocument, setEntry, starters, wire, wirePath, wouldRecurse,
+  availableName, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
+  readDocument, scopeDefinition, setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
 
 const byId = (id) => document.getElementById(id);
@@ -9,6 +9,7 @@ const surface = byId("surface");
 const wires = byId("wires");
 const inspector = byId("inspector");
 const monitor = byId("monitor");
+const scopeCount = byId("scope-count");
 const library = byId("block-library");
 const svgNamespace = "http://www.w3.org/2000/svg";
 
@@ -20,6 +21,9 @@ let selected = new Set();
 let placement = null;
 let pendingWire = null;
 let run = null;
+let retainedObserver = null;
+const scopeWindows = new Map();
+const invalidatedScopeWindows = new WeakSet();
 let busy = false;
 let fileName = "diagram.json";
 let portElements = new Map();
@@ -65,7 +69,7 @@ function positions(graph) {
 }
 
 function namePath(path) {
-  return path.map((part) => /^[\p{L}\p{N}_-]+$/u.test(part) ? part : JSON.stringify(part)).join(" / ");
+  return path.map(identifierLabel).join(" / ");
 }
 
 function setScope(path) {
@@ -79,6 +83,7 @@ function setScope(path) {
 }
 
 function setDocument(document, name) {
+  draftChanged();
   draft = document;
   fileName = name;
   layouts = new WeakMap();
@@ -128,19 +133,24 @@ byId("save-document").addEventListener("click", () => {
 
 byId("up").addEventListener("click", () => setScope(scope.slice(0, -1)));
 
-function definitionLabel(id) {
-  if (/^[\p{L}\p{M}\p{N}_.+'()-]+(?: [\p{L}\p{M}\p{N}_.+'()-]+)*$/u.test(id)) return id;
-  return JSON.stringify(id).replace(/[\s\p{Cc}\p{Cf}]/gu, (character) =>
-    character.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+function validScopeCount() {
+  const count = scopeCount.valueAsNumber;
+  if (Number.isSafeInteger(count) && count >= 1 && count <= 1000) return count;
+  placement = null;
+  updateTools();
+  message("Enter a scope channel count from 1 to 1000.", true);
+  scopeCount.focus();
+  return null;
 }
 
 function libraryButton(kind, key, definition) {
   const label = kind === "starter"
-    ? key[0].toUpperCase() + key.slice(1).replaceAll("_", " ") : definitionLabel(key);
+    ? key[0].toUpperCase() + key.slice(1).replaceAll("_", " ") : identifierLabel(key);
   const control = button(undefined, (event) => {
     if (!canEdit()) return;
-    placement = { kind, key };
     pendingWire = null;
+    if (kind === "starter" && key === "scope" && validScopeCount() === null) return;
+    placement = { kind, key };
     updateTools();
     viewport.focus({ preventScroll: event.detail !== 0 });
     message(`Selected ${label}. Click the diagram or press Enter to place it. Escape cancels.`);
@@ -163,23 +173,28 @@ function showLibrary(definitionId) {
 }
 
 function placeAt(position) {
-  if (!placement || !canEdit()) return;
-  const { graph } = currentGraph();
+  if (!placement || !canEdit()) return false;
   const { kind, key } = placement;
+  const isScopeStarter = kind === "starter" && key === "scope";
+  const count = isScopeStarter ? validScopeCount() : null;
+  if (isScopeStarter && count === null) return false;
+  const { graph } = currentGraph();
   let definitionId = key;
   if (kind === "starter") {
     definitionId = availableName(draft.definitions, key);
-    setEntry(draft.definitions, definitionId, structuredClone(starters[key]));
+    setEntry(draft.definitions, definitionId, isScopeStarter ? scopeDefinition(count) : structuredClone(starters[key]));
   }
   const id = availableName(graph.instances, key);
   const layout = positions(graph);
   setEntry(graph.instances, id, { definition: definitionId, parameters: {}, initial_state: {} });
   layout.set(id, position);
+  draftChanged();
   placement = null;
   chosen = id;
   selected.clear();
   render();
   message(`Placed ${id}.`);
+  return true;
 }
 
 document.addEventListener("keydown", (event) => {
@@ -208,8 +223,7 @@ viewport.addEventListener("keydown", (event) => {
     const { graph } = currentGraph();
     const layout = positions(graph);
     const y = Math.max(viewport.scrollTop + 35, ...Array.from(layout.values(), (position) => position.y + 130));
-    placeAt({ x: viewport.scrollLeft + 32, y });
-    viewport.scrollTop = Math.max(0, y - 40);
+    if (placeAt({ x: viewport.scrollLeft + 32, y })) viewport.scrollTop = Math.max(0, y - 40);
   } else if (event.key === "Escape") {
     pendingWire = null;
     updateTools();
@@ -233,6 +247,7 @@ byId("group").addEventListener("click", () => {
     selected.clear();
     pendingWire = null;
     chosen = wrapper;
+    draftChanged();
     placement = null;
     render();
     message(`Grouped blocks into ${wrapper}.`);
@@ -254,6 +269,7 @@ byId("delete-block").addEventListener("click", () => {
   graph.connections = graph.connections.filter(({ source, destination }) =>
     source.instance !== chosen && destination.instance !== chosen);
   delete graph.instances[chosen];
+  draftChanged();
   positions(graph).delete(chosen);
   selected.delete(chosen);
   chosen = null;
@@ -273,11 +289,16 @@ function pickPort(side, pointer) {
   } else if (pendingWire) {
     const { graph, definition } = currentGraph();
     try {
-      const replaced = wire(graph, pendingWire, pointer, definition);
+      const result = wire(graph, pendingWire, pointer, definition);
       pendingWire = null;
       updateTools();
+      if (result === "unchanged") {
+        message("These ports are already connected.");
+        return;
+      }
+      draftChanged();
       drawWires();
-      message(replaced ? "Replaced the input's previous connection." : "Connected the ports.");
+      message(result === "replaced" ? "Replaced the input's previous connection." : "Connected the ports.");
     } catch (error) {
       message(error.message, true);
     }
@@ -317,8 +338,17 @@ function portButton(side, id, name) {
 }
 
 let blockDrag = null;
+let scopePress = null;
+
+function trackScopePress(event) {
+  if (scopePress?.pointer !== event.pointerId) return;
+  if (Math.hypot(event.clientX - scopePress.x, event.clientY - scopePress.y) >= 4) {
+    scopePress.moved = true;
+  }
+}
 
 document.addEventListener("pointermove", (event) => {
+  trackScopePress(event);
   const drag = blockDrag;
   if (!drag || drag.pointer !== event.pointerId) return;
   const x = Math.max(15, event.clientX - drag.offsetX);
@@ -334,6 +364,8 @@ document.addEventListener("pointermove", (event) => {
 for (const event of ["pointerup", "pointercancel"]) {
   document.addEventListener(event, (pointer) => {
     if (blockDrag?.pointer === pointer.pointerId) blockDrag = null;
+    if (event === "pointerup") trackScopePress(pointer);
+    else if (scopePress?.pointer === pointer.pointerId) scopePress = null;
   });
 }
 
@@ -358,6 +390,7 @@ function moveBlock(block, { x, y }) {
 }
 
 const blockMarks = new Map([
+  ["scope", { path: "M2 4H22V18H2Z M5 13H8L11 8L14 14L17 10H19" }],
   ["constant", { path: "M3 18V4 M3 18H21 M6 8H20" }],
   ["step", { path: "M3 18V4 M3 18H21 M5 14H11V7H20" }],
   ["signed_sum", { text: "Σ" }],
@@ -395,11 +428,27 @@ function blockElement(id, instance, position) {
   block.dataset.instance = id;
   moveBlock(block, position);
   const header = element("div", undefined, "block-head");
-  const name = button(id, () => {
+  const isScope = definition.kind === "built_in" && definition.operation === "scope";
+  function selectBlock() {
     chosen = id;
     updateTools();
     renderInspector();
-  });
+    if (isScope) openScopeWindow(id, definition);
+  }
+  const name = button(id, selectBlock);
+  if (isScope) {
+    block.classList.add("scope-block");
+    block.addEventListener("pointerdown", (event) => {
+      scopePress = event.button === 0 && !event.target.closest("button, input")
+        ? { block, pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+        : null;
+    });
+    block.addEventListener("click", (event) => {
+      const moved = scopePress?.block === block && scopePress.moved;
+      scopePress = null;
+      if (!event.target.closest("button, input") && !(event.detail > 0 && moved)) selectBlock();
+    });
+  }
   name.className = "block-name";
   name.title = id;
   header.append(name);
@@ -552,6 +601,8 @@ function draftFields(title, table, overrides, optional, description) {
     const current = Object.hasOwn(overrides, name) ? overrides[name] : undefined;
     const field = numberField(inspector, title, name, current, optional ? value : undefined, (number) => {
       if (!canEdit()) return false;
+      const previous = Object.hasOwn(overrides, name) ? overrides[name] : undefined;
+      if (Object.is(number, previous)) return true;
       if (number === undefined) {
         if (!optional) {
           message("Enter a numeric default.", true);
@@ -569,6 +620,7 @@ function draftFields(title, table, overrides, optional, description) {
           }
         }
       }
+      draftChanged();
       message("Updated the draft.");
       return true;
     });
@@ -592,6 +644,84 @@ function driver(path, id, port) {
   }
   return null;
 }
+
+function openScopeWindow(id, definition) {
+  const path = [...scope, id];
+  const key = JSON.stringify(path);
+  const existing = scopeWindows.get(key);
+  if (existing && !existing.window.closed) {
+    existing.window.focus();
+    return;
+  }
+  const child = window.open("/editor/scope", "_blank");
+  if (!child) {
+    message("The browser blocked the Scope tab. Allow pop-ups for this site and open Scope again.", true);
+    return;
+  }
+  const channels = [];
+  const unconnected = [];
+  for (const name of new Set(definition.inputs)) {
+    const source = driver(scope, id, name);
+    if (source) {
+      channels.push({
+        channel: `Channel ${identifierLabel(name)}`,
+        source: { instance: source.path, member: source.member },
+      });
+    } else {
+      unconnected.push(identifierLabel(name));
+    }
+  }
+  scopeWindows.set(key, { window: child, title: `Scope · ${namePath(path)}`, channels, unconnected, ready: false });
+}
+
+function sendScope(view) {
+  const observer = run ? { id: run.id, credential: run.observer } : retainedObserver;
+  const connected = view.channels.length > 0;
+  const status = !connected ? "Connect a signal to a scope input to plot it."
+    : !observer ? "Create a run for this draft to see accepted samples."
+    : view.unconnected.length ? `Unconnected: ${view.unconnected.join(", ")}.`
+    : "";
+  const data = { type: "rt-sym-scope-config", title: view.title, status, channels: view.channels };
+  if (observer && connected) {
+    data.runId = observer.id;
+    data.credential = observer.credential;
+  }
+  view.window.postMessage(data, location.origin);
+}
+
+function sendScopeWindows() {
+  for (const [key, view] of scopeWindows) {
+    if (view.window.closed) scopeWindows.delete(key);
+    else if (view.ready) sendScope(view);
+  }
+}
+
+function invalidateScope(child) {
+  child.postMessage({ type: "rt-sym-scope-invalidated" }, location.origin);
+}
+
+function draftChanged() {
+  retainedObserver = null;
+  for (const view of scopeWindows.values()) {
+    if (!view.window.closed) {
+      invalidatedScopeWindows.add(view.window);
+      invalidateScope(view.window);
+    }
+  }
+  scopeWindows.clear();
+}
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== location.origin || event.data?.type !== "rt-sym-scope-ready") return;
+  for (const view of scopeWindows.values()) {
+    if (view.window === event.source) {
+      view.ready = true;
+      sendScope(view);
+      return;
+    }
+  }
+  if (invalidatedScopeWindows.has(event.source)) invalidateScope(event.source);
+});
 
 function updateSelectedLive() {
   const values = byId("selected-live");
@@ -710,6 +840,7 @@ function updateRunControls() {
   const mode = run?.snapshot.mode;
   byId("draft-tools").hidden = run !== null;
   library.hidden = run !== null;
+  scopeCount.disabled = !canEdit();
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
@@ -762,11 +893,13 @@ byId("create-run").addEventListener("submit", async (event) => {
       snapshot: null, revision: 0, parameters: new Map(), unconfirmed: new Set(), timer: null,
     };
     current.snapshot = await runRequest(current, "snapshot");
+    retainedObserver = null;
     run = current;
     setScope([]);
     byId("run-title").textContent = `Editor run ${run.id}`;
     updateSnapshot(run.snapshot);
     monitorSession();
+    sendScopeWindows();
     pollRun(current);
     message("Run created from the draft.");
   } catch (error) {
@@ -817,6 +950,7 @@ byId("return-draft").addEventListener("click", () => {
     run = null;
     clearTimeout(previous.timer);
     previous.controller = "";
+    retainedObserver = { id: previous.id, credential: previous.observer };
     previous.observer = "";
     monitorSession();
     setScope([]);
@@ -829,7 +963,7 @@ new ResizeObserver(() => {
   drawWires();
 }).observe(viewport);
 
-byId("starter-blocks").append(...Object.entries(starters)
+byId("starter-blocks").append(...Object.entries({ ...starters, scope: scopeDefinition(2) })
   .map(([key, definition]) => libraryButton("starter", key, definition)));
 render();
 updateRunControls();

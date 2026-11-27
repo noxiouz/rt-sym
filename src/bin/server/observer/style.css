@@ -84,3 +84,9 @@ td { font-variant-numeric: tabular-nums; }
 .embedded-monitor { background: var(--surface); }
 .embedded-monitor main { width: calc(100% - 24px); margin: 12px auto; }
 .embedded-monitor .page-title, .embedded-monitor .attachment { display: none; }
+
+.scope-window .observer-heading, .scope-window .attach-heading,
+.scope-window #connect-form, .scope-window .state-panel,
+.scope-window .attachment:has(#connection[hidden]) { display: none; }
+.scope-window .attachment { display: block; padding: 8px 12px; }
+.scope-window #scope-name { overflow-wrap: anywhere; }

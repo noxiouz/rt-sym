@@ -57,6 +57,7 @@ pub(crate) enum Operation {
     Gain,
     Integrator,
     Differentiator,
+    Scope,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -90,6 +91,7 @@ impl BuiltIn {
             "gain" => Operation::Gain,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
+            "scope" => Operation::Scope,
             _ => {
                 return Err(error(format_args!(
                     "unsupported built-in operation {operation:?}"
@@ -209,7 +211,7 @@ impl BuiltIn {
 
 impl BlockEvaluator for BuiltIn {
     fn output_inputs(&self, output: &str) -> Result<&BTreeSet<String>, BlockError> {
-        if output != "y" {
+        if output != "y" || matches!(self.operation, Operation::Scope) {
             return Err(error(format_args!("unknown output {output:?}")));
         }
         Ok(&self.output_inputs)
@@ -218,6 +220,7 @@ impl BlockEvaluator for BuiltIn {
     fn output(&self, output: &str, values: &Evaluation<'_>) -> Result<f64, BlockError> {
         self.output_inputs(output)?;
         let result = match self.operation {
+            Operation::Scope => return Err(error("scope has no outputs")),
             Operation::Constant => self.parameters["value"],
             Operation::Step => {
                 if finite_time(values.time)? < self.parameters["time"] {
@@ -261,8 +264,14 @@ impl Operation {
             Self::Gain => (&["u"], &["gain"], &[]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
+            Self::Scope => (&[], &[], &[]),
         };
-        check_names(name, "outputs", definition.outputs.iter(), &["y"])?;
+        let outputs: &[&str] = if matches!(self, Self::Scope) {
+            &[]
+        } else {
+            &["y"]
+        };
+        check_names(name, "outputs", definition.outputs.iter(), outputs)?;
         check_names(
             name,
             "continuous states",
@@ -277,7 +286,13 @@ impl Operation {
                 ));
             }
         } else {
-            check_names(name, "inputs", definition.inputs.iter(), inputs)?;
+            if matches!(self, Self::Scope) {
+                if definition.inputs.is_empty() {
+                    return Err(error("scope requires at least one input"));
+                }
+            } else {
+                check_names(name, "inputs", definition.inputs.iter(), inputs)?;
+            }
             check_names(name, "parameters", definition.parameters.keys(), parameters)?;
         }
         Ok(())

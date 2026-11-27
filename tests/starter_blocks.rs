@@ -276,3 +276,43 @@ fn reject_invalid_differentiator_samples_without_committing_them() {
     assert_eq!(output(&block, 1., &empty), 0.);
     assert_eq!(output(&block, 1.5, &good_input), 4.);
 }
+
+#[test]
+fn scope_is_an_optional_sink_with_no_executable_values() {
+    let valid = serde_json::json!({
+        "kind": "built_in", "operation": "scope", "inputs": ["measured"], "outputs": [],
+        "parameters": {}, "initial_state": {}
+    });
+    let document = |definition| {
+        Document::from_json(
+            &serde_json::json!({
+                "version": 1, "definitions": {"screen": definition},
+                "root": {"connections": [], "instances": {
+                    "screen": {"definition": "screen", "parameters": {}, "initial_state": {}}
+                }}
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let doc = document(valid.clone());
+    let block = BuiltIn::resolve(&doc, &doc.root.instances["screen"]).unwrap();
+    assert!(block.initial_state().is_empty());
+    assert!(block.output_inputs("y").is_err());
+    let mut compiled = rt_sym::diagram::CompiledDiagram::compile(&doc).unwrap();
+    assert!(compiled.restart(0.0, &[]).unwrap().signals.is_empty());
+    for (key, value) in [
+        ("inputs", serde_json::json!([])),
+        ("outputs", serde_json::json!(["y"])),
+        ("parameters", serde_json::json!({"gain": 1})),
+        ("initial_state", serde_json::json!({"x": 0})),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[key] = value;
+        let doc = document(invalid);
+        assert!(
+            BuiltIn::resolve(&doc, &doc.root.instances["screen"]).is_err(),
+            "{key}"
+        );
+    }
+}

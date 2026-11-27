@@ -1,4 +1,4 @@
-"use strict";
+import { identifierLabel } from "/editor/model.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
@@ -19,13 +19,14 @@ function displayNumber(value) {
 const keyOf = (signal) => JSON.stringify([signal.instance, signal.member]);
 const valuesOf = (signals) => new Map(signals.map((signal) => [keyOf(signal), signal.value]));
 const labelOf = (signal) => [...signal.instance, signal.member]
-  .map((part) => /^[\p{L}\p{N}_-]+$/u.test(part) ? part : JSON.stringify(part))
+  .map(identifierLabel)
   .join(" / ");
 
 let active = null;
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (location.pathname !== "/observer") return;
   const runId = byId("run-id").value;
   const token = credential.value.trim();
   if (!/^[1-9][0-9]*$/.test(runId) || !token) {
@@ -47,14 +48,20 @@ function detach() {
   signalList.replaceChildren();
 }
 
-function attach(runId, token) {
+function attach(runId, token, channels = null) {
+  if (active?.runId === runId && active.token === token && channels) return;
   detach();
   const session = {
-    runId, token, abort: new AbortController(), timer: null,
+    runId, token, scoped: channels !== null, abort: new AbortController(), timer: null,
     generation: null, samples: [], signalInfo: new Map(), selected: new Set(),
     live: new Map(), available: 0, followLatest: true,
   };
   active = session;
+  if (channels) {
+    for (const { channel, source } of channels) {
+      addSeries(session, channel, `${channel} · ${labelOf(source)}`, keyOf(source), true);
+    }
+  }
   byId("trace-status").textContent = "";
   setConnection("Connecting…");
   poll(session);
@@ -76,8 +83,44 @@ if (location.pathname === "/editor/monitor" && window.parent !== window) {
   });
 }
 
-function setConnection(message, error = false) {
+if (location.pathname === "/editor/scope") {
+  document.body.classList.add("scope-window");
+  byId("scope-heading").hidden = false;
+  document.title = "Scope · rt-sym";
+  const status = byId("scope-status");
+  const opener = window.opener;
+  status.textContent = "Open a Scope block from the diagram editor to see its signals.";
+  status.hidden = false;
+  byId("connection").hidden = true;
+  if (opener) {
+    window.addEventListener("message", (event) => {
+      if (event.origin !== location.origin || event.source !== opener) return;
+      const config = event.data;
+      if (config?.type === "rt-sym-scope-invalidated") {
+        detach();
+        byId("connection").hidden = true;
+        status.textContent = "The draft changed. Open Scope from the current diagram to see a new trace.";
+        status.hidden = false;
+      } else if (config?.type === "rt-sym-scope-config") {
+        byId("scope-name").textContent = config.title;
+        document.title = config.title;
+        status.textContent = config.status;
+        status.hidden = !config.status;
+        if (/^[1-9][0-9]*$/.test(String(config.runId)) && typeof config.credential === "string") {
+          attach(String(config.runId), config.credential, config.channels);
+        } else {
+          detach();
+          byId("connection").hidden = true;
+        }
+      }
+    });
+    opener.postMessage({ type: "rt-sym-scope-ready" }, location.origin);
+  }
+}
+
+function setConnection(message, error = false, connected = false) {
   const status = byId("connection");
+  status.hidden = connected && document.body.classList.contains("scope-window");
   if (status.textContent !== message) status.textContent = message;
   status.toggleAttribute("data-error", error);
 }
@@ -154,7 +197,7 @@ async function poll(session) {
     session.samples.push(...fetched);
     showSnapshot(session, snapshot);
     render(session);
-    setConnection(`Connected to run ${session.runId}`);
+    setConnection(`Connected to run ${session.runId}`, false, true);
   } catch (error) {
     if (session !== active || session.abort.signal.aborted) return;
     if (error.credentialRejected) {
@@ -190,28 +233,35 @@ function showSnapshot(session, snapshot) {
     row.append(name, value);
     return row;
   }));
-  for (const signal of snapshot.signals) {
-    const key = keyOf(signal);
-    if (session.signalInfo.has(key)) continue;
-    const label = document.createElement("label");
-    label.className = "signal-option";
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    const swatch = document.createElement("span");
-    swatch.className = "swatch";
-    swatch.setAttribute("aria-hidden", "true");
-    const name = document.createElement("span");
-    name.textContent = labelOf(signal);
-    label.append(checkbox, swatch, name);
-    signalList.append(label);
-    session.signalInfo.set(key, { name: name.textContent, swatch });
-    checkbox.addEventListener("change", () => {
-      if (checkbox.checked) session.selected.add(key);
-      else session.selected.delete(key);
-      render(session);
-    });
+  if (!session.scoped) {
+    for (const signal of snapshot.signals) {
+      const key = keyOf(signal);
+      if (!session.signalInfo.has(key)) addSeries(session, key, labelOf(signal), key, false);
+    }
   }
   byId("observation").hidden = false;
+}
+
+function addSeries(session, key, title, source, checked) {
+  const label = document.createElement("label");
+  label.className = "signal-option";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.checked = checked;
+  if (checked) session.selected.add(key);
+  const swatch = document.createElement("span");
+  swatch.className = "swatch";
+  swatch.setAttribute("aria-hidden", "true");
+  const name = document.createElement("span");
+  name.textContent = title;
+  label.append(checkbox, swatch, name);
+  signalList.append(label);
+  session.signalInfo.set(key, { name: title, swatch, source });
+  checkbox.addEventListener("change", () => {
+    if (checkbox.checked) session.selected.add(key);
+    else session.selected.delete(key);
+    render(session);
+  });
 }
 
 slider.addEventListener("input", () => {
@@ -249,7 +299,7 @@ function render(session) {
     name.scope = "row";
     name.textContent = info.name;
     row.append(name);
-    for (const value of [session.live.get(key), inspected?.values.get(key)]) {
+    for (const value of [session.live.get(info.source), inspected?.values.get(info.source)]) {
       const cell = document.createElement("td");
       cell.textContent = displayNumber(value);
       row.append(cell);
@@ -278,7 +328,7 @@ function draw(session, series, inspected) {
   let upper = -Infinity;
   for (const sample of session.samples) {
     for (const key of series) {
-      const value = sample.values.get(key);
+      const value = sample.values.get(session.signalInfo.get(key).source);
       if (!Number.isFinite(value)) continue;
       lower = Math.min(lower, value);
       upper = Math.max(upper, value);
@@ -344,14 +394,14 @@ function draw(session, series, inspected) {
     ctx.beginPath();
     let drawing = false;
     for (const sample of session.samples) {
-      const value = sample.values.get(key);
+      const value = sample.values.get(session.signalInfo.get(key).source);
       if (!Number.isFinite(value)) { drawing = false; continue; }
       if (drawing) ctx.lineTo(x(sample.time), y(value));
       else ctx.moveTo(x(sample.time), y(value));
       drawing = true;
     }
     ctx.stroke();
-    const value = inspected?.values.get(key);
+    const value = inspected?.values.get(session.signalInfo.get(key).source);
     if (Number.isFinite(value)) {
       ctx.beginPath();
       ctx.arc(x(inspected.time), y(value), 3.5, 0, Math.PI * 2);

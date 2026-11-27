@@ -104,12 +104,21 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
-fn export_pilot_through_cli_and_compare_moved_library_with_engine() {
+fn export_instrumented_pilot_and_compare_moved_library_with_uninstrumented_engine() {
     let root = Scratch::new();
     let model_path = root.0.join("pilot.json");
     let artifact = root.0.join("export");
     let model = include_str!("fixtures/native_pilot.json");
-    fs::write(&model_path, model).unwrap();
+    let mut instrumented: Value = serde_json::from_str(model).unwrap();
+    instrumented["definitions"]["screen"] = json!({
+        "kind": "built_in", "operation": "scope", "inputs": ["r", "q", "spare"],
+        "outputs": [], "parameters": {}, "initial_state": {}
+    });
+    instrumented["root"]["instances"]["screen"] = instance("screen");
+    let connections = instrumented["root"]["connections"].as_array_mut().unwrap();
+    connections.push(wire(("reference", "y"), ("screen", "r")));
+    connections.push(wire(("plant", "q"), ("screen", "q")));
+    fs::write(&model_path, instrumented.to_string()).unwrap();
     let output = checked(
         Command::new(env!("CARGO_BIN_EXE_rt-sym-export"))
             .arg(&model_path)

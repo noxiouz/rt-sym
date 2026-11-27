@@ -14,6 +14,8 @@ The [browser editor](graphical-editor.md) uses the same API to build diagrams an
 
 The editor connects ports with horizontal and vertical wire segments and shows the direction with an arrow at the input. Wires follow the ports when blocks move and route around block bodies where space allows. Starter blocks show schematic symbols alongside their operation names.
 
+The [Scope block](../tasks/0016-oscilloscope.md) opens a separate browser tab for the accepted history of its wired inputs. The tab overlays the connected channels on one model-time axis. A Scope can live inside a subsystem, where its channels follow the selected subsystem instance. It has no outputs or simulation state. The editor keeps its schematic and run controls in the original tab.
+
 ## Authoring a model
 
 A block declares named inputs and outputs. Depending on the block, it may also declare parameters and continuous states with default initial values. An instance can override each state's initial value by name. A connection carries a signal from an output to an input. The same output can feed a feedback path and a plot. The pilot starter library contains a constant source, a step source, a signed sum, a gain, an integrator, and a differentiator.

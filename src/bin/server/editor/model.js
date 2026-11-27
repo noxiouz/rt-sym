@@ -1,3 +1,9 @@
+export function identifierLabel(id) {
+  if (/^[\p{L}\p{M}\p{N}_.+'()-]+(?: [\p{L}\p{M}\p{N}_.+'()-]+)*$/u.test(id)) return id;
+  return JSON.stringify(id).replace(/[\s\p{Cc}\p{Cf}]/gu, (character) =>
+    character.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+}
+
 export const endpoint = (instance, port) => ({ instance, port });
 export const endpointKey = ({ instance, port }) => JSON.stringify([instance, port]);
 export const emptyGraph = () => ({ instances: {}, connections: [] });
@@ -28,8 +34,17 @@ export const starters = {
   differentiator: builtin("differentiator", ["u"], {}),
 };
 
+export function scopeDefinition(count) {
+  return { ...builtin("scope", Array.from({ length: count }, (_, index) => `in${index + 1}`), {}), outputs: [] };
+}
+
 export function wire(graph, source, destination, enclosing) {
   const destinationKey = endpointKey(destination);
+  const previous = graph.connections.findIndex((existing) =>
+    endpointKey(existing.destination) === destinationKey);
+  if (previous >= 0 && endpointKey(graph.connections[previous].source) === endpointKey(source)) {
+    return "unchanged";
+  }
   let replacedBinding = false;
   if (enclosing) {
     for (const [name, targets] of entries(enclosing.bindings.inputs)) {
@@ -41,14 +56,12 @@ export function wire(graph, source, destination, enclosing) {
     }
   }
   const connection = { source, destination };
-  const previous = graph.connections.findIndex((existing) =>
-    endpointKey(existing.destination) === destinationKey);
   if (previous < 0) {
     graph.connections.push(connection);
-    return replacedBinding;
+    return replacedBinding ? "replaced" : "connected";
   }
   graph.connections.splice(previous, 1, connection);
-  return true;
+  return "replaced";
 }
 
 export function wouldRecurse(definitions, candidate, enclosingId) {
