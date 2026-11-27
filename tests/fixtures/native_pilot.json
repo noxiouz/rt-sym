@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "definitions": {
+    "gain": {
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "gain": 1
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "gain"
+    },
+    "integrator": {
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {
+        "x": 0
+      },
+      "kind": "built_in",
+      "operation": "integrator"
+    },
+    "sum": {
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "a": 1,
+        "b": 1
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "signed_sum"
+    },
+    "pi": {
+      "inputs": [
+        "error"
+      ],
+      "outputs": [
+        "command"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "proportional": {
+            "definition": "gain",
+            "parameters": {
+              "gain": 2
+            },
+            "initial_state": {}
+          },
+          "integral": {
+            "definition": "integrator",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "integral_gain": {
+            "definition": "gain",
+            "parameters": {
+              "gain": 1
+            },
+            "initial_state": {}
+          },
+          "command": {
+            "definition": "sum",
+            "parameters": {},
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "integral",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "integral_gain",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "proportional",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "command",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "integral_gain",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "command",
+              "port": "b"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "error": [
+            {
+              "instance": "proportional",
+              "port": "u"
+            },
+            {
+              "instance": "integral",
+              "port": "u"
+            }
+          ]
+        },
+        "outputs": {
+          "command": {
+            "instance": "command",
+            "port": "y"
+          }
+        }
+      }
+    },
+    "step": {
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "before": 0,
+        "after": 1,
+        "time": 0
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "step"
+    },
+    "difference": {
+      "inputs": [
+        "r",
+        "q"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "r": 1,
+        "q": -1
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "signed_sum"
+    },
+    "plant": {
+      "inputs": [
+        "F"
+      ],
+      "outputs": [
+        "q",
+        "v"
+      ],
+      "parameters": {
+        "m": 1,
+        "b": 3,
+        "k": 1
+      },
+      "initial_state": {
+        "q": 0,
+        "v": 0
+      },
+      "kind": "equation",
+      "source": "q' = v\nv' = (F - b*v - k*q) / m\nq = q\nv = v"
+    }
+  },
+  "root": {
+    "instances": {
+      "reference": {
+        "definition": "step",
+        "parameters": {
+          "after": 1
+        },
+        "initial_state": {}
+      },
+      "disturbance": {
+        "definition": "step",
+        "parameters": {
+          "after": 0
+        },
+        "initial_state": {}
+      },
+      "error": {
+        "definition": "difference",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "controller": {
+        "definition": "pi",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "force": {
+        "definition": "sum",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "plant": {
+        "definition": "plant",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "reference",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "error",
+          "port": "r"
+        }
+      },
+      {
+        "source": {
+          "instance": "plant",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "error",
+          "port": "q"
+        }
+      },
+      {
+        "source": {
+          "instance": "error",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "controller",
+          "port": "error"
+        }
+      },
+      {
+        "source": {
+          "instance": "controller",
+          "port": "command"
+        },
+        "destination": {
+          "instance": "force",
+          "port": "a"
+        }
+      },
+      {
+        "source": {
+          "instance": "disturbance",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "force",
+          "port": "b"
+        }
+      },
+      {
+        "source": {
+          "instance": "force",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "plant",
+          "port": "F"
+        }
+      }
+    ]
+  }
+}

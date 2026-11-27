@@ -1,0 +1,55 @@
+# Standalone native export
+
+The exporter turns a checked version 1 diagram into a native shared library with a C ABI. It embeds the resolved schedule, effective parameters, initial state, and qualified names. A host can load and step the library using the platform loader. The host needs the artifact and the platform's usual shared-library dependencies. The server, editor, source diagram, and Python package can all be absent while the host runs.
+
+## Export and run the pilot
+
+Run these commands from the repository root. The export machine needs Cargo to build the exporter and a host Rust toolchain with its standard library and platform linker. The exporter invokes `rustc` from `PATH` or the executable supplied in `RUSTC`. It invokes the compiler directly with no network access or dependency resolution. The example host needs a C11 compiler.
+
+```sh
+work_dir=$(mktemp -d)
+PYTHONPATH=python python3 - "$work_dir/pilot.json" <<'PY'
+import sys
+from rt_sym.pilot import build_pilot
+
+build_pilot().save(sys.argv[1])
+PY
+
+cargo run --locked --bin rt-sym-export -- "$work_dir/pilot.json" "$work_dir/export"
+```
+
+The second argument must be a new directory under an existing parent. On success the exporter prints the library path. The bundle includes `rt_sym_model.h` plus the platform library named `librt_sym_model.dylib` on macOS, `librt_sym_model.so` on Linux, or `rt_sym_model.dll` on Windows. Export uses the build host's architecture and OS. It reports document, compilation, toolchain, and file errors with a nonzero exit status.
+
+Compile the example and move it and the library into a separate directory. The commands below work on macOS and Linux. The C example source uses the native loader on both Unix and Windows.
+
+```sh
+mkdir "$work_dir/runtime"
+case "$(uname -s)" in
+  Darwin) library=librt_sym_model.dylib; set -- ;;
+  Linux) library=librt_sym_model.so; set -- -ldl ;;
+esac
+cc -std=c11 -I "$work_dir/export" examples/native/pilot_host.c \
+  -o "$work_dir/runtime/pilot_host" "$@" -lm
+mv "$work_dir/export/$library" "$work_dir/runtime/"
+(cd "$work_dir/runtime" && ./pilot_host "./$library")
+```
+
+The host prints time, position, the controller's integral state, and force at accepted indices 0, 250, 500, 750, and 1000. At initialization the force is 2 N. At approximately 1 s the position is 0.448273 m, within 0.001 m of the [pilot reference](pilot.md#pilot-checks).
+
+On macOS, a host that calls the ABI symbols directly can link with `-L "$work_dir/export" -lrt_sym_model -Wl,-rpath,@loader_path`. The library uses an `@rpath` install name, so the linked executable and library can move together to a new directory.
+
+## C ABI version 1
+
+The [C header](../src/standalone/rt_sym_model.h) defines the function signatures and status values. Resolve the symbols by name and compare `rt_sym_abi_version()` with `RT_SYM_ABI_VERSION` before use. The [sample host](../examples/native/pilot_host.c) and its [loader](../examples/native/load_model.h) show the complete sequence.
+
+- `rt_sym_create` returns an opaque instance at time zero, with the configured initial state and all accepted initial outputs. A second call creates independent state and history. Pass each handle to `rt_sym_destroy` once, before unloading the library. Destroying a null pointer is a no-op.
+- `rt_sym_step` requests one forward Euler step. It requires a finite positive interval and an endpoint strictly later than the current time. The library uses the representable elapsed time from that endpoint for Euler. On success it accepts the complete new endpoint and advances differentiator history. On failure it preserves the previous time, states, signals, and history.
+- `rt_sym_time` returns the current accepted model time. `rt_sym_value` returns one accepted state or output, by kind and index.
+- `rt_sym_name_count`, `rt_sym_name`, and `rt_sym_name_segment` enumerate the available names. Signals include exposed aliases as well as leaf outputs. States include states with no exposed output. Indices are scoped by kind and stable within a particular artifact.
+- `rt_sym_lookup` resolves a kind, an ordered array of instance segments, and a member name to its index. For example, the pilot integral state uses segments `controller` and `integral` and member `x`. A single segment containing punctuation is passed as one element. All names are length-tagged UTF-8 bytes. Treat returned bytes as immutable borrowed memory valid until the library unloads.
+
+Functions returning a status report `RT_SYM_OK`, `RT_SYM_INVALID_ARGUMENT` for invalid arguments, `RT_SYM_NOT_FOUND` for a missing name or out-of-range index, or `RT_SYM_NUMERICAL_ERROR` for creation or stepping that produces an invalid numeric result. Failed operations leave output arguments untouched. An unknown kind gives zero from `rt_sym_name_count`.
+
+Supply live handles from the loaded library and correctly aligned, readable or writable pointers for the specified spans and values. Output pointers must not overlap each other or memory owned by the library. Empty spans may use a null pointer. Serialize calls on each handle and keep the library loaded for the lifetime of every handle and borrowed name. Separate handles can advance independently.
+
+Run the standalone integration tests on macOS or Linux with `cargo test --locked --test standalone_export`. They invoke a C compiler (`CC` or `cc`) and test the moved library in a separate process.

@@ -105,7 +105,7 @@ At a supplied time and state snapshot, the compiled diagram computes outputs in 
 
 ## Standalone execution
 
-A longer-term goal is to compile a diagram to native code or WebAssembly and run it independently of the simulation server and its clients. A native artifact should expose model values through exported variables or an inspection API. The first target and its external interface remain to be chosen.
+The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The library contains the compiled model and runs without the simulation server or its clients. WebAssembly remains a future target.
 
 ## Open design questions
 

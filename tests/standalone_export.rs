@@ -1,0 +1,392 @@
+#![cfg(unix)]
+
+use rt_sym::diagram::standalone::export_native;
+use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
+use rt_sym::solver::{advance, ForwardEuler};
+use rt_sym::Document;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("rtsym-native-{}-{id}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("could not create test directory: {error}"),
+            }
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn checked(command: &mut Command) -> Output {
+    let output = command
+        .output()
+        .unwrap_or_else(|err| panic!("{command:?}: {err}"));
+    assert!(
+        output.status.success(),
+        "{command:?}: {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn run_moved_artifact(root: &Path, library: &Path, host_source: &str) -> String {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let host = root.join("host");
+    let header = library.parent().unwrap();
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let mut build = Command::new(compiler);
+    build
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg("-I")
+        .arg(header)
+        .arg("-I")
+        .arg(checkout.join("examples/native"))
+        .arg(checkout.join(host_source))
+        .arg("-o")
+        .arg(&host)
+        .arg("-lm");
+    if cfg!(target_os = "linux") {
+        build.arg("-ldl");
+    }
+    checked(&mut build);
+
+    let isolated = root.join("isolated");
+    fs::create_dir(&isolated).unwrap();
+    let moved_host = isolated.join("host");
+    let moved_library = isolated.join(library.file_name().unwrap());
+    fs::rename(host, &moved_host).unwrap();
+    fs::rename(library, &moved_library).unwrap();
+    fs::remove_dir_all(header).unwrap();
+    // The separate host starts with only its native binary and the moved library.
+    assert_eq!(fs::read_dir(&isolated).unwrap().count(), 2);
+    let output = checked(
+        Command::new(moved_host)
+            .arg(moved_library)
+            .current_dir(isolated)
+            .env_clear(),
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn named(path: &[&str], member: &str) -> QualifiedName {
+    QualifiedName {
+        instance: path.iter().map(|segment| (*segment).into()).collect(),
+        member: member.into(),
+    }
+}
+
+fn rows(text: &str) -> Vec<Vec<f64>> {
+    text.lines()
+        .map(|line| {
+            line.split_whitespace()
+                .map(|value| value.parse().unwrap())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn export_pilot_through_cli_and_compare_moved_library_with_engine() {
+    let root = Scratch::new();
+    let model_path = root.0.join("pilot.json");
+    let artifact = root.0.join("export");
+    let model = include_str!("fixtures/native_pilot.json");
+    fs::write(&model_path, model).unwrap();
+    let output = checked(
+        Command::new(env!("CARGO_BIN_EXE_rt-sym-export"))
+            .arg(&model_path)
+            .arg(&artifact),
+    );
+    let library = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+    fs::remove_file(model_path).unwrap();
+
+    let report = run_moved_artifact(&root.0, &library, "examples/native/pilot_host.c");
+    let (header, samples) = report.split_once('\n').unwrap();
+    assert_eq!(header, "time_s position_m integral force_N");
+    let samples = rows(samples);
+    assert_eq!(samples.len(), 5);
+
+    let document = Document::from_json(model).unwrap();
+    let mut diagram = CompiledDiagram::compile(&document).unwrap();
+    let position = named(&["plant"], "q");
+    let force = named(&["force"], "y");
+    let integral = diagram
+        .state_slot(&named(&["controller", "integral"], "x"))
+        .unwrap();
+    let mut state = diagram.initial_state().to_vec();
+    let mut time = 0.0;
+    let mut current = diagram.restart(time, &state).unwrap();
+    for index in 0..=1000 {
+        if index > 0 {
+            let accepted = advance(&mut diagram, &ForwardEuler, time, &state, 0.001).unwrap();
+            time = accepted.time;
+            state = accepted.state;
+            current = accepted.snapshot;
+        }
+        if index % 250 == 0 {
+            assert_eq!(
+                samples[index / 250],
+                [
+                    time,
+                    current.signals[&position],
+                    state[integral],
+                    current.signals[&force]
+                ]
+            );
+        }
+    }
+    assert!((samples[4][1] - (1.0 - 1.5 / 1.0_f64.exp())).abs() < 0.001);
+    assert_eq!(samples[0], [0.0, 0.0, 0.0, 2.0]);
+}
+
+#[test]
+fn rustc_success_without_a_library_leaves_destination_available_for_retry() {
+    let root = Scratch::new();
+    let model = root.0.join("pilot.json");
+    fs::write(&model, include_str!("fixtures/native_pilot.json")).unwrap();
+    let bundle = root.0.join("export");
+    let mut exporter = Command::new(env!("CARGO_BIN_EXE_rt-sym-export"));
+    exporter.arg(&model).arg(&bundle);
+    let result = exporter.env("RUSTC", "/usr/bin/true").output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("rustc reported success without producing a nonempty regular library"));
+    assert!(!bundle.exists());
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+
+    let mut retry = Command::new(env!("CARGO_BIN_EXE_rt-sym-export"));
+    checked(retry.arg(&model).arg(&bundle));
+    let library = bundle.join(format!(
+        "{}rt_sym_model{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    assert!(fs::metadata(library).unwrap().len() > 0);
+    assert!(bundle.join("rt_sym_model.h").is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn conventional_macos_link_survives_moving_host_and_library() {
+    let root = Scratch::new();
+    let document = Document::from_json(include_str!("fixtures/native_pilot.json")).unwrap();
+    let bundle = root.0.join("export");
+    let library = export_native(&document, &bundle).unwrap();
+    let install_id = checked(Command::new("otool").arg("-D").arg(&library));
+    let install_id = String::from_utf8(install_id.stdout).unwrap();
+    let filename = library.file_name().unwrap().to_str().unwrap();
+    assert_eq!(
+        install_id.lines().last(),
+        Some(format!("@rpath/{filename}").as_str())
+    );
+    let source = root.0.join("linked.c");
+    fs::write(
+        &source,
+        r#"#include "rt_sym_model.h"
+#include <assert.h>
+
+int main(void) {
+    rt_sym_model *model;
+    double time;
+    assert(rt_sym_abi_version() == RT_SYM_ABI_VERSION);
+    assert(rt_sym_create(&model) == RT_SYM_OK);
+    assert(rt_sym_step(model, 0.001) == RT_SYM_OK);
+    assert(rt_sym_time(model, &time) == RT_SYM_OK && time == 0.001);
+    rt_sym_destroy(model);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let host = root.0.join("linked");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    checked(
+        Command::new(compiler)
+            .args(["-std=c11", "-I"])
+            .arg(&bundle)
+            .arg(&source)
+            .arg("-L")
+            .arg(&bundle)
+            .args(["-lrt_sym_model", "-Wl,-rpath,@loader_path", "-o"])
+            .arg(&host),
+    );
+    let moved = root.0.join("moved");
+    fs::create_dir(&moved).unwrap();
+    let moved_host = moved.join("linked");
+    fs::rename(host, &moved_host).unwrap();
+    fs::rename(&library, moved.join(filename)).unwrap();
+    fs::remove_dir_all(bundle).unwrap();
+    checked(Command::new(moved_host).current_dir(moved).env_clear());
+}
+
+fn builtin(operation: &str, inputs: &[&str], parameters: Value, states: Value) -> Value {
+    json!({
+        "kind": "built_in", "operation": operation, "inputs": inputs, "outputs": ["y"],
+        "parameters": parameters, "initial_state": states
+    })
+}
+
+fn instance(definition: &str) -> Value {
+    json!({"definition": definition, "parameters": {}, "initial_state": {}})
+}
+
+fn endpoint(instance: &str, port: &str) -> Value {
+    json!({"instance": instance, "port": port})
+}
+
+fn wire(source: (&str, &str), destination: (&str, &str)) -> Value {
+    json!({"source": endpoint(source.0, source.1), "destination": endpoint(destination.0, destination.1)})
+}
+
+fn independent_sampled_model() -> Document {
+    let pi = json!({
+        "kind": "subsystem", "inputs": ["e"], "outputs": ["cmd:μ"], "parameters": {}, "initial_state": {},
+        "graph": {
+            "instances": {"gain": instance("gain"), "integral": instance("integrator"), "sum": instance("sum")},
+            "connections": [wire(("gain", "y"), ("sum", "p")), wire(("integral", "y"), ("sum", "i"))]
+        },
+        "bindings": {"inputs": {"e": [endpoint("gain", "u"), endpoint("integral", "u")]},
+                     "outputs": {"cmd:μ": endpoint("sum", "y")}}
+    });
+    Document::from_json(&json!({
+        "version": 1,
+        "definitions": {
+            "zero": builtin("constant", &[], json!({"value": 0}), json!({})),
+            "one": builtin("constant", &[], json!({"value": 1}), json!({})),
+            "five": builtin("constant", &[], json!({"value": 5}), json!({})),
+            "step": builtin("step", &[], json!({"time": 0.25, "before": 0, "after": 1}), json!({})),
+            "rate": builtin("differentiator", &["u"], json!({}), json!({})),
+            "gain": builtin("gain", &["u"], json!({"gain": 2}), json!({})),
+            "sum": builtin("signed_sum", &["p", "i"], json!({"p": 1, "i": 1}), json!({})),
+            "integrator": builtin("integrator", &["u"], json!({}), json!({"x": 0})),
+            "guard": {"kind": "equation", "source": "x' = -1/x", "inputs": [], "outputs": [],
+                      "parameters": {}, "initial_state": {"x": 1}},
+            "pi": pi
+        },
+        "root": {
+            "instances": {
+                "zero": instance("zero"), "one": instance("one"), "step": instance("step"),
+                "rate": instance("rate"), "guard": instance("guard"),
+                "left.axis": instance("pi"), "right": instance("pi"), "left.axis.integral": instance("five")
+            },
+            "connections": [wire(("step", "y"), ("rate", "u")),
+                            wire(("one", "y"), ("left.axis", "e")), wire(("zero", "y"), ("right", "e"))]
+        }
+    }).to_string()).unwrap()
+}
+
+fn engine_measurement(
+    diagram: &CompiledDiagram,
+    time: f64,
+    state: &[f64],
+    current: &Snapshot,
+) -> [f64; 6] {
+    let state_value =
+        |path: &[&str], member| state[diagram.state_slot(&named(path, member)).unwrap()];
+    [
+        time,
+        current.signals[&named(&["rate"], "y")],
+        state_value(&["guard"], "x"),
+        state_value(&["left.axis", "integral"], "x"),
+        state_value(&["right", "integral"], "x"),
+        current.signals[&named(&["left.axis"], "cmd:μ")],
+    ]
+}
+
+#[test]
+fn native_host_checks_qualified_names_independent_handles_and_failed_history() {
+    let root = Scratch::new();
+    let document = independent_sampled_model();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let samples = rows(&run_moved_artifact(
+        &root.0,
+        &library,
+        "tests/fixtures/native_host_contract.c",
+    ));
+
+    let mut first = CompiledDiagram::compile(&document).unwrap();
+    let mut second = CompiledDiagram::compile(&document).unwrap();
+    let initial = first.initial_state().to_vec();
+    let first_start = first.restart(0.0, &initial).unwrap();
+    let second_start = second.restart(0.0, &initial).unwrap();
+    let before = engine_measurement(&first, 0.0, &initial, &first_start);
+    assert!(advance(&mut first, &ForwardEuler, 0.0, &initial, 1.0).is_err());
+    let after_failure = first.evaluate(0.0, &initial).unwrap();
+    let failed = engine_measurement(&first, 0.0, &initial, &after_failure);
+    let accepted_first = advance(&mut first, &ForwardEuler, 0.0, &initial, 0.5).unwrap();
+    let first_later = engine_measurement(
+        &first,
+        accepted_first.time,
+        &accepted_first.state,
+        &accepted_first.snapshot,
+    );
+    let second_before = engine_measurement(&second, 0.0, &initial, &second_start);
+    let accepted_second = advance(&mut second, &ForwardEuler, 0.0, &initial, 0.25).unwrap();
+    let second_later = engine_measurement(
+        &second,
+        accepted_second.time,
+        &accepted_second.state,
+        &accepted_second.snapshot,
+    );
+    let continued = advance(
+        &mut first,
+        &ForwardEuler,
+        accepted_first.time,
+        &accepted_first.state,
+        0.125,
+    )
+    .unwrap();
+    let first_continued = engine_measurement(
+        &first,
+        continued.time,
+        &continued.state,
+        &continued.snapshot,
+    );
+    assert_eq!(
+        samples,
+        [
+            before,
+            failed,
+            first_later,
+            second_before,
+            second_later,
+            first_continued
+        ]
+    );
+}
+
+#[test]
+fn export_rejects_existing_destination_and_invalid_model() {
+    let root = Scratch::new();
+    let document = independent_sampled_model();
+    let existing = root.0.join("existing");
+    fs::create_dir(&existing).unwrap();
+    let keep = existing.join("keep");
+    fs::write(&keep, b"untouched").unwrap();
+    assert!(export_native(&document, &existing).is_err());
+    assert_eq!(fs::read(&keep).unwrap(), b"untouched");
+
+    let mut document = document;
+    document.root.connections.clear();
+    let absent = root.0.join("invalid");
+    assert!(export_native(&document, &absent).is_err());
+    assert!(!absent.exists());
+}

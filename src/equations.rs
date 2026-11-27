@@ -119,6 +119,17 @@ impl EquationInstance {
         Ok(&self.expression(Target::Derivative, state)?.inputs)
     }
 
+    pub(crate) fn resolved_expression(
+        &self,
+        target: Target,
+        name: &str,
+    ) -> Result<(&[Instruction], &Values), BlockError> {
+        Ok((
+            &self.expression(target, name)?.instructions,
+            &self.parameters,
+        ))
+    }
+
     fn expression(&self, target: Target, name: &str) -> Result<&Expression, BlockError> {
         let equation = &self.equation.0;
         let expressions = match target {
@@ -169,7 +180,7 @@ impl BlockEvaluator for EquationInstance {
 }
 
 #[derive(Clone, Copy)]
-enum Target {
+pub(crate) enum Target {
     Output,
     Derivative,
 }
@@ -184,7 +195,7 @@ impl fmt::Display for Target {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Operand {
+pub(crate) enum Operand {
     Input,
     Parameter,
     State,
@@ -201,7 +212,7 @@ impl Operand {
 }
 
 #[derive(Debug)]
-enum Instruction {
+pub(crate) enum Instruction {
     Literal(f64),
     Read(Operand, String),
     Negate,
@@ -209,7 +220,7 @@ enum Instruction {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Binary {
+pub(crate) enum Binary {
     Add,
     Subtract,
     Multiply,

@@ -50,7 +50,7 @@ pub struct BuiltIn {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Operation {
+pub(crate) enum Operation {
     Constant,
     Step,
     SignedSum,
@@ -67,6 +67,10 @@ pub(crate) struct Sample {
 }
 
 impl BuiltIn {
+    pub(crate) fn resolved_operation(&self) -> (Operation, &Values) {
+        (self.operation, &self.parameters)
+    }
+
     /// Resolve the instance's definition and apply its overrides.
     pub fn resolve(document: &Document, instance: &Instance) -> Result<Self, BlockError> {
         let definition = document

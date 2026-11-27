@@ -32,3 +32,5 @@ Build the Rust library and server with `cargo build --locked` and run the Rust t
 Verify observer changes in a real browser using the [browser observer check](docs/browser-observer.md#verify-in-a-browser).
 
 Run the editor model tests with `node --test tests/editor_model.mjs` and verify browser changes with the [graphical editor workflow](docs/graphical-editor.md).
+
+Run the standalone C host tests with `cargo test --locked --test standalone_export` on macOS or Linux. See the [native export workflow](docs/standalone-export.md) for toolchain requirements and the pilot host.

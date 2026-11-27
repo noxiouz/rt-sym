@@ -6,6 +6,9 @@ use crate::{Definition, DefinitionKind, Document, Graph, Instance, SubsystemBind
 use std::collections::{btree_map, BTreeMap, BTreeSet};
 use std::fmt;
 
+#[path = "standalone/export.rs"]
+pub mod standalone;
+
 /// An output port or continuous state on a qualified instance path.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct QualifiedName {
