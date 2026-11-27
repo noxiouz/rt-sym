@@ -28,6 +28,7 @@ On an acknowledged return to the draft, retain only a read-only handle for the l
 - [x] Open the Scope after a run with more than one sample page. It retrieves history from index zero. Control pause, continuation, and restart from the editor and verify their effect in the separate read-only tab. Inspect the history after returning to the unchanged draft. Rewiring or opening another document clears the old trace in its open tab. Unconnected channels and scopes without a run explain the empty state. Credentials are absent from tab URLs and storage.
 - [x] Open equivalent scopes inside two reused subsystem instances wired to different inputs. Each scope shows its own series and exact qualified source identities, including a channel fed through an enclosing subsystem input.
 - [x] Export and reload the instrumented diagram through public Python. At matching indices, its output signals and continuous states agree with the diagram without Scope, including while some Scope channels are unconnected. The standalone native exporter also runs the instrumented model without changing its numerical results.
+- [x] The [starter block reference](../docs/design.md#starter-block-declarations) lists all seven supported built-in operations and identifies Scope as a sink with one or more named inputs, which may be unconnected, and no outputs, parameters, or continuous states. The six other operations retain their documented output named `y`.
 
 ## Verification
 
@@ -36,3 +37,5 @@ Follow the [two-tab workflow](../docs/graphical-editor.md#plot-signals-with-scop
 The Scope read the completed trace from index zero. Pause and continuation retained earlier samples, and restart began a new generation. Returning to the unchanged draft kept 1,106 accepted samples available. Rewiring and opening a different document cleared the old trace. The Scope tab used only the observer handle and kept credentials out of its URL and browser storage. Scopes in two reused instances followed their own qualified sources through enclosing bindings.
 
 Public Python reload and native export preserved the instrumented model's numerical results. The Rust suite passed 57 integration tests and two doctests. All 16 Python tests and six JavaScript regressions passed.
+
+The starter block reference was checked against executable declaration validation. All seven operations are listed, including Scope with unwired inputs allowed and no outputs, parameters, or states.
