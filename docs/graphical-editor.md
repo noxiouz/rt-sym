@@ -8,7 +8,7 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 ## Build and save a diagram
 
-The editor opens on an empty diagram. Choose a starter block, select **Place block**, and click a location on the diagram. Keyboard users can press Enter while the diagram has focus. Drag a block header to move it. The editor keeps positions for the current session and arranges blocks when it opens a saved file.
+The editor opens on an empty diagram. Choose a starter in the **Block library** above the workspace, then click where it should go on the diagram. With the keyboard, press Enter or Space on the library button and then Enter on the diagram. Press Escape to cancel before placing. Drag a block header to move it. The editor keeps positions for the current session and arranges blocks when it opens a saved file.
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Wires use horizontal and vertical segments with right-angle turns and an arrow into the input. They update as blocks move. Starter block symbols appear next to their type names. Connecting to an already driven input replaces its previous driver. Select a block header to inspect and edit its numeric parameters or initial state. The inspector shows definition defaults separately from instance overrides. Clear an override to use its definition's value.
 
@@ -34,11 +34,11 @@ PY
 
 Check the grouping boxes on the blocks to include, choose **Group**, and enter a new subsystem name. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
 
-Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Choose the new definition under **Saved definitions** in the palette to place another instance. Each instance has independent continuous state when the diagram runs.
+Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Choose the new definition under **Document definitions** in the library to place another instance. A starter selection creates a fresh definition. The document group reuses the selected definition, including imported equations and built-ins. Nested diagrams omit definitions that would create recursive nesting. Each instance has independent continuous state when the diagram runs.
 
 ## Run from a draft
 
-Choose a step size and select **Create run**. The server accepts the draft at time zero. Use **Start / continue** to request a step batch. The schematic remains visible. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.
+Choose a step size and select **Create run**. The server accepts the draft at time zero. Use **Start / continue** to request a step batch. The schematic remains visible. The block library is available when you return to the draft. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.
 
 The trace panel uses the read-only observer for accepted samples. Select signals and copy the zero-based sample index to compare values with Python. Pause before editing a runtime parameter on the selected block. The change applies to that qualified instance for this run and preserves the accepted trace. If the edit response is lost, the field is unconfirmed. Enter the desired value while paused to confirm it. **Restart** starts a new generation at time zero with the run's effective parameters and configured initial state.
 

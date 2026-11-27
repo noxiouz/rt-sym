@@ -85,3 +85,14 @@ label { font-size: .84rem; font-weight: 600; }
   main { width: calc(100% - 20px); margin-top: 18px; }
   .header { flex-direction: column; }
 }
+
+.library { margin-top: 10px; padding: 10px 13px 11px; }
+.library-groups { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 5px; }
+.library-group { min-width: 0; max-width: 100%; }
+#saved-group { flex: 1 1 290px; }
+.library-group h3 { color: var(--muted); margin-bottom: 4px; }
+.library-buttons { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; margin: -4px; }
+#saved-blocks { max-height: 150px; overflow: auto; }
+.library-buttons button { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; text-align: left; }
+.library-buttons button span { min-width: 0; overflow-wrap: anywhere; }
+.library-buttons button[aria-pressed="true"] { background: #d4eeea; border-color: #0e766a; box-shadow: inset 0 0 0 1px #0e766a; }

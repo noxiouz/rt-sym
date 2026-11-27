@@ -37,6 +37,19 @@
         <button type="button" id="return-draft">Return to draft</button>
       </div>
     </section>
+    <section id="block-library" class="panel library" aria-labelledby="library-title">
+      <h2 id="library-title">Block library</h2>
+      <div class="library-groups">
+        <div class="library-group">
+          <h3 id="starters-title">Starter blocks</h3>
+          <div id="starter-blocks" class="library-buttons" role="group" aria-labelledby="starters-title"></div>
+        </div>
+        <div id="saved-group" class="library-group" hidden>
+          <h3 id="saved-title">Document definitions</h3>
+          <div id="saved-blocks" class="library-buttons" role="group" aria-labelledby="saved-title"></div>
+        </div>
+      </div>
+    </section>
     <p id="message" role="status"></p>
 
     <section class="workspace" aria-label="Diagram workspace">
@@ -47,8 +60,6 @@
             <h2 id="graph-title">Root diagram</h2>
           </div>
           <div id="edit-tools" class="actions">
-            <label class="visually-hidden" for="palette">Block to place</label><select id="palette"></select>
-            <button id="place" type="button">Place block</button>
             <button id="group" type="button" disabled>Group</button>
             <button id="delete-block" type="button" disabled>Delete</button>
           </div>

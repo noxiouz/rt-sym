@@ -24,6 +24,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0012 · Edit block diagrams graphically](0012-graphical-editor.md)
 - [0013 · Export a standalone model](0013-standalone-export.md)
 - [0014 · Measure CPU and GPU execution for one large model](0014-large-model-performance.md)
+- [0015 · Show the block library above the editor workspace](0015-block-library-panel.md)
 
 ## Writing a task
 

@@ -9,7 +9,7 @@ const surface = byId("surface");
 const wires = byId("wires");
 const inspector = byId("inspector");
 const monitor = byId("monitor");
-const palette = byId("palette");
+const library = byId("block-library");
 const svgNamespace = "http://www.w3.org/2000/svg";
 
 let draft = emptyDocument();
@@ -17,7 +17,7 @@ let layouts = new WeakMap();
 let scope = [];
 let chosen = null;
 let selected = new Set();
-let placing = false;
+let placement = null;
 let pendingWire = null;
 let run = null;
 let busy = false;
@@ -73,7 +73,7 @@ function setScope(path) {
   chosen = null;
   selected = new Set();
   pendingWire = null;
-  placing = false;
+  placement = null;
   render();
   viewport.scrollTo(0, 0);
 }
@@ -128,32 +128,44 @@ byId("save-document").addEventListener("click", () => {
 
 byId("up").addEventListener("click", () => setScope(scope.slice(0, -1)));
 
-function showPalette(definitionId) {
-  const previous = palette.value;
-  const builtins = element("optgroup");
-  builtins.label = "Starter blocks";
-  for (const key of Object.keys(starters)) {
-    const option = element("option", key.replaceAll("_", " "));
-    option.value = JSON.stringify(["starter", key]);
-    builtins.append(option);
-  }
-  const definitions = element("optgroup");
-  definitions.label = "Saved definitions";
-  for (const [id] of entries(draft.definitions)) {
-    if (wouldRecurse(draft.definitions, id, definitionId)) continue;
-    const option = element("option", id);
-    option.value = JSON.stringify(["definition", id]);
-    definitions.append(option);
-  }
-  palette.replaceChildren(builtins);
-  if (definitions.children.length) palette.append(definitions);
-  if (Array.from(palette.options).some((option) => option.value === previous)) palette.value = previous;
+function definitionLabel(id) {
+  if (/^[\p{L}\p{M}\p{N}_.+'()-]+(?: [\p{L}\p{M}\p{N}_.+'()-]+)*$/u.test(id)) return id;
+  return JSON.stringify(id).replace(/[\s\p{Cc}\p{Cf}]/gu, (character) =>
+    character.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+}
+
+function libraryButton(kind, key, definition) {
+  const label = kind === "starter"
+    ? key[0].toUpperCase() + key.slice(1).replaceAll("_", " ") : definitionLabel(key);
+  const control = button(undefined, (event) => {
+    if (!canEdit()) return;
+    placement = { kind, key };
+    pendingWire = null;
+    updateTools();
+    viewport.focus({ preventScroll: event.detail !== 0 });
+    message(`Selected ${label}. Click the diagram or press Enter to place it. Escape cancels.`);
+  });
+  control.disabled = !canEdit();
+  control.dataset.kind = kind;
+  control.dataset.key = key;
+  const mark = blockIcon(definition);
+  if (mark) control.append(mark);
+  control.append(element("span", label));
+  return control;
+}
+
+function showLibrary(definitionId) {
+  const saved = byId("saved-blocks");
+  saved.replaceChildren(...entries(draft.definitions)
+    .filter(([id]) => !wouldRecurse(draft.definitions, id, definitionId))
+    .map(([id, definition]) => libraryButton("definition", id, definition)));
+  byId("saved-group").hidden = !saved.childElementCount;
 }
 
 function placeAt(position) {
-  if (!placing || !canEdit()) return;
+  if (!placement || !canEdit()) return;
   const { graph } = currentGraph();
-  const [kind, key] = JSON.parse(palette.value);
+  const { kind, key } = placement;
   let definitionId = key;
   if (kind === "starter") {
     definitionId = availableName(draft.definitions, key);
@@ -163,26 +175,24 @@ function placeAt(position) {
   const layout = positions(graph);
   setEntry(graph.instances, id, { definition: definitionId, parameters: {}, initial_state: {} });
   layout.set(id, position);
-  placing = false;
+  placement = null;
   chosen = id;
   selected.clear();
   render();
   message(`Placed ${id}.`);
 }
 
-byId("place").addEventListener("click", () => {
-  if (!canEdit()) return;
-  placing = !placing;
-  pendingWire = null;
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !placement) return;
+  placement = null;
   updateTools();
-  viewport.focus({ preventScroll: true });
-  message(placing ? "Click the diagram or press Enter to place the block." : "Placement cancelled.");
+  message("Placement cancelled.");
 });
 
 surface.addEventListener("click", (event) => {
   if (event.target.closest(".block")) return;
   const area = surface.getBoundingClientRect();
-  if (placing) {
+  if (placement) {
     placeAt({ x: Math.max(16, event.clientX - area.left), y: Math.max(16, event.clientY - area.top) });
   } else {
     chosen = null;
@@ -193,7 +203,7 @@ surface.addEventListener("click", (event) => {
 });
 
 viewport.addEventListener("keydown", (event) => {
-  if (event.target === viewport && event.key === "Enter" && placing) {
+  if (event.target === viewport && event.key === "Enter" && placement && canEdit()) {
     event.preventDefault();
     const { graph } = currentGraph();
     const layout = positions(graph);
@@ -201,7 +211,6 @@ viewport.addEventListener("keydown", (event) => {
     placeAt({ x: viewport.scrollLeft + 32, y });
     viewport.scrollTop = Math.max(0, y - 40);
   } else if (event.key === "Escape") {
-    placing = false;
     pendingWire = null;
     updateTools();
   }
@@ -224,6 +233,7 @@ byId("group").addEventListener("click", () => {
     selected.clear();
     pendingWire = null;
     chosen = wrapper;
+    placement = null;
     render();
     message(`Grouped blocks into ${wrapper}.`);
   } catch (error) {
@@ -248,6 +258,7 @@ byId("delete-block").addEventListener("click", () => {
   selected.delete(chosen);
   chosen = null;
   pendingWire = null;
+  placement = null;
   render();
   message("Deleted the block and its connections.");
 });
@@ -256,7 +267,7 @@ function pickPort(side, pointer) {
   if (!canEdit()) return;
   if (side === "out") {
     pendingWire = pointer;
-    placing = false;
+    placement = null;
     updateTools();
     message(`Selected output ${pointer.instance} / ${pointer.port}. Select the destination input.`);
   } else if (pendingWire) {
@@ -355,21 +366,25 @@ const blockMarks = new Map([
   ["differentiator", { text: "d/dt", compact: true }],
 ]);
 
-function blockType(definition, id) {
-  const builtIn = definition.kind === "built_in";
-  const label = builtIn ? definition.operation.replaceAll("_", " ") : `${definition.kind} · ${id}`;
-  const row = element("p", undefined, "block-type");
-  const mark = builtIn ? blockMarks.get(definition.operation) : undefined;
-  if (mark) {
-    const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
-    if (mark.path) icon.append(svg("path", { d: mark.path }));
-    else {
-      const text = svg("text", { x: 12, y: 15, class: mark.compact ? "compact" : "" });
-      text.textContent = mark.text;
-      icon.append(text);
-    }
-    row.append(icon);
+function blockIcon(definition) {
+  const mark = definition.kind === "built_in" && blockMarks.get(definition.operation);
+  if (!mark) return null;
+  const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
+  if (mark.path) icon.append(svg("path", { d: mark.path }));
+  else {
+    const text = svg("text", { x: 12, y: 15, class: mark.compact ? "compact" : "" });
+    text.textContent = mark.text;
+    icon.append(text);
   }
+  return icon;
+}
+
+function blockType(definition, id) {
+  const label = definition.kind === "built_in"
+    ? definition.operation.replaceAll("_", " ") : `${definition.kind} · ${id}`;
+  const row = element("p", undefined, "block-type");
+  const icon = blockIcon(definition);
+  if (icon) row.append(icon);
   row.append(element("span", label));
   return row;
 }
@@ -466,8 +481,11 @@ function drawWires() {
 }
 
 function updateTools() {
-  surface.classList.toggle("placing", placing);
-  byId("place").setAttribute("aria-pressed", String(placing));
+  surface.classList.toggle("placing", Boolean(placement) && canEdit());
+  for (const control of library.querySelectorAll("button")) {
+    const armed = placement?.kind === control.dataset.kind && placement.key === control.dataset.key;
+    control.setAttribute("aria-pressed", String(armed));
+  }
   byId("group").disabled = selected.size === 0;
   byId("delete-block").disabled = chosen === null;
   for (const block of byId("blocks").children) {
@@ -488,7 +506,7 @@ function render() {
   byId("graph-instructions").textContent = run
     ? "Select a block to inspect its live values. Open a subsystem to inspect its instance."
     : "Drag block headers to arrange them. Select an output, then an input, to connect.";
-  if (!run) showPalette(definitionId);
+  if (!run) showLibrary(definitionId);
   portElements = new Map();
   const layout = positions(graph);
   byId("blocks").replaceChildren(...entries(graph.instances).map(([id, instance]) =>
@@ -691,6 +709,9 @@ monitor.addEventListener("load", monitorSession);
 function updateRunControls() {
   const mode = run?.snapshot.mode;
   byId("draft-tools").hidden = run !== null;
+  library.hidden = run !== null;
+  for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
+  surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
   byId("monitor-section").hidden = run === null;
   document.body.classList.toggle("run-mode", run !== null);
@@ -728,7 +749,9 @@ async function pollRun(current) {
 byId("create-run").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!canEdit()) return;
+  placement = null;
   busy = true;
+  updateTools();
   updateRunControls();
   const stepSize = byId("step-size").valueAsNumber;
   try {
@@ -806,5 +829,7 @@ new ResizeObserver(() => {
   drawWires();
 }).observe(viewport);
 
+byId("starter-blocks").append(...Object.entries(starters)
+  .map(([key, definition]) => libraryButton("starter", key, definition)));
 render();
 updateRunControls();
