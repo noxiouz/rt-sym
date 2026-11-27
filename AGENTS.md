@@ -34,3 +34,6 @@ Verify observer changes in a real browser using the [browser observer check](doc
 Run the editor model tests with `node --test tests/editor_model.mjs` and verify browser changes with the [graphical editor workflow](docs/graphical-editor.md).
 
 Run the standalone C host tests with `cargo test --locked --test standalone_export` on macOS or Linux. See the [native export workflow](docs/standalone-export.md) for toolchain requirements and the pilot host.
+
+Run the [large-model benchmark](docs/large-model-performance.md#reproduce) against a locked release server. Its matched Metal comparison requires local GPU access on Apple Silicon macOS.
+Run its validation tests with `python3 -m unittest discover -s tests -p test_large_model_benchmark.py`.

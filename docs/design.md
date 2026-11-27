@@ -6,7 +6,7 @@ rt-sym models continuous-time control systems as connected blocks. A user should
 
 Clients connect directly to a configurable server address. One server runs the entire simulation on its host. For a larger model, that host can be a compute machine while Python and the browser run on a laptop. The pilot exercises the same connection on one machine using a loopback address. Local clients on Unix can also use a Unix-domain socket. The server can expose both listeners for the same run, allowing a local controller to use the socket while a browser observes over TCP.
 
-The server owns the model graph, solver, simulation clock, block states, and recorded samples. Clients send model edits and run commands and receive time-stamped samples for the signals they select. The solver advances between commands independently of network round trips.
+The server owns the model graph, solver, simulation clock, block states, and recorded samples. Clients send model edits and run commands. The server records and returns time-stamped samples for all named outputs, and clients select which signals to display. The solver advances between commands independently of network round trips.
 
 A terminal script can build and run a model headlessly through the Python client. In the pilot, a browser can attach to that same run after it starts. It reads the current simulation time and block values and plots incoming samples. The browser has read-only access to that run. The server accepts run commands and parameter changes only from the controlling Python client. The [simulation HTTP API](http-api.md) specifies the run credentials, control requests, and sample cursors.
 
@@ -89,7 +89,7 @@ The pilot uses fixed-step forward Euler. It evaluates every derivative from the 
 
 The caller initializes sampled history by restarting the compiled diagram at its chosen initial time and state. On each successful step, the caller receives the accepted time, continuous state, and diagram snapshot. The solver commits sampled history only after the endpoint evaluates successfully. A failed step leaves the prior accepted time, state, and history available for retry.
 
-The performance priority after the pilot is one run of a large control diagram. Profile the CPU implementation first to identify time spent evaluating blocks, solving any coupled equations, and recording outputs. A GPU experiment should use the same diagram, numerical accuracy, and recorded signals and include data transfer in its timing. [Large-model performance ticket](../tasks/0014-large-model-performance.md)
+The performance priority after the pilot is one run of a large control diagram. For the measured 256-axis coupled chain on Apple M6, use CPU execution. The matched compact CPU run delivered the same accepted trace faster than the Metal prototype, including setup and result delivery. GPU execution remains open for workloads with different opportunities for parallelism. [Large-model benchmark and results](large-model-performance.md)
 
 ### Feedback semantics
 
