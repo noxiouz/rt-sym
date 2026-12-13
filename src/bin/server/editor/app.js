@@ -1,5 +1,5 @@
 import {
-  availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
+  availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel,
   isSampledSignal, isTransferFunction, keyboardPlacementY, laneNames, numericText,
   layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
@@ -10,6 +10,7 @@ import { transferEditor } from "./transfer.js";
 import { sampledSignalEditor } from "./sampled-signal.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
+import { arrangeGraph } from "./layout.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -17,6 +18,8 @@ const surface = byId("surface");
 const wires = byId("wires");
 const selectionRectangle = byId("selection-rectangle");
 const inspector = byId("inspector");
+const inspectorPanel = inspector.closest("aside");
+const workspace = inspectorPanel.parentElement;
 const monitor = byId("monitor");
 const scopeCount = byId("scope-count");
 const vectorWidth = byId("vector-width");
@@ -130,7 +133,7 @@ function currentGraph() {
 }
 
 function positions(graph) {
-  if (!layouts.has(graph)) layouts.set(graph, initialLayout(graph, draft.definitions));
+  if (!layouts.has(graph)) layouts.set(graph, new Map());
   return layouts.get(graph);
 }
 
@@ -448,7 +451,7 @@ document.addEventListener("keydown", (event) => {
     }
     const copy = key === "c" && selected.size > 0 && document.getSelection()?.isCollapsed !== false;
     const paste = key === "v" && clipboard;
-    if ((copy || paste) && clipboardAvailable()) {
+    if ((copy || paste) && canvasActionsAvailable()) {
       event.preventDefault();
       if (copy) copySelection();
       else pasteSelection();
@@ -504,6 +507,54 @@ function singleSelection() {
   return selected.size === 1 ? selected.values().next().value : null;
 }
 
+function keepSelectionVisible(afterLayout = false) {
+  const chosen = singleSelection();
+  const card = [...byId("blocks").children].find((block) => block.dataset.instance === chosen);
+  if (!card) return;
+  const box = card.getBoundingClientRect();
+  const view = viewport.getBoundingClientRect();
+  const scale = surfaceScale();
+  const left = view.left + 8 * scale.x;
+  const gap = matchMedia("(min-width: 851px)").matches ? 40 : 8;
+  const right = view.left + (viewport.clientWidth - gap) * scale.x;
+  if (box.right > right) viewport.scrollLeft += (box.right - right) / scale.x;
+  else if (box.left < left) viewport.scrollLeft += (box.left - left) / scale.x;
+  if (!afterLayout) return;
+
+  const visibleTop = window.visualViewport?.offsetTop ?? 0;
+  const visibleBottom = visibleTop + (window.visualViewport?.height ?? window.innerHeight);
+  const canvasTop = view.top + viewport.clientTop * scale.y;
+  const canvasBottom = canvasTop + viewport.clientHeight * scale.y;
+  const inset = 8 * scale.y;
+  const tall = box.height > canvasBottom - canvasTop - 2 * inset;
+  const target = tall ? card.querySelector(".block-head") : card;
+  const bounds = tall ? target.getBoundingClientRect() : box;
+  let top = Math.max(canvasTop, visibleTop) + inset;
+  let bottom = Math.min(canvasBottom, visibleBottom) - inset;
+  if (bottom - top < bounds.height) {
+    top = canvasTop + inset;
+    bottom = canvasBottom - inset;
+  }
+  if (bounds.top < top || (tall && bounds.bottom > bottom)) {
+    viewport.scrollTop += (bounds.top - top) / scale.y;
+  } else if (bounds.bottom > bottom) {
+    viewport.scrollTop += (bounds.bottom - bottom) / scale.y;
+  }
+  const adjusted = target.getBoundingClientRect();
+  if (adjusted.top < visibleTop || adjusted.bottom > visibleBottom) {
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
+function syncInspector() {
+  if (canvasGestureActive()) return;
+  const shown = singleSelection() !== null;
+  if (inspectorPanel.hidden === !shown) return;
+  inspectorPanel.hidden = !shown;
+  workspace.classList.toggle("inspecting", shown);
+  if (shown) keepSelectionVisible();
+}
+
 function toggleBlock(id) {
   if (!draftControlsAvailable()) {
     updateTools();
@@ -521,27 +572,58 @@ function selectAll() {
 
 byId("select-all").addEventListener("click", selectAll);
 
-function clipboardAvailable() {
-  return draftControlsAvailable() && !placement && !pendingWire && !wireDrag && !canvasPointers.size;
+function canvasGestureActive() {
+  return placement || pendingWire || wireDrag || blockDrag || marquee || canvasPointers.size;
 }
 
-function updateClipboardControls() {
-  const enabled = clipboardAvailable();
+function canvasActionsAvailable() {
+  return draftControlsAvailable() && !canvasGestureActive();
+}
+
+function updateCanvasControls() {
+  const enabled = canvasActionsAvailable();
+  byId("auto-layout").disabled = !enabled || !byId("blocks").childElementCount;
+  syncInspector();
   byId("copy-blocks").disabled = !enabled || !selected.size;
   byId("paste-blocks").disabled = !enabled || !clipboard;
 }
 
+byId("auto-layout").addEventListener("click", () => {
+  if (!canvasActionsAvailable()) return;
+  const { graph } = currentGraph();
+  const blocks = [...byId("blocks").children];
+  if (!blocks.length) return;
+  const current = positions(graph);
+  try {
+    const next = arrangeGraph(graph, layoutGeometry(blocks));
+    if ([...next].every(([id, { x, y }]) => current.get(id)?.x === x && current.get(id).y === y)) {
+      message("The diagram is already arranged.");
+      return;
+    }
+    const before = beforeDraftEdit();
+    layouts.set(graph, next);
+    positionCards(blocks, next);
+    sizeSurface();
+    drawWires();
+    recordDraftEdit(before, "auto layout", false);
+    keepSelectionVisible(true);
+    message("Arranged the diagram.");
+  } catch (error) {
+    message(error.message, true);
+  }
+});
+
 function copySelection() {
-  if (!clipboardAvailable() || !selected.size) return;
+  if (!canvasActionsAvailable() || !selected.size) return;
   const { graph } = currentGraph();
   clipboard = copyBlocks(draft.definitions, graph, positions(graph), selected);
-  updateClipboardControls();
+  updateCanvasControls();
   const description = selected.size === 1 ? identifierLabel(singleSelection()) : `${selected.size} blocks`;
   message(`Copied ${description}.`);
 }
 
 function pasteSelection() {
-  if (!clipboardAvailable() || !clipboard) return;
+  if (!canvasActionsAvailable() || !clipboard) return;
   const { graph, definitionId } = currentGraph();
   const layout = positions(graph);
   const cards = byId("blocks").children;
@@ -779,7 +861,7 @@ surface.addEventListener("pointerdown", (event) => {
   suppressBlankClick = false;
   if (event.button === 0) {
     canvasPointers.add(event.pointerId);
-    updateClipboardControls();
+    updateCanvasControls();
   }
   if (!draftControlsAvailable() || event.pointerType !== "mouse" || event.button !== 0
       || placement || pendingWire || wireDrag || event.target.closest(".block")) return;
@@ -908,7 +990,7 @@ for (const event of ["pointerup", "pointercancel"]) {
     if (blockDrag?.pointer === pointer.pointerId) finishBlockDrag(event === "pointerup");
     if (event === "pointerup") trackScopePress(pointer);
     else if (scopePress?.pointer === pointer.pointerId) scopePress = null;
-    if (canvasPointers.delete(pointer.pointerId)) updateClipboardControls();
+    if (canvasPointers.delete(pointer.pointerId)) updateCanvasControls();
   });
 }
 
@@ -1011,7 +1093,7 @@ function blockElement(id, instance, position) {
   const definition = draft.definitions[instance.definition];
   const block = element("article", undefined, "block");
   block.dataset.instance = id;
-  moveBlock(block, position);
+  if (position) moveBlock(block, position);
   const header = element("div", undefined, "block-head");
   const isScope = definition.kind === "built_in" && definition.operation === "scope";
   function selectBlock(event) {
@@ -1057,6 +1139,29 @@ function blockElement(id, instance, position) {
   block.append(header, blockType(definition, instance.definition), ports);
   attachDrag(name, id);
   return block;
+}
+
+function layoutGeometry(blocks) {
+  const scale = surfaceScale();
+  const snap = (value) => Math.round(value * 64) / 64;
+  return new Map(blocks.map((block) => {
+    const rect = block.getBoundingClientRect();
+    const inputs = new Map();
+    const outputs = new Map();
+    for (const port of block.querySelectorAll(".port")) {
+      const dot = port.firstElementChild.getBoundingClientRect();
+      const table = port.classList.contains("out") ? outputs : inputs;
+      table.set(port.dataset.port, { order: table.size, y: snap((dot.top + dot.height / 2 - rect.top) / scale.y) });
+    }
+    return [block.dataset.instance, {
+      width: snap(rect.width / scale.x), height: snap(rect.height / scale.y),
+      scope: block.classList.contains("scope-block"), inputs, outputs,
+    }];
+  }));
+}
+
+function positionCards(blocks, layout) {
+  for (const block of blocks) moveBlock(block, layout.get(block.dataset.instance));
 }
 
 function sizeSurface() {
@@ -1196,7 +1301,7 @@ function drawWires() {
 function updateTools() {
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   updateHistoryControls();
-  updateClipboardControls();
+  updateCanvasControls();
   for (const control of library.querySelectorAll("button[data-kind]")) {
     const armed = placement?.kind === control.dataset.kind && placement.key === control.dataset.key;
     control.setAttribute("aria-pressed", String(armed));
@@ -1238,8 +1343,14 @@ function render() {
   hoveredPort = null;
   tracingPort = null;
   const layout = positions(graph);
-  byId("blocks").replaceChildren(...entries(graph.instances).map(([id, instance]) =>
-    blockElement(id, instance, layout.get(id))));
+  const blocks = entries(graph.instances).map(([id, instance]) => blockElement(id, instance, layout.get(id)));
+  byId("blocks").replaceChildren(...blocks);
+  syncInspector();
+  if (blocks.some((block) => !layout.has(block.dataset.instance))) {
+    const complete = arrangeGraph(graph, layoutGeometry(blocks), layout);
+    layouts.set(graph, complete);
+    positionCards(blocks, complete);
+  }
   sizeSurface();
   drawWires();
   updateTools();

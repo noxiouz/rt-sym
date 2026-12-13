@@ -85,7 +85,6 @@ def build_dc_motor(*, position_kp: float = 5) -> Diagram:
     ):
         root.add_instance(instance, definition)
     command, angle, speed_ref, speed, current_ref, current, voltage, load = _SIGNALS
-    # The editor routes these in order to keep the setpoint and feedback paths apart.
     for source, destination in (
         (command, ("Position Loop", "angle ref")),
         (speed_ref, ("Speed Loop", "speed ref")),
@@ -107,18 +106,18 @@ def build_dc_motor(*, position_kp: float = 5) -> Diagram:
     model = diagram.to_dict()
     model["layout"] = {
         "root": {
-            "Command": {"x": 28, "y": 10.46875},
-            "Position Loop": {"x": 238, "y": 16},
-            "Speed Loop": {"x": 452, "y": 16},
-            "Current Loop": {"x": 666, "y": 16},
-            "DC Motor": {"x": 678, "y": 183},
-            "Load Step": {"x": 468, "y": 325},
-            "Position Scope (rad)": {"x": 42, "y": 177},
-            "Speed Scope (rad per s)": {"x": 256, "y": 177},
-            "Current Scope (A)": {"x": 468, "y": 183},
+            "Command": {"x": 34, "y": 28},
+            "Position Loop": {"x": 270, "y": 33.53125},
+            "Speed Loop": {"x": 506, "y": 33.53125},
+            "Current Loop": {"x": 742, "y": 33.53125},
+            "DC Motor": {"x": 978, "y": 33.53125},
+            "Load Step": {"x": 742, "y": 359},
+            "Position Scope (rad)": {"x": 270, "y": 208},
+            "Speed Scope (rad per s)": {"x": 506, "y": 208},
+            "Current Scope (A)": {"x": 742, "y": 208},
         },
         "subsystems": {
-            name: {"Error": {"x": 205, "y": 85}, "PID": {"x": 495, "y": 85}}
+            name: {"Error": {"x": 34, "y": 28}, "PID": {"x": 270, "y": 28}}
             for name in ("Position control", "Speed control", "Current control")
         },
     }

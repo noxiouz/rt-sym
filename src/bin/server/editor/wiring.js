@@ -3,6 +3,7 @@ const clearance = 8;
 const gutter = 4;
 const halfGap = 3;
 const bendCost = 15;
+const scopeCrossingCost = 160;
 const maxObstacles = 16;
 const maxSearchSteps = 4500;
 
@@ -208,7 +209,7 @@ class Queue {
 
 // Search neighboring geometry tracks, charging bends in addition to length.
 // Coordinates stay sparse even when a saved canvas spans a million pixels.
-function search(start, target, tree, blocksLead, bodies, others, width, height, budget) {
+function search(start, target, tree, blocksLead, bodies, others, width, height, budget, keepClear) {
   const [xs, ys] = tracks(start, target, tree, bodies, width, height);
   const columns = xs.length;
   const rows = ys.length;
@@ -261,8 +262,11 @@ function search(start, target, tree, blocksLead, bodies, others, width, height, 
       let edgeCost = edges[edge];
       if (edgeCost < 0) {
         const segment = line(here, next);
+        const scopeCrossing = keepClear.length > 0 && segment.vertical && keepClear.some((track) =>
+          track.lo < segment.at && segment.at < track.hi && segment.lo <= track.at && track.at < segment.hi);
         edgeCost = bodies.some((card) => inside(segment, card, 2)) || blocksLead(segment)
-          ? Infinity : segment.hi - segment.lo + crowding(segment, occupiedTracks);
+          ? Infinity : segment.hi - segment.lo + crowding(segment, occupiedTracks)
+            + (scopeCrossing ? scopeCrossingCost : 0);
         edges[edge] = edgeCost;
       }
       const state = nextNode * 2 + axis;
@@ -314,15 +318,13 @@ function fallback(start, target, tree, blocksLead, cards, width, height) {
   return best.segments;
 }
 
-function route(start, target, tree, blocksLead, cards, occupied, width, height, budget) {
+function route(start, target, tree, blocksLead, cards, occupied, width, height, budget, keepClear = []) {
   if (budget.remaining > 0 && tree.length < 96) {
     const bodies = nearby(cards, start, target);
-    const points = search(start, target, tree, blocksLead, bodies, occupied(), width, height, budget);
+    const points = search(start, target, tree, blocksLead, bodies, occupied(), width, height, budget, keepClear);
     if (points) {
       const segments = lines(points);
-      if (!segments.some((segment) => cards.some((card) => inside(segment, card)))) {
-        return segments;
-      }
+      if (!segments.some((segment) => cards.some((card) => inside(segment, card)))) return segments;
     }
   }
   return fallback(start, target, tree, blocksLead, cards, width, height);
@@ -422,6 +424,7 @@ export function routeNets(connections, cards, width, height, { preview = false, 
   const budget = { remaining: preview ? 6000 : 45000 };
   const fixed = reserved.flatMap((net) => net.segments);
   const occupied = (self) => () => fixed.concat(nets.filter((net) => net !== self).flatMap((net) => net.segments));
+  const directScopeInputs = new Map();
   for (const net of nets) {
     const source = net.terminal;
     const destination = net.targets[0];
@@ -431,11 +434,19 @@ export function routeNets(connections, cards, width, height, { preview = false, 
       : route(source.approach, destination.approach, [], blocksLead(net), cards, occupied(net), width, height, budget);
     net.tree = merge(middle);
     net.segments = merge([...net.approaches, ...net.tree]);
+    if (destination.tap && destination.direct) {
+      const card = destination.to.card;
+      if (!directScopeInputs.has(card)) directScopeInputs.set(card, []);
+      directScopeInputs.get(card).push({ source: net.source, segment: line(source.tip, destination.tip) });
+    }
   }
   for (const net of nets) {
     for (const destination of net.targets.slice(1)) {
+      // A detour can keep neighboring channels easy to follow into the same Scope.
+      const siblings = destination.tap ? directScopeInputs.get(destination.to.card) : null;
+      const keepClear = siblings?.filter(({ source }) => source !== net.source).map(({ segment }) => segment);
       const branch = route(destination.approach, net.terminal.approach, net.tree, blocksLead(net),
-        cards, occupied(net), width, height, budget);
+        cards, occupied(net), width, height, budget, keepClear);
       net.tree = merge([...net.tree, ...branch]);
       net.segments = merge([...net.tree, ...net.approaches]);
     }

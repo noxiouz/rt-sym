@@ -49,6 +49,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0037 · Demonstrate cascaded DC motor control](0037-cascaded-dc-motor-demo.md)
 - [0038 · Trim built-in storage and clean up a trace test](0038-trim-built-in-storage.md)
 - [0039 · Make orthogonal signal wires easier to follow](0039-readable-orthogonal-wiring.md)
+- [0040 · Arrange control diagrams with Auto layout](0040-feedback-aware-auto-layout.md)
 
 ## Writing a task
 

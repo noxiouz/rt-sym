@@ -74,6 +74,7 @@
             <h2 id="graph-title">Root diagram</h2>
           </div>
           <div id="edit-tools" class="actions">
+            <button id="auto-layout" type="button" disabled>Auto layout</button>
             <span id="selection-count" role="status">0 selected</span>
             <button id="select-all" type="button" disabled>Select all</button>
             <button id="copy-blocks" type="button" disabled>Copy</button>
@@ -92,7 +93,7 @@
         </div>
         <p id="graph-instructions">Drag block headers to move them. Drag on blank canvas to select blocks.</p>
       </div>
-      <aside class="panel inspector" aria-labelledby="inspector-title">
+      <aside class="panel inspector" aria-labelledby="inspector-title" hidden>
         <h2 id="inspector-title">Inspector</h2>
         <div id="inspector"></div>
       </aside>

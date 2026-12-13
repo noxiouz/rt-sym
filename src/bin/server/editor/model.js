@@ -587,37 +587,7 @@ export function readDocument(text) {
   return document;
 }
 
-export function initialLayout(graph, definitions) {
-  const nodes = entries(graph.instances);
-  const indegree = new Map(nodes.map(([id]) => [id, 0]));
-  const wireTo = new Map(nodes.map(([id]) => [id, []]));
-  for (const { source, destination } of graph.connections) {
-    indegree.set(destination.instance, indegree.get(destination.instance) + 1);
-    wireTo.get(source.instance).push(destination.instance);
-  }
-  const columns = new Map();
-  const queue = nodes.filter(([id]) => indegree.get(id) === 0).map(([id]) => id);
-  for (const id of queue) columns.set(id, 0);
-  for (let index = 0; index < queue.length; index += 1) {
-    const id = queue[index];
-    for (const target of wireTo.get(id)) {
-      if (columns.has(target)) continue;
-      columns.set(target, columns.get(id) + 1);
-      queue.push(target);
-    }
-  }
-  const nextRow = new Map();
-  return new Map(nodes.map(([id, instance]) => {
-    const column = columns.get(id) ?? 0;
-    const y = nextRow.get(column) ?? layoutMargin.y;
-    const definition = definitions[instance.definition];
-    const ports = Math.max(new Set(definition.inputs).size, new Set(definition.outputs).size, 1);
-    nextRow.set(column, y + 102 + ports * 27);
-    return [id, { x: layoutMargin.x + column * 255, y }];
-  }));
-}
-
-function validPosition(point) {
+export function validPosition(point) {
   return object(point) && owns(point, "x") && owns(point, "y") && [point.x, point.y].every((value) =>
     Number.isFinite(value) && value >= 0 && value <= maxLayoutCoordinate);
 }
@@ -628,14 +598,14 @@ export function restoreLayouts(document, saved) {
 
   function restore(graph, points) {
     if (!object(points)) return;
-    const positions = initialLayout(graph, document.definitions);
-    for (const id of positions.keys()) {
+    const positions = new Map();
+    for (const id of Object.keys(graph.instances)) {
       if (owns(points, id) && validPosition(points[id])) {
         const { x, y } = points[id];
         positions.set(id, { x, y });
       }
     }
-    layouts.set(graph, positions);
+    if (positions.size) layouts.set(graph, positions);
   }
 
   restore(document.root, saved.root);

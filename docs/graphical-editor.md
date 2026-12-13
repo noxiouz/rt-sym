@@ -10,6 +10,8 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 The editor opens on an empty diagram. Choose a starter in the **Block library** above the workspace, then click where it should go on the diagram. With the keyboard, press Enter or Space on the library button and then Enter on the diagram. Press Escape to cancel before placing. Drag a block header to move it. **Save JSON** records the arranged positions for the root diagram and its shared subsystem definitions. **Open JSON** restores usable positions and automatically arranges blocks that lack them.
 
+Choose **Auto layout** above the diagram to arrange the current draft from left to right, with room for feedback and Scopes near the signals they observe. Inside a subsystem, it arranges that shared definition. **Undo** restores the previous positions in one step. The canvas uses the full workspace until you select a block. Opening its inspector keeps the selected card in view.
+
 Choose an output and then an input to connect them. You can also drag from an output to an input. Connecting to an already driven input replaces its previous driver. Wires use right-angle turns and an arrow into each input. A dot marks where a signal branches. A small gap at a crossing identifies separate signals. Hover over any connected port or focus it with Tab to highlight that signal's output and all of its inputs. Tracing also works during a run.
 
 Starter block symbols appear next to their type names. Select a block header to inspect and edit its numeric parameters or initial state. The inspector shows definition defaults separately from instance overrides. Clear an override to use its definition's value.
@@ -64,7 +66,7 @@ PY
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.
 
-The editor keeps the latest 50 completed draft edits for the current document. Each drag, placement, connection change, deletion, grouping, committed numeric field change, or saved equation definition takes one step. Undo or Redo returns to the affected diagram, including edits inside a subsystem. A new edit clears Redo. Escape cancels a block drag and restores its starting position.
+The editor keeps the latest 50 completed draft edits for the current document. Each drag, automatic layout, placement, connection change, deletion, grouping, committed numeric field change, or saved equation definition takes one step. Undo or Redo returns to the affected diagram, including edits inside a subsystem. A new edit clears Redo. Escape cancels a block drag and restores its starting position.
 
 History is available in draft view, including after **Return to draft**. Run controls and runtime parameter changes belong to the server run. Undoing or redoing a layout move keeps the retained Scope available. An executable draft edit, including its undo or redo, clears that Scope association. A successful **New** or **Open JSON** begins a fresh history. **Save JSON** writes the current model and layout.
 

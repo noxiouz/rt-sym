@@ -31,14 +31,15 @@ label { font-size: .84rem; font-weight: 600; }
 :focus-visible, .file-button:focus-within { outline: 3px solid #ad5b24; outline-offset: 2px; }
 #message { min-height: 31px; padding-top: 5px; font-size: .83rem; color: var(--muted); }
 #message[data-error] { color: #a73727; }
-.workspace { display: grid; grid-template-columns: minmax(0,1fr) minmax(255px, 320px); gap: 13px; align-items: start; }
+.workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: 13px; align-items: start; }
+.workspace.inspecting { grid-template-columns: minmax(0,1fr) minmax(255px, 320px); }
 .drawing { overflow: hidden; }
 .drawing-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px; padding: 11px 13px; }
 #graph-title { overflow-wrap: anywhere; }
 #viewport { height: min(58vh, 630px); min-height: 340px; overflow: auto; border-block: 1px solid var(--edge); background: #f7faf9; }
 .run-mode #viewport { height: min(40vh, 480px); min-height: 270px; }
 @media (min-width: 851px) {
-  .run-mode .drawing:has(#up[hidden]) #viewport.dc-motor-example { height: min(62vh, 540px); }
+  .run-mode .drawing:has(#up[hidden]) #viewport.dc-motor-example { height: clamp(460px, 62vh, 540px); }
 }
 #surface { min-width: 100%; min-height: 100%; position: relative; background-image: radial-gradient(#c9d6d9 1px, transparent 1px); background-size: 18px 18px; }
 #surface.placing { cursor: crosshair; }
@@ -99,7 +100,7 @@ label { font-size: .84rem; font-weight: 600; }
 .monitor iframe { width: 100%; min-height: 560px; height: 75vh; border: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 850px) {
-  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .workspace.inspecting { grid-template-columns: minmax(0, 1fr); }
   .header { align-items: start; }
   #viewport { min-height: 320px; height: 50vh; }
 }

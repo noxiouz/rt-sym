@@ -1,18 +1,47 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
+  checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel,
   keyboardPlacementY, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste, readDocument, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
+import { arrangeGraph } from "../src/bin/server/editor/layout.js";
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+function layoutMetrics(graph, definitions) {
+  const offsets = (definition, side) => new Map(portNames(definition, side)
+    .map((name, order) => [name, { order, y: 80 + 26 * order }]));
+  return new Map(Object.entries(graph.instances).map(([id, block]) => {
+    const definition = definitions[block.definition];
+    const inputs = offsets(definition, "inputs");
+    const outputs = offsets(definition, "outputs");
+    return [id, {
+      inputs, outputs, width: 194, height: 73 + 26 * Math.max(1, inputs.size, outputs.size),
+      scope: definition.operation === "scope",
+    }];
+  }));
+}
+
+function assertLayoutRoom(positions, metrics, overlappingAnchors = new Set()) {
+  const rectangles = [...positions].map(([id, { x, y }]) => {
+    const { width, height } = metrics.get(id);
+    assert(x >= 0 && x <= maxLayoutCoordinate && y >= 0 && y <= maxLayoutCoordinate);
+    return { id, left: x, top: y, right: x + width, bottom: y + height };
+  });
+  for (const [index, a] of rectangles.entries()) {
+    for (const b of rectangles.slice(index + 1)) {
+      if (overlappingAnchors.has(a.id) && overlappingAnchors.has(b.id)) continue;
+      assert(!rectanglesOverlap(a, b), `${a.id} and ${b.id} overlap`);
+    }
+  }
+}
 
 test("Sampled Signal text accepts pasted pairs and reports the physical line and field", () => {
   assert.deepEqual(parseSampledSignal("\n-0, -2\r\n .25\t 3\r1e0 -5e-324\n"), [[-0, -2], [0.25, 3], [1, -5e-324]]);
@@ -151,7 +180,7 @@ test("vector compatibility keeps the prior wire, tracks removed bindings and pre
   assert.equal(wire(root, endpoint("wide", "y"), sink, null, definitions), "replaced");
   wire(wrapper.graph, endpoint("local", "y"), endpoint("scope", "in1"), wrapper, definitions);
   const selected = new Set(["inner", "local", "scope"]);
-  const layout = initialLayout(wrapper.graph, definitions);
+  const layout = arrangeGraph(wrapper.graph, layoutMetrics(wrapper.graph, definitions));
   const clipboard = copyBlocks(definitions, wrapper.graph, layout, selected);
   const insertion = preparePaste(definitions, wrapper.graph, "wrapper", clipboard, {x:0,y:0}, null);
   assert.equal(insertion.connections.length, 2);
@@ -528,12 +557,11 @@ test("valid saved positions overlay deterministic fallbacks for exact graph-loca
     },
   };
   const layouts = restoreLayouts(model, JSON.parse(JSON.stringify(saved)));
-  const fallback = initialLayout(model.root, model.definitions);
   const root = layouts.get(model.root);
   assert.deepEqual(root.get("__proto__"), { x: 0, y: 1_000_000 });
   assert.deepEqual(root.get("fractional"), { x: 56.5, y: 10.25 });
   for (const id of ["huge", "negative", "nullPoint", "missing", "stringPoint"]) {
-    assert.deepEqual(root.get(id), fallback.get(id));
+    assert.equal(root.has(id), false);
   }
   assert.equal(root.has("removed"), false);
   assert.deepEqual(layouts.get(shared.graph).get("inside / block"), { x: 92, y: 26 });
@@ -543,10 +571,136 @@ test("valid saved positions overlay deterministic fallbacks for exact graph-loca
   assert.deepEqual(Object.keys(serialized.subsystems).sort(), ["__proto__", "distinct", "shared / definition"]);
   assert.deepEqual(serialized.root.fractional, { x: 56.5, y: 10.25 });
   assert.equal(Object.hasOwn(serialized.root, "removed"), false);
+  const completed = arrangeGraph(model.root, layoutMetrics(model.root, model.definitions), root);
+  assert.equal(completed.size, Object.keys(model.root.instances).length);
+  for (const [id, point] of root) assert.deepEqual(completed.get(id), point);
   for (const candidate of [undefined, null, [], { root: null, subsystems: [] }]) {
     const empty = restoreLayouts(model, candidate);
     assert.equal(empty.has(model.root), false);
     assert.equal(empty.has(shared.graph), false);
+  }
+});
+
+test("layout uses measured port heights and packs missing cards around untouched anchors", () => {
+  const definitions = { source: starters.constant, gain: starters.gain, state: starters.integrator };
+  const graph = {
+    instances: { source: instance("source"), gain: instance("gain"), state: instance("state") },
+    connections: [
+      connection(endpoint("source", "y"), endpoint("gain", "u")),
+      connection(endpoint("gain", "y"), endpoint("state", "u")),
+    ],
+  };
+  const metrics = layoutMetrics(graph, definitions);
+  metrics.get("gain").width = 240;
+  metrics.get("gain").outputs.get("y").y = 96;
+  metrics.get("state").inputs.get("u").y = 70;
+  const arranged = arrangeGraph(graph, metrics);
+  const [source, gain, state] = ["source", "gain", "state"].map((id) => arranged.get(id));
+  assert(gain.x > source.x + metrics.get("source").width);
+  assert(state.x > gain.x + metrics.get("gain").width);
+  assert.equal(source.y, gain.y);
+  assert.equal(gain.y + 96, state.y + 70);
+  assertLayoutRoom(arranged, metrics);
+
+  const anchors = new Map([["gain", { x: state.x + 0.25, y: state.y }], ["source", { ...state }]]);
+  const filled = arrangeGraph(graph, metrics, anchors);
+  for (const [id, position] of anchors) assert.deepEqual(filled.get(id), position);
+  assertLayoutRoom(filled, metrics, new Set(anchors.keys()));
+});
+
+test("feedback layout follows the first receiving port, puts a matched Scope below it and moves a side source closer", () => {
+  const definitions = {
+    source: starters.constant, sum: starters.signed_sum, gain: starters.gain, scope: scopeDefinition(2),
+  };
+  const graph = {
+    instances: {
+      "A load": instance("source"), "Z reference": instance("source"), error: instance("sum"),
+      control: instance("gain"), plant: instance("sum"), scope: instance("scope"),
+    },
+    connections: [
+      connection(endpoint("A load", "y"), endpoint("plant", "b")),
+      connection(endpoint("Z reference", "y"), endpoint("error", "a")),
+      connection(endpoint("error", "y"), endpoint("control", "u")),
+      connection(endpoint("control", "y"), endpoint("plant", "a")),
+      connection(endpoint("plant", "y"), endpoint("error", "b")),
+      connection(endpoint("plant", "y"), endpoint("scope", "in1")),
+      connection(endpoint("Z reference", "y"), endpoint("scope", "in2")),
+    ],
+  };
+  const metrics = layoutMetrics(graph, definitions);
+  const arranged = arrangeGraph(graph, metrics);
+  const [reference, error, control, plant, scope, load] = ["Z reference", "error", "control", "plant", "scope", "A load"]
+    .map((id) => arranged.get(id));
+  assert(reference.x < error.x && error.x < control.x && control.x < plant.x);
+  assert.equal(scope.x, error.x);
+  assert(scope.y > error.y + metrics.get("error").height);
+  assert.equal(load.x, control.x);
+  assert(load.y > control.y + metrics.get("control").height);
+  assertLayoutRoom(arranged, metrics);
+  assert.deepEqual(arrangeGraph({ ...graph, connections: graph.connections.toReversed() }, new Map([...metrics].reverse())), arranged);
+});
+
+test("layout handles source-free feedback, self-connections, and disconnected cards", () => {
+  const definitions = { gain: starters.gain, sum: starters.signed_sum, source: starters.constant };
+  const graph = {
+    instances: { c: instance("sum"), b: instance("gain"), a: instance("gain"), isolated: instance("source") },
+    connections: [
+      connection(endpoint("a", "y"), endpoint("b", "u")),
+      connection(endpoint("b", "y"), endpoint("c", "a")),
+      connection(endpoint("c", "y"), endpoint("a", "u")),
+      connection(endpoint("c", "y"), endpoint("c", "b")),
+    ],
+  };
+  const metrics = layoutMetrics(graph, definitions);
+  const arranged = arrangeGraph(graph, metrics);
+  assert(arranged.get("a").x < arranged.get("b").x && arranged.get("b").x < arranged.get("c").x);
+  assertLayoutRoom(arranged, metrics);
+  assert.deepEqual(arrangeGraph(emptyGraph(), new Map()), new Map());
+});
+
+test("unmatched Scopes trail a terminal processing card and align its input across different channel counts", () => {
+  for (const count of [1, 2]) {
+    const definitions = { source: starters.sine, gain: starters.gain, scope: scopeDefinition(count) };
+    const graph = {
+      instances: { source: instance("source"), gain: instance("gain"), scope: instance("scope") },
+      connections: [
+        connection(endpoint("source", "y"), endpoint("gain", "u")),
+        connection(endpoint("gain", "y"), endpoint("scope", `in${count}`)),
+      ],
+    };
+    if (count === 2) graph.connections.push(connection(endpoint("source", "y"), endpoint("scope", "in1")));
+    const metrics = layoutMetrics(graph, definitions);
+    const arranged = arrangeGraph(graph, metrics);
+    const { x, y } = arranged.get("gain");
+    const scope = arranged.get("scope");
+    assert(scope.x > x + metrics.get("gain").width);
+    assert.equal(y + 80, scope.y + 80 + 26 * (count - 1));
+    assertLayoutRoom(arranged, metrics);
+
+    const second = { ...graph, instances: { ...graph.instances, another: instance("scope") },
+      connections: [...graph.connections, connection(endpoint("gain", "y"), endpoint("another", `in${count}`))] };
+    const moreMetrics = layoutMetrics(second, definitions);
+    const more = arrangeGraph(second, moreMetrics);
+    assert.equal(more.get("another").x, scope.x);
+    assert.equal(more.get("another").y, scope.y);
+    assertLayoutRoom(more, moreMetrics);
+  }
+});
+
+test("layout keeps a large sparse chain in forward order", () => {
+  const definitions = { gain: starters.gain };
+  const graph = emptyGraph();
+  for (let i = 0; i < 1200; i++) {
+    graph.instances[i] = instance("gain");
+    if (i > 0) graph.connections.push(connection(endpoint(String(i - 1), "y"), endpoint(String(i), "u")));
+  }
+  const metrics = layoutMetrics(graph, definitions);
+  const arranged = arrangeGraph(graph, metrics);
+  assert.equal(arranged.size, 1200);
+  for (let i = 1; i < 1200; i++) {
+    const a = arranged.get(String(i - 1)), b = arranged.get(String(i));
+    assert(b.x >= a.x + 194 && b.x <= maxLayoutCoordinate);
+    assert.equal(a.y, b.y);
   }
 });
 
@@ -664,6 +818,33 @@ test("orthogonal routing keeps an aligned cascade direct and routes returns outs
   clearWires(routed, cards);
   for (const net of routed) checkBranches(net);
   assert.deepEqual(routeNets([...picked].reverse(), cards, 1000, 450), routed);
+});
+
+test("a Scope branch goes around its direct sibling signal when a clear path exists", () => {
+  const source = wireCard(34, 228, 54, 153);
+  const gain = wireCard(270, 464, 54, 153);
+  const scope = wireCard(506, 700, 28, 153);
+  const connections = [
+    routeConnection("wave", "gain", wireOutput(source, 134), wireInput(gain, 134)),
+    routeConnection("wave", "input 1", wireOutput(source, 134), wireInput(scope, 108), { tap: true }),
+    routeConnection("scaled", "input 2", wireOutput(gain, 134), wireInput(scope, 134), { tap: true }),
+  ];
+  for (const upperTrackBlocked of [false, true]) {
+    const cards = [source, gain, scope];
+    if (upperTrackBlocked) cards.push(wireCard(262, 506, 0, 54));
+    const nets = routeNets(connections, cards, 740, 320);
+    const { segments } = nets.find(({ source }) => source === "scaled");
+    assert.deepEqual(segments.map((segment) => wireSegments(segment, false)), [
+      [[{ x: 464, y: 134 }, { x: 506, y: 134 }]],
+    ]);
+    const wave = nets.find(({ source }) => source === "wave");
+    const crosses = wave.segments.some(({ at, lo, hi, vertical }) => vertical
+      && 464 < at && at < 506 && lo < 134 && 134 < hi);
+    assert.equal(crosses, upperTrackBlocked);
+    if (!upperTrackBlocked) assert(wave.segments.some(({ at, vertical }) => !vertical && at < gain.top));
+    clearWires(nets, cards);
+    for (const net of nets) checkBranches(net);
+  }
 });
 
 test("source identity joins vector taps once and keeps two ports on the same card separate", () => {
