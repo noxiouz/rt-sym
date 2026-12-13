@@ -1,7 +1,7 @@
 //! Replaceable numerical steps over a compiled diagram.
 
 use crate::blocks::BlockError;
-use crate::diagram::{CompiledDiagram, Snapshot};
+use crate::diagram::{CompiledDiagram, NumericSnapshot, Snapshot};
 
 /// A read-only evaluator for derivatives at a trial time and continuous state.
 pub type DerivativeEvaluator<'a> = dyn Fn(f64, &[f64]) -> Result<Vec<f64>, BlockError> + 'a;
@@ -66,26 +66,33 @@ pub fn advance(
     state: &[f64],
     step_size: f64,
 ) -> Result<AcceptedStep, BlockError> {
+    let (time, state, snapshot) = advance_numeric(diagram, stepper, time, state, step_size)?;
+    Ok(AcceptedStep {
+        time,
+        state,
+        snapshot: diagram.named_snapshot(snapshot),
+    })
+}
+
+pub(crate) fn advance_numeric(
+    diagram: &mut CompiledDiagram,
+    stepper: &dyn Stepper,
+    time: f64,
+    state: &[f64],
+    step_size: f64,
+) -> Result<(f64, Vec<f64>, NumericSnapshot), BlockError> {
     let (end_time, elapsed) = step_endpoint(time, step_size)?;
     let state_len = diagram.initial_state().len();
     validate_state("current", state, state_len)?;
     let candidate = stepper.step(
-        &|trial_time, trial_state| {
-            diagram
-                .evaluate(trial_time, trial_state)
-                .map(|snapshot| snapshot.derivatives)
-        },
+        &|trial_time, trial_state| diagram.derivatives(trial_time, trial_state),
         time,
         state,
         elapsed,
     )?;
     validate_state("candidate", &candidate, state_len)?;
-    let snapshot = diagram.accept_sample(end_time, &candidate)?;
-    Ok(AcceptedStep {
-        time: end_time,
-        state: candidate,
-        snapshot,
-    })
+    let snapshot = diagram.commit(end_time, &candidate, false)?;
+    Ok((end_time, candidate, snapshot))
 }
 
 pub(crate) fn step_endpoint(time: f64, step_size: f64) -> Result<(f64, f64), BlockError> {

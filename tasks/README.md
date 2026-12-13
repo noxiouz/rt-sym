@@ -27,6 +27,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0015 · Show the block library above the editor workspace](0015-block-library-panel.md)
 - [0016 · Plot wired signals with an oscilloscope block](0016-oscilloscope.md)
 - [0017 · Retrieve selected accepted trace signals](0017-select-trace-signals.md)
+- [0018 · Execute compiled diagrams using numeric slots](0018-compiled-numeric-slots.md)
 
 ## Writing a task
 

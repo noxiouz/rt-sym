@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+import hashlib
 import http.client
 import json
 import math
@@ -183,7 +184,7 @@ class Http:
         self.wire_time = Counter()
         self.decode_time = Counter()
 
-    def request(self, phase, method, path, body=None, credential=None):
+    def request_bytes(self, phase, method, path, body=None, credential=None):
         headers = {}
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -199,6 +200,11 @@ class Http:
         self.egress[phase] += len(data)
         if not 200 <= response.status < 300:
             raise RuntimeError(f"{method} {path}: HTTP {response.status}: {data[:400]!r}")
+        return data
+
+    def request(self, phase, method, path, body=None, credential=None):
+        data = self.request_bytes(phase, method, path, body, credential)
+        received = time.perf_counter()
         result = json.loads(data)
         self.decode_time[phase] += time.perf_counter() - received
         return result
@@ -377,7 +383,7 @@ def run_server(binary, output, collect_profile):
     print(json.dumps({"warm_median_total_s": results["warm_median_total_s"], "neighbor_effect_at_1_s": delta}))
 
 
-def projection_trial(address, model, expected, pid, projected_first):
+def projection_trial(address, model, expected, pid, projected_first, *, compare_full=False):
     http = Http(address)
     try:
         location, credential, endpoint, _, phases = finish_server_run(http, model, pid)
@@ -406,9 +412,69 @@ def projection_trial(address, model, expected, pid, projected_first):
                 "selected trace differs from the full trace in stored times or values")
         require(measurements["selected"]["returned_signal_records"] == (STEPS + 1) * len(KEYS),
                 "projected response returned the wrong number of signal records")
-        return {"order": order, "shared_submit_step_s": shared, **measurements}
+        result = {"order": order, "shared_submit_step_s": shared, **phases, **measurements}
+        if compare_full:
+            result["full_trace_sha256"] = full_trace_digest(http, location, credential, endpoint)
+        return result
     finally:
         http.connection.close()
+
+
+def full_trace_digest(http, location, credential, endpoint):
+    """Hash the ordered full page bodies outside the measured retrieval."""
+    digest = hashlib.sha256()
+    for start_index in range(0, STEPS + 1, PAGE_SIZE):
+        query = urlencode({"index": start_index, "limit": PAGE_SIZE, "generation": endpoint["generation"]})
+        body = http.request_bytes("comparison", "GET", f"{location}/samples?{query}", credential=credential)
+        digest.update(struct.pack("<Q", len(body)))
+        digest.update(body)
+    return digest.hexdigest()
+
+
+def run_compare(baseline_binary, candidate_binary, output):
+    model = Diagram.load(output / "chain.json").to_dict()
+    expected = json.loads((output / "reference.json").read_text())["samples"]
+    validate_trace(expected, "reference trace")
+    counts = expanded_size(model)
+    expected_count = (STEPS + 1) * (counts["leaf_outputs"] + counts["exposed_aliases"])
+    with server(baseline_binary.resolve()) as baseline, server(candidate_binary.resolve()) as candidate:
+        pairs = []
+        for index in range(4):
+            order = ("baseline", "candidate") if index % 2 == 0 else ("candidate", "baseline")
+            pair = {"order": order}
+            for version in order:
+                address, pid = baseline if version == "baseline" else candidate
+                pair[version] = projection_trial(
+                    address, model, expected, pid, projected_first=index % 2 == 1, compare_full=True,
+                )
+                require(pair[version]["full"]["returned_signal_records"] == expected_count,
+                        f"{version} did not preserve the full trace signal count")
+                print(json.dumps({"trial": index, "version": version, **pair[version]}), flush=True)
+            require(pair["baseline"]["full_trace_sha256"] == pair["candidate"]["full_trace_sha256"],
+                    f"full trace bytes differ across versions in pair {index}")
+            for mode in ("full", "selected"):
+                for key in ("trace_request_body_bytes", "trace_response_body_bytes"):
+                    require(pair["baseline"][mode][key] == pair["candidate"][mode][key],
+                            f"{mode} {key} changed in pair {index}")
+            pairs.append(pair)
+    medians = {}
+    for version in ("baseline", "candidate"):
+        warm = [pair[version] for pair in pairs[1:]]
+        medians[version] = {
+            key: statistics.median(trial[key] for trial in warm)
+            for key in ("json_encode_s", "upload_compile_s", "step_record_poll_s")
+        }
+        for mode in ("full", "selected"):
+            medians[version][mode] = {
+                key: statistics.median(trial[mode][key] for trial in warm)
+                for key in ("retrieve_decode_project_s", "total_s")
+            }
+    (output / "comparison.json").write_text(json.dumps({"pairs": pairs, "warm_medians": medians}, indent=2))
+    print(json.dumps({"warm_medians": medians}))
+    require(medians["candidate"]["step_record_poll_s"] <= 0.75 * medians["baseline"]["step_record_poll_s"],
+            "candidate warm batch time did not improve by at least 25%")
+    require(medians["candidate"]["selected"]["total_s"] <= 0.8 * medians["baseline"]["selected"]["total_s"],
+            "candidate warm time to the selected trace did not improve by at least 20%")
 
 
 def run_projection(binary, output):
@@ -460,6 +526,10 @@ if __name__ == "__main__":
     projection = commands.add_parser("projection")
     projection.add_argument("output", type=Path)
     projection.add_argument("--binary", type=Path, default=Path("target/release/rt-sym-server"))
+    comparison = commands.add_parser("compare")
+    comparison.add_argument("output", type=Path)
+    comparison.add_argument("--baseline", type=Path, required=True)
+    comparison.add_argument("--candidate", type=Path, default=Path("target/release/rt-sym-server"))
     validation = commands.add_parser("verify")
     validation.add_argument("output", type=Path)
     validation.add_argument("traces", type=Path, nargs="+")
@@ -471,6 +541,8 @@ if __name__ == "__main__":
             run_server(args.binary, args.output, args.profile)
         elif args.action == "projection":
             run_projection(args.binary, args.output)
+        elif args.action == "compare":
+            run_compare(args.baseline, args.candidate, args.output)
         else:
             verify(args.traces, args.output)
     except (OSError, ValueError, RuntimeError) as error:

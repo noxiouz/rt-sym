@@ -1,8 +1,8 @@
 //! Synchronous run controls and accepted signal traces.
 
 use crate::blocks::BlockError;
-use crate::diagram::{CompiledDiagram, QualifiedName, Snapshot};
-use crate::solver::{advance, step_endpoint, Stepper};
+use crate::diagram::{CompiledDiagram, NumericSnapshot, QualifiedName, SlotNames, Snapshot};
+use crate::solver::{advance_numeric, step_endpoint, Stepper};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,35 +12,76 @@ pub enum RunMode {
 }
 
 /// One immutable snapshot recorded at an accepted time.
-#[derive(Debug, Clone)]
-pub struct TraceSample {
+#[derive(Debug)]
+pub struct TraceSample<T: ?Sized = Snapshot> {
     pub time: f64,
-    pub snapshot: Arc<Snapshot>,
+    pub snapshot: Arc<T>,
+}
+
+impl<T: ?Sized> Clone for TraceSample<T> {
+    fn clone(&self) -> Self {
+        Self {
+            time: self.time,
+            snapshot: Arc::clone(&self.snapshot),
+        }
+    }
 }
 
 /// One experiment advanced synchronously by its caller.
-pub struct Run<S> {
+pub struct Run<S, T: ?Sized = Snapshot> {
     diagram: CompiledDiagram,
     stepper: S,
     step_size: f64,
     mode: RunMode,
     time: f64,
     state: Vec<f64>,
-    live: Arc<Snapshot>,
+    live: Arc<T>,
     generation: u64,
-    trace: Vec<TraceSample>,
+    trace: Vec<TraceSample<T>>,
+    record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
 }
+
+/// A run that records only physical output slots, with shared names for observation.
+pub type CompactRun<S> = Run<S, Vec<f64>>;
 
 impl<S: Stepper> Run<S> {
     /// Start in running mode and accept the configured initial state at time zero.
-    pub fn new(
-        mut diagram: CompiledDiagram,
+    pub fn new(diagram: CompiledDiagram, stepper: S, step_size: f64) -> Result<Self, BlockError> {
+        Self::initialize(diagram, stepper, step_size, |diagram, snapshot| {
+            Arc::new(diagram.named_snapshot(snapshot))
+        })
+    }
+}
+
+impl<S: Stepper> CompactRun<S> {
+    /// Start in running mode with time-zero outputs stored by numeric slot.
+    pub fn new_compact(
+        diagram: CompiledDiagram,
         stepper: S,
         step_size: f64,
     ) -> Result<Self, BlockError> {
+        Self::initialize(diagram, stepper, step_size, |_, snapshot| {
+            Arc::new(snapshot.signals)
+        })
+    }
+
+    /// Shared names for the numeric state and output slots of this run.
+    pub fn names(&self) -> &Arc<SlotNames> {
+        self.diagram.names()
+    }
+}
+
+impl<S: Stepper, T: ?Sized> Run<S, T> {
+    fn initialize(
+        mut diagram: CompiledDiagram,
+        stepper: S,
+        step_size: f64,
+        record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
+    ) -> Result<Self, BlockError> {
         step_endpoint(0.0, step_size)?;
         let state = diagram.initial_state().to_vec();
-        let live = Arc::new(diagram.restart(0.0, &state)?);
+        let initial = diagram.commit(0.0, &state, true)?;
+        let live = record(&diagram, initial);
         let trace = vec![TraceSample {
             time: 0.0,
             snapshot: Arc::clone(&live),
@@ -55,6 +96,7 @@ impl<S: Stepper> Run<S> {
             live,
             generation: 0,
             trace,
+            record,
         })
     }
 
@@ -77,11 +119,13 @@ impl<S: Stepper> Run<S> {
     /// The current continuous states paired with their qualified names.
     pub fn named_state(&self) -> impl Iterator<Item = (&QualifiedName, f64)> {
         self.diagram
-            .state_slots()
-            .map(|(name, slot)| (name, self.state[slot]))
+            .names()
+            .states
+            .iter()
+            .map(|(name, &slot)| (name.as_ref(), self.state[slot]))
     }
 
-    pub fn observation(&self) -> &Snapshot {
+    pub fn observation(&self) -> &T {
         &self.live
     }
 
@@ -89,7 +133,7 @@ impl<S: Stepper> Run<S> {
         self.generation
     }
 
-    pub fn trace(&self) -> &[TraceSample] {
+    pub fn trace(&self) -> &[TraceSample<T>] {
         &self.trace
     }
 
@@ -105,20 +149,20 @@ impl<S: Stepper> Run<S> {
     }
 
     /// Advance one accepted step and append its snapshot to the trace.
-    pub fn step(&mut self) -> Result<&TraceSample, BlockError> {
+    pub fn step(&mut self) -> Result<&TraceSample<T>, BlockError> {
         if self.mode == RunMode::Paused {
             return Err(BlockError::new("cannot advance a paused run"));
         }
-        let endpoint = advance(
+        let (time, state, snapshot) = advance_numeric(
             &mut self.diagram,
             &self.stepper,
             self.time,
             &self.state,
             self.step_size,
         )?;
-        self.time = endpoint.time;
-        self.state = endpoint.state;
-        self.live = Arc::new(endpoint.snapshot);
+        self.time = time;
+        self.state = state;
+        self.live = (self.record)(&self.diagram, snapshot);
         self.trace.push(TraceSample {
             time: self.time,
             snapshot: Arc::clone(&self.live),
@@ -138,7 +182,7 @@ impl<S: Stepper> Run<S> {
         let snapshot = self
             .diagram
             .edit_parameter(parameter, value, self.time, &self.state)?;
-        self.live = Arc::new(snapshot);
+        self.live = (self.record)(&self.diagram, snapshot);
         Ok(())
     }
 
@@ -149,10 +193,10 @@ impl<S: Stepper> Run<S> {
             .checked_add(1)
             .ok_or_else(|| BlockError::new("trace generation overflow"))?;
         let state = self.diagram.initial_state().to_vec();
-        let snapshot = self.diagram.restart(0.0, &state)?;
+        let snapshot = self.diagram.commit(0.0, &state, true)?;
         self.time = 0.0;
         self.state = state;
-        self.live = Arc::new(snapshot);
+        self.live = (self.record)(&self.diagram, snapshot);
         self.generation = generation;
         self.trace.clear();
         self.trace.push(TraceSample {

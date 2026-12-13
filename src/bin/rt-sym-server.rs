@@ -5,8 +5,8 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
-use rt_sym::run::{Run, RunMode};
+use rt_sym::diagram::{CompiledDiagram, QualifiedName, SlotNames};
+use rt_sym::run::{CompactRun, RunMode};
 use rt_sym::solver::ForwardEuler;
 use rt_sym::Document;
 use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
@@ -74,11 +74,12 @@ struct HostedRun {
     observer: String,
     scope: String,
     model: Box<RawValue>,
+    names: Arc<SlotNames>,
     execution: Mutex<Execution>,
 }
 
 struct Execution {
-    run: Run<ForwardEuler>,
+    run: CompactRun<ForwardEuler>,
     batch: Option<Batch>,
     last_batch_id: u64,
 }
@@ -99,8 +100,8 @@ struct BatchEndpoint {
     time: f64,
     generation: u64,
     sample_count: usize,
-    state: Vec<(QualifiedName, f64)>,
-    snapshot: Arc<Snapshot>,
+    state: Vec<f64>,
+    signals: Arc<Vec<f64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -169,7 +170,8 @@ async fn create(
     let Json(request) = request.map_err(ApiError::json)?;
     let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
     let diagram = CompiledDiagram::compile(&document).map_err(ApiError::invalid)?;
-    let mut run = Run::new(diagram, ForwardEuler, request.step_size).map_err(ApiError::invalid)?;
+    let mut run = CompactRun::new_compact(diagram, ForwardEuler, request.step_size)
+        .map_err(ApiError::invalid)?;
     run.pause();
 
     let controller = token()?;
@@ -187,6 +189,7 @@ async fn create(
         observer: observer.clone(),
         scope,
         model: request.model,
+        names: Arc::clone(run.names()),
         execution: Mutex::new(Execution {
             run,
             batch: None,
@@ -338,7 +341,9 @@ async fn batch_receipt(
         .filter(|batch| batch.id == batch_id);
     let (status, endpoint, failure) = match current.map(|batch| &batch.status) {
         Some(BatchStatus::Active { .. }) => ("active", None, None),
-        Some(BatchStatus::Completed(endpoint)) => ("completed", Some(endpoint.observation()), None),
+        Some(BatchStatus::Completed(endpoint)) => {
+            ("completed", Some(endpoint.observation(&run.names)), None)
+        }
         Some(BatchStatus::Interrupted) => ("interrupted", None, None),
         Some(BatchStatus::Failed(error)) => ("failed", None, Some(error.as_str())),
         None => ("superseded", None, None),
@@ -554,15 +559,23 @@ fn sample_page(
             "limit must be between 1 and {MAX_PAGE_SIZE}"
         )));
     }
+    let slots = selection
+        .map(|names| {
+            names
+                .iter()
+                .map(|name| {
+                    run.names
+                        .signals
+                        .get(name)
+                        .copied()
+                        .map(|slot| (name, slot))
+                        .ok_or_else(|| ApiError::bad_request(format!("unknown output {name}")))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
     let (generation, reset, start, records) = {
         let execution = run.execution.lock().unwrap();
-        if let Some(selection) = selection {
-            for name in selection {
-                if !execution.run.observation().signals.contains_key(name) {
-                    return Err(ApiError::bad_request(format!("unknown output {name}")));
-                }
-            }
-        }
         let generation = execution.run.trace_generation();
         let reset = request
             .generation
@@ -581,12 +594,12 @@ fn sample_page(
         .map(|(index, record)| WireSample {
             index: start + index,
             time: record.time,
-            signals: match selection {
-                Some(names) => names
+            signals: match &slots {
+                Some(slots) => slots
                     .iter()
-                    .map(|name| named_value(name, record.snapshot.signals[name]))
+                    .map(|(name, slot)| named_value(name, record.snapshot[*slot]))
                     .collect(),
-                None => signals(&record.snapshot),
+                None => named_values(&run.names.signals, &record.snapshot),
             },
         })
         .collect();
@@ -606,11 +619,13 @@ struct NamedValue<'a> {
     value: f64,
 }
 
-fn signals(snapshot: &Snapshot) -> Vec<NamedValue<'_>> {
-    snapshot
-        .signals
+fn named_values<'a>(
+    names: &'a BTreeMap<Arc<QualifiedName>, usize>,
+    values: &[f64],
+) -> Vec<NamedValue<'a>> {
+    names
         .iter()
-        .map(|(name, &value)| named_value(name, value))
+        .map(|(name, &slot)| named_value(name, values[slot]))
         .collect()
 }
 
@@ -635,7 +650,7 @@ struct Observation<'a> {
 }
 
 impl BatchEndpoint {
-    fn capture(run: &Run<ForwardEuler>) -> Self {
+    fn capture(run: &CompactRun<ForwardEuler>) -> Self {
         let sample = run
             .trace()
             .last()
@@ -644,15 +659,12 @@ impl BatchEndpoint {
             time: sample.time,
             generation: run.trace_generation(),
             sample_count: run.trace().len(),
-            state: run
-                .named_state()
-                .map(|(name, value)| (name.clone(), value))
-                .collect(),
-            snapshot: Arc::clone(&sample.snapshot),
+            state: run.state().to_vec(),
+            signals: Arc::clone(&sample.snapshot),
         }
     }
 
-    fn observation(&self) -> Observation<'_> {
+    fn observation<'a>(&self, names: &'a SlotNames) -> Observation<'a> {
         Observation {
             time: self.time,
             mode: "paused",
@@ -660,12 +672,8 @@ impl BatchEndpoint {
             sample_count: self.sample_count,
             remaining_steps: 0,
             failure: None,
-            state: self
-                .state
-                .iter()
-                .map(|(name, value)| named_value(name, *value))
-                .collect(),
-            signals: signals(&self.snapshot),
+            state: named_values(&names.states, &self.state),
+            signals: named_values(&names.signals, &self.signals),
         }
     }
 }
@@ -708,7 +716,7 @@ impl Execution {
                 .named_state()
                 .map(|(name, value)| named_value(name, value))
                 .collect(),
-            signals: signals(self.run.observation()),
+            signals: named_values(&self.run.names().signals, self.run.observation()),
         }
     }
 

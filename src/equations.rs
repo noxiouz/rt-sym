@@ -1,8 +1,6 @@
 //! Compilation and evaluation of first-order equation blocks.
 
-use crate::blocks::{
-    parameter_mut, resolve_values, value, BlockError, BlockEvaluator, Evaluation, Values,
-};
+use crate::blocks::{resolve_values, value, BlockError, BlockEvaluator, Evaluation, Values};
 use crate::{Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -14,7 +12,7 @@ pub struct CompiledEquation(Arc<Equation>);
 
 #[derive(Debug)]
 struct Equation {
-    id: String,
+    id: Arc<str>,
     parameters: Values,
     initial_state: Values,
     outputs: BTreeMap<String, Expression>,
@@ -79,7 +77,7 @@ impl CompiledEquation {
     /// Apply an instance's overrides and share the compiled expressions.
     pub fn instantiate(&self, instance: &Instance) -> Result<EquationInstance, BlockError> {
         let definition = &self.0;
-        if instance.definition != definition.id {
+        if instance.definition != *definition.id {
             return Err(BlockError::new(format!(
                 "instance refers to definition {:?}, expected equation definition {:?}",
                 instance.definition, definition.id
@@ -110,23 +108,24 @@ impl EquationInstance {
         &self.initial_state
     }
 
-    pub(crate) fn replace_parameter(&mut self, name: &str, value: f64) -> Result<f64, BlockError> {
-        let parameter = parameter_mut(&mut self.parameters, name, value)?;
-        Ok(std::mem::replace(parameter, value))
+    pub(crate) fn parameters(&self) -> &Values {
+        &self.parameters
     }
 
     pub(crate) fn derivative_inputs(&self, state: &str) -> Result<&BTreeSet<String>, BlockError> {
         Ok(&self.expression(Target::Derivative, state)?.inputs)
     }
 
-    pub(crate) fn resolved_expression(
+    pub(crate) fn instruction_source(
         &self,
         target: Target,
         name: &str,
-    ) -> Result<(&[Instruction], &Values), BlockError> {
+    ) -> Result<(&Arc<str>, usize, &[Instruction]), BlockError> {
+        let expression = self.expression(target, name)?;
         Ok((
-            &self.expression(target, name)?.instructions,
-            &self.parameters,
+            &self.equation.0.id,
+            expression.line,
+            &expression.instructions,
         ))
     }
 
@@ -270,7 +269,7 @@ impl Binary {
         }
     }
 
-    fn apply(self, left: f64, right: f64) -> Result<f64, BlockError> {
+    pub(crate) fn apply(self, left: f64, right: f64) -> Result<f64, BlockError> {
         let result = match self {
             Self::Add => left + right,
             Self::Subtract => left - right,

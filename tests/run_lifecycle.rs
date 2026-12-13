@@ -255,7 +255,9 @@ fn failed_step_does_not_publish_a_sample_or_advance_sampled_history() {
     let history = run.trace().to_vec();
     let failure = run.step().unwrap_err();
     assert!(
-        failure.to_string().contains("division by zero"),
+        failure
+            .to_string()
+            .contains("derivative [\"equation\"].\"x\": equation definition \"equation\", line 1, state derivative \"x\": division by zero"),
         "{failure}"
     );
     assert_eq!(run.mode(), RunMode::Running);

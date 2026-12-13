@@ -1,8 +1,8 @@
 //! Generate a native library from the same resolved graph used by the solver.
 
-use super::{CompiledDiagram, Executable, Leaf, Output, QualifiedName};
-use crate::blocks::Operation;
-use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
+use super::plan::{NumericInstruction, NumericOp, Value};
+use super::{CompiledDiagram, QualifiedName};
+use crate::equations::Binary;
 use crate::Document;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Build a host-native library and C header in a new destination directory.
 /// The exporter invokes `rustc` on the host and uses only the standard library.
@@ -27,7 +28,7 @@ pub fn export_native(
         .filter(|path| !path.as_os_str().is_empty());
     let mut stage = StagingDirectory::create(parent.unwrap_or_else(|| Path::new(".")))?;
     let source = stage.path.join("model.rs");
-    fs::write(&source, generate(&diagram)?)?;
+    fs::write(&source, generate(&diagram))?;
     let library = format!(
         "{}rt_sym_model{}",
         std::env::consts::DLL_PREFIX,
@@ -129,139 +130,68 @@ impl Drop for StagingDirectory {
     }
 }
 
-fn generate(diagram: &CompiledDiagram) -> Result<String, crate::blocks::BlockError> {
+fn generate(diagram: &CompiledDiagram) -> String {
     let mut source = include_str!("runtime.rs").to_owned();
-    let initial = diagram
-        .initial_state
-        .iter()
-        .map(|&value| literal(value))
-        .collect::<Vec<_>>();
-    writeln!(
-        source,
-        "const INITIAL_STATE: &[f64] = &[{}];",
-        initial.join(", ")
-    )
-    .unwrap();
+    for (name, values) in [
+        ("INITIAL_STATE", diagram.initial_state.as_slice()),
+        ("PARAMETERS", diagram.parameters.as_slice()),
+    ] {
+        let values = values
+            .iter()
+            .map(|&value| literal(value))
+            .collect::<Vec<_>>();
+        writeln!(source, "const {name}: &[f64] = &[{}];", values.join(", ")).unwrap();
+    }
     writeln!(
         source,
         "const SIGNAL_COUNT: usize = {};",
-        diagram.outputs.len()
+        diagram.plan.outputs.len()
     )
     .unwrap();
-    write_names(&mut source, "SIGNAL_NAMES", &diagram.signal_slots);
-    write_names(&mut source, "STATE_NAMES", &diagram.state_slots);
+    writeln!(
+        source,
+        "const HISTORY_COUNT: usize = {};",
+        diagram.plan.history_count
+    )
+    .unwrap();
+    write_names(&mut source, "SIGNAL_NAMES", &diagram.names.signals);
+    write_names(&mut source, "STATE_NAMES", &diagram.names.states);
 
     source.push_str(
         "#[allow(unused_variables)]\nfn evaluate_model(time: f64, state: &[f64], \
          history: &[Option<Sample>], endpoint: &mut Endpoint) -> Result<(), i32> {\n",
     );
-    let mut sampled = 0;
-    for &slot in &diagram.order {
-        let output = &diagram.outputs[slot];
-        let leaf = &diagram.leaves[output.leaf];
-        let destination = format!("endpoint.signals[{slot}]");
-        match &leaf.block {
-            Executable::BuiltIn(block) => {
-                let (operation, parameters) = block.resolved_operation();
-                match operation {
-                    Operation::Scope => unreachable!("scope has no scheduled output"),
-                    Operation::Differentiator => {
-                        let input = output_input(output, "u");
-                        writeln!(source, "    let sample = sample_at(time, {input}, history[{sampled}])?;\n    {destination} = sample.output;\n    endpoint.history[{sampled}] = Some(sample);").unwrap();
-                        sampled += 1;
-                    }
-                    Operation::SignedSum => {
-                        source.push_str("    let mut sum = 0.0_f64;\n");
-                        for (name, &sign) in parameters {
-                            let input = output_input(output, name);
-                            writeln!(source, "    sum += {} * {input};", literal(sign)).unwrap();
-                        }
-                        writeln!(source, "    {destination} = finite(sum)?;").unwrap();
-                    }
-                    Operation::Constant => {
-                        writeln!(
-                            source,
-                            "    {destination} = {};",
-                            literal(parameters["value"])
-                        )
-                        .unwrap();
-                    }
-                    Operation::Step => {
-                        writeln!(
-                            source,
-                            "    {destination} = if time < {} {{ {} }} else {{ {} }};",
-                            literal(parameters["time"]),
-                            literal(parameters["before"]),
-                            literal(parameters["after"])
-                        )
-                        .unwrap();
-                    }
-                    Operation::Gain => {
-                        writeln!(
-                            source,
-                            "    {destination} = finite({} * {})?;",
-                            literal(parameters["gain"]),
-                            output_input(output, "u")
-                        )
-                        .unwrap();
-                    }
-                    Operation::Integrator => {
-                        writeln!(source, "    {destination} = state[{}];", leaf.states["x"])
-                            .unwrap();
-                    }
-                }
-            }
-            Executable::Equation(block) => {
-                write_expression(
-                    &mut source,
-                    block,
-                    leaf,
-                    Target::Output,
-                    &output.name.member,
-                    &destination,
-                )?;
-            }
-        }
+    for output in &diagram.plan.outputs {
+        write_assignment(
+            &mut source,
+            &format!("endpoint.signals[{}]", output.slot),
+            &output.operation,
+        );
     }
-    for leaf in &diagram.leaves {
-        for (name, &slot) in &leaf.states {
-            let destination = format!("endpoint.rates[{slot}]");
-            match &leaf.block {
-                Executable::BuiltIn(_) => {
-                    writeln!(
-                        source,
-                        "    {destination} = endpoint.signals[{}];",
-                        leaf.inputs["u"]
-                    )
-                    .unwrap();
-                }
-                Executable::Equation(block) => {
-                    write_expression(
-                        &mut source,
-                        block,
-                        leaf,
-                        Target::Derivative,
-                        name,
-                        &destination,
-                    )?;
-                }
-            }
-        }
+    for derivative in &diagram.plan.derivatives {
+        write_assignment(
+            &mut source,
+            &format!("endpoint.rates[{}]", derivative.slot),
+            &derivative.operation,
+        );
     }
     source.push_str("    Ok(())\n}\n");
-    writeln!(source, "const HISTORY_COUNT: usize = {sampled};").unwrap();
-    Ok(source)
+    source
 }
 
 fn literal(value: f64) -> String {
     format!("f64::from_bits(0x{:016x})", value.to_bits())
 }
 
-fn output_input(output: &Output, name: &str) -> String {
-    format!("endpoint.signals[{}]", output.inputs[name])
+fn read(value: Value) -> String {
+    match value {
+        Value::Signal(slot) => format!("endpoint.signals[{slot}]"),
+        Value::Parameter(slot) => format!("PARAMETERS[{slot}]"),
+        Value::State(slot) => format!("state[{slot}]"),
+    }
 }
 
-fn write_names(source: &mut String, table: &str, names: &BTreeMap<QualifiedName, usize>) {
+fn write_names(source: &mut String, table: &str, names: &BTreeMap<Arc<QualifiedName>, usize>) {
     writeln!(source, "const {table}: &[Name] = &[").unwrap();
     for (name, slot) in names {
         // Rust debug string syntax escapes quotes, NULs, and other control characters.
@@ -275,27 +205,56 @@ fn write_names(source: &mut String, table: &str, names: &BTreeMap<QualifiedName,
     source.push_str("];\n");
 }
 
-fn write_expression(
-    source: &mut String,
-    block: &EquationInstance,
-    leaf: &Leaf,
-    target: Target,
-    name: &str,
-    destination: &str,
-) -> Result<(), crate::blocks::BlockError> {
-    let (instructions, parameters) = block.resolved_expression(target, name)?;
+fn write_assignment(source: &mut String, destination: &str, operation: &NumericOp) {
+    match operation {
+        NumericOp::Read(value) => {
+            writeln!(source, "    {destination} = {};", read(*value)).unwrap()
+        }
+        NumericOp::Step {
+            time,
+            before,
+            after,
+        } => {
+            writeln!(source, "    {destination} = if time < PARAMETERS[{time}] {{ PARAMETERS[{before}] }} else {{ PARAMETERS[{after}] }};").unwrap();
+        }
+        NumericOp::Gain { factor, input } => {
+            writeln!(
+                source,
+                "    {destination} = finite(PARAMETERS[{factor}] * endpoint.signals[{input}])?;"
+            )
+            .unwrap();
+        }
+        NumericOp::Sum(terms) => {
+            source.push_str("    let mut sum = 0.0_f64;\n");
+            for (parameter, input) in terms {
+                writeln!(
+                    source,
+                    "    sum += PARAMETERS[{parameter}] * endpoint.signals[{input}];"
+                )
+                .unwrap();
+            }
+            writeln!(source, "    {destination} = finite(sum)?;").unwrap();
+        }
+        NumericOp::Differentiator { input, history } => {
+            writeln!(source, "    let sample = sample_at(time, endpoint.signals[{input}], history[{history}])?;\n    {destination} = sample.output;\n    endpoint.history[{history}] = Some(sample);").unwrap();
+        }
+        NumericOp::Expression { instructions, .. } => {
+            write_expression(source, instructions, destination)
+        }
+    }
+}
+
+fn write_expression(source: &mut String, instructions: &[NumericInstruction], destination: &str) {
     source.push_str("    {\n");
     let mut stack = Vec::new();
     for (index, instruction) in instructions.iter().enumerate() {
         let operand = match instruction {
-            Instruction::Literal(number) => literal(*number),
-            Instruction::Read(Operand::Input, name) => {
-                format!("endpoint.signals[{}]", leaf.inputs[name])
+            NumericInstruction::Literal(number) => literal(*number),
+            NumericInstruction::Read(value) => read(*value),
+            NumericInstruction::Negate => {
+                format!("-{}", stack.pop().expect("compiled unary operand"))
             }
-            Instruction::Read(Operand::Parameter, name) => literal(parameters[name]),
-            Instruction::Read(Operand::State, name) => format!("state[{}]", leaf.states[name]),
-            Instruction::Negate => format!("-{}", stack.pop().expect("compiled unary operand")),
-            Instruction::Binary(operation) => {
+            NumericInstruction::Binary(operation) => {
                 let right = stack.pop().expect("compiled right operand");
                 let left = stack.pop().expect("compiled left operand");
                 let operator = match operation {
@@ -317,5 +276,4 @@ fn write_expression(
         stack.pop().expect("compiled equation result")
     )
     .unwrap();
-    Ok(())
 }

@@ -1,10 +1,16 @@
 //! Compilation and evaluation of connected blocks and subsystem instances.
 
-use crate::blocks::{BlockError, BlockEvaluator, BuiltIn, Evaluation, Sample, Values};
+use crate::blocks::{
+    validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation, Sample, Values,
+};
 use crate::equations::{CompiledEquation, EquationInstance};
 use crate::{Definition, DefinitionKind, Document, Graph, Instance, SubsystemBindings};
 use std::collections::{btree_map, BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
+
+mod plan;
+use plan::Plan;
 
 #[path = "standalone/export.rs"]
 pub mod standalone;
@@ -30,15 +36,34 @@ pub struct Snapshot {
     pub derivatives: Vec<f64>,
 }
 
+/// Qualified output and state names ordered as they appear in observations.
+#[derive(Debug, Default)]
+pub struct SlotNames {
+    pub signals: BTreeMap<Arc<QualifiedName>, usize>,
+    pub states: BTreeMap<Arc<QualifiedName>, usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct NumericSnapshot {
+    pub signals: Vec<f64>,
+    pub derivatives: Vec<f64>,
+}
+
 /// A deterministic evaluation order with independent per-instance sampled history.
 #[derive(Debug)]
 pub struct CompiledDiagram {
-    leaves: Vec<Leaf>,
-    outputs: Vec<Output>,
-    order: Vec<usize>,
-    signal_slots: BTreeMap<QualifiedName, usize>,
-    state_slots: BTreeMap<QualifiedName, usize>,
+    plan: Plan,
+    names: Arc<SlotNames>,
     initial_state: Vec<f64>,
+    parameter_slots: BTreeMap<Vec<String>, ParameterGroup>,
+    parameters: Vec<f64>,
+    history: Vec<Option<Sample>>,
+}
+
+#[derive(Debug)]
+struct ParameterGroup {
+    slots: BTreeMap<String, usize>,
+    signed_sum: bool,
 }
 
 #[derive(Debug)]
@@ -70,10 +95,10 @@ impl Executable {
         }
     }
 
-    fn replace_parameter(&mut self, name: &str, value: f64) -> Result<f64, BlockError> {
+    fn parameters(&self) -> &Values {
         match self {
-            Self::BuiltIn(block) => block.replace_parameter(name, value),
-            Self::Equation(block) => block.replace_parameter(name, value),
+            Self::BuiltIn(block) => block.resolved_operation().1,
+            Self::Equation(block) => block.parameters(),
         }
     }
 
@@ -107,7 +132,7 @@ impl Leaf {
 
 #[derive(Debug)]
 struct Output {
-    name: QualifiedName,
+    name: Arc<QualifiedName>,
     leaf: usize,
     inputs: BTreeMap<String, usize>,
 }
@@ -127,7 +152,10 @@ struct LeafInput {
 struct Compiler<'a> {
     document: &'a Document,
     equation_definitions: BTreeMap<String, CompiledEquation>,
-    diagram: CompiledDiagram,
+    leaves: Vec<Leaf>,
+    outputs: Vec<Output>,
+    names: SlotNames,
+    initial_state: Vec<f64>,
 }
 
 impl CompiledDiagram {
@@ -139,32 +167,13 @@ impl CompiledDiagram {
         let mut compiler = Compiler {
             document,
             equation_definitions: BTreeMap::new(),
-            diagram: Self {
-                leaves: Vec::new(),
-                outputs: Vec::new(),
-                order: Vec::new(),
-                signal_slots: BTreeMap::new(),
-                state_slots: BTreeMap::new(),
-                initial_state: Vec::new(),
-            },
+            leaves: Vec::new(),
+            outputs: Vec::new(),
+            names: SlotNames::default(),
+            initial_state: Vec::new(),
         };
         compiler.expand_root()?;
-        let mut diagram = compiler.diagram;
-        for output in &mut diagram.outputs {
-            let leaf = &diagram.leaves[output.leaf];
-            for input in leaf.block.evaluator().output_inputs(&output.name.member)? {
-                output
-                    .inputs
-                    .insert(input.clone(), leaf.require_input(input)?);
-            }
-        }
-        for leaf in &diagram.leaves {
-            for state in leaf.states.keys() {
-                leaf.block.validate_derivative_inputs(leaf, state)?;
-            }
-        }
-        diagram.order = output_order(&diagram.outputs)?;
-        Ok(diagram)
+        compiler.lower()
     }
 
     pub fn initial_state(&self) -> &[f64] {
@@ -172,11 +181,11 @@ impl CompiledDiagram {
     }
 
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
-        self.state_slots.get(name).copied()
+        self.names.states.get(name).copied()
     }
 
-    pub(crate) fn state_slots(&self) -> impl Iterator<Item = (&QualifiedName, usize)> {
-        self.state_slots.iter().map(|(name, &slot)| (name, slot))
+    pub(crate) fn names(&self) -> &Arc<SlotNames> {
+        &self.names
     }
 
     pub(crate) fn edit_parameter(
@@ -185,61 +194,92 @@ impl CompiledDiagram {
         value: f64,
         time: f64,
         state: &[f64],
-    ) -> Result<Snapshot, BlockError> {
-        let index = self
-            .leaves
-            .iter()
-            .position(|leaf| leaf.path == parameter.instance)
+    ) -> Result<NumericSnapshot, BlockError> {
+        let group = self
+            .parameter_slots
+            .get(&parameter.instance)
             .ok_or_else(|| {
                 BlockError::new(format!("unknown executable leaf {:?}", parameter.instance))
             })?;
-        let previous = self.leaves[index]
-            .block
-            .replace_parameter(&parameter.member, value)
-            .map_err(|error| at(format!("parameter {parameter}"), error))?;
-        let result = self.evaluate(time, state);
+        let slot = (|| {
+            if !value.is_finite() {
+                return Err(BlockError::new(format!(
+                    "non-finite parameter {:?}",
+                    parameter.member
+                )));
+            }
+            let slot = group.slots.get(&parameter.member).copied().ok_or_else(|| {
+                BlockError::new(format!("undeclared parameter {:?}", parameter.member))
+            })?;
+            if group.signed_sum {
+                validate_sign(&parameter.member, value)?;
+            }
+            Ok(slot)
+        })()
+        .map_err(|error| at(format_args!("parameter {parameter}"), error))?;
+        let previous = std::mem::replace(&mut self.parameters[slot], value);
+        let result = self
+            .evaluate_numeric(time, state, false)
+            .map(|(snapshot, _)| snapshot);
         if result.is_err() {
-            self.leaves[index]
-                .block
-                .replace_parameter(&parameter.member, previous)
-                .expect("previous parameter is valid");
+            self.parameters[slot] = previous;
         }
-        result.map_err(|error| at(format!("parameter {parameter}"), error))
+        result.map_err(|error| at(format_args!("parameter {parameter}"), error))
     }
 
     /// Evaluate without changing any sampled history.
     pub fn evaluate(&self, time: f64, state: &[f64]) -> Result<Snapshot, BlockError> {
-        self.evaluate_sample(time, state, false)
-            .map(|(snapshot, _)| snapshot)
+        let (snapshot, _) = self.evaluate_numeric(time, state, false)?;
+        Ok(self.named_snapshot(snapshot))
     }
 
     /// Commit all sampled history after the entire candidate succeeds.
     pub fn accept_sample(&mut self, time: f64, state: &[f64]) -> Result<Snapshot, BlockError> {
-        self.commit(time, state, false)
+        let snapshot = self.commit(time, state, false)?;
+        Ok(self.named_snapshot(snapshot))
     }
 
     /// Seed sampled history from scratch, retaining old history on evaluation failure.
     /// The caller supplies the desired initial continuous state.
     pub fn restart(&mut self, time: f64, state: &[f64]) -> Result<Snapshot, BlockError> {
-        self.commit(time, state, true)
+        let snapshot = self.commit(time, state, true)?;
+        Ok(self.named_snapshot(snapshot))
     }
 
-    fn commit(&mut self, time: f64, state: &[f64], restart: bool) -> Result<Snapshot, BlockError> {
-        let (snapshot, samples) = self.evaluate_sample(time, state, restart)?;
-        for (leaf, sample) in samples {
-            if let Executable::BuiltIn(block) = &mut self.leaves[leaf].block {
-                block.commit_sample(sample);
-            }
+    pub(crate) fn named_snapshot(&self, snapshot: NumericSnapshot) -> Snapshot {
+        Snapshot {
+            signals: self
+                .names
+                .signals
+                .iter()
+                .map(|(name, &slot)| (name.as_ref().clone(), snapshot.signals[slot]))
+                .collect(),
+            derivatives: snapshot.derivatives,
         }
+    }
+
+    pub(crate) fn derivatives(&self, time: f64, state: &[f64]) -> Result<Vec<f64>, BlockError> {
+        let (snapshot, _) = self.evaluate_numeric(time, state, false)?;
+        Ok(snapshot.derivatives)
+    }
+
+    pub(crate) fn commit(
+        &mut self,
+        time: f64,
+        state: &[f64],
+        restart: bool,
+    ) -> Result<NumericSnapshot, BlockError> {
+        let (snapshot, history) = self.evaluate_numeric(time, state, restart)?;
+        self.history = history;
         Ok(snapshot)
     }
 
-    fn evaluate_sample(
+    fn evaluate_numeric(
         &self,
         time: f64,
         state: &[f64],
         restart: bool,
-    ) -> Result<(Snapshot, Vec<(usize, Sample)>), BlockError> {
+    ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
         if !time.is_finite() {
             return Err(BlockError::new("non-finite diagram evaluation time"));
         }
@@ -250,80 +290,23 @@ impl CompiledDiagram {
                 state.len()
             )));
         }
-        for (name, &slot) in &self.state_slots {
-            if !state[slot].is_finite() {
-                return Err(BlockError::new(format!(
-                    "non-finite continuous state {name}"
-                )));
-            }
+        if state.iter().any(|value| !value.is_finite()) {
+            let (name, _) = self
+                .names
+                .states
+                .iter()
+                .find(|(_, slot)| !state[**slot].is_finite())
+                .expect("all continuous state slots have a name");
+            return Err(BlockError::new(format!(
+                "non-finite continuous state {name}"
+            )));
         }
-        let states: Vec<Values> = self
-            .leaves
-            .iter()
-            .map(|leaf| collect_values(&leaf.states, state))
-            .collect();
-        let mut signals = vec![0.0; self.outputs.len()];
-        let mut samples = Vec::new();
-        for &slot in &self.order {
-            let output = &self.outputs[slot];
-            let leaf = &self.leaves[output.leaf];
-            let inputs = collect_values(&output.inputs, &signals);
-            let values = Evaluation {
-                time,
-                inputs: &inputs,
-                state: &states[output.leaf],
-            };
-            let context = || format!("output {}", output.name);
-            if let Executable::BuiltIn(block) = &leaf.block {
-                if let Some(sample) = block
-                    .stage_sample(&values, restart)
-                    .map_err(|error| at(context(), error))?
-                {
-                    signals[slot] = sample.output;
-                    samples.push((output.leaf, sample));
-                    continue;
-                }
-            }
-            signals[slot] = leaf
-                .block
-                .evaluator()
-                .output(&output.name.member, &values)
-                .map_err(|error| at(context(), error))?;
-        }
-
-        let mut derivatives = vec![0.0; state.len()];
-        for (index, leaf) in self.leaves.iter().enumerate() {
-            if leaf.states.is_empty() {
-                continue;
-            }
-            let inputs = collect_values(&leaf.inputs, &signals);
-            let values = Evaluation {
-                time,
-                inputs: &inputs,
-                state: &states[index],
-            };
-            for (name, &slot) in &leaf.states {
-                derivatives[slot] =
-                    leaf.block
-                        .evaluator()
-                        .derivative(name, &values)
-                        .map_err(|error| {
-                            at(format!("derivative {}", qualify(&leaf.path, name)), error)
-                        })?;
-            }
-        }
-        let signals = self
-            .signal_slots
-            .iter()
-            .map(|(name, &slot)| (name.clone(), signals[slot]))
-            .collect();
-        Ok((
-            Snapshot {
-                signals,
-                derivatives,
-            },
-            samples,
-        ))
+        self.plan.evaluate(
+            time,
+            state,
+            &self.parameters,
+            (!restart).then_some(self.history.as_slice()),
+        )
     }
 }
 
@@ -349,6 +332,48 @@ impl<'a> Expansion<'a> {
 }
 
 impl Compiler<'_> {
+    fn lower(mut self) -> Result<CompiledDiagram, BlockError> {
+        for output in &mut self.outputs {
+            let leaf = &self.leaves[output.leaf];
+            for input in leaf.block.evaluator().output_inputs(&output.name.member)? {
+                output
+                    .inputs
+                    .insert(input.clone(), leaf.require_input(input)?);
+            }
+        }
+        let mut parameters = Vec::new();
+        let mut groups = BTreeMap::new();
+        for leaf in &self.leaves {
+            for state in leaf.states.keys() {
+                leaf.block.validate_derivative_inputs(leaf, state)?;
+            }
+            let slots = leaf
+                .block
+                .parameters()
+                .iter()
+                .map(|(name, &value)| {
+                    let slot = parameters.len();
+                    parameters.push(value);
+                    (name.clone(), slot)
+                })
+                .collect();
+            let signed_sum = matches!(&leaf.block,
+                Executable::BuiltIn(block) if matches!(block.resolved_operation().0, Operation::SignedSum));
+            groups.insert(leaf.path.clone(), ParameterGroup { slots, signed_sum });
+        }
+        let order = output_order(&self.outputs)?;
+        let plan = Plan::lower(&self.leaves, &self.outputs, order, &self.names, &groups)?;
+        let history = vec![None; plan.history_count];
+        Ok(CompiledDiagram {
+            plan,
+            names: Arc::new(self.names),
+            initial_state: self.initial_state,
+            parameter_slots: groups,
+            parameters,
+            history,
+        })
+    }
+
     fn expand_root(&mut self) -> Result<(), BlockError> {
         let mut pending = vec![Expansion::new(&self.document.root, None)];
         let mut path = Vec::new();
@@ -400,7 +425,7 @@ impl Compiler<'_> {
             let targets =
                 &instances[&connection.destination.instance].inputs[&connection.destination.port];
             for target in targets {
-                self.diagram.leaves[target.leaf]
+                self.leaves[target.leaf]
                     .inputs
                     .insert(target.name.clone(), source);
             }
@@ -429,7 +454,9 @@ impl Compiler<'_> {
         for (name, alias) in &bindings.outputs {
             let slot = children[&alias.instance].outputs[&alias.port];
             ports.outputs.insert(name.clone(), slot);
-            self.diagram.signal_slots.insert(qualify(path, name), slot);
+            self.names
+                .signals
+                .insert(Arc::new(qualify(path, name)), slot);
         }
         ports
     }
@@ -465,15 +492,17 @@ impl Compiler<'_> {
                 Executable::Equation(block)
             }
         };
-        let leaf = self.diagram.leaves.len();
+        let leaf = self.leaves.len();
         let mut states = BTreeMap::new();
         for (name, &initial) in block.initial_state() {
-            let slot = self.diagram.initial_state.len();
-            self.diagram.initial_state.push(initial);
-            self.diagram.state_slots.insert(qualify(path, name), slot);
+            let slot = self.initial_state.len();
+            self.initial_state.push(initial);
+            self.names
+                .states
+                .insert(Arc::new(qualify(path, name)), slot);
             states.insert(name.clone(), slot);
         }
-        self.diagram.leaves.push(Leaf {
+        self.leaves.push(Leaf {
             path: path.to_vec(),
             block,
             inputs: BTreeMap::new(),
@@ -481,10 +510,10 @@ impl Compiler<'_> {
         });
         let mut ports = Ports::default();
         for name in &definition.outputs {
-            let qualified = qualify(path, name);
-            let slot = self.diagram.outputs.len();
-            self.diagram.signal_slots.insert(qualified.clone(), slot);
-            self.diagram.outputs.push(Output {
+            let qualified = Arc::new(qualify(path, name));
+            let slot = self.outputs.len();
+            self.names.signals.insert(qualified.clone(), slot);
+            self.outputs.push(Output {
                 name: qualified,
                 leaf,
                 inputs: BTreeMap::new(),
@@ -557,13 +586,6 @@ fn cycle_error(outputs: &[Output], indegree: &[usize], mut slot: usize) -> Block
         .collect::<Vec<_>>()
         .join(" -> ");
     BlockError::new(format!("instantaneous output cycle: {path}"))
-}
-
-fn collect_values(slots: &BTreeMap<String, usize>, values: &[f64]) -> Values {
-    slots
-        .iter()
-        .map(|(name, &slot)| (name.clone(), values[slot]))
-        .collect()
 }
 
 fn qualify(path: &[String], name: &str) -> QualifiedName {

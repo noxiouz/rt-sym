@@ -134,6 +134,41 @@ On the Apple M6 host and toolchain above, each mode used 32 requests per pair. T
 
 Selected responses used 0.487% of the full response bytes. Warm median retrieval was 85.2 times as fast. The decoded float64 times and selected values matched bit for bit between routes at every index. Both routes met the RK4 tolerances above, with peak errors of 0.000126841 m in position, 0.000478706 m/s in velocity, and 0.000272800 m·s in the integral. The benchmark saves all pair measurements in `projection.json`.
 
+### Compiled numeric slots over TCP
+
+This comparison uses the selected-trace server at commit `0e38de5` as the baseline and the [numeric slot implementation](../tasks/0018-compiled-numeric-slots.md) built from the worktree for ticket 0018 as the candidate. Both use the locked default release profile, with Cargo and rustc 1.99.1 and CPython 3.9.6 on the Apple M6 host described above.
+
+```sh
+out=$(mktemp -d)
+export PYTHONPATH=python
+export PYTHONDONTWRITEBYTECODE=1
+git worktree add --detach "$out/baseline" 0e38de5
+CARGO_TARGET_DIR="$out/baseline-target" cargo build --manifest-path "$out/baseline/Cargo.toml" \
+  --locked --release --bin rt-sym-server
+cargo build --locked --release --bin rt-sym-server
+python3 examples/large_model/benchmark.py prepare "$out"
+python3 examples/large_model/benchmark.py compare "$out" \
+  --baseline "$out/baseline-target/release/rt-sym-server" \
+  --candidate target/release/rt-sym-server
+```
+
+Both versions use the same prepared model and reference. Each process starts fresh for its first trial and creates a new run for each of three warm trials. One run is measured at a time, with version order alternating within each pair. Each version reads both routes from its completed run, with route order alternating across pairs. Batch timing includes scheduling and receipt polling. Retrieval includes request preparation, transfer, JSON decoding, and extraction of the nine trajectories. Each total includes the shared encoding, upload, and batch time plus the corresponding route's retrieval time. A separate read hashes the ordered full response bodies outside the timers.
+
+| Pair | Version | Encode (s) | Upload and initialize (s) | Batch (s) | Full retrieve (s) | Selected retrieve (s) | Full total (s) | Selected total (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | Baseline | 0.00408 | 0.01033 | 0.66636 | 1.65245 | 0.01494 | 2.33323 | 0.69572 |
+| First | Candidate | 0.00175 | 0.00457 | 0.12167 | 1.85487 | 0.01063 | 1.98286 | 0.13862 |
+| Warm 1 | Candidate | 0.00134 | 0.00429 | 0.11796 | 1.53556 | 0.01280 | 1.65915 | 0.13639 |
+| Warm 1 | Baseline | 0.00131 | 0.00373 | 0.63985 | 1.54919 | 0.01886 | 2.19408 | 0.66375 |
+| Warm 2 | Baseline | 0.00130 | 0.00370 | 0.64109 | 1.61228 | 0.01320 | 2.25837 | 0.65929 |
+| Warm 2 | Candidate | 0.00132 | 0.00393 | 0.11585 | 1.69813 | 0.01023 | 1.81922 | 0.13131 |
+| Warm 3 | Candidate | 0.00134 | 0.00407 | 0.11469 | 1.59601 | 0.01275 | 1.71611 | 0.13285 |
+| Warm 3 | Baseline | 0.00167 | 0.00380 | 0.63955 | 1.74287 | 0.01922 | 2.38790 | 0.66424 |
+| Warm median | Baseline | 0.00131 | 0.00373 | 0.63985 | 1.61228 | 0.01886 | 2.25837 | 0.66375 |
+| Warm median | Candidate | 0.00134 | 0.00407 | 0.11585 | 1.59601 | 0.01275 | 1.71611 | 0.13285 |
+
+Warm median batch time fell 81.9%, and warm median total time to the selected trace fell 80.0%. Both builds returned 32 full pages at 0 request body bytes and 138,613,745 response body bytes, and 32 selected pages at 13,435 request body bytes and 675,662 response body bytes. The full page bodies matched across all four pairs, with the same 1,001 times and indices and the same ordered 2,048 named outputs per index, including aliases. The SHA-256 digest of the length-prefixed full bodies was `bcd91c65ede7fb745d8abcfd4199c039bb83ac858563db9a085b94ee28cdd164`. The 9,009 selected records matched the full pages bit for bit and met the RK4 tolerances above. Raw trial data is saved in `comparison.json`.
+
 ### Matched compact CPU and Metal
 
 All times are milliseconds to a host-owned compact trace. The cold columns show the three new processes in execution-order index. Warm medians and ranges use 90 runs per mode across those processes. Modes ran in rotated order, with one chain in flight.

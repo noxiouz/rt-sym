@@ -1,4 +1,6 @@
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
+use rt_sym::run::Run;
+use rt_sym::solver::ForwardEuler;
 use rt_sym::Document;
 use serde_json::{json, Value};
 
@@ -148,6 +150,108 @@ fn reuse_nested_pi_with_independent_slots_fan_out_and_aliases() {
     assert_eq!(signal(&later, &["right"], "control"), 0.);
     assert_eq!(signal(&later, &["left", "nested", "integral"], "y"), 4.);
     assert_eq!(signal(&later, &["left.nested.integral"], "y"), 7.);
+}
+
+#[test]
+fn preserve_operand_and_sum_order_in_reused_mixed_subsystems() {
+    let large = 2_f64.powi(54);
+    let inner = subsystem(
+        &["u", "negative"],
+        &["value", "sum", "rate"],
+        graph(
+            json!({
+                "expression": instance("expression"), "sum": instance("ordered_sum"),
+                "step": instance("trigger"), "rate": instance("differentiator"),
+                "scope": instance("scope")
+            }),
+            vec![
+                wire(("step", "y"), ("sum", "c")),
+                wire(("sum", "y"), ("rate", "u")),
+                wire(("rate", "y"), ("scope", "trace")),
+            ],
+        ),
+        json!({
+            "inputs": {
+                "u": [endpoint("expression", "u"), endpoint("sum", "a")],
+                "negative": [endpoint("sum", "b")]
+            },
+            "outputs": {
+                "value": endpoint("expression", "y"), "sum": endpoint("sum", "y"),
+                "rate": endpoint("rate", "y")
+            }
+        }),
+    );
+    let outer = subsystem(
+        &["u", "negative"],
+        &["value", "sum", "rate"],
+        graph(json!({"inner": instance("inner")}), vec![]),
+        json!({
+            "inputs": {"u": [endpoint("inner", "u")], "negative": [endpoint("inner", "negative")]},
+            "outputs": {
+                "value": endpoint("inner", "value"), "sum": endpoint("inner", "sum"),
+                "rate": endpoint("inner", "rate")
+            }
+        }),
+    );
+    let document = load(
+        json!({
+            "inner": inner, "outer": outer,
+            "positive": builtin("constant", &[], json!({"value": large}), json!({})),
+            "negative": builtin("constant", &[], json!({"value": -large}), json!({})),
+            "expression": equation(&["u"], &["y"], json!({"p": large, "rate": 2}),
+                                  json!({"x": 1}), "x'=rate\ny=u-p-x"),
+            "ordered_sum": builtin("signed_sum", &["a", "b", "c"], json!({"a": 1, "b": 1, "c": 1}), json!({})),
+            "trigger": builtin("step", &[], json!({"before": 0, "after": 1, "time": 0.5}), json!({})),
+            "differentiator": builtin("differentiator", &["u"], json!({}), json!({})),
+            "scope": {"kind": "built_in", "operation": "scope", "inputs": ["trace"],
+                      "outputs": [], "parameters": {}, "initial_state": {}}
+        }),
+        graph(
+            json!({
+                "positive": instance("positive"), "negative": instance("negative"),
+                "left": instance("outer"), "right": instance("outer")
+            }),
+            ["left", "right"]
+                .into_iter()
+                .flat_map(|side| {
+                    [
+                        wire(("positive", "y"), (side, "u")),
+                        wire(("negative", "y"), (side, "negative")),
+                    ]
+                })
+                .collect(),
+        ),
+    );
+    let mut run = Run::new(
+        CompiledDiagram::compile(&document).unwrap(),
+        ForwardEuler,
+        0.5,
+    )
+    .unwrap();
+    for side in ["left", "right"] {
+        assert_eq!(signal(run.observation(), &[side], "value"), -1.);
+        assert_eq!(signal(run.observation(), &[side], "sum"), 0.);
+        assert_eq!(signal(run.observation(), &[side], "rate"), 0.);
+    }
+    run.pause();
+    run.edit_parameter(&name(&["right", "inner", "expression"], "rate"), 4.)
+        .unwrap();
+    run.resume();
+    run.step().unwrap();
+    let snapshot = run.observation();
+    for (side, value) in [("left", -2.), ("right", -3.)] {
+        assert_eq!(signal(snapshot, &[side], "value"), value);
+        assert_eq!(signal(snapshot, &[side, "inner"], "value"), value);
+        assert_eq!(signal(snapshot, &[side, "inner", "expression"], "y"), value);
+        assert_eq!(signal(snapshot, &[side], "sum"), 1.);
+        assert_eq!(signal(snapshot, &[side], "rate"), 2.);
+        assert_eq!(signal(snapshot, &[side, "inner", "step"], "y"), 1.);
+    }
+    assert_eq!(run.state(), [2., 3.]);
+    assert!(snapshot
+        .signals
+        .keys()
+        .all(|name| name.instance.last().unwrap() != "scope"));
 }
 
 #[test]

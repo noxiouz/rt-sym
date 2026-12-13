@@ -542,13 +542,28 @@ fn expose_step_failure_and_preserve_the_last_accepted_boundary() {
         "version": 1,
         "definitions": {
             "guard": {
-                "kind": "equation", "source": "x' = rate/x\ny = x",
-                "inputs": [], "outputs": ["y"], "parameters": {"rate": -1}, "initial_state": {"x": 1}
+                "kind": "equation", "source": "x' = rate/x\ny = 1/(x-offset)",
+                "inputs": [], "outputs": ["y"], "parameters": {"rate": -1, "offset": 0}, "initial_state": {"x": 1}
+            },
+            "step": {
+                "kind": "built_in", "operation": "step", "inputs": [], "outputs": ["y"],
+                "parameters": {"before": 0, "after": 1, "time": 1}, "initial_state": {}
+            },
+            "differentiate": {
+                "kind": "built_in", "operation": "differentiator", "inputs": ["u"], "outputs": ["y"],
+                "parameters": {}, "initial_state": {}
             }
         },
         "root": {
-            "instances": {"guard": {"definition": "guard", "parameters": {}, "initial_state": {}}},
-            "connections": []
+            "instances": {
+                "guard": {"definition": "guard", "parameters": {}, "initial_state": {}},
+                "a_rate": {"definition": "differentiate", "parameters": {}, "initial_state": {}},
+                "a_step": {"definition": "step", "parameters": {}, "initial_state": {}}
+            },
+            "connections": [{
+                "source": {"instance": "a_step", "port": "y"},
+                "destination": {"instance": "a_rate", "port": "u"}
+            }]
         }
     });
     let credentials = server.create(model, 1.);
@@ -561,14 +576,15 @@ fn expose_step_failure_and_preserve_the_last_accepted_boundary() {
         json!([{"instance":["guard"],"member":"x","value":1.}])
     );
     assert_eq!(failed["remaining_steps"], 0);
+    assert_eq!(signal(&failed, "a_rate"), 0.);
     assert!(failed["failure"]
         .as_str()
         .unwrap()
-        .contains("division by zero"));
+        .contains("output [\"guard\"].\"y\": equation definition \"guard\", line 2, output \"y\": division by zero"));
     server.control(
         &credentials,
         "parameter",
-        Some(json!({"instance": ["guard"], "member": "rate", "value": 0})),
+        Some(json!({"instance": ["guard"], "member": "rate", "value": 1})),
         200,
     );
     server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
@@ -576,6 +592,48 @@ fn expose_step_failure_and_preserve_the_last_accepted_boundary() {
     assert_eq!(recovered["time"], 1.);
     assert_eq!(recovered["sample_count"], 2);
     assert!(recovered["failure"].is_null());
+    assert_eq!(signal(&recovered, "a_rate"), 1.);
+    let page = server.read(&credentials, "samples?generation=0");
+    assert_eq!(signal(&page["samples"][0], "a_rate"), 0.);
+    assert_eq!(signal(&page["samples"][1], "a_rate"), 1.);
+
+    for (offset, status) in [(2, 422), (1, 200)] {
+        server.control(
+            &credentials,
+            "parameter",
+            Some(json!({"instance": ["guard"], "member": "offset", "value": offset})),
+            status,
+        );
+        let live = server.read(&credentials, "snapshot");
+        assert_eq!(signal(&live, "guard"), if status == 422 { 0.5 } else { 1. });
+        assert_eq!(signal(&live, "a_rate"), 1.);
+    }
+    let before_restart = server.read(&credentials, "snapshot");
+    server.control(&credentials, "restart", None, 422);
+    assert_eq!(server.read(&credentials, "snapshot"), before_restart);
+    assert_eq!(server.read(&credentials, "samples?generation=0"), page);
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    let continued = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    assert_eq!(continued["generation"], 0);
+    assert_eq!(continued["sample_count"], 3);
+    assert_eq!(signal(&continued, "a_rate"), 0.);
+
+    server.control(
+        &credentials,
+        "parameter",
+        Some(json!({"instance": ["guard"], "member": "offset", "value": 0})),
+        200,
+    );
+    let restarted = server.control(&credentials, "restart", None, 200);
+    assert_eq!(restarted["generation"], 1);
+    assert_eq!(signal(&restarted, "a_rate"), 0.);
+    let reset = server.read(&credentials, "samples?generation=0&index=3");
+    assert_eq!(reset["reset"], true);
+    assert_eq!(reset["samples"][0]["time"], 0.);
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    let continued = server.wait_snapshot(&credentials, |value| value["mode"] == "paused");
+    assert_eq!(continued["generation"], 1);
+    assert_eq!(signal(&continued, "a_rate"), 1.);
 }
 
 #[test]
