@@ -46,6 +46,8 @@ Users can define blocks with differential equations. In the pilot, the author de
 
 A group of connected blocks can become a named, reusable subsystem with exposed inputs and outputs. A diagram can contain multiple instances of its definition. For example, two axes of a larger installation can use the same controller definition with separate measurements and commands. Each instance owns its state, including the state of any integrator inside it. The editor and Python must both be able to address signals from a particular instance.
 
+The planned Block library will group starters and reusable document definitions into named sections and offer search across them. Authors will be able to assign a definition to a section without changing its execution. [Library sections and search](../tasks/0047-library-sections.md)
+
 ### Starter block declarations
 
 An executable version-1 built-in definition names one of the operations below. Each operation defines its required declarations. Most signal-producing starters have one output named `y`. Scope is a sink. Definition values supply defaults, and instances can override them by name.
