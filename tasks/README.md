@@ -19,6 +19,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0053 · Make one subsystem placement independent](0053-independent-subsystem.md)
 - [0054 · Edit exposed subsystem ports and bindings](0054-subsystem-ports.md)
 - [0055 · Check a diagram before creating a run](0055-check-diagram.md)
+- [0056 · Export a standalone WebAssembly model](0056-webassembly-export.md)
 
 ## Model and solver
 

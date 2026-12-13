@@ -204,4 +204,6 @@ At a supplied time and state snapshot, the compiled diagram computes outputs in 
 
 ## Standalone execution
 
-The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The existing constructor selects forward Euler, and a host can explicitly select either fixed-step method when creating a model handle. The library contains the compiled model and runs without the simulation server or its clients. WebAssembly remains a future target.
+The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The existing constructor selects forward Euler, and a host can explicitly select either fixed-step method when creating a model handle. The library contains the compiled model and runs without the simulation server or its clients.
+
+The planned WebAssembly export will bundle the compiled diagram with a versioned JavaScript host interface for standalone use in browsers and headless hosts. [WebAssembly export](../tasks/0056-webassembly-export.md)
