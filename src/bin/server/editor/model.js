@@ -1,7 +1,15 @@
 export function identifierLabel(id) {
   if (/^[\p{L}\p{M}\p{N}_.+'()-]+(?: [\p{L}\p{M}\p{N}_.+'()-]+)*$/u.test(id)) return id;
-  return JSON.stringify(id).replace(/[\s\p{Cc}\p{Cf}]/gu, (character) =>
-    character.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+  const invisible = /[\s\p{Cc}\p{Cf}]/u;
+  let space = -1;
+  return JSON.stringify(id).replace(/[\s\p{Cc}\p{Cf}]/gu, (character) => {
+    if (character === " ") {
+      // JSON leaves ASCII spaces intact, including those next to an escaped control character.
+      space = id.indexOf(" ", space + 1);
+      if (space > 0 && space < id.length - 1 && !invisible.test(id[space - 1] + id[space + 1])) return " ";
+    }
+    return character.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+  });
 }
 
 export const endpoint = (instance, port) => ({ instance, port });
@@ -100,6 +108,12 @@ export function keyboardPlacementY(scrollTop, cards) {
     y = Math.max(y, card.y + Math.max(130, card.height + 20));
   }
   return y;
+}
+
+export function keyboardPlacementPoint(origin, cards) {
+  const y = keyboardPlacementY(Math.max(0, origin.y), cards);
+  if (y > maxLayoutCoordinate) return null;
+  return { x: Math.min(maxLayoutCoordinate, Math.max(0, origin.x) + 32), y };
 }
 
 export function numericText(value) {

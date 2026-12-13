@@ -5,7 +5,7 @@ import {
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, observationKey,
-  keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste,
+  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste,
   readDocument, readLibrarySections, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setAppearance, setEntry, starters, transferDefinition, wire,
@@ -21,6 +21,15 @@ import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("keyboard placement uses the scrolled diagram origin, clears measured cards, and checks layout caps", () => {
+  assert.deepEqual(keyboardPlacementPoint({ x: 86.25, y: 940.5 }, []), { x: 118.25, y: 975.5 });
+  assert.deepEqual(keyboardPlacementPoint({ x: -90, y: -360 }, [{ y: 100, height: 294 }]), { x: 32, y: 414 });
+  assert.deepEqual(keyboardPlacementPoint({ x: maxLayoutCoordinate - 5, y: 0 }, []),
+    { x: maxLayoutCoordinate, y: 35 });
+  assert.equal(keyboardPlacementPoint({ x: 0, y: 0 }, [{ y: maxLayoutCoordinate - 25, height: 28 }]), null);
+  assert.equal(keyboardPlacementPoint({ x: 0, y: maxLayoutCoordinate }, []), null);
+});
 
 test("library sections normalize imported names, preserve extensions, and leave assignment optional", () => {
   const model = emptyDocument();
@@ -884,10 +893,17 @@ test("draft history keeps the latest 50 adjacent states and clears redo after a 
 });
 
 test("visible qualified names distinguish whitespace, controls and literal escapes", () => {
-  const ids = ["pump A", "pump  A", String.raw`pump\u0020\u0020A`, "pump\tA", String.raw`pump\tA`, "pump\n", "channel/1"];
+  const ids = [
+    "pump A", "pump  A", String.raw`pump\u0020\u0020A`, "pump\tA", String.raw`pump\tA`, "pump\n", "channel/1",
+    "Pump / assembly", "Pump  / assembly", " Pump / assembly ", "Pump\t / assembly", String.raw`Pump\u0020/ assembly`,
+  ];
   const labels = ids.map(identifierLabel);
   assert.equal(labels[0], "pump A");
   assert.equal(labels[1], String.raw`"pump\u0020\u0020A"`);
+  assert.equal(labels[7], '"Pump / assembly"');
+  assert.equal(labels[8], String.raw`"Pump\u0020\u0020/ assembly"`);
+  assert.equal(labels[9], String.raw`"\u0020Pump / assembly\u0020"`);
+  assert.equal(labels[10], String.raw`"Pump\t\u0020/ assembly"`);
   assert.equal(new Set(labels).size, ids.length);
   for (const [index, label] of labels.entries()) {
     assert.equal(label.startsWith('"') ? JSON.parse(label) : label, ids[index]);

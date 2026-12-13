@@ -1,6 +1,6 @@
 # 0048 · Place several instances of a reusable block
 
-**Status** Open
+**Status** Done
 
 **Dependencies** [0022](0022-draft-undo-redo.md), [0024](0024-copy-paste-blocks.md), [0041](0041-diagram-viewport.md), [0042](0042-compact-diagram.md), [0045](0045-equipment-symbols.md), and [0047](0047-library-sections.md).
 
@@ -20,5 +20,10 @@ Reuse the exact definition ID and allocate a fresh local instance ID with empty 
 
 ## Acceptance criteria
 
-- [ ] In Chrome place 12 pumps from one reusable definition, using pointer and keyboard in a scrolled Compact canvas at non-unit zoom. Verify distinct IDs and positions, independent tags and overrides, and exact shared reference after Save/Open. Check ordinary one-shot placement and Escape/Done.
-- [ ] Verify no placement on a pan, drag, port interaction or held Enter. Check recursive candidates, graph switches, active runs, Undo/Redo per placement and unchanged copy/paste. Cancelling before placement preserves history and retained Scope.
+- [x] In Chrome place 12 pumps from one reusable definition, using pointer and keyboard in a scrolled Compact canvas at non-unit zoom. Verify distinct IDs and positions, independent tags and overrides, and exact shared reference after Save/Open. Check ordinary one-shot placement and Escape/Done.
+- [x] Verify no placement on a pan, drag, port interaction or held Enter. Check recursive candidates, graph switches, active runs, Undo/Redo per placement and unchanged copy/paste. Cancelling before placement preserves history and retained Scope.
+
+## Verification
+
+- Chrome placed six pumps by pointer and six by keyboard at 125% with both scroll axes in use. All 12 had fresh IDs and positions, shared one exact definition, and kept independent tags and overrides through Save/Open and Python. Narrow checks at 320–390 CSS px kept controls reachable and literal slash labels distinct from nested paths.
+- Pan and scroll kept Repeat armed. Drags, scroll while pressed, cancelled pointers, port gestures and held Enter added no blocks. Scope, its baseline and all 3,073 samples stayed available after cancelling before the first placement. One-shot placement, per-placement Undo/Redo, recursion guards, clipboard and run guards passed. The locked build, formatting, strict Clippy, 70 JavaScript, 145 Rust, 39 Python and three benchmark validation tests passed. [Repeat workflow](../docs/graphical-editor.md#place-several-copies-of-a-definition)

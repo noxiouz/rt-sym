@@ -62,7 +62,10 @@ label { font-size: .84rem; font-weight: 600; }
 #surface { position: absolute; inset: 0 auto auto 0; width: 100%; height: 100%; transform-origin: 0 0; background-image: radial-gradient(#c9d6d9 1px, transparent 1px); background-size: 18px 18px; }
 #viewport.pan-ready #diagram-extent { cursor: grab; }
 #viewport.panning #diagram-extent { cursor: grabbing; user-select: none; }
-#diagram-extent:has(#surface.placing) { cursor: crosshair; }
+#viewport:not(.pan-ready, .panning) #diagram-extent:has(#surface.placing) { cursor: crosshair; }
+#repeat-placement { max-width: 100%; overflow-wrap: anywhere; padding: 4px 7px; border: 1px solid #8ec2b8; border-radius: 6px; background: #eff8f6; }
+#repeat-placement-label { min-width: 0; font-size: .83rem; }
+#repeat-placement button { min-height: 28px; }
 #surface.marquee-active { user-select: none; }
 #selection-rectangle { position: absolute; border: 1px solid #137064; background: #208c7924; pointer-events: none; }
 #selection-count { color: var(--muted); font-size: .83rem; white-space: nowrap; }
@@ -206,6 +209,13 @@ label { font-size: .84rem; font-weight: 600; }
 .library-entry button + button { flex: none; border-radius: 0; border-left: 0; color: var(--accent); font-size: .78rem; }
 .library-entry button:last-child { border-radius: 0 6px 6px 0; }
 .library-entry button:focus-visible { position: relative; z-index: 1; }
+@media (max-width: 480px) {
+  .library-entry { width: 100%; flex-wrap: wrap; }
+  .library-entry button:first-child { flex: 0 0 100%; border-radius: 6px 6px 0 0; }
+  .library-entry button + button { flex: 1 0 auto; border-top: 0; border-radius: 0; }
+  .library-entry button:nth-child(2) { border-left: 1px solid #8da1aa; border-bottom-left-radius: 6px; }
+  .library-entry button:last-child { border-bottom-right-radius: 6px; }
+}
 
 #library-section-dialog { width: min(420px, calc(100% - 24px)); border: 1px solid var(--edge); border-radius: 12px; }
 #library-section-dialog::backdrop { background: #14292e75; }

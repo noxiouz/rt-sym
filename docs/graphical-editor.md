@@ -16,6 +16,12 @@ Place a starter to create a fresh definition. Place a document definition to reu
 
 The equation, Transfer Function, and Sampled Signal authoring buttons stay available while browsing or searching. **Scope channels** and **Mux and Demux width** appear above the results whenever their matching starters are shown. Press Tab from search to reach these settings.
 
+### Place several copies of a definition
+
+Choose **Repeat** beside a saved definition. Click blank space for each placement, or press Enter with the canvas focused to place the next block below the existing cards. The toolbar shows which definition is armed. You can scroll or hold Space and drag to pan between placements. Choose **Done** or press Escape when finished. During a pan, Escape first cancels the pan.
+
+Each placement uses the shared definition and starts with its defaults and no instance tag. Every placement has its own Undo step. Ending the mode before placing leaves draft history and any retained Scope intact. Use Copy and Paste to carry an existing placement's overrides and internal wiring.
+
 Choose **Auto layout** above the diagram to arrange the current draft from left to right, with room for feedback and Scopes near the signals they observe. Inside a subsystem, it arranges that shared definition. **Undo** restores the previous positions in one step. The canvas uses the full workspace until you select a block. Opening its inspector keeps the selected card in view.
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Connecting to an already driven input replaces its previous driver. Wires use right-angle turns and an arrow into each input. A dot marks where a signal branches. A small gap at a crossing identifies separate signals. Hover over any connected port or focus it with Tab to highlight that signal's output and all of its inputs. Tracing also works during a run.

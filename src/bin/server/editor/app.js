@@ -2,7 +2,7 @@ import {
   availableName, canBindEquipment, coefficientEntries, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, observationKey,
-  isSampledSignal, isTransferFunction, keyboardPlacementY, laneNames, numericText,
+  isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, preparePaste,
   readDocument, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
@@ -69,6 +69,7 @@ const canvasPointers = new Set();
 let marquee = null;
 let suppressBlankClick = false;
 let placement = null;
+let placementPress = null;
 let pendingWire = null;
 let run = null;
 let retainedObserver = null;
@@ -196,6 +197,7 @@ function setScope(path, view) {
   wireDrag = null;
   scopePress = null;
   placement = null;
+  placementPress = null;
   render();
   viewport.scrollTo(...scroll);
 }
@@ -228,7 +230,16 @@ function canEdit() {
   return run === null && !busy;
 }
 
-function beforeDraftEdit() {
+function endRepeatedPlacement() {
+  if (!placement?.repeat) return;
+  if (placementPress) suppressBlankClick = true;
+  placement = null;
+  placementPress = null;
+  updateTools();
+}
+
+function beforeDraftEdit(keepPlacement = false) {
+  if (!keepPlacement) endRepeatedPlacement();
   cancelBlockDrag();
   cancelMarquee();
   cancelPan();
@@ -265,7 +276,9 @@ function survivingScope(path) {
 }
 
 function changeHistory(direction) {
-  if (!draftControlsAvailable() || !(direction === "undo" ? history.canUndo : history.canRedo)) return;
+  if (!draftControlsAvailable()) return;
+  endRepeatedPlacement();
+  if (!(direction === "undo" ? history.canUndo : history.canRedo)) return;
   const change = history.step(direction, captureDraft(draft, layouts));
   ({ draft, layouts } = restoreDraft(change.state));
   draftChanged(change.modelChanged, change.topologyChanged);
@@ -351,17 +364,20 @@ function canPlaceDefinition(key) {
     && !wouldRecurse(draft.definitions, key, currentGraph().definitionId);
 }
 
+function armPlacement(kind, key, label, repeat, reveal) {
+  if (!canEdit() || canvasPointers.size || blockDrag || marquee || panDrag || wireDrag) return;
+  if (kind === "definition" && !canPlaceDefinition(key)) return;
+  pendingWire = null;
+  if (kind === "starter" && starterDefinition(key) === null) return;
+  placement = { kind, key, repeat };
+  updateTools();
+  viewport.focus({ preventScroll: !reveal });
+  message(repeat ? "Click blank space or press Enter to place. Escape or Done ends placement."
+    : `Selected ${label}. Click the diagram or press Enter to place it. Escape cancels.`);
+}
+
 function libraryButton(kind, key, definition, label, detail) {
-  const control = button(undefined, (event) => {
-    if (!canEdit()) return;
-    if (kind === "definition" && !canPlaceDefinition(key)) return;
-    pendingWire = null;
-    if (kind === "starter" && starterDefinition(key) === null) return;
-    placement = { kind, key };
-    updateTools();
-    viewport.focus({ preventScroll: event.detail !== 0 });
-    message(`Selected ${label}. Click the diagram or press Enter to place it. Escape cancels.`);
-  });
+  const control = button(undefined, (event) => armPlacement(kind, key, label, false, event.detail === 0));
   control.disabled = !canEdit();
   control.dataset.kind = kind;
   control.dataset.key = key;
@@ -411,6 +427,11 @@ function showLibraryResults() {
     if (placement?.kind === "definition" && placement.key === id) armedDefinitionVisible = true;
     const entry = element("div", undefined, "library-entry");
     entry.append(libraryButton("definition", id, definition, label, query ? `${section} · Definition` : ""));
+    const repeat = button("Repeat", (event) => armPlacement("definition", id, label, true, event.detail === 0));
+    repeat.disabled = !canEdit();
+    repeat.dataset.repeat = id;
+    repeat.setAttribute("aria-label", `Place ${label} repeatedly`);
+    entry.append(repeat);
     if (definitionEditorKey(definition)) entry.append(editDefinitionButton(id, definition));
     const change = button("Section", () => openSectionEdit(id, change));
     change.disabled = !canEdit();
@@ -425,6 +446,7 @@ function showLibraryResults() {
   const matching = new Set(visibleStarters.map(({ id }) => id));
   if (placement && !(placement.kind === "starter" ? matching.has(placement.key) : armedDefinitionVisible)) {
     placement = null;
+    placementPress = null;
     message("Placement cancelled.");
   }
   byId("scope-options").hidden = !matching.has("scope");
@@ -460,6 +482,7 @@ librarySearch.addEventListener("keydown", (event) => {
 
 function openSectionEdit(id, origin) {
   if (!canEdit() || editorDialogOpen()) return;
+  endRepeatedPlacement();
   sectionEdit = { id, origin };
   byId("library-section-definition").textContent = identifierLabel(id);
   byId("library-section-names").replaceChildren(...[...librarySections.values()].map(sectionOption));
@@ -531,6 +554,7 @@ function editDefinitionButton(id, definition) {
 
 function openDefinition(editor, origin, id) {
   if (!canEdit() || editorDialogOpen()) return;
+  endRepeatedPlacement();
   cancelBlockDrag();
   cancelMarquee();
   editor.open(origin, id);
@@ -574,7 +598,7 @@ function sameDefinition(previous, definition) {
 
 function placeAt(position) {
   if (!placement || !canEdit()) return false;
-  const { kind, key } = placement;
+  const { kind, key, repeat } = placement;
   if (kind === "definition" && !canPlaceDefinition(key)) {
     placement = null;
     updateTools();
@@ -583,7 +607,7 @@ function placeAt(position) {
   }
   const starter = kind === "starter" ? starterDefinition(key) : null;
   if (kind === "starter" && starter === null) return false;
-  const before = beforeDraftEdit();
+  const before = beforeDraftEdit(true);
   const { graph } = currentGraph();
   let definitionId = key;
   if (kind === "starter") {
@@ -598,9 +622,10 @@ function placeAt(position) {
     y: Math.min(maxLayoutCoordinate, position.y),
   });
   recordDraftEdit(before, "place block");
-  placement = null;
+  if (!repeat) placement = null;
   selected = new Set([id]);
   render();
+  viewport.focus({ preventScroll: true });
   message(`Placed ${id}.`);
   return true;
 }
@@ -611,6 +636,7 @@ document.addEventListener("keydown", (event) => {
   const textControl = target instanceof HTMLElement && (target.isContentEditable ||
     target.matches("textarea, select, input:not([type=checkbox]):not([type=radio])"));
   if (event.key === "Escape") {
+    if (event.repeat && placement?.repeat) return;
     if (portAction) {
       event.preventDefault();
       closePortActions(true);
@@ -637,7 +663,9 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     if (placement) {
+      if (placementPress) suppressBlankClick = true;
       placement = null;
+      placementPress = null;
       updateTools();
       message("Placement cancelled.");
       return;
@@ -676,32 +704,38 @@ diagramExtent.addEventListener("click", (event) => {
     suppressBlankClick = false;
     return;
   }
-  if (placement) {
-    const point = surfacePoint({ x: event.clientX, y: event.clientY });
-    placeAt({ x: Math.max(16, point.x), y: Math.max(16, point.y) });
-  } else {
+  if (!placement) {
     pendingWire = null;
     setSelection(new Set());
   }
 });
 
+byId("done-placement").addEventListener("click", () => {
+  if (!placement?.repeat) return;
+  endRepeatedPlacement();
+  viewport.focus({ preventScroll: true });
+  message("Finished placing blocks.");
+});
+
 viewport.addEventListener("keydown", (event) => {
   if (event.target === viewport && event.key === "Enter" && placement && canEdit()) {
     event.preventDefault();
+    if (event.repeat || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey
+        || event.metaKey || event.shiftKey || canvasPointers.size || panReady || panDrag) return;
     const { graph } = currentGraph();
     const layout = positions(graph);
     const cards = Array.from(byId("blocks").children, (block) => ({
       y: layout.get(block.dataset.instance).y,
       height: block.offsetHeight,
     }));
-    const origin = viewOrigin();
-    const y = keyboardPlacementY(Math.max(0, origin.y), cards);
-    if (y > maxLayoutCoordinate) {
+    const point = keyboardPlacementPoint(viewOrigin(), cards);
+    if (!point) {
       message("There is no room below these blocks. Click the diagram to place this block.", true);
       return;
     }
-    if (placeAt({ x: Math.max(0, origin.x) + 32, y })) {
-      viewport.scrollTop = Math.max(0, y - 40) * diagramZoom + (viewPadding?.top ?? 0);
+    if (placeAt(point)) {
+      viewport.scrollTop = Math.max(0, point.y - 40) * diagramZoom + (viewPadding?.top ?? 0);
+      keepSelectionVisible(true);
     }
   } else if (event.target === viewport && event.key === " " && !event.altKey && !event.ctrlKey
       && !event.metaKey && (panReady || viewControlsAvailable())) {
@@ -787,7 +821,7 @@ function selectAll() {
 byId("select-all").addEventListener("click", selectAll);
 
 function canvasGestureActive() {
-  return placement || pendingWire || wireDrag || blockDrag || marquee || panDrag || canvasPointers.size;
+  return (placement && !placement.repeat) || pendingWire || wireDrag || blockDrag || marquee || panDrag || canvasPointers.size;
 }
 
 function canvasActionsAvailable() {
@@ -957,6 +991,7 @@ function jumpTo(target) {
   if (!viewControlsAvailable()) return false;
   const resolved = resolveTarget(draft, target);
   if (!resolved) return false;
+  endRepeatedPlacement();
   const graphJump = target.kind === "graph";
   const path = graphJump ? target.path : resolved.scope;
   const sameGraph = samePath(path, scope);
@@ -1204,6 +1239,7 @@ byId("auto-layout").addEventListener("click", () => {
 
 function copySelection() {
   if (!canvasActionsAvailable() || !selected.size) return;
+  endRepeatedPlacement();
   const { graph } = currentGraph();
   clipboard = copyBlocks(draft.definitions, graph, positions(graph), selected);
   updateCanvasControls();
@@ -1665,7 +1701,12 @@ document.addEventListener("keyup", (event) => {
   updatePanMode();
 });
 viewport.addEventListener("blur", cancelPan);
-window.addEventListener("blur", cancelPan);
+window.addEventListener("blur", () => {
+  const pointer = placementPress?.pointer;
+  placementPress = null;
+  if (canvasPointers.delete(pointer)) updateCanvasControls();
+  cancelPan();
+});
 diagramExtent.addEventListener("lostpointercapture", (event) => {
   if (panDrag?.pointer === event.pointerId) cancelPan();
 });
@@ -1684,6 +1725,14 @@ diagramExtent.addEventListener("pointerdown", (event) => {
     updatePanMode();
     updateTools();
     return;
+  }
+  if (placement && blank && canEdit() && !panReady && event.isTrusted && event.isPrimary && event.button === 0) {
+    const armed = placement;
+    viewport.focus({ preventScroll: true });
+    if (placement === armed) placementPress = {
+      armed, pointer: event.pointerId, x: event.clientX, y: event.clientY,
+      left: viewport.scrollLeft, top: viewport.scrollTop, windowX: scrollX, windowY: scrollY,
+    };
   }
   if (event.button === 0) {
     canvasPointers.add(event.pointerId);
@@ -1710,7 +1759,10 @@ function drawMarquee() {
   });
 }
 
-viewport.addEventListener("scroll", drawMarquee);
+viewport.addEventListener("scroll", () => {
+  if (placementPress) placementPress.moved = true;
+  drawMarquee();
+});
 
 function finishMarquee(commit) {
   const gesture = marquee;
@@ -1770,6 +1822,32 @@ function trackScopePress(event) {
   }
 }
 
+function trackPlacementPress(event) {
+  const press = placementPress;
+  if (press?.pointer === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4) {
+    press.moved = true;
+  }
+}
+
+function finishPlacementPress(event, commit) {
+  if (placementPress?.pointer !== event.pointerId) return;
+  trackPlacementPress(event);
+  const press = placementPress;
+  placementPress = null;
+  suppressBlankClick = true;
+  if (!commit || !event.isTrusted || event.button !== 0 || press.moved || press.armed !== placement
+      || viewport.scrollLeft !== press.left || viewport.scrollTop !== press.top
+      || scrollX !== press.windowX || scrollY !== press.windowY) return;
+  const target = document.elementFromPoint(event.clientX, event.clientY);
+  if (!target || !diagramExtent.contains(target) || target.closest(".block")) return;
+  const point = surfacePoint({ x: event.clientX, y: event.clientY });
+  if (placement.repeat && (point.x > maxLayoutCoordinate || point.y > maxLayoutCoordinate)) {
+    message("That point is outside the saved layout bounds. Choose another position.", true);
+    return;
+  }
+  placeAt({ x: Math.max(16, point.x), y: Math.max(16, point.y) });
+}
+
 function translateBlocks(members, dx, dy) {
   for (const { block, position, start } of members) {
     position.x = start.x + dx;
@@ -1784,6 +1862,7 @@ document.addEventListener("pointermove", (event) => {
     viewport.scrollTo(panScroll(panDrag, { x: event.clientX, y: event.clientY }, panDrag.scale));
     return;
   }
+  trackPlacementPress(event);
   trackScopePress(event);
   if (marquee?.pointer === event.pointerId) {
     marquee.last = { x: event.clientX, y: event.clientY };
@@ -1800,6 +1879,7 @@ document.addEventListener("pointermove", (event) => {
   const dy = (event.clientY - drag.clientY) / drag.scaleY;
   if (!drag.moved) {
     if (Math.hypot(dx, dy) < 4) return;
+    endRepeatedPlacement();
     drag.before = captureDraft(draft, layouts);
     drag.moved = true;
     const moved = new Set(drag.members.map(({ block }) => block.dataset.instance));
@@ -1826,6 +1906,7 @@ for (const event of ["pointerup", "pointercancel"]) {
     if (blockDrag?.pointer === pointer.pointerId) finishBlockDrag(event === "pointerup");
     if (event === "pointerup") trackScopePress(pointer);
     else if (scopePress?.pointer === pointer.pointerId) scopePress = null;
+    finishPlacementPress(pointer, event === "pointerup");
     if (canvasPointers.delete(pointer.pointerId)) updateCanvasControls();
   });
 }
@@ -2275,11 +2356,22 @@ function drawWires() {
 
 function updateTools() {
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
+  const repeat = placement?.repeat && canEdit();
+  byId("repeat-placement").hidden = !repeat;
+  const label = byId("repeat-placement-label");
+  const caption = repeat ? `Placing ${identifierLabel(placement.key)} repeatedly` : "";
+  if (label.textContent !== caption) label.textContent = caption;
+  const instructions = byId("graph-instructions");
+  const help = repeat ? "Click blank space or press Enter on the canvas to place. Hold Space and drag to pan."
+    : run ? "Select a block to inspect live values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal."
+      : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal.";
+  if (instructions.textContent !== help) instructions.textContent = help;
   updateHistoryControls();
   updateCanvasControls();
-  for (const control of library.querySelectorAll("button[data-kind]")) {
-    const armed = placement?.kind === control.dataset.kind && placement.key === control.dataset.key;
-    control.setAttribute("aria-pressed", String(armed));
+  for (const control of library.querySelectorAll("button[data-kind], button[data-repeat]")) {
+    const armed = placement && (placement.repeat ? placement.key === control.dataset.repeat
+      : placement.kind === control.dataset.kind && placement.key === control.dataset.key);
+    control.setAttribute("aria-pressed", String(Boolean(armed)));
   }
   const enabled = draftControlsAvailable();
   const count = selected.size;
@@ -2310,9 +2402,6 @@ function render() {
   renderPath();
   byId("empty-graph").hidden = Object.keys(graph.instances).length > 0;
   byId("edit-tools").hidden = run !== null;
-  byId("graph-instructions").textContent = run
-    ? "Select a block to inspect live values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal."
-    : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal.";
   if (!run) showLibrary(definitionId);
   portElements = new Map();
   hoveredPort = null;

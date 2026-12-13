@@ -60,7 +60,7 @@ The editor will let users give a subsystem placement its own graph and interface
 
 The Block library groups starters and reusable document definitions into named sections. Search looks across sections and distinguishes starters from existing definitions using their exact IDs. Section assignment is saved on the shared definition and has no effect on calculations. [Library sections and search](../tasks/0047-library-sections.md)
 
-Planned repeat placement will let authors place several instances without reselecting their definition. [Repeat placement](../tasks/0048-repeat-placement.md)
+Repeat placement lets authors place several fresh instances of the same reusable definition. Each placement has its own position and one Undo step. The editor keeps the definition armed during panning and scrolling until the author finishes, navigates away, or makes another edit. [Repeat placement](../tasks/0048-repeat-placement.md)
 
 Python and the editor will use the same starter catalog. Both will be able to copy a reusable definition and its dependencies from a saved model into the current diagram. [Python block library](../tasks/0051-python-block-library.md), [import saved definitions](../tasks/0052-import-saved-block.md)
 

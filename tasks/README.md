@@ -4,10 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-### Equipment and library
-
-- [0048 · Place several instances of a reusable block](0048-repeat-placement.md)
-
 ### Wire edits
 
 - [0049 · Disconnect or rewire one input branch](0049-edit-input-branch.md)
@@ -85,6 +81,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0045 · Show equipment symbols and tags on diagram blocks](0045-equipment-symbols.md)
 - [0046 · Show live states on equipment symbols](0046-live-symbol-states.md)
 - [0047 · Organize and search the block library](0047-library-sections.md)
+- [0048 · Place several instances of a reusable block](0048-repeat-placement.md)
 
 ## Writing a task
 
