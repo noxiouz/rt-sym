@@ -47,8 +47,18 @@ label { font-size: .84rem; font-weight: 600; }
 #selection-count { color: var(--muted); font-size: .83rem; white-space: nowrap; }
 #empty-graph { position: absolute; top: 36px; left: 28px; color: var(--muted); font-size: .93rem; }
 #wires, #blocks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.wire { fill: none; stroke: #527e85; stroke-width: 2.1; }
-.wire.active-wire { stroke: #0f6559; stroke-width: 2.8; }
+.wire-net { color: #537680; }
+.wire { fill: none; stroke: currentColor; stroke-width: 1.8; }
+.wire-arrow, .wire-junction { fill: currentColor; }
+.vector-net { color: #435c8c; }
+.vector-net .wire { stroke-width: 2.7; }
+#wires.tracing .wire-net:not(.traced) { opacity: .42; }
+.wire-net.traced { visibility: hidden; }
+.wire-trace { color: #0f6559; }
+.wire-trace .wire { stroke-width: 2.8; }
+.wire-trace.vector-net { color: #304f89; }
+.wire-trace.vector-net .wire { stroke-width: 3.4; }
+.wire-halo { fill: none; stroke: #f7faf9; stroke-width: 6.4; }
 .block { position: absolute; width: 194px; border: 1px solid #99aeb2; background: white; border-radius: 8px; overflow: visible; pointer-events: auto; box-shadow: 0 2px 3px #203f4820; }
 .block.selected { outline: 2px solid #0e766a; outline-offset: 2px; }
 .block-head { display: flex; background: #e7efee; border-bottom: 1px solid #c8d7d7; border-radius: 7px 7px 0 0; align-items: center; }
@@ -71,8 +81,9 @@ label { font-size: .84rem; font-weight: 600; }
 .port.vector i { border-radius: 2px; border-color: #435c8c; }
 .port.vector.out i { background: #435c8c; }
 .port-width { flex: none; color: #435c8c; font-size: .68rem; }
-.wire.vector-wire { stroke: #435c8c; stroke-width: 3; }
 .port.pending { background: #d4eeea; }
+.port.traced { color: #0f6559; background: #e4f3ef; font-weight: 700; }
+.port.vector.traced { color: #304f89; background: #e6edf8; }
 .port:disabled { cursor: default; opacity: 1; }
 #graph-instructions { padding: 8px 13px; color: var(--muted); font-size: .8rem; }
 .inspector { padding: 13px 14px; overflow-wrap: anywhere; }

@@ -4,11 +4,12 @@ import {
   checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
   keyboardPlacementY, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste, readDocument, routingDefinition,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire, wirePath,
+  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
+import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
@@ -585,55 +586,251 @@ test("grouping preserves the enclosing binding and both internal and external fa
   assert.deepEqual(readDocument(JSON.stringify(model)), model);
 });
 
-test("orthogonal wires remain outside cards and avoid shared feedback gutters", () => {
-  const controller = { left: 530, right: 724, top: 28, bottom: 124 };
-  const plant = { left: 530, right: 724, top: 157, bottom: 278 };
-  const error = { left: 275, right: 469, top: 28, bottom: 150 };
-  const force = { left: 275, right: 469, top: 184, bottom: 305 };
-  const cards = [controller, plant, error, force];
-  const from = (card, y) => ({ card, x: card.right - 5, y });
-  const to = (card, y) => ({ card, x: card.left + 5, y });
+const wireCard = (left, right, top, bottom) => ({ left, right, top, bottom });
+const wireOutput = (card, y) => ({ card, x: card.right - 5, y });
+const wireInput = (card, y) => ({ card, x: card.left + 5, y });
+const wireKey = (instance, port) => JSON.stringify([instance, port]);
+const routeConnection = (source, destination, from, to, { tap = false, vector = false } = {}) =>
+  ({ source, destination, from, to, tap, vector });
 
-  const forward = wirePath(from(error, 102), to(controller, 102), cards, 1000, 450, []);
-  assert.match(forward.path, /^M .* H /);
-  const first = wirePath(from(plant, 231), to(error, 128), cards, 1000, 450, []);
-  const second = wirePath(from(controller, 102), to(force, 258), cards, 1000, 450, first.segments);
-  assert.match(first.path, / L /);
-  assert.match(second.path, / L /);
-  assert.notEqual(first.segments[2][0].y, second.segments[2][0].y);
-  for (const route of [forward, first, second]) {
-    for (const [index, [a, b]] of route.segments.entries()) {
-      assert(a.x === b.x || a.y === b.y);
-      if (index === 0 || index === route.segments.length - 1) continue;
-      const length = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-      for (let offset = 0; offset < length; offset += 1) {
-        const x = a.x + (b.x - a.x) * (offset / length);
-        const y = a.y + (b.y - a.y) * (offset / length);
-        assert(!cards.some((card) => x > card.left && x < card.right && y > card.top && y < card.bottom));
+function clearWires(nets, cards) {
+  for (const net of nets) {
+    for (const { vertical, at, lo, hi } of net.segments) {
+      for (const { left, top, right, bottom } of cards) {
+        const blocked = vertical
+          ? left < at && at < right && lo < bottom && hi > top
+          : top < at && at < bottom && lo < right && hi > left;
+        assert(!blocked, `wire ${net.source} enters a card`);
       }
     }
+    for (const { tip } of net.targets) {
+      assert(net.segments.some(({ vertical, at, lo, hi }) =>
+        !vertical && at === tip.y && lo < tip.x && hi === tip.x), "input has a horizontal approach from the left");
+    }
+  }
+}
+
+function checkBranches(net) {
+  const points = new Map();
+  const add = (x, y) => points.set(JSON.stringify([x, y]), { x, y });
+  const horizontal = net.segments.filter(({ vertical }) => !vertical);
+  const vertical = net.segments.filter(({ vertical }) => vertical);
+  for (const h of horizontal) {
+    add(h.lo, h.at);
+    add(h.hi, h.at);
+    for (const v of vertical) {
+      if (h.lo <= v.at && v.at <= h.hi && v.lo <= h.at && h.at <= v.hi) add(v.at, h.at);
+    }
+  }
+  for (const v of vertical) {
+    add(v.at, v.lo);
+    add(v.at, v.hi);
+  }
+  const leaves = [];
+  const branches = [];
+  for (const point of points.values()) {
+    let degree = 0;
+    for (const segment of net.segments) {
+      const [at, along] = segment.vertical ? [point.x, point.y] : [point.y, point.x];
+      if (at === segment.at && segment.lo <= along && along <= segment.hi) {
+        degree += Number(segment.lo < along) + Number(along < segment.hi);
+      }
+    }
+    if (degree === 1) leaves.push(point);
+    if (degree >= 3) branches.push(point);
+  }
+  const ordered = (points) => [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  assert.deepEqual(ordered(leaves), ordered([net.terminal.tip, ...net.targets.map(({ tip }) => tip)]));
+  assert.deepEqual(ordered(branches), ordered(net.junctions));
+  // A tree with this number of terminal leaves has at most N-2 branch vertices.
+  assert(branches.length <= net.targets.length - 1);
+}
+
+test("orthogonal routing keeps an aligned cascade direct and routes returns outside the cards", () => {
+  const controller = wireCard(530, 724, 28, 150);
+  const plant = wireCard(530, 724, 174, 295);
+  const error = wireCard(275, 469, 28, 150);
+  const force = wireCard(275, 469, 184, 305);
+  const cards = [controller, plant, error, force];
+  const picked = [
+    routeConnection("error", "controller", wireOutput(error, 102), wireInput(controller, 102)),
+    routeConnection("position", "feedback", wireOutput(plant, 231), wireInput(error, 128)),
+    routeConnection("command", "force", wireOutput(controller, 102), wireInput(force, 258)),
+  ];
+
+  const routed = routeNets(picked, cards, 1000, 450);
+  const forward = routed.find(({ source }) => source === "error");
+  assert.deepEqual(forward.segments, [{ vertical: false, at: 102, lo: 469, hi: 530, gaps: [] }]);
+  clearWires(routed, cards);
+  for (const net of routed) checkBranches(net);
+  assert.deepEqual(routeNets([...picked].reverse(), cards, 1000, 450), routed);
+});
+
+test("source identity joins vector taps once and keeps two ports on the same card separate", () => {
+  const source = wireCard(120, 314, 24, 150);
+  const driver = wireCard(366, 560, 24, 150);
+  const scope = wireCard(120, 314, 225, 351);
+  const secondScope = wireCard(378, 572, 225, 351);
+  const cards = [source, driver, scope, secondScope];
+  const punctuation = "motor / left.";
+  const bus = wireKey(punctuation, "speed,[a]");
+  const scalar = wireKey(punctuation, "speed.[a]");
+  const picked = [
+    routeConnection(bus, wireKey("controller", "in.[0]"), wireOutput(source, 92), wireInput(driver, 92), { vector: true }),
+    routeConnection(bus, wireKey("scope A", "scope/1"), wireOutput(source, 92), wireInput(scope, 300), { vector: true, tap: true }),
+    routeConnection(bus, wireKey("scope B", "scope[1]"), wireOutput(source, 92), wireInput(secondScope, 300), { vector: true, tap: true }),
+    routeConnection(scalar, wireKey("controller", "in./0"), wireOutput(source, 118), wireInput(driver, 118)),
+  ];
+  const routed = routeNets(picked, cards, 650, 480);
+  assert.equal(routed.length, 2);
+  const vector = routed.find(({ source }) => source === bus);
+  assert.equal(vector.targets.length, 3);
+  assert.equal(vector.vector, true);
+  assert.equal(vector.junctions.length, 2);
+  assert.equal(vector.segments.filter(({ vertical, at, lo }) => !vertical && at === 92 && lo === source.right).length, 1);
+  assert.equal(routed.find(({ source }) => source === scalar).junctions.length, 0);
+  clearWires(routed, cards);
+  for (const net of routed) checkBranches(net);
+});
+
+test("a disconnected crossing breaks one wire and creates no junction dot", () => {
+  const left = wireCard(20, 120, 20, 120);
+  const right = wireCard(350, 450, 20, 120);
+  const below = wireCard(130, 230, 170, 260);
+  const above = wireCard(250, 340, 5, 50);
+  const cards = [left, right, below, above];
+  const wires = routeNets([
+    routeConnection("horizontal", "right", wireOutput(left, 70), wireInput(right, 70)),
+    routeConnection("return", "above", wireOutput(below, 220), wireInput(above, 32)),
+  ], cards, 480, 300);
+  const interrupted = wires.flatMap(({ segments }) => segments).filter(({ gaps }) => gaps.length);
+  assert.equal(interrupted.length, 1);
+  assert.deepEqual(interrupted[0].gaps, [70]);
+  const [[, before], [after]] = wireSegments(interrupted[0]);
+  assert.equal(before.x, after.x);
+  assert.equal(after.y - before.y, 6);
+  assert(wires.every(({ junctions }) => junctions.length === 0));
+  clearWires(wires, cards);
+
+  const closelySpaced = routeNets([
+    ...[70, 78, 86].map((y) =>
+      routeConnection(`horizontal ${y}`, `right ${y}`, wireOutput(left, y), wireInput(right, y))),
+    routeConnection("return", "above", wireOutput(below, 220), wireInput(above, 32)),
+  ], cards, 480, 300);
+  const returnNet = closelySpaced.find(({ source }) => source === "return");
+  const vertical = returnNet.segments.find(({ gaps }) => gaps.length);
+  assert.deepEqual(vertical.gaps, [70, 86]);
+  const [, middle] = wireSegments(vertical);
+  assert(middle[0].y < 78 && 78 < middle[1].y, "successive crossings leave a continuous visible middle");
+  assert(closelySpaced.find(({ source }) => source === "horizontal 78").segments[0].gaps.length === 1);
+});
+
+test("nearby and aligned return wires leave a different signal's input arrow clear", () => {
+  const middle = wireCard(325, 519, 39, 138);
+  const right = wireCard(600, 794, 39, 138);
+  for (const y of [36, 39]) {
+    const left = wireCard(55, 249, y, y + 99);
+    const cards = [left, middle, right];
+    const forward = routeConnection("source", "right input", wireOutput(left, y + 80), wireInput(right, 119));
+    const feedback = routeConnection("right", "middle input", wireOutput(right, 119), wireInput(middle, 119));
+    const full = routeNets([forward, feedback], cards, 909, 462);
+    const returned = full.find(({ source }) => source === "right");
+    const [arrow] = returned.targets;
+    const neighborhood = wireCard(arrow.approach.x - 4, arrow.tip.x, arrow.tip.y - 5, arrow.tip.y + 5);
+    const rerouted = routeNets([forward], cards, 909, 462, { preview: true, reserved: [returned] });
+    for (const net of [full.find(({ source }) => source === "source"), rerouted[0]]) {
+      clearWires([net], [...cards, neighborhood]);
+    }
+    clearWires(full, cards);
+    for (const net of full) checkBranches(net);
+    assert(full.some(({ segments }) => segments.some(({ gaps }) => gaps.length)));
   }
 });
 
-test("a nearby unrelated card leaves a usable eight-pixel gutter at either end", () => {
-  const source = { left: 20, right: 214, top: 28, bottom: 125 };
-  const target = { left: 620, right: 814, top: 28, bottom: 125 };
-  const from = { x: source.right - 5, y: 103, card: source };
-  const to = { x: target.left + 5, y: 103, card: target };
-  for (const [left, right, stubIndex, gutterX] of [
-    [222, 416, 1, 218],
-    [418, 612, 3, 616],
-  ]) {
-    const nearby = { left, right, top: 61, bottom: 158 };
-    const result = wirePath(from, to, [source, target, nearby], 880, 400, []);
-    assert.equal(result.segments[stubIndex][0].x, gutterX);
-    for (const [a, b] of result.segments) {
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      for (let offset = 0; offset < length; offset += 0.5) {
-        const x = a.x + (b.x - a.x) * offset / length;
-        const y = a.y + (b.y - a.y) * offset / length;
-        assert(x <= left || x >= right || y <= nearby.top || y >= nearby.bottom);
-      }
+test("unrelated orthogonal bends do not share even a short stroke", () => {
+  const positions = [[50, 33], [328, 32], [620, 36], [35, 236], [325, 242]];
+  const [b0, b1, b2, b3, b4] = positions.map(([x, y]) => wireCard(x, x + 194, y, y + 99));
+  const cards = [b0, b1, b2, b3, b4];
+  const routes = routeNets([
+    routeConnection("b3", "b2", wireOutput(b3, 316), wireInput(b2, 116)),
+    routeConnection("b0", "b4", wireOutput(b0, 113), wireInput(b4, 322)),
+    routeConnection("b4", "b1", wireOutput(b4, 322), wireInput(b1, 112)),
+  ], cards, 909, 462);
+  const source = routes.find(({ source }) => source === "b3");
+  const unrelated = routes.find(({ source }) => source === "b4");
+  for (const a of source.segments) {
+    for (const b of unrelated.segments) {
+      assert(a.vertical !== b.vertical || Math.abs(a.at - b.at) >= 2
+        || Math.min(a.hi, b.hi) <= Math.max(a.lo, b.lo));
     }
   }
+  clearWires(routes, cards);
+});
+
+test("a fan-out trunk leaves room for its future input leads", () => {
+  const positions = [[55, 51], [335, 36], [600, 54], [40, 245], [320, 245], [605, 251]];
+  const [b0, b1, b2, b3, b4, b5] = positions.map(([x, y]) => wireCard(x, x + 194, y, y + 99));
+  const cards = [b0, b1, b2, b3, b4, b5];
+  const motor = wireOutput(b1, 116);
+  const routes = routeNets([
+    routeConnection("b1", "b0", motor, wireInput(b0, 131)),
+    routeConnection("b1", "b3", motor, wireInput(b3, 325)),
+    routeConnection("b3", "b2", wireOutput(b3, 325), wireInput(b2, 134)),
+    routeConnection("b1", "b4", motor, wireInput(b4, 325)),
+  ], cards, 909, 462);
+  const shared = routes.find(({ source }) => source === "b1");
+  assert.equal(shared.targets.length, 3);
+  assert.equal(shared.junctions.length, 2);
+  checkBranches(shared);
+  clearWires(routes, cards);
+});
+
+test("a long return finds a clear track past offset rows of cards", () => {
+  const positions = [[40, 54], [347, 30], [594, 58], [30, 204], [312, 232], [604, 232],
+    [30, 382], [322, 378], [614, 402], [60, 568]];
+  const cards = positions.map(([x, y]) => wireCard(x, x + 194, y, y + 99));
+  const edge = routeConnection("b2", "b9", wireOutput(cards[2], 138), wireInput(cards[9], 648));
+  const routed = routeNets([edge], cards, 909, 703);
+  clearWires(routed, cards);
+  checkBranches(routed[0]);
+});
+
+test("routing clears an eight-pixel passage and keeps finite routes for overlapped cards", () => {
+  const source = wireCard(20, 214, 28, 125);
+  const target = wireCard(620, 814, 28, 125);
+  const edge = routeConnection("output", "input", wireOutput(source, 103), wireInput(target, 103));
+  for (const [obstacle, x] of [
+    [wireCard(222, 416, 61, 158), 218],
+    [wireCard(418, 612, 61, 158), 616],
+  ]) {
+    const cards = [source, target, obstacle];
+    const result = routeNets([edge], cards, 880, 400);
+    assert(result[0].segments.some(({ vertical, at }) => vertical && at === x));
+    clearWires(result, cards);
+  }
+
+  const overlapped = wireCard(20, 214, 35, 129);
+  const cards = [source, overlapped, target];
+  const first = routeConnection("near", "destination", wireOutput(source, 52), wireInput(overlapped, 76));
+  const second = routeConnection("other", "far destination", wireOutput(overlapped, 93), wireInput(target, 103));
+  const routed = routeNets([first, second], cards, 880, 400);
+  assert.equal(routed.flatMap(({ targets }) => targets).length, 2);
+  assert(routed.every(({ segments }) => segments.length && segments.every(({ at, lo, hi }) =>
+    [at, lo, hi].every(Number.isFinite) && lo < hi)));
+});
+
+test("routing uses finite sparse geometry for a graph spread over a large canvas", () => {
+  const cards = Array.from({ length: 180 }, (_, index) => {
+    const x = 30 + index * 4900;
+    const y = 30 + index % 7 * 49000;
+    return wireCard(x, x + 194, y, y + 105);
+  });
+  const connections = cards.slice(1).map((card, index) =>
+    routeConnection(`node.${index}`, `next/${index}`, wireOutput(cards[index], cards[index].top + 65),
+      wireInput(card, card.top + 65)));
+  const first = routeNets(connections, cards, 900000, 900000);
+  assert.equal(first.length, 179);
+  assert(first.every((net) => net.segments.length > 0 && net.segments.length < 30));
+  clearWires(first, cards);
+  assert.deepEqual(routeNets([...connections].reverse(), cards, 900000, 900000), first);
 });

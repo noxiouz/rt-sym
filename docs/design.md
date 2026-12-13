@@ -12,7 +12,9 @@ A terminal script can build and run a model headlessly through the Python client
 
 The [browser editor](graphical-editor.md) uses the same API to build diagrams and controls runs it starts itself. A saved version-1 file can include optional block positions for the root graph and each shared subsystem definition. The editor restores these positions on open and arranges blocks that have no usable saved position. Python preserves the layout through a model file round trip. The Rust execution and export paths use the executable model. [Saved diagram layout](../tasks/0021-save-diagram-layout.md)
 
-The editor connects ports with horizontal and vertical wire segments and shows the direction with an arrow at the input. It reconstructs the routes from the restored block positions and the current viewport. Wires follow the ports when blocks move and route around block bodies where space allows. Starter blocks show schematic symbols alongside their operation names.
+The editor routes horizontal and vertical wires from the rendered ports and shows an arrow at each input. A signal with multiple destinations shares a trunk where space allows. Dots mark branches, and gaps distinguish crossings of separate signals. Hover or focus a connected port to trace its source and destinations, including during a run.
+
+Routing uses the current block positions, viewport and a bounded set of tracks around cards. During a drag the attached nets follow the moved ports while the other nets stay in place. After the move the editor routes the graph again. Wire shapes and highlighting are derived from the graph and do not enter the saved model or its history. [Orthogonal wiring task](../tasks/0039-readable-orthogonal-wiring.md)
 
 The editor can undo and redo the last 50 completed changes to the current draft, including model edits and block movements. New and Open start a new history when they replace the draft. The history is local to the editor session. [Draft undo and redo](../tasks/0022-draft-undo-redo.md)
 

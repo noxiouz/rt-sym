@@ -48,6 +48,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0036 · Add the Sampled Signal source](0036-sampled-signal-source.md)
 - [0037 · Demonstrate cascaded DC motor control](0037-cascaded-dc-motor-demo.md)
 - [0038 · Trim built-in storage and clean up a trace test](0038-trim-built-in-storage.md)
+- [0039 · Make orthogonal signal wires easier to follow](0039-readable-orthogonal-wiring.md)
 
 ## Writing a task
 

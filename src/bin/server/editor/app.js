@@ -3,12 +3,13 @@ import {
   isSampledSignal, isTransferFunction, keyboardPlacementY, laneNames, numericText,
   layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
-  setEntry, starters, wire, wirePath, wouldRecurse,
+  setEntry, starters, wire, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
 import { sampledSignalEditor } from "./sampled-signal.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
+import { routeNets, wireSegments } from "./wiring.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -47,6 +48,13 @@ const invalidatedScopeWindows = new WeakSet();
 let busy = false;
 let fileName = "diagram.json";
 let portElements = new Map();
+let wirePorts = new Map();
+let wireViews = new Map();
+let hoveredPort = null;
+let tracingPort = null;
+let tracedNet = null;
+let traceLayer = null;
+let wireFrame = 0;
 
 const equations = equationEditor({
   canEdit,
@@ -724,8 +732,22 @@ function portButton(side, id, definitionId, name) {
   control.dataset.instance = id;
   control.dataset.port = name;
   control.disabled = run !== null;
+  if (run) control.setAttribute("aria-disabled", "true");
   control.append(element("i"), element("span", name));
   setPortShape(control, side, id, definitionId, name);
+  control.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "touch") return;
+    hoveredPort = control;
+    traceWire(control);
+  });
+  control.addEventListener("pointerleave", () => {
+    if (hoveredPort === control) hoveredPort = null;
+    if (tracingPort === control) traceWire(document.activeElement);
+  });
+  control.addEventListener("focus", () => traceWire(control));
+  control.addEventListener("blur", () => {
+    if (tracingPort === control) traceWire(hoveredPort);
+  });
   if (side === "out") {
     control.addEventListener("pointerdown", (event) => {
       if (canEdit() && event.button === 0 && !wireDrag) {
@@ -748,8 +770,7 @@ function surfacePoint(client) {
   };
 }
 
-function surfaceScale() {
-  const area = surface.getBoundingClientRect();
+function surfaceScale(area = surface.getBoundingClientRect()) {
   const style = getComputedStyle(surface);
   return { x: area.width / parseFloat(style.width), y: area.height / parseFloat(style.height) };
 }
@@ -824,6 +845,7 @@ function finishBlockDrag(commit) {
     } else if (drag.dx || drag.dy) {
       recordDraftEdit(drag.before, drag.members.length === 1 ? "move block" : "move blocks", false, drag.path);
     }
+    scheduleWires();
   }
   updateTools();
 }
@@ -845,8 +867,7 @@ function translateBlocks(members, dx, dy) {
     position.y = start.y + dy;
     moveBlock(block, position);
   }
-  sizeSurface();
-  drawWires();
+  scheduleWires();
 }
 
 document.addEventListener("pointermove", (event) => {
@@ -868,6 +889,10 @@ document.addEventListener("pointermove", (event) => {
     if (Math.hypot(dx, dy) < 4) return;
     drag.before = captureDraft(draft, layouts);
     drag.moved = true;
+    const moved = new Set(drag.members.map(({ block }) => block.dataset.instance));
+    drag.wires = new Set(currentGraph().graph.connections
+      .filter(({ source, destination }) => moved.has(source.instance) || moved.has(destination.instance))
+      .map(({ source }) => endpointKey(source)));
     if (selected !== drag.targets) setSelection(drag.targets);
   }
   drag.dx = Math.max(drag.left, Math.min(drag.right, dx));
@@ -1053,40 +1078,119 @@ function svg(tag, attributes) {
   return node;
 }
 
+function wireData(segments, showGaps) {
+  return segments.flatMap((segment) => wireSegments(segment, showGaps)).map(([a, b]) =>
+    `M${a.x},${a.y}${a.y === b.y ? `H${b.x}` : `V${b.y}`}`).join(" ");
+}
+
+function traceWire(port = tracingPort) {
+  tracingPort = port;
+  const view = wirePorts.get(port);
+  if (view === tracedNet) return;
+  for (const [net, active] of [[tracedNet, false], [view, true]]) {
+    if (!net) continue;
+    net.group.classList.toggle("traced", active);
+    for (const port of net.ports) port.classList.toggle("traced", active);
+  }
+  wires.classList.toggle("tracing", Boolean(view));
+  tracedNet = view;
+  traceLayer?.remove();
+  traceLayer = null;
+  if (view) {
+    traceLayer = svg("g", { class: view.vector ? "wire-trace vector-net" : "wire-trace" });
+    const path = wireData(view.segments, false);
+    traceLayer.append(svg("path", { class: "wire-halo", d: path }), svg("path", { class: "wire", d: path }));
+    for (const marker of view.group.querySelectorAll(".wire-arrow, .wire-junction")) {
+      traceLayer.append(marker.cloneNode());
+    }
+    wires.append(traceLayer);
+  }
+}
+
+function scheduleWires() {
+  if (wireFrame) return;
+  wireFrame = requestAnimationFrame(() => {
+    wireFrame = 0;
+    sizeSurface();
+    drawWires();
+  });
+}
+
 function drawWires() {
+  if (wireFrame) cancelAnimationFrame(wireFrame);
+  wireFrame = 0;
+  const moving = blockDrag?.wires;
+  if (moving && !moving.size) return;
+  const { graph } = currentGraph();
   const origin = surface.getBoundingClientRect();
+  const scale = surfaceScale(origin);
+  const x = (value) => Math.round((value - origin.left) / scale.x * 64) / 64;
+  const y = (value) => Math.round((value - origin.top) / scale.y * 64) / 64;
   const cardRects = new Map(Array.from(byId("blocks").children, (block) => {
     const rect = block.getBoundingClientRect();
     return [block.dataset.instance, {
-      left: rect.left - origin.left, right: rect.right - origin.left,
-      top: rect.top - origin.top, bottom: rect.bottom - origin.top,
+      left: x(rect.left), right: x(rect.right), top: y(rect.top), bottom: y(rect.bottom),
     }];
   }));
-  const cards = Array.from(cardRects.values());
-  const defs = svg("defs", {});
-  const arrow = svg("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 8, refY: 4,
-    markerWidth: 5, markerHeight: 5, orient: "auto" });
-  arrow.append(svg("path", { d: "M0 0L8 4L0 8Z", fill: "#527e85" }));
-  defs.append(arrow);
-  const output = [defs];
-  const occupied = [];
-  for (const { source, destination } of currentGraph().graph.connections) {
-    const port = portElements.get(`out:${endpointKey(source)}`);
-    const from = port?.querySelector("i");
-    const to = portElements.get(`in:${endpointKey(destination)}`)?.querySelector("i");
-    if (!from || !to) continue;
-    const a = from.getBoundingClientRect();
-    const b = to.getBoundingClientRect();
-    const start = { x: a.right - origin.left, y: a.top + a.height / 2 - origin.top,
-      card: cardRects.get(source.instance) };
-    const end = { x: b.left - origin.left, y: b.top + b.height / 2 - origin.top,
-      card: cardRects.get(destination.instance) };
-    const route = wirePath(start, end, cards, origin.width, origin.height, occupied);
-    occupied.push(...route.segments);
-    output.push(svg("path", { class: port.classList.contains("vector") ? "wire vector-wire" : "wire", d: route.path,
-      "marker-end": "url(#arrow)" }));
+  const anchors = new Map();
+  function anchor(key, output) {
+    if (!anchors.has(key)) {
+      const port = portElements.get(key);
+      if (!port) return null;
+      const dot = port.firstElementChild.getBoundingClientRect();
+      anchors.set(key, { x: x(output ? dot.right : dot.left),
+        y: y(dot.top + dot.height / 2), card: cardRects.get(port.dataset.instance) });
+    }
+    return anchors.get(key);
   }
-  wires.replaceChildren(...output);
+  const connections = [];
+  for (const { source, destination } of graph.connections) {
+    const output = endpointKey(source);
+    if (moving && !moving.has(output)) continue;
+    const input = endpointKey(destination);
+    const from = anchor(`out:${output}`, true);
+    const to = anchor(`in:${input}`, false);
+    if (!from || !to) continue;
+    const definition = draft.definitions[graph.instances[destination.instance].definition];
+    connections.push({ source: output, destination: input, from, to,
+      tap: definition.kind === "built_in" && definition.operation === "scope",
+      vector: portElements.get(`out:${output}`).classList.contains("vector") });
+  }
+  const reserved = moving ? [...wireViews].filter(([key]) => !moving.has(key))
+    .map(([, view]) => view) : [];
+  const nets = routeNets(connections, [...cardRects.values()],
+    origin.width / scale.x, origin.height / scale.y, { preview: Boolean(moving), reserved });
+  const output = [];
+  if (!moving) {
+    wirePorts = new Map();
+    wireViews = new Map();
+  }
+  for (const net of nets) {
+    const group = svg("g", { class: net.vector ? "wire-net vector-net" : "wire-net", "data-source": net.source });
+    const path = wireData(net.segments);
+    if (path) group.append(svg("path", { class: "wire", d: path }));
+    const ports = [portElements.get(`out:${net.source}`)];
+    for (const { destination, tip, lead } of net.targets) {
+      ports.push(portElements.get(`in:${destination}`));
+      const base = tip.x - Math.max(1, lead);
+      const half = net.vector ? 4 : 3.25;
+      group.append(svg("polygon", { class: "wire-arrow", "data-destination": destination,
+        points: `${tip.x},${tip.y} ${base},${tip.y - half} ${base},${tip.y + half}` }));
+    }
+    for (const joint of net.junctions) {
+      group.append(svg("circle", { class: "wire-junction", cx: joint.x, cy: joint.y, r: net.vector ? 3.5 : 3 }));
+    }
+    const view = { group, ports, source: net.source, segments: net.segments, targets: net.targets, vector: net.vector };
+    for (const port of ports) wirePorts.set(port, view);
+    if (moving) wireViews.get(net.source)?.group.replaceWith(group);
+    else output.push(group);
+    wireViews.set(net.source, view);
+  }
+  if (!moving) wires.replaceChildren(...output);
+  if (run) {
+    for (const port of portElements.values()) port.disabled = !wirePorts.has(port);
+  }
+  traceWire();
 }
 
 function updateTools() {
@@ -1131,6 +1235,8 @@ function render() {
     : "Drag block headers to move them. Drag on blank canvas to select blocks. Select an output, then an input, to connect.";
   if (!run) showLibrary(definitionId);
   portElements = new Map();
+  hoveredPort = null;
+  tracingPort = null;
   const layout = positions(graph);
   byId("blocks").replaceChildren(...entries(graph.instances).map(([id, instance]) =>
     blockElement(id, instance, layout.get(id))));
@@ -1685,10 +1791,7 @@ async function loadStartupExample() {
   }
 }
 
-new ResizeObserver(() => {
-  sizeSurface();
-  drawWires();
-}).observe(viewport);
+new ResizeObserver(scheduleWires).observe(viewport);
 
 byId("starter-blocks").append(...Object.entries({
   ...starters, mux: routingDefinition("mux", 2), demux: routingDefinition("demux", 2), scope: scopeDefinition(2),
