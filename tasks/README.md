@@ -16,6 +16,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0050 · Insert a block on one input branch](0050-insert-on-branch.md)
 - [0051 · Use the block library from Python](0051-python-block-library.md)
 - [0052 · Import a reusable block from a saved diagram](0052-import-saved-block.md)
+- [0053 · Make one subsystem placement independent](0053-independent-subsystem.md)
 
 ## Model and solver
 
