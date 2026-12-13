@@ -20,6 +20,8 @@ Routing uses the current block positions, viewport and a bounded set of tracks a
 
 The planned large-diagram tools will add pan and zoom, compact cards with a separate layout, and Find by exact instance or port. A user will be able to pin a signal, jump to its source and every receiver across subsystem boundaries, and go Back to the previous view with the signal still highlighted. [Viewport](../tasks/0041-diagram-viewport.md), [compact diagram](../tasks/0042-compact-diagram.md), [instance and port navigation](../tasks/0043-find-diagram-instances.md), [pinned signal path](../tasks/0044-pin-signal-path.md)
 
+Planned equipment appearance will let users give a shared definition a pump or gate-valve symbol and tag each placed instance. A definition will be able to bind a valve's opening or a pump's running flag so each instance shows its own state from the current run observation. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md), [live equipment states](../tasks/0046-live-symbol-states.md)
+
 The editor can undo and redo the last 50 completed changes to the current draft, including model edits and block movements. New and Open start a new history when they replace the draft. The history is local to the editor session. [Draft undo and redo](../tasks/0022-draft-undo-redo.md)
 
 In a draft, users can select multiple blocks in the current graph and move, group, or delete them together. The inspector shows details for one selected block. Block toggles and a rectangle dragged on the canvas use the same selection. [Multiple block selection](../tasks/0023-multiple-block-selection.md)

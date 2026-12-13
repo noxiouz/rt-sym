@@ -9,6 +9,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0043 · Find diagram instances and ports](0043-find-diagram-instances.md)
 - [0044 · Pin a signal and follow it through subsystems](0044-pin-signal-path.md)
 - [0045 · Show equipment symbols and tags on diagram blocks](0045-equipment-symbols.md)
+- [0046 · Show live states on equipment symbols](0046-live-symbol-states.md)
 
 ## Model and solver
 
