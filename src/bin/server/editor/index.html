@@ -115,6 +115,11 @@
             <span id="repeat-placement-label" role="status"></span>
             <button id="done-placement" type="button">Done</button>
           </div>
+          <div id="insert-placement" class="actions" hidden>
+            <span id="insert-placement-label" role="status"></span>
+            <button id="insert-suggested" type="button">Use suggested position</button>
+            <button id="cancel-insertion" type="button">Cancel</button>
+          </div>
         </div>
         <section id="signal-pin" aria-labelledby="signal-pin-title" hidden>
           <div class="actions pin-heading">
@@ -164,9 +169,21 @@
     <div class="actions">
       <button id="pin-signal" type="button">Pin signal</button>
       <button id="disconnect-input" type="button" hidden>Disconnect input</button>
+      <button id="insert-block" type="button" hidden>Insert block</button>
     </div>
     <p id="port-action-status" role="status"></p>
   </div>
+  <dialog id="insert-dialog" aria-labelledby="insert-title" aria-describedby="insert-branch">
+    <div class="insert-heading">
+      <h2 id="insert-title">Insert block</h2>
+      <button id="close-insert" type="button">Cancel</button>
+    </div>
+    <p id="insert-branch"></p>
+    <label for="insert-query">Search compatible blocks</label>
+    <input id="insert-query" type="search" autocomplete="off" autofocus>
+    <p id="insert-status" role="status"></p>
+    <ul id="insert-results" aria-label="Compatible library blocks"></ul>
+  </dialog>
   <dialog id="branch-dialog" aria-labelledby="branch-title" aria-describedby="branch-change branch-current">
     <form id="branch-form" method="dialog">
       <h2 id="branch-title">Change shared input</h2>

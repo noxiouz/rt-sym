@@ -18,7 +18,7 @@ Routing uses the current block positions, viewport and a bounded set of tracks a
 
 Users can disconnect or replace the driver of one exact input while preserving the signal's other receivers. Edits inside a shared definition preview its affected occurrences before confirmation. Removing its final bound target leaves the exposed inlet and its outer wires in place. [Edit an input branch](../tasks/0049-edit-input-branch.md)
 
-Planned branch insertion will place a block between an input and its driver. [Insert a block on a branch](../tasks/0050-insert-on-branch.md)
+Branch insertion places a compatible one-input, one-output block between an input and its driver. The block, its position, and both connections form one edit. For a shared inlet, the editor checks all affected drivers and enclosing bindings before it can narrow the inlet's accepted shape. [Insert a block on a branch](../tasks/0050-insert-on-branch.md)
 
 **Auto layout** arranges the current graph in layers using measured cards and ports. It keeps a forward path through feedback loops and places Scopes near their sources or a block reading the same signals. Usable saved positions anchor the arrangement when the editor fills missing positions. An explicit layout change takes one layout-only history step. [Feedback-aware auto layout](../tasks/0040-feedback-aware-auto-layout.md)
 

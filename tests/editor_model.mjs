@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, defaultLibrarySections, documentLibrarySection,
+  branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, defaultLibrarySections, documentLibrarySection,
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
-  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, prepareInputEdit, preparePaste,
+  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   readDocument, readLibrarySections, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setAppearance, setEntry, starters, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
-import { arrangeGraph } from "../src/bin/server/editor/layout.js";
+import { arrangeGraph, insertionFits, suggestInsertion } from "../src/bin/server/editor/layout.js";
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
@@ -21,6 +21,119 @@ import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("branch insertion prepares a fresh starter or exact reused definition and changes one ordered edge", () => {
+  const model = emptyDocument();
+  const source = endpoint("feed", "y");
+  const target = endpoint("scope", "in1");
+  model.definitions = { constant: starters.constant, scope: scopeDefinition(1), gain: { ...starters.gain, parameters: { gain: 2 } } };
+  model.root.instances = { feed: instance("constant"), scope: instance("scope"), other: instance("scope"), gain: instance("gain") };
+  const other = connection(source, endpoint("other", "in1"));
+  model.root.connections = [connection(source, target), other];
+  const before = structuredClone(model);
+  const context = branchInsertionContext(model, model.root, null, target);
+  const reused = prepareBranchInsertion(context, { kind: "definition", id: "gain" });
+  assert.deepEqual(reused.instance, instance("gain"));
+  assert.equal(reused.definition.parameters.gain, 2);
+  assert.equal(reused.id, "gain_2");
+  assert.deepEqual(reused.graph.connections, [connection(source, endpoint("gain_2", "u")),
+    connection(endpoint("gain_2", "y"), target), other]);
+  const starter = prepareBranchInsertion(context, { kind: "starter", id: "gain", definition: starters.gain });
+  assert.equal(starter.definitionId, "gain_2");
+  assert.equal(starter.definition.parameters.gain, 1);
+  assert.throws(() => prepareBranchInsertion(context, { kind: "definition", id: "scope" }), /one input and one output/);
+  assert.deepEqual(model, before);
+});
+
+test("inserted starter defaults are independent across insertions and documents", () => {
+  const template = { ...starters.pid, parameters: { ...starters.pid.parameters }, initial_state: { ...starters.pid.initial_state },
+    appearance: { symbol: "pump", binding: { kind: "state", member: "integral" }, extension: { retain: true } } };
+  const fresh = () => {
+    const document = emptyDocument();
+    document.definitions = { constant: starters.constant, scope: scopeDefinition(1) };
+    document.root.instances = { source: instance("constant"), scope: instance("scope") };
+    document.root.connections = [connection(endpoint("source", "y"), endpoint("scope", "in1"))];
+    return document;
+  };
+  const target = endpoint("scope", "in1");
+  const prepare = document => prepareBranchInsertion(branchInsertionContext(document, document.root, null, target),
+    { kind: "starter", id: "pid", definition: template });
+  const document = fresh();
+  const first = prepare(document);
+  document.definitions[first.definitionId] = first.definition;
+  document.root = first.graph;
+  first.definition.parameters.kp = 9;
+  first.definition.initial_state.integral = 42;
+  first.definition.appearance.binding.member = "filter";
+  first.definition.appearance.extension.retain = false;
+  const second = prepare(document);
+  const separate = prepare(fresh());
+  for (const insertion of [second, separate]) {
+    assert.deepEqual(insertion.definition, template);
+    assert.equal(insertion.definition.parameters.kp, starters.pid.parameters.kp);
+    assert.deepEqual(insertion.definition.initial_state, starters.pid.initial_state);
+    assert.equal(insertion.definition.appearance.binding.member, "integral");
+    assert.equal(insertion.definition.appearance.extension.retain, true);
+  }
+  second.definition.parameters.kp = 5;
+  assert.equal(first.definition.parameters.kp, 9);
+  assert.equal(separate.definition.parameters.kp, 1);
+  assert.equal(starters.pid.parameters.kp, 1);
+});
+
+test("a bound insertion considers all inlet references past preview and through unopened saved graphs", () => {
+  const model = emptyDocument();
+  const signal = endpoint("scalar", "y");
+  const tap = endpoint("tap", "in1");
+  const subsystem = (inputs, instances, inletTargets, connections = []) => ({
+    kind: "subsystem", inputs, outputs: [], initial_state: {}, parameters: {},
+    graph: { instances, connections }, bindings: { inputs: inletTargets, outputs: {} },
+  });
+  const leaf = subsystem(["u"], { tap: instance("scope"), sibling: instance("scope") },
+    { u: [tap, endpoint("sibling", "in1")] });
+  const shell = subsystem(["input"], { leaf: instance("leaf") }, { input: [endpoint("leaf", "u")] });
+  model.definitions = { scalar: starters.constant, scope: scopeDefinition(1), widthOne: routingDefinition("mux", 1),
+    demux: routingDefinition("demux", 1), gain: starters.gain, leaf, shell };
+  model.root.instances = { scalar: instance("scalar"), vector: instance("widthOne") };
+  for (let i = 0; i < 550; i++) {
+    const id = `axis${String(i).padStart(3,"0")}`;
+    model.root.instances[id] = instance("shell");
+    model.root.connections.push(connection(signal, endpoint(id, "input")));
+  }
+  const last = endpoint("axis549", "input");
+  assert.equal(sharedOccurrences(model, "leaf").truncated, true);
+  const candidate = { kind: "definition", id: "gain" };
+  const prepare = () => prepareBranchInsertion(branchInsertionContext(model, leaf.graph, "leaf", tap), candidate);
+  model.root.connections.at(-1).source = endpoint("vector", "y");
+  assert.throws(prepare, /axis549.*scalar.*root diagram/);
+  model.root.connections.at(-1).source = signal;
+  const result = prepare();
+  assert.deepEqual(result.targets, [endpoint("gain", "u"), endpoint("sibling", "in1")]);
+  assert.deepEqual(result.graph.connections, [connection(endpoint("gain", "y"), tap)]);
+  assert.deepEqual(leaf.bindings.inputs.u, [tap, endpoint("sibling","in1")]);
+  assert.deepEqual(model.root.connections.at(-1), connection(signal, last));
+  model.definitions.unopened = subsystem([], { source: instance("widthOne"), child: instance("shell") }, {},
+    [connection(endpoint("source", "y"), endpoint("child", "input"))]);
+  assert.throws(prepare, /vector width 1.*scalar.*unopened/);
+  delete model.definitions.unopened;
+  shell.graph.instances.sibling = instance("demux");
+  shell.bindings.inputs.input.push(endpoint("sibling", "u"));
+  assert.throws(prepare, /Inlet input in definition shell.*conflicting binding shapes/);
+  shell.bindings.inputs.input.pop();
+  model.root.connections.push(connection(signal, last));
+  assert.throws(prepare, /axis549.*more than one driver/);
+});
+
+test("insertion suggestions use actual card dimensions and never accept overlap or unsavable points", () => {
+  const receiver = { left: 250, top: 100, right: 444, bottom: 235 };
+  const obstacle = { left: 21, top: 80, right: 243, bottom: 250 };
+  const size = { width: 194, height: 99 };
+  const cards = [obstacle, receiver];
+  assert.deepEqual(suggestInsertion(receiver, size, cards), { x: 250, y: 259 });
+  assert(!insertionFits({ x: 83, y: 81 }, size, cards));
+  assert(!insertionFits({ x: maxLayoutCoordinate + 1, y: 0 }, size, cards));
+  assert(insertionFits({ x: 250, y: 259 }, size, cards));
+});
 
 test("branch edits isolate one immediate driver and preserve its enclosing inlet and other wires", () => {
   const model = emptyDocument();

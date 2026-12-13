@@ -346,23 +346,26 @@ function checkWireShape(shapes, source, sourceId, destination, destinationId) {
 const sameEndpoint = (a, b) => a.instance === b.instance && a.port === b.port;
 const endpointLabel = ({ instance, port }) => `${identifierLabel(instance)} / ${identifierLabel(port)}`;
 
-export function inputDriver(graph, destination, enclosing) {
-  let driver = null;
-  const found = (match) => {
-    if (driver) throw new Error(`Input ${endpointLabel(destination)} has more than one driver.`);
-    driver = match;
-  };
+function* incomingDrivers(graph, enclosing) {
   for (const [index, connection] of graph.connections.entries()) {
-    if (sameEndpoint(connection.destination, destination)) {
-      found({ kind: "connection", index, source: endpoint(connection.source.instance, connection.source.port) });
-    }
+    yield [connection.destination, { kind: "connection", index, source: connection.source }];
   }
   if (enclosing) {
     for (const [inlet, targets] of Object.entries(enclosing.bindings.inputs)) {
       for (const [index, target] of targets.entries()) {
-        if (sameEndpoint(target, destination)) found({ kind: "binding", index, inlet });
+        yield [target, { kind: "binding", index, inlet }];
       }
     }
+  }
+}
+
+export function inputDriver(graph, destination, enclosing) {
+  let driver = null;
+  for (const [target, candidate] of incomingDrivers(graph, enclosing)) {
+    if (!sameEndpoint(target, destination)) continue;
+    if (driver) throw new Error(`Input ${endpointLabel(destination)} has more than one driver.`);
+    driver = candidate.kind === "connection"
+      ? { ...candidate, source: endpoint(candidate.source.instance, candidate.source.port) } : candidate;
   }
   return driver;
 }
@@ -373,24 +376,25 @@ export function sameInputDriver(first, second) {
     ? first.inlet === second.inlet : sameEndpoint(first.source, second.source));
 }
 
+function definitionForPort(graph, definitions, end, side) {
+  const placed = owns(graph.instances, end.instance) && graph.instances[end.instance];
+  const definition = placed && owns(definitions, placed.definition) && definitions[placed.definition];
+  if (!definition || !definition[side].includes(end.port)) {
+    throw new Error(`Unknown ${side.slice(0, -1)} ${endpointLabel(end)}.`);
+  }
+  return placed.definition;
+}
+
 export function prepareInputEdit(graph, source, destination, enclosing, definitions, shapes) {
   const driver = inputDriver(graph, destination, enclosing);
   if (definitions) {
-    const portDefinition = (end, side) => {
-      const placed = owns(graph.instances, end.instance) && graph.instances[end.instance];
-      const definition = placed && owns(definitions, placed.definition) && definitions[placed.definition];
-      if (!definition || !definition[side].includes(end.port)) {
-        throw new Error(`Unknown ${side.slice(0, -1)} ${endpointLabel(end)}.`);
-      }
-      return placed.definition;
-    };
-    const destinationId = portDefinition(destination, "inputs");
-    if (driver?.kind === "connection") portDefinition(driver.source, "outputs");
+    const destinationId = definitionForPort(graph, definitions, destination, "inputs");
+    if (driver?.kind === "connection") definitionForPort(graph, definitions, driver.source, "outputs");
     if (driver?.kind === "binding" && !enclosing.inputs.includes(driver.inlet)) {
       throw new Error(`Unknown inlet ${identifierLabel(driver.inlet)}.`);
     }
     if (source) checkWireShape(shapes ?? portShapes(definitions), source,
-      portDefinition(source, "outputs"), destination, destinationId);
+      definitionForPort(graph, definitions, source, "outputs"), destination, destinationId);
   }
   const unchanged = source ? driver?.kind === "connection" && sameEndpoint(driver.source, source) : !driver;
   const result = unchanged ? "unchanged" : !source ? "disconnected" : driver ? "replaced" : "connected";
@@ -415,6 +419,135 @@ export function commitInputEdit(graph, enclosing, edit) {
 
 export function wire(graph, source, destination, enclosing, definitions) {
   return commitInputEdit(graph, enclosing, prepareInputEdit(graph, source, destination, enclosing, definitions));
+}
+
+// A reference to a shared inlet is examined once per saved graph, regardless of
+// how many instances of that graph the editor can expand into occurrence paths.
+function inletUsage(document, definitionId, inlet) {
+  const references = new Map();
+  const indexes = new Map();
+  function collect(graph, owner = null) {
+    for (const [id, placed] of Object.entries(graph.instances)) {
+      if (!references.has(placed.definition)) references.set(placed.definition, []);
+      references.get(placed.definition).push({ graph, owner, id });
+    }
+  }
+  collect(document.root);
+  for (const [id, definition] of Object.entries(document.definitions)) {
+    if (definition.kind === "subsystem") collect(definition.graph, id);
+  }
+  const pending = [[definitionId, inlet]];
+  const seen = new Set();
+  const affected = [];
+  while (pending.length) {
+    const [id, name] = pending.pop();
+    const key = JSON.stringify([id, name]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const routes = [];
+    affected.push({ id, name, routes });
+    for (const { graph, owner, id: placed } of references.get(id) ?? []) {
+      if (!indexes.has(graph)) {
+        const index = new Map();
+        for (const [target, driver] of incomingDrivers(graph, owner === null ? null : document.definitions[owner])) {
+          const endpoint = endpointKey(target);
+          index.set(endpoint, index.has(endpoint) ? "ambiguous" : driver);
+        }
+        indexes.set(graph, index);
+      }
+      const target = endpoint(placed, name);
+      const driver = indexes.get(graph).get(endpointKey(target));
+      const where = owner === null ? "the root diagram" : `definition ${identifierLabel(owner)}`;
+      if (driver === "ambiguous") throw new Error(`Input ${endpointLabel(target)} in ${where} has more than one driver.`);
+      if (driver?.kind === "binding") pending.push([owner, driver.inlet]);
+      if (driver?.kind === "connection") {
+        const sourceId = definitionForPort(graph, document.definitions, driver.source, "outputs");
+        routes.push({ driver, sourceId, target, where });
+      }
+    }
+  }
+  return affected;
+}
+
+export function branchInsertionContext(document, graph, enclosingId, destination) {
+  const enclosing = enclosingId === null ? null : document.definitions[enclosingId];
+  const { driver } = prepareInputEdit(graph, null, destination, enclosing, document.definitions);
+  if (!driver) throw new Error(`Input ${endpointLabel(destination)} has no driver to split.`);
+  const affected = driver.kind === "binding" ? inletUsage(document, enclosingId, driver.inlet) : [];
+  return { document, graph, enclosing, enclosingId, destination, driver, affected };
+}
+
+function recursiveCandidate(definitions, candidate, enclosingId) {
+  if (wouldRecurse(definitions, candidate, enclosingId)) return true;
+  const active = new Set();
+  const done = new Set();
+  const pending = [[candidate, false]];
+  while (pending.length) {
+    const [id, closing] = pending.pop();
+    if (closing) {
+      active.delete(id);
+      done.add(id);
+    } else if (!done.has(id)) {
+      if (active.has(id)) return true;
+      const definition = definitions[id];
+      if (definition.kind !== "subsystem") continue;
+      active.add(id);
+      pending.push([id, true]);
+      for (const { definition: child } of Object.values(definition.graph.instances)) pending.push([child, false]);
+    }
+  }
+  return false;
+}
+
+export function prepareBranchInsertion(context, candidate) {
+  const { document, graph, enclosing, enclosingId, destination, driver, affected } = context;
+  const starter = candidate.kind === "starter";
+  const definitionId = starter ? availableName(document.definitions, candidate.id) : candidate.id;
+  const definition = starter ? structuredClone(candidate.definition)
+    : (owns(document.definitions, definitionId) ? document.definitions[definitionId] : null);
+  if (!definition || definition.inputs.length !== 1 || definition.outputs.length !== 1) {
+    throw new Error("Choose a definition with exactly one input and one output.");
+  }
+  if (!starter && recursiveCandidate(document.definitions, definitionId, enclosingId)) {
+    throw new Error(`Definition ${identifierLabel(definitionId)} would make the diagram recursive.`);
+  }
+  const id = availableName(graph.instances, candidate.id);
+  const instance = { definition: definitionId, parameters: {}, initial_state: {} };
+  const input = endpoint(id, definition.inputs[0]);
+  const output = endpoint(id, definition.outputs[0]);
+  const next = { ...graph, instances: { ...graph.instances }, connections: [...graph.connections] };
+  const definitions = { ...document.definitions };
+  setEntry(next.instances, id, instance);
+  if (starter) setEntry(definitions, definitionId, definition);
+  const outgoing = { source: output, destination };
+  let targets = null;
+  if (driver.kind === "connection") {
+    next.connections.splice(driver.index, 1, { source: driver.source, destination: input }, outgoing);
+  } else {
+    targets = [...enclosing.bindings.inputs[driver.inlet]];
+    targets[driver.index] = input;
+    const inputs = { ...enclosing.bindings.inputs };
+    setEntry(inputs, driver.inlet, targets);
+    setEntry(definitions, enclosingId, { ...enclosing, graph: next, bindings: { ...enclosing.bindings, inputs } });
+    next.connections.push(outgoing);
+  }
+  const shape = portShapes(definitions);
+  checkWireShape(shape, output, definitionId, destination, definitionForPort(graph, definitions, destination, "inputs"));
+  if (driver.kind === "connection") checkWireShape(shape, driver.source,
+    definitionForPort(graph, definitions, driver.source, "outputs"), input, definitionId);
+  for (const { id: owner, name, routes } of affected) {
+    if (shape(owner, "inputs", name) === "conflict") {
+      throw new Error(`Inlet ${identifierLabel(name)} in definition ${identifierLabel(owner)} would have conflicting binding shapes.`);
+    }
+    for (const { driver, sourceId, target, where } of routes) {
+      try {
+        checkWireShape(shape, driver.source, sourceId, target, owner);
+      } catch (error) {
+        throw new Error(`${error.message} Driver in ${where}.`);
+      }
+    }
+  }
+  return { id, instance, definition, definitionId, graph: next, targets, shape };
 }
 
 export function wouldRecurse(definitions, candidate, enclosingId) {

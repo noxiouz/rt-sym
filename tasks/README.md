@@ -4,10 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-### Wire edits
-
-- [0050 · Insert a block on one input branch](0050-insert-on-branch.md)
-
 ### Python and imports
 
 - [0051 · Use the block library from Python](0051-python-block-library.md)
@@ -82,6 +78,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0047 · Organize and search the block library](0047-library-sections.md)
 - [0048 · Place several instances of a reusable block](0048-repeat-placement.md)
 - [0049 · Disconnect or rewire one input branch](0049-edit-input-branch.md)
+- [0050 · Insert a block on one input branch](0050-insert-on-branch.md)
 
 ## Writing a task
 

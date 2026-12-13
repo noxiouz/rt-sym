@@ -1,4 +1,4 @@
-import { endpointKey, maxLayoutCoordinate, validPosition } from "./model.js";
+import { endpointKey, maxLayoutCoordinate, rectanglesOverlap, validPosition } from "./model.js";
 
 const margin = { x: 34, y: 28 };
 const columnGap = 42;
@@ -9,6 +9,34 @@ const shelfWidth = 1200;
 const packingGap = 12;
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const fit = (value) => Math.min(maxLayoutCoordinate, Math.max(0, value));
+
+export function insertionFits(position, size, cards) {
+  if (!validPosition(position)) return false;
+  const { x, y } = position;
+  const box = { left: x, top: y, right: x + size.width, bottom: y + size.height };
+  return !cards.some(card => rectanglesOverlap(box, card));
+}
+
+export function suggestInsertion(receiver, size, cards) {
+  const gap = 24;
+  const { width, height } = size;
+  const middle = (receiver.top + receiver.bottom - height) / 2;
+  const options = [];
+  for (let ring = 1; ring <= 4; ring++) {
+    options.push({ x: receiver.left - ring * (width + gap), y: Math.max(0, middle) },
+      { x: receiver.left, y: receiver.bottom + gap + (ring - 1) * (height + gap) },
+      { x: receiver.right + gap + (ring - 1) * (width + gap), y: Math.max(0, middle) },
+      { x: receiver.left, y: receiver.top - ring * (height + gap) });
+  }
+  let bottom = 0;
+  let right = 0;
+  for (const card of cards) {
+    bottom = Math.max(bottom, card.bottom);
+    right = Math.max(right, card.right);
+  }
+  options.push({ x: receiver.left, y: bottom + gap }, { x: right + gap, y: receiver.top });
+  return options.find(position => insertionFits(position, size, cards)) ?? null;
+}
 
 function edgeOrder(a, b) {
   return a.input.order - b.input.order || compare(a.to.id, b.to.id)

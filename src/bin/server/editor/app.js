@@ -1,9 +1,9 @@
 import {
-  availableName, canBindEquipment, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
+  availableName, branchInsertionContext, canBindEquipment, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
-  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, prepareInputEdit, preparePaste,
+  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   readDocument, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
   sameInputDriver, setAppearance, setEntry, starters, wouldRecurse,
@@ -13,7 +13,7 @@ import { transferEditor } from "./transfer.js";
 import { sampledSignalEditor } from "./sampled-signal.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
-import { arrangeGraph } from "./layout.js";
+import { arrangeGraph, insertionFits, suggestInsertion } from "./layout.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
 import { findTargets, occurrenceLabel as namePath, resolveTarget, revalidateView, sharedOccurrences } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
@@ -48,13 +48,16 @@ const findSubtree = byId("find-subtree");
 const portActions = byId("port-actions");
 const pinAction = byId("pin-signal");
 const disconnectInput = byId("disconnect-input");
+const insertBlock = byId("insert-block");
 const branchDialog = byId("branch-dialog");
 const branchQuery = byId("branch-query");
+const insertDialog = byId("insert-dialog");
+const insertQuery = byId("insert-query");
 const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
-const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || findDialog.open || branchDialog.open;
+const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || findDialog.open || branchDialog.open || insertDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -73,6 +76,7 @@ let marquee = null;
 let suppressBlankClick = false;
 let placement = null;
 let placementPress = null;
+let insertionPressResult = null;
 let pendingWire = null;
 let run = null;
 let retainedObserver = null;
@@ -100,6 +104,7 @@ let librarySections;
 let savedLibrary = [];
 let sectionEdit = null;
 let branchEdit = null;
+let insertion = null;
 
 const equations = equationEditor({
   canEdit,
@@ -181,6 +186,7 @@ function removePositions(graph, ids) {
 }
 
 function setScope(path, view) {
+  forgetInsertion();
   cancelBlockDrag();
   cancelMarquee();
   cancelPan();
@@ -243,6 +249,7 @@ function endRepeatedPlacement() {
 }
 
 function beforeDraftEdit(keepPlacement = false) {
+  cancelInsertion();
   if (!keepPlacement) endRepeatedPlacement();
   cancelBlockDrag();
   cancelMarquee();
@@ -281,6 +288,7 @@ function survivingScope(path) {
 
 function changeHistory(direction) {
   if (!draftControlsAvailable()) return;
+  cancelInsertion();
   endRepeatedPlacement();
   if (!(direction === "undo" ? history.canUndo : history.canRedo)) return;
   const change = history.step(direction, captureDraft(draft, layouts));
@@ -371,6 +379,7 @@ function canPlaceDefinition(key) {
 function armPlacement(kind, key, label, repeat, reveal) {
   if (!canEdit() || canvasPointers.size || blockDrag || marquee || panDrag || wireDrag) return;
   if (kind === "definition" && !canPlaceDefinition(key)) return;
+  cancelInsertion();
   pendingWire = null;
   if (kind === "starter" && starterDefinition(key) === null) return;
   placement = { kind, key, repeat };
@@ -666,6 +675,10 @@ document.addEventListener("keydown", (event) => {
       updateTools();
       return;
     }
+    if (insertion) {
+      cancelInsertion(true);
+      return;
+    }
     if (placement) {
       if (placementPress) suppressBlankClick = true;
       placement = null;
@@ -704,11 +717,17 @@ document.addEventListener("keydown", (event) => {
 
 diagramExtent.addEventListener("click", (event) => {
   if (event.target.closest(".block")) return;
+  if (insertionPressResult) {
+    const { action, point } = insertionPressResult;
+    insertionPressResult = null;
+    if (event.isTrusted && event.detail && action === insertion) placeInsertion(point, event);
+    return;
+  }
   if (suppressBlankClick && event.detail) {
     suppressBlankClick = false;
     return;
   }
-  if (!placement) {
+  if (!placement && !insertion) {
     pendingWire = null;
     setSelection(new Set());
   }
@@ -722,10 +741,14 @@ byId("done-placement").addEventListener("click", () => {
 });
 
 viewport.addEventListener("keydown", (event) => {
-  if (event.target === viewport && event.key === "Enter" && placement && canEdit()) {
+  if (event.target === viewport && event.key === "Enter" && (placement || insertion?.candidate) && canEdit()) {
     event.preventDefault();
     if (event.repeat || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey
         || event.metaKey || event.shiftKey || canvasPointers.size || panReady || panDrag) return;
+    if (insertion?.candidate) {
+      placeInsertion(insertion.suggested);
+      return;
+    }
     const { graph } = currentGraph();
     const layout = positions(graph);
     const cards = Array.from(byId("blocks").children, (block) => ({
@@ -995,6 +1018,7 @@ function jumpTo(target) {
   if (!viewControlsAvailable()) return false;
   const resolved = resolveTarget(draft, target);
   if (!resolved) return false;
+  cancelInsertion();
   endRepeatedPlacement();
   const graphJump = target.kind === "graph";
   const path = graphJump ? target.path : resolved.scope;
@@ -1153,6 +1177,7 @@ for (const control of modeControls) {
   control.addEventListener("click", () => {
     const next = control.dataset.mode;
     if (!viewControlsAvailable() || presentation === next) return;
+    cancelInsertion();
     presentation = next;
     viewPadding = null;
     render();
@@ -1376,9 +1401,20 @@ byId("delete-block").addEventListener("click", () => {
 const localPortLabel = ({ instance, port }) => `${identifierLabel(instance)} / ${identifierLabel(port)}`;
 const targetEndpoint = ({ path, port }) => endpoint(path.at(-1), port);
 const repeatsActivation = (event) => event.repeat && (event.key === "Enter" || event.key === " ");
+const pointerActivation = (event) => (event?.pointerType || event?.detail) ? {
+  x: event.clientX, y: event.clientY,
+} : null;
+const sameActivation = (previous, event) => previous && event?.detail > 1
+  && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 5;
 
 function branchFocus(target) {
   focusControl(target).focus({ preventScroll: true });
+}
+
+function restoreInsertionFocus(target) {
+  const control = focusControl(target);
+  if (control !== viewport) control.scrollIntoView({ block: "nearest", inline: "nearest" });
+  control.focus({ preventScroll: true });
 }
 
 function consumeWireAction() {
@@ -1423,6 +1459,233 @@ function applyInputEdit(action) {
   }
   branchFocus(action.target);
 }
+
+function checkInsertion(action) {
+  const { graph, definitionId } = currentGraph() ?? {};
+  if (!canEdit() || action.draft !== draft || action.revision !== draftRevision || action.graph !== graph
+      || action.definitionId !== definitionId || !samePath(action.scope, scope) || !resolveTarget(draft, action.target)) {
+    throw new Error("This insertion is out of date. Start the edit again.");
+  }
+  const context = branchInsertionContext(draft, graph, definitionId, targetEndpoint(action.target));
+  if (!sameInputDriver(context.driver, action.driver)) {
+    throw new Error("This input's driver changed. Start the edit again.");
+  }
+  return context;
+}
+
+function insertStarter(id, definition) {
+  if (id === "mux" || id === "demux") {
+    return vectorWidth.valueAsNumber === 1 ? routingDefinition(id, 1) : null;
+  }
+  return definition;
+}
+
+function insertionChoices(context) {
+  const sections = readLibrarySections(draft.definitions);
+  const available = [];
+  function add(candidate, definition, label, section) {
+    if (!definition || definition.inputs.length !== 1 || definition.outputs.length !== 1) return;
+    let error = "";
+    try { prepareBranchInsertion(context, candidate); }
+    catch (failure) { error = failure.message; }
+    available.push({ candidate, label, section, error });
+  }
+  for (const { id, definition, label } of starterLibrary) {
+    const variant = insertStarter(id, definition);
+    add({ kind: "starter", id, definition: variant }, variant, label, "Basic");
+  }
+  for (const [id, definition] of entries(draft.definitions)) {
+    add({ kind: "definition", id }, definition, identifierLabel(id),
+      librarySectionName(definition.library_section, sections) || documentLibrarySection);
+  }
+  return available;
+}
+
+function showInsertionChoices() {
+  const action = insertion;
+  if (!action) return;
+  const matches = matchLibrary(insertQuery.value);
+  const results = document.createDocumentFragment();
+  let reason = "";
+  for (const { candidate, label, section, error } of action.choices) {
+    if (!matches(candidate.id, label)) continue;
+    if (error) {
+      reason ||= error;
+      continue;
+    }
+    const entry = element("li");
+    const control = button(label, (event) => chooseInsertion(candidate, event));
+    control.dataset.kind = candidate.kind;
+    control.dataset.key = candidate.id;
+    control.append(element("small", `${section} · ${candidate.kind === "starter" ? "Starter" : "Definition"}`));
+    entry.append(control);
+    results.append(entry);
+  }
+  const any = results.childElementCount > 0;
+  byId("insert-results").replaceChildren(results);
+  byId("insert-status").textContent = any ? "" : `No compatible blocks match.${reason ? ` ${reason}` : ""}`;
+}
+
+function startInsertion(action, event) {
+  if (!canEdit() || editorDialogOpen()) return;
+  cancelInsertion();
+  consumeWireAction();
+  try {
+    const { graph, definitionId } = currentGraph();
+    const target = action.target;
+    if (action.revision !== draftRevision || !samePath(target.path.slice(0, -1), scope)) {
+      throw new Error("This insertion is out of date. Start the edit again.");
+    }
+    const context = branchInsertionContext(draft, graph, definitionId, targetEndpoint(target));
+    if (!sameInputDriver(context.driver, action.immediate)) throw new Error("This input's driver changed. Start the edit again.");
+    const source = context.driver.kind === "binding"
+      ? `Inlet ${identifierLabel(context.driver.inlet)}` : localPortLabel(context.driver.source);
+    const destination = localPortLabel(context.destination);
+    insertion = {
+      draft, revision: draftRevision, graph, definitionId, scope: [...scope], target,
+      driver: context.driver, choices: insertionChoices(context), openerTap: pointerActivation(event),
+    };
+    byId("insert-branch").textContent = `From ${source} to ${destination}`;
+    insertQuery.value = "";
+    showInsertionChoices();
+    insertDialog.showModal();
+    updateTools();
+  } catch (error) {
+    message(error.message, true);
+    branchFocus(action.target);
+  }
+}
+
+function forgetInsertion() {
+  if (!insertion) return;
+  insertionPressResult = null;
+  if (placementPress?.armed === insertion) {
+    placementPress = null;
+    suppressBlankClick = true;
+  }
+  insertion.ghost?.remove();
+  insertion = null;
+  if (insertDialog.open) insertDialog.close();
+  byId("insert-placement").hidden = true;
+}
+
+function cancelInsertion(restoreFocus = false) {
+  if (!insertion) return;
+  const { target } = insertion;
+  forgetInsertion();
+  updateTools();
+  sizeSurface();
+  scheduleWires();
+  if (restoreFocus) restoreInsertionFocus(target);
+}
+
+function insertionCardBounds() {
+  const scale = surfaceScale();
+  const origin = surface.getBoundingClientRect();
+  return new Map(Array.from(byId("blocks").children, block => {
+    const box = block.getBoundingClientRect();
+    return [block.dataset.instance, { left: (box.left - origin.left) / scale.x, top: (box.top - origin.top) / scale.y,
+      right: (box.right - origin.left) / scale.x, bottom: (box.bottom - origin.top) / scale.y }];
+  }));
+}
+
+function chooseInsertion(candidate, event) {
+  const action = insertion;
+  if (!action || !insertDialog.open) return;
+  try {
+    const plan = prepareBranchInsertion(checkInsertion(action), candidate);
+    const ghost = blockElement(plan.id, plan.instance, { x: 0, y: 0 }, plan);
+    ghost.classList.add("insertion-ghost");
+    ghost.inert = true;
+    ghost.setAttribute("aria-hidden", "true");
+    surface.append(ghost);
+    const rect = ghost.getBoundingClientRect();
+    const scale = surfaceScale();
+    const size = { width: rect.width / scale.x, height: rect.height / scale.y };
+    const cards = insertionCardBounds();
+    const suggested = suggestInsertion(cards.get(action.target.path.at(-1)), size, [...cards.values()]);
+    action.choices = null;
+    Object.assign(action, { candidate, size, suggested, ghost, presentation, chooserTap: pointerActivation(event) });
+    ghost.hidden = !suggested;
+    if (suggested) moveBlock(ghost, suggested);
+    insertDialog.close();
+    updateTools();
+    sizeSurface();
+    viewport.focus({ preventScroll: true });
+    if (suggested) ghost.scrollIntoView({ block: "nearest", inline: "nearest" });
+  } catch (error) {
+    cancelInsertion(true);
+    message(error.message, true);
+  }
+}
+
+function placeInsertion(position, event) {
+  const action = insertion;
+  if (!action?.candidate || !position) return;
+  try {
+    const context = checkInsertion(action);
+    const plan = prepareBranchInsertion(context, action.candidate);
+    if (!insertionFits(position, action.size, [...insertionCardBounds().values()])) {
+      message("There is not enough room at that position. Choose another spot.", true);
+      return;
+    }
+    forgetInsertion();
+    updateTools();
+    sizeSurface();
+    const proposed = { ...action, position, insertion: true, plan, placementTap: pointerActivation(event) };
+    if (context.enclosing) openBranchDialog(proposed);
+    else applyInsertion(proposed);
+  } catch (error) {
+    cancelInsertion(true);
+    message(error.message, true);
+  }
+}
+
+function applyInsertion(action) {
+  try {
+    const context = checkInsertion(action);
+    const plan = prepareBranchInsertion(context, action.candidate);
+    if (presentation !== action.presentation || plan.id !== action.plan.id || plan.definitionId !== action.plan.definitionId
+        || !insertionFits(action.position, action.size, [...insertionCardBounds().values()])) {
+      throw new Error("This insertion position is out of date. Start the edit again.");
+    }
+    const before = beforeDraftEdit();
+    if (action.candidate.kind === "starter") setEntry(draft.definitions, plan.definitionId, plan.definition);
+    context.graph.instances = plan.graph.instances;
+    context.graph.connections = plan.graph.connections;
+    if (plan.targets) setEntry(context.enclosing.bindings.inputs, context.driver.inlet, plan.targets);
+    positions(context.graph).set(plan.id, action.position);
+    selected = new Set([plan.id]);
+    recordDraftEdit(before, "insert block on input branch");
+    render();
+    keepSelectionVisible(true);
+    focusControl({ path: [...scope, plan.id] }).focus({ preventScroll: true });
+    message(`Inserted ${identifierLabel(plan.id)} before ${localPortLabel(context.destination)}.`);
+  } catch (error) {
+    message(error.message, true);
+    restoreInsertionFocus(action.target);
+  }
+}
+
+byId("close-insert").addEventListener("click", () => cancelInsertion(true));
+byId("cancel-insertion").addEventListener("click", () => cancelInsertion(true));
+byId("insert-suggested").addEventListener("click", (event) => placeInsertion(insertion?.suggested, event));
+insertDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  cancelInsertion(true);
+});
+insertDialog.addEventListener("keydown", (event) => {
+  if (event.isComposing) return;
+  if (repeatsActivation(event)) event.preventDefault();
+  else if (event.key === "Escape") {
+    event.preventDefault();
+    cancelInsertion(true);
+  } else if (event.target === insertQuery && ["Enter", "ArrowDown"].includes(event.key)) {
+    event.preventDefault();
+    byId("insert-results").querySelector("button")?.focus();
+  }
+});
+insertQuery.addEventListener("input", showInsertionChoices);
 
 function requestInputEdit(source, target, expected) {
   if (!canEdit() || editorDialogOpen()) return;
@@ -1473,7 +1736,10 @@ function openBranchDialog(action) {
   const old = driver?.kind === "binding" ? `Detach from inlet ${identifierLabel(driver.inlet)}.`
     : driver ? `Remove driver ${localPortLabel(driver.source)}.` : "";
   const next = source ? `Connect from ${localPortLabel(source)}.` : "";
-  byId("branch-change").textContent = `Input ${localPortLabel(destination)} in definition ${identifierLabel(action.definitionId)}. ${old} ${next}`.trim();
+  byId("branch-change").textContent = action.insertion
+    ? `Insert ${identifierLabel(action.plan.id)} before ${localPortLabel(targetEndpoint(action.target))} in definition ${identifierLabel(action.definitionId)}.`
+      + (action.driver.kind === "binding" ? ` Inlet ${identifierLabel(action.driver.inlet)} will feed the new input.` : "")
+    : `Input ${localPortLabel(destination)} in definition ${identifierLabel(action.definitionId)}. ${old} ${next}`.trim();
   const onlyOne = !truncated && found.length === 1;
   const impact = truncated ? "This change applies to every occurrence."
     : onlyOne ? "This change applies to this occurrence." : `This change applies to all ${found.length} occurrences.`;
@@ -1491,7 +1757,9 @@ function finishBranchDialog(apply) {
   branchEdit = null;
   branchDialog.close();
   updateTools();
-  if (apply) applyInputEdit(action);
+  if (apply && action.insertion) applyInsertion(action);
+  else if (apply) applyInputEdit(action);
+  else if (action.insertion) restoreInsertionFocus(action.target);
   else branchFocus(action.target);
 }
 
@@ -1512,6 +1780,14 @@ byId("branch-form").addEventListener("submit", (event) => {
   event.preventDefault();
   if (event.submitter === byId("branch-confirm")) finishBranchDialog(true);
 });
+// A second click can land on a different control when a dialog opens or closes.
+document.addEventListener("click", (event) => {
+  const previous = branchEdit?.placementTap ?? insertion?.chooserTap ?? insertion?.openerTap;
+  if (!sameActivation(previous, event)) return;
+  insertionPressResult = null;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
 branchQuery.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.isComposing) event.preventDefault();
 });
@@ -1530,6 +1806,7 @@ function pickPort(side, pointer, control) {
   if (editorDialogOpen()) return;
   if (side === "out") {
     if (!canEdit()) return;
+    cancelInsertion();
     pendingWire = pointer;
     placement = null;
     updateTools();
@@ -1575,6 +1852,10 @@ function describePort(control) {
 function setPortShape(control, side, id, definitionId, name) {
   const declared = shapeFor(definitionId, side === "out" ? "outputs" : "inputs", name);
   const shape = declared ?? (side === "in" ? (driver(scope, id, name)?.shape ?? null) : null);
+  drawPortShape(control, shape);
+}
+
+function drawPortShape(control, shape) {
   control.dataset.shapeDetail = shape === "scalar" ? "" : `, ${shapeLabel(shape)}`;
   describePort(control);
   control.classList.toggle("vector", typeof shape === "number");
@@ -1584,7 +1865,7 @@ function setPortShape(control, side, id, definitionId, name) {
   }
 }
 
-function portButton(side, id, definitionId, name) {
+function portButton(side, id, definitionId, name, preview) {
   const pointer = endpoint(id, name);
   const control = button(undefined, (event) => {
     if (event.detail && completedWireTarget === control) return;
@@ -1599,6 +1880,10 @@ function portButton(side, id, definitionId, name) {
   }
   control.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
   control.append(element("i"), element("span", name));
+  if (preview) {
+    drawPortShape(control, preview.shape(definitionId, side === "out" ? "outputs" : "inputs", name));
+    return control;
+  }
   setPortShape(control, side, id, definitionId, name);
   control.addEventListener("pointerenter", (event) => {
     if (event.pointerType === "touch") return;
@@ -1674,6 +1959,7 @@ function openPortActions(control, target, drivenOnly = false) {
     ? `Driver is inlet ${identifierLabel(immediate.inlet)}.`
     : immediate ? `Driver is ${localPortLabel(immediate.source)}.` : "");
   disconnectInput.hidden = !canEdit() || !immediate;
+  insertBlock.hidden = disconnectInput.hidden;
   pinAction.disabled = input;
   status.textContent = input ? "Finding the driver…" : "";
   placePortActions(control);
@@ -1706,6 +1992,12 @@ portActions.addEventListener("focusout", (event) => {
 
 disconnectInput.addEventListener("keydown", (event) => {
   if (repeatsActivation(event)) event.preventDefault();
+});
+insertBlock.addEventListener("keydown", (event) => {
+  if (repeatsActivation(event)) event.preventDefault();
+});
+insertBlock.addEventListener("click", (event) => {
+  if (portAction && !insertBlock.hidden && portAction.control.isConnected) startInsertion(portAction, event);
 });
 disconnectInput.addEventListener("click", () => {
   const action = portAction;
@@ -1896,6 +2188,7 @@ diagramExtent.addEventListener("lostpointercapture", (event) => {
 
 diagramExtent.addEventListener("pointerdown", (event) => {
   suppressBlankClick = false;
+  insertionPressResult = null;
   const blank = !event.target.closest(".block");
   if (blank && event.pointerType === "mouse" && event.button === 0 && panReady
       && document.activeElement === viewport && viewControlsAvailable()) {
@@ -1909,10 +2202,10 @@ diagramExtent.addEventListener("pointerdown", (event) => {
     updateTools();
     return;
   }
-  if (placement && blank && canEdit() && !panReady && event.isTrusted && event.isPrimary && event.button === 0) {
-    const armed = placement;
+  const armed = insertion?.candidate ? insertion : placement;
+  if (armed && blank && canEdit() && !panReady && event.isTrusted && event.isPrimary && event.button === 0) {
     viewport.focus({ preventScroll: true });
-    if (placement === armed) placementPress = {
+    if (placement === armed || insertion === armed) placementPress = {
       armed, pointer: event.pointerId, x: event.clientX, y: event.clientY,
       left: viewport.scrollLeft, top: viewport.scrollTop, windowX: scrollX, windowY: scrollY,
     };
@@ -1922,7 +2215,7 @@ diagramExtent.addEventListener("pointerdown", (event) => {
     updateCanvasControls();
   }
   if (!draftControlsAvailable() || event.pointerType !== "mouse" || event.button !== 0
-      || placement || pendingWire || wireDrag || !blank) return;
+      || armed || pendingWire || wireDrag || !blank) return;
   viewport.focus({ preventScroll: true });
   const client = { x: event.clientX, y: event.clientY };
   marquee = {
@@ -2018,12 +2311,17 @@ function finishPlacementPress(event, commit) {
   const press = placementPress;
   placementPress = null;
   suppressBlankClick = true;
-  if (!commit || !event.isTrusted || event.button !== 0 || press.moved || press.armed !== placement
+  const armed = insertion?.candidate ? insertion : placement;
+  if (!commit || !event.isTrusted || event.button !== 0 || press.moved || press.armed !== armed
       || viewport.scrollLeft !== press.left || viewport.scrollTop !== press.top
       || scrollX !== press.windowX || scrollY !== press.windowY) return;
   const target = document.elementFromPoint(event.clientX, event.clientY);
   if (!target || !diagramExtent.contains(target) || target.closest(".block")) return;
   const point = surfacePoint({ x: event.clientX, y: event.clientY });
+  if (insertion?.candidate) {
+    insertionPressResult = { action: insertion, point };
+    return;
+  }
   if (placement.repeat && (point.x > maxLayoutCoordinate || point.y > maxLayoutCoordinate)) {
     message("That point is outside the saved layout bounds. Choose another position.", true);
     return;
@@ -2062,6 +2360,7 @@ document.addEventListener("pointermove", (event) => {
   const dy = (event.clientY - drag.clientY) / drag.scaleY;
   if (!drag.moved) {
     if (Math.hypot(dx, dy) < 4) return;
+    cancelInsertion();
     endRepeatedPlacement();
     drag.before = captureDraft(draft, layouts);
     drag.moved = true;
@@ -2259,7 +2558,7 @@ function updateEquipmentStates() {
   if (identityTarget) showIdentity();
 }
 
-function showBlockAppearance(block, id, instance, definition) {
+function showBlockAppearance(block, id, instance, definition, status = equipmentStatus(instance.definition, [...scope, id])) {
   const tag = equipmentTag(instance);
   if (tag) block.dataset.equipmentTag = tag;
   else delete block.dataset.equipmentTag;
@@ -2274,12 +2573,12 @@ function showBlockAppearance(block, id, instance, definition) {
     }
     name.querySelector(".compact-name").textContent = tag || id;
   }
-  showEquipmentState(block, equipmentStatus(instance.definition, [...scope, id]), true);
+  showEquipmentState(block, status, true);
 }
 
-function blockElement(id, instance, position) {
+function blockElement(id, instance, position, preview) {
   const compact = presentation === "compact";
-  const definition = draft.definitions[instance.definition];
+  const definition = preview?.definition ?? draft.definitions[instance.definition];
   const block = element("article", undefined, "block");
   block.dataset.instance = id;
   if (position) moveBlock(block, position);
@@ -2322,14 +2621,17 @@ function blockElement(id, instance, position) {
   const ports = element("div", undefined, "ports");
   const inputs = element("div");
   const outputs = element("div");
-  for (const input of portNames(definition, "inputs")) inputs.append(portButton("in", id, instance.definition, input));
-  for (const output of portNames(definition, "outputs")) outputs.append(portButton("out", id, instance.definition, output));
+  for (const input of portNames(definition, "inputs")) inputs.append(portButton("in", id, instance.definition, input, preview));
+  for (const output of portNames(definition, "outputs")) outputs.append(portButton("out", id, instance.definition, output, preview));
   ports.append(inputs, outputs);
   block.append(header);
   if (!compact) block.append(blockType(definition, instance.definition));
   block.append(ports);
-  showBlockAppearance(block, id, instance, definition);
-  attachDrag(name, id);
+  if (preview) showBlockAppearance(block, id, instance, definition, equipmentSymbol(definition) ? "Unknown" : "");
+  else {
+    showBlockAppearance(block, id, instance, definition);
+    attachDrag(name, id);
+  }
   return block;
 }
 
@@ -2364,6 +2666,11 @@ function sizeSurface() {
     const { x, y } = layout.get(block.dataset.instance);
     width = Math.max(width, x + block.offsetWidth + 36);
     height = Math.max(height, y + block.offsetHeight + 36);
+  }
+  if (insertion?.suggested) {
+    const { suggested, size } = insertion;
+    width = Math.max(width, suggested.x + size.width + 36);
+    height = Math.max(height, suggested.y + size.height + 36);
   }
   surface.style.width = `${width}px`;
   surface.style.height = `${height}px`;
@@ -2538,14 +2845,23 @@ function drawWires() {
 }
 
 function updateTools() {
-  surface.classList.toggle("placing", Boolean(placement) && canEdit());
+  const inserting = Boolean(insertion?.candidate) && canEdit();
+  surface.classList.toggle("placing", (Boolean(placement) || inserting) && canEdit());
+  byId("insert-placement").hidden = !inserting;
+  if (inserting) {
+    const input = targetEndpoint(insertion.target);
+    const caption = `Insert ${identifierLabel(insertion.candidate.id)} before ${localPortLabel(input)}.`;
+    if (byId("insert-placement-label").textContent !== caption) byId("insert-placement-label").textContent = caption;
+    byId("insert-suggested").disabled = !insertion.suggested;
+  }
   const repeat = placement?.repeat && canEdit();
   byId("repeat-placement").hidden = !repeat;
   const label = byId("repeat-placement-label");
   const caption = repeat ? `Placing ${identifierLabel(placement.key)} repeatedly` : "";
   if (label.textContent !== caption) label.textContent = caption;
   const instructions = byId("graph-instructions");
-  const help = repeat ? "Click blank space or press Enter on the canvas to place. Hold Space and drag to pan."
+  const help = inserting ? "Choose the suggested position or click a free spot. Hold Space and drag to pan."
+    : repeat ? "Click blank space or press Enter on the canvas to place. Hold Space and drag to pan."
     : run ? "Select a block to inspect live values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal."
       : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal.";
   if (instructions.textContent !== help) instructions.textContent = help;
@@ -3200,7 +3516,8 @@ async function pollRun(current) {
 
 byId("create-run").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!canEdit()) return;
+  if (!canEdit() || editorDialogOpen()) return;
+  cancelInsertion();
   cancelBlockDrag();
   cancelMarquee();
   cancelPan();

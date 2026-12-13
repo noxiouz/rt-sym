@@ -63,9 +63,9 @@ label { font-size: .84rem; font-weight: 600; }
 #viewport.pan-ready #diagram-extent { cursor: grab; }
 #viewport.panning #diagram-extent { cursor: grabbing; user-select: none; }
 #viewport:not(.pan-ready, .panning) #diagram-extent:has(#surface.placing) { cursor: crosshair; }
-#repeat-placement { max-width: 100%; overflow-wrap: anywhere; padding: 4px 7px; border: 1px solid #8ec2b8; border-radius: 6px; background: #eff8f6; }
-#repeat-placement-label { min-width: 0; font-size: .83rem; }
-#repeat-placement button { min-height: 28px; }
+#repeat-placement, #insert-placement { max-width: 100%; overflow-wrap: anywhere; padding: 4px 7px; border: 1px solid #8ec2b8; border-radius: 6px; background: #eff8f6; }
+#repeat-placement-label, #insert-placement-label { min-width: 0; font-size: .83rem; }
+#repeat-placement button, #insert-placement button { min-height: 28px; }
 #surface.marquee-active { user-select: none; }
 #selection-rectangle { position: absolute; border: 1px solid #137064; background: #208c7924; pointer-events: none; }
 #selection-count { color: var(--muted); font-size: .83rem; white-space: nowrap; }
@@ -163,6 +163,17 @@ label { font-size: .84rem; font-weight: 600; }
 #branch-occurrences li { padding-block: 2px; }
 #branch-more { justify-self: start; }
 #branch-form .actions { justify-content: end; }
+#insert-dialog { width: min(520px, calc(100% - 24px)); max-height: 90dvh; border: 1px solid var(--edge); border-radius: 12px; overflow-wrap: anywhere; }
+#insert-dialog::backdrop { background: #14292e75; }
+.insert-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#insert-branch, #insert-status { color: var(--muted); font-size: .85rem; margin-block: 8px; }
+#insert-query { width: 100%; margin-top: 5px; }
+#insert-status:empty { margin: 0; }
+#insert-results { list-style: none; max-height: min(240px, 35dvh); overflow: auto; padding: 3px; margin: 6px 0 0; }
+#insert-results button { width: 100%; margin-bottom: 5px; text-align: left; overflow-wrap: anywhere; }
+#insert-results small { display: block; color: var(--muted); }
+.insertion-ghost { opacity: .7; outline: 2px dashed var(--accent); outline-offset: 3px; z-index: 1; }
+.insertion-ghost, .insertion-ghost * { pointer-events: none !important; }
 #graph-instructions { padding: 8px 13px; color: var(--muted); font-size: .8rem; }
 .inspector { padding: 13px 14px; overflow-wrap: anywhere; }
 .inspector p { color: var(--muted); font-size: .81rem; margin-top: 6px; }

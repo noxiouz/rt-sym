@@ -32,6 +32,8 @@ When an edit changes a shared subsystem, the confirmation shows the exact input 
 
 One Undo reverses a successful branch edit. Escape, **Cancel**, and an unchanged connection preserve Undo, Redo, any pinned signal, and any retained Scope. Input edits are available in draft view.
 
+Choose **Insert block** from a driven input's port actions to split that branch. The chooser shows compatible starters and saved definitions with one input and one output. Choose a block, then use the suggested position or click a free spot on the diagram. The existing cards stay in place. In a shared definition, confirm the affected occurrences before the block and its two connections are added. The editor checks incoming drivers and sibling bindings throughout the saved document. The complete insertion takes one Undo step.
+
 Starter block symbols appear next to their type names. Select a block header to inspect and edit its numeric parameters or initial state. The inspector shows definition defaults separately from instance overrides. Clear an override to use its definition's value.
 
 Choose **Sine** in the Block library for a periodic reference or disturbance. Wire `y` to another block or a Scope. The starter uses amplitude 1, frequency 1 Hz, phase 0 radians, and offset 0. The effective frequency must be nonnegative. Amplitude and offset can have either sign. Frequency zero gives a constant determined by the phase, and amplitude zero gives the offset. The waveform uses model time. Choose a step substantially smaller than its period to see the curve clearly in Scope. Paused edits change the live output at the current time and preserve recorded samples. Restart evaluates the effective parameters at time zero.
