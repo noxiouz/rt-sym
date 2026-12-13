@@ -59,3 +59,5 @@ mv "$work_dir/export/$library" "$work_dir/runtime/"
 ```
 
 The host prints the three setpoint and measurement pairs, applied voltage, and load at indices 0, 384, 1536, 1600, and 3072 for each solver.
+
+To attach Chrome to a running external C host at 0.375 s, follow the [native observer example](standalone-export.md#observe-a-native-host).

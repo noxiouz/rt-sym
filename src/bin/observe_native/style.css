@@ -1,0 +1,21 @@
+.native-filter { display: block; margin: 9px 0 0; }
+.native-filter input {
+  display: block; width: 100%; margin-top: 4px; padding: 6px 8px;
+  border: 1px solid #81959e; border-radius: 6px; font: inherit;
+}
+.native-pagination { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.native-pagination button {
+  min-height: 34px; padding: 4px 8px; color: var(--accent); background: white; font-size: .8rem;
+}
+.native-pagination button:disabled { opacity: .5; cursor: default; }
+.native-pagination span { flex-basis: 100%; }
+#gaps { margin: 0 0 12px; padding: 8px 12px; background: #fff6ea; border-radius: 7px; font-size: .87rem; }
+#gaps summary { font-weight: 650; cursor: pointer; }
+#gaps p { margin-top: 5px; }
+#gaps ol { margin-block: 5px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; }
+#feed-mode { font-size: 1rem; }
+#connect-form { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
+#session { font: .86rem ui-monospace, monospace; }
+@media (max-width: 430px) {
+  #connect-form { grid-template-columns: minmax(0,1fr); }
+}

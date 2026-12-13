@@ -12,6 +12,8 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/observer/baseline.js", get(baseline_script))
         .route("/observer/measurements.js", get(measurements_script))
         .route("/observer/plot.js", get(plot_script))
+        .route("/observer/chart.js", get(chart_script))
+        .route("/observer/readings.js", get(readings_script))
         .route("/observer/style.css", get(styles))
 }
 
@@ -66,5 +68,19 @@ async fn styles() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
         include_str!("observer/style.css"),
+    )
+}
+
+async fn chart_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("observer/chart.js"),
+    )
+}
+
+async fn readings_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("observer/readings.js"),
     )
 }

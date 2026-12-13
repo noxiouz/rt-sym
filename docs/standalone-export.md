@@ -67,3 +67,33 @@ Functions returning a status report `RT_SYM_OK`, `RT_SYM_INVALID_ARGUMENT` for i
 Supply live handles from the loaded library and correctly aligned, readable or writable pointers for the specified spans and values. Output pointers must not overlap each other or memory owned by the library. Empty spans may use a null pointer. Serialize calls on each handle and keep the library loaded for the lifetime of every handle and borrowed name. Separate handles can advance independently.
 
 Run the standalone integration tests on macOS or Linux with `cargo test --locked --test standalone_export`. They invoke a C compiler (`CC` or `cc`) and test the moved library in a separate process.
+
+## Observe a native host
+
+On macOS and Linux, opt in by compiling the [C adapter](../examples/native/native_observation.c) into the external host. The [observed motor host](../examples/native/observed_motor_host.c) demonstrates the workflow with the same library as the [DC motor demo](dc-motor.md). Build the exporter and companion and compile the host from the repository root.
+
+```sh
+work_dir=$(mktemp -d)
+cargo build --locked --bin rt-sym-export --bin rt-sym-observe-native
+target/debug/rt-sym-export examples/dc_motor.json "$work_dir/export"
+case "$(uname -s)" in
+  Darwin) library=librt_sym_model.dylib; set -- ;;
+  Linux) library=librt_sym_model.so; set -- -ldl ;;
+esac
+cc -std=c11 -pthread -I "$work_dir/export" examples/native/observed_motor_host.c \
+  examples/native/native_observation.c -o "$work_dir/observed_motor_host" "$@"
+"$work_dir/observed_motor_host" "$work_dir/export/$library" rk4 --observe-fd 3 3>&1 1>&2 \
+  | target/debug/rt-sym-observe-native
+```
+
+The inherited pipe carries snapshots from the host to the companion. The companion prints a loopback URL, a session ID, and a separate view credential. Leave the processes running while you [connect the browser](browser-observer.md#native-host-feed). The host attaches at accepted step 384 with a step size of 1/1024 s, so the observer starts at capture index 0 and time 0.375 s. Select **DC Motor / speed** to see about 2.8987432365 rad/s with RK4 or 2.9040591987 rad/s with Euler.
+
+Press Enter in the host terminal to continue through 3 s and Enter again to stop the host. The browser retains the last received snapshot after the pipe closes. You can reconnect with the same session and credential until you stop the companion with Ctrl-C. A new companion issues a new session and credential. The host can continue if the companion exits. To choose a specific loopback address and port, pass `--listen 127.0.0.1:8081` to the companion.
+
+### Integrate the C adapter
+
+- The handle owner calls `rt_sym_observe_attach(fd, &reads, model)` with the already-open pipe write descriptor, the [adapter's ABI v1 read table](../examples/native/native_observation.h), and the live handle. The adapter consumes the descriptor even if attachment fails. Supply a dedicated pipe and keep the original model and library loaded until detach.
+- After every successful `rt_sym_step`, the same owner calls `rt_sym_observe_capture(feed, model)` exactly once. Each capture copies accepted time, scalar signal lanes and continuous states. A return of 1 means the sample entered the 32-entry queue. A return of 0 means it was published to the separate latest-snapshot mailbox only. A return of −1 reports an observation error. The host's own step status governs execution.
+- Call `rt_sym_observe_detach(feed)` before destroying or replacing the handle. The worker gives pending writes up to 200 ms to flush after it sees the detach request, then closes the pipe. Each attachment starts a new feed. The adapter needs a C11 compiler, POSIX threads and lock-free atomics on the host. Metadata and one encoded snapshot are each limited to 1 MiB. Qualified paths have at most 1024 segments.
+
+The companion serves authenticated reads at `GET /v1/native/{session}/metadata` and `GET /v1/native/{session}/samples`. An optional `after` query parameter returns only retained rows with a greater capture index. Metadata lists exact path segments and members in slot order for signals followed by states. Each binary row contains a little-endian unsigned 64-bit index, a binary64 model time, and one binary64 value per slot. Sample responses include `X-RT-Sym-Feed` with `waiting`, `live`, or `ended`. Send the view credential as an Authorization bearer header.

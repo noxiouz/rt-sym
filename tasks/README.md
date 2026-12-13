@@ -6,7 +6,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ### Standalone models
 
-- [0057 · Observe a running native host in the browser](0057-observe-native-host.md)
 - [0058 · Pause and single-step an opted-in native host](0058-control-native-host.md)
 
 ## Model and solver
@@ -73,6 +72,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0054 · Edit exposed subsystem ports and bindings](0054-subsystem-ports.md)
 - [0055 · Check a diagram before creating a run](0055-check-diagram.md)
 - [0056 · Export a standalone WebAssembly model](0056-webassembly-export.md)
+- [0057 · Observe a running native host in the browser](0057-observe-native-host.md)
 
 ## Writing a task
 

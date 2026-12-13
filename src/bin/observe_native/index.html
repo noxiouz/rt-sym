@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Native observer · rt-sym</title>
+  <link rel="stylesheet" href="/observer/style.css">
+  <link rel="stylesheet" href="/native-observer/style.css">
+  <script type="module" src="/native-observer/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-title">
+      <div><p class="brand">rt-sym</p><h1>Native observer</h1></div>
+      <p>Follow accepted snapshots from a local C host.</p>
+    </header>
+    <section class="panel attachment" aria-labelledby="attach-title">
+      <div class="attach-heading"><h2 id="attach-title">Connect to a feed</h2><p>Use the session and view credential from the companion terminal.</p></div>
+      <form id="connect-form" method="post" autocomplete="off">
+        <label>Session<input id="session" type="text" pattern="[0-9a-f]{32}" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+        <label>View credential<input id="credential" type="password" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+        <button type="submit">Connect</button>
+      </form>
+      <p id="connection" role="status">Disconnected</p>
+    </section>
+    <section id="observation" aria-label="Native observation" hidden>
+      <dl class="metrics panel">
+        <div><dt>Feed</dt><dd id="feed-mode"></dd></div>
+        <div><dt>Latest received time</dt><dd id="model-time">—</dd></div>
+        <div><dt>Latest capture index</dt><dd id="live-index">—</dd></div>
+        <div><dt>Retained samples</dt><dd id="retained-samples">0</dd></div>
+      </dl>
+      <details id="gaps" hidden>
+        <summary id="gap-count"></summary>
+        <p>Unavailable capture indices include missed deliveries and samples outside the retained window.</p>
+        <ol id="gap-ranges"></ol>
+      </details>
+      <div class="workspace">
+        <section class="panel signals-panel" aria-labelledby="signals-title">
+          <h2 id="signals-title">Signals</h2>
+          <p id="no-signals" hidden>This model declares no output signals.</p>
+          <label id="filter-label" class="native-filter">Filter signals<input id="signal-filter" type="search" autocomplete="off"></label>
+          <fieldset>
+            <legend class="visually-hidden">Signals to plot</legend>
+            <div id="signal-list"></div>
+          </fieldset>
+          <p id="signal-page" class="native-pagination">
+            <button id="previous-signal" type="button">Previous</button>
+            <button id="next-signal" type="button">Next</button>
+            <span id="signal-results" role="status"></span>
+          </p>
+        </section>
+        <section class="panel plot-panel" aria-labelledby="trace-title">
+          <div class="plot-heading"><h2 id="trace-title">Accepted trace</h2><span id="sample-count"></span></div>
+          <div class="chart">
+            <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
+            <p id="plot-empty">Select a signal to plot its accepted samples.</p>
+          </div>
+          <div class="sample-label">
+            <label for="sample-index">Inspect retained sample</label>
+            <output class="sample-selection" for="sample-index"><span id="sample-number"></span><span id="sample-time"></span></output>
+          </div>
+          <input id="sample-index" type="range" min="0" max="0" value="0" disabled>
+          <table>
+            <caption class="visually-hidden">Latest received and inspected signal values</caption>
+            <thead><tr><th scope="col">Signal</th><th scope="col">Latest received</th><th scope="col">Inspected</th></tr></thead>
+            <tbody id="values"></tbody>
+          </table>
+        </section>
+      </div>
+      <section class="panel state-panel" aria-labelledby="state-title">
+        <h2 id="state-title">Latest received continuous state</h2>
+        <p id="no-state" hidden>This model declares no continuous state.</p>
+        <table id="state-table" hidden>
+          <thead><tr><th scope="col">State</th><th scope="col">Latest received</th></tr></thead>
+          <tbody id="state-values"></tbody>
+        </table>
+        <p id="state-page" class="native-pagination">
+          <button id="previous-state" type="button">Previous</button>
+          <button id="next-state" type="button">Next</button>
+          <span id="state-results" role="status"></span>
+        </p>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

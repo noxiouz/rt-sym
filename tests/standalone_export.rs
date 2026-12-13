@@ -845,7 +845,7 @@ fn rustc_success_without_a_library_leaves_destination_available_for_retry() {
     let bundle = root.0.join("export");
     let mut exporter = Command::new(env!("CARGO_BIN_EXE_rt-sym-export"));
     exporter.arg(&model).arg(&bundle);
-    let result = exporter.env("RUSTC", "/usr/bin/true").output().unwrap();
+    let result = exporter.env("RUSTC", "true").output().unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr)
         .contains("rustc reported success without producing a nonempty regular library"));
@@ -1117,11 +1117,7 @@ fn wasm_export_failures_leave_destination_and_neighbours_intact() {
     };
     reject(&invalid, &missing, "UnsupportedVersion(2)");
     reject(&model, &missing, "could not start rustc");
-    reject(
-        &model,
-        Path::new("/usr/bin/true"),
-        "nonempty regular library",
-    );
+    reject(&model, Path::new("true"), "nonempty regular library");
     let script = root.0.join("compiler-test");
     let executable = fs::Permissions::from_mode(0o700);
     fs::write(
@@ -1270,5 +1266,149 @@ fn wasm_target_matches_moved_native_and_node_hosts() {
                 .arg(native)
                 .current_dir(isolated),
         );
+    }
+}
+
+#[test]
+fn native_observation_recovers_latest_after_a_stalled_pipe_and_survives_reader_loss() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = Scratch::new();
+    let document = Document::from_json(include_str!("../examples/dc_motor.json")).unwrap();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let host = root.0.join("observation-host");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let mut build = Command::new(compiler);
+    build
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread"])
+        .arg("-I")
+        .arg(library.parent().unwrap())
+        .arg("-I")
+        .arg(checkout.join("examples/native"))
+        .arg(checkout.join("tests/fixtures/native_observation_host.c"))
+        .arg(checkout.join("examples/native/native_observation.c"))
+        .arg("-o")
+        .arg(&host);
+    if cfg!(target_os = "linux") {
+        build.arg("-ldl");
+    }
+    checked(&mut build);
+
+    let spawn = || {
+        Command::new(&host)
+            .arg(&library)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let diagram = CompiledDiagram::compile(&document).unwrap();
+    let mut run = Run::new(diagram, RungeKutta4, 1.0 / 1024.0).unwrap();
+    let mut states_at = Vec::new();
+    for index in 0..=1384 {
+        if index >= 384 {
+            states_at.push(
+                run.named_state()
+                    .map(|(name, value)| (name.clone(), value))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+            );
+        }
+        if index < 1384 {
+            run.step().unwrap();
+        }
+    }
+
+    for resume in [true, false] {
+        let mut child = spawn();
+        let mut control = child.stdin.take().unwrap();
+        let mut stream = child.stdout.take().unwrap();
+        let mut log = BufReader::new(child.stderr.take().unwrap());
+        let mut header = [0_u8; 12];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(&header[..8], b"RTSYMOB\x01");
+        let mut metadata = vec![0; u32::from_le_bytes(header[8..].try_into().unwrap()) as usize];
+        stream.read_exact(&mut metadata).unwrap();
+        let mut metadata = metadata.as_slice();
+        let uint = |input: &mut &[u8]| {
+            let mut bytes = [0; 4];
+            input.read_exact(&mut bytes).unwrap();
+            u32::from_le_bytes(bytes) as usize
+        };
+        let string = |input: &mut &[u8]| {
+            let len = uint(input);
+            let mut bytes = vec![0; len];
+            input.read_exact(&mut bytes).unwrap();
+            String::from_utf8(bytes).unwrap()
+        };
+        let signals = uint(&mut metadata);
+        let states = uint(&mut metadata);
+        let names = (0..signals + states)
+            .map(|_| QualifiedName {
+                instance: (0..uint(&mut metadata))
+                    .map(|_| string(&mut metadata))
+                    .collect(),
+                member: string(&mut metadata),
+            })
+            .collect::<Vec<_>>();
+        assert!(metadata.is_empty());
+        let mut bytes = vec![0; 16 + 8 * names.len()];
+        let mut read_boundary = || {
+            stream.read_exact(&mut bytes).unwrap();
+            let index = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+            let accepted = &run.trace()[384 + index];
+            let mut numbers = bytes[8..]
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|part| f64::from_le_bytes(*part));
+            assert_eq!(numbers.next().unwrap(), accepted.time);
+            assert_eq!(
+                names.len(),
+                accepted.snapshot.signals.len() + states_at[index].len()
+            );
+            for (slot, (actual, name)) in numbers.zip(&names).enumerate() {
+                let expected = if slot < signals {
+                    accepted.snapshot.signals[name]
+                } else {
+                    states_at[index][name]
+                };
+                assert_eq!(actual, expected, "{name} at capture index {index}");
+            }
+            index
+        };
+        assert_eq!(read_boundary(), 0);
+
+        control.write_all(b"b").unwrap();
+        // The producer reports completion while the reader still consumes
+        // nothing, including whether the last capture fit in the FIFO.
+        let mut report = String::new();
+        log.read_line(&mut report).unwrap();
+        assert_eq!(report.trim_end(), "burst complete 0 1.3515625");
+        if resume {
+            let mut last = 0;
+            let mut gap = false;
+            while last < 1000 {
+                let index = read_boundary();
+                assert!(index > last);
+                gap |= index > last + 1;
+                last = index;
+            }
+            assert!(gap);
+            drop(stream);
+            control.write_all(b"l").unwrap();
+            report.clear();
+            log.read_line(&mut report).unwrap();
+            assert_eq!(report.trim_end(), "host continued 1.44921875");
+            assert!(child.wait().unwrap().success());
+        } else {
+            let start = Instant::now();
+            control.write_all(b"d").unwrap();
+            assert!(child.wait().unwrap().success());
+            assert!(start.elapsed() < Duration::from_secs(2));
+        }
     }
 }

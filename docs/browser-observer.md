@@ -12,6 +12,14 @@ The page retrieves accepted values for the selected outputs from time zero. You 
 
 Pause and continue from Python to stop and extend the trace. A restart begins a new generation at time zero. The browser replaces the previous plot and keeps the same signal selection. The observer page uses read requests throughout. If a response times out, the page keeps the last displayed values and retries from its accepted sample cursor.
 
+## Native host feed
+
+Open the companion's printed **Native observer** address and enter the separate session ID and view credential. The form clears the credential after use. Reopening or reloading the page requires entering it again. See [how to launch an observed C host](standalone-export.md#observe-a-native-host).
+
+Filter the signal list by its displayed name and select signals to plot. Each signal and continuous state uses its full qualified name. The Inspect retained sample slider moves among received snapshots and displays their actual capture index and time. Press End on the slider to follow the newest sample again. The first capture is index 0 at the boundary where the host attached.
+
+Up to 512 snapshots fit in the retained window, subject to a 1 MiB sample payload limit. Expand the unavailable capture indices above the plot to see missing or evicted ranges. Lines break at a missed capture and isolated readings appear as points. The latest received time and continuous state remain visible when the feed ends. **Final boundary unconfirmed** means the last snapshot on screen may precede the host's final accepted step. Use the host's local controls to continue or stop it.
+
 ## Verify in a browser
 
 1. Build and start the server with `cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:0`.
