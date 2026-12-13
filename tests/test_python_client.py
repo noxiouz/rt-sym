@@ -12,20 +12,25 @@ import threading
 import time
 import unittest
 from contextlib import contextmanager
+from importlib import resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.request import urlopen
 
 from rt_sym import (
     Batch,
     BatchInterrupted,
     BatchSuperseded,
+    BlockLibrary,
     Client,
     Diagram,
     Graph,
+    LibraryEntry,
     RunFailed,
     ServerError,
     Snapshot,
+    StarterCount,
     TraceResetError,
 )
 from rt_sym.dc_motor import build_dc_motor
@@ -75,6 +80,118 @@ def server(*, tcp=True, socket_path=None):
         startup.join(timeout=1)
         process.stdout.close()
         process.stderr.close()
+
+
+class TestBlockLibrary(unittest.TestCase):
+    def test_offline_catalog_matches_packaged_defaults_and_count_options(self):
+        diagram = Diagram()
+        self.assertIsInstance(diagram.library, BlockLibrary)
+        self.assertEqual(diagram.library.sections(),
+                         ("Basic", "Electrical", "Hydraulics", "Servers", "Document definitions"))
+        self.assertEqual(diagram.library.entries(section="hydraulics"), ())
+        self.assertEqual(diagram.library.entries(kind="definition"), ())
+        catalog = json.loads(resources.files("rt_sym").joinpath("block_library.json").read_text(encoding="utf-8"))
+        entries = diagram.library.entries(section=" BASIC ", kind="starter")
+        self.assertEqual(len(entries), 15)
+        self.assertEqual([entry.id for entry in entries], [entry["id"] for entry in catalog["starters"]])
+        for row, entry in zip(catalog["starters"], entries):
+            self.assertIsInstance(entry, LibraryEntry)
+            self.assertEqual(entry.definition, row["definition"])
+            self.assertEqual(entry.label, row["label"])
+            diagram.add_starter(f"default-{entry.id}", entry.id)
+            self.assertEqual(diagram.library.get("definition", f"default-{entry.id}").definition, row["definition"])
+            if entry.count:
+                self.assertIsInstance(entry.count, StarterCount)
+                self.assertEqual((entry.count.default, entry.count.min, entry.count.max), (2, 1, 1000))
+                for size in (1, 12, 1000):
+                    name = f"{entry.id}-{size}"
+                    diagram.add_starter(name, entry.id, **{entry.count.name: size})
+                    ports = diagram.library.get("definition", name).definition[row["count"]["side"]]
+                    self.assertEqual(ports, [f"{row['count']['prefix']}{i}" for i in range(1, size + 1)])
+        entries[0].definition["parameters"]["value"] = 99
+        self.assertEqual(diagram.library.get("starter", "constant").definition["parameters"]["value"], 1)
+
+    def test_section_normalization_uses_exact_ids_and_does_not_edit_saved_metadata(self):
+        seed = Diagram()
+        seed.add_starter("gain", "gain")
+        for name in ("a / unit", "b. unit", "invalid", "standard", "clear"):
+            seed.add_starter(name, "constant")
+        document = seed.to_dict()
+        definitions = document["definitions"]
+        definitions["gain"]["appearance"] = {"custom": {"parts": [1, 2]}}
+        definitions["a / unit"]["library_section"] = "\ufeff Custom Drives  "
+        definitions["b. unit"]["library_section"] = "cUSTOM dRIVES"
+        definitions["invalid"]["library_section"] = "bad\nsection"
+        definitions["standard"]["library_section"] = "eLECTRICAL"
+        definitions["clear"]["library_section"] = "document DEFINITIONS"
+        diagram = Diagram.from_dict(document)
+        old = diagram.to_dict()
+        self.assertEqual(diagram.library.sections()[-1], "Custom Drives")
+        self.assertEqual(
+            [entry.id for entry in diagram.library.entries(section="custom drives")],
+            ["a / unit", "b. unit"],
+        )
+        self.assertEqual(diagram.library.get("definition", "standard").section, "Electrical")
+        self.assertEqual(diagram.library.get("definition", "invalid").section, "Document definitions")
+        self.assertEqual(diagram.library.get("definition", "clear").section, "Document definitions")
+        with self.assertRaises(KeyError):
+            diagram.library.get("starter", "Gain")
+        with self.assertRaises(KeyError):
+            diagram.library.get("definition", "a/unit")
+        starter = diagram.library.get("starter", "gain")
+        saved = diagram.library.get("definition", "gain")
+        self.assertNotIn("appearance", starter.definition)
+        saved.definition["appearance"]["custom"]["parts"].append(3)
+        self.assertEqual(diagram.to_dict(), old)
+
+    def test_invalid_options_are_atomic_and_instance_overrides_are_independent(self):
+        diagram = Diagram()
+        diagram.add_starter("gain", "gain", parameters={"gain": 2})
+        diagram.add_starter("controller", "pid", parameters={"kp": 5}, initial_state={"integral": 2})
+        diagram.root.add_instance("meter", "gain", parameters={"gain": 3})
+        diagram.root.add_instance("other", "gain")
+        before = diagram.to_dict()
+        for count in (0, 1001, 1.5, 12.0, True, "12", float("inf"), None):
+            for id, option in (("scope", "channels"), ("mux", "width"), ("demux", "width")):
+                with self.subTest(id=id, count=count), self.assertRaises(ValueError):
+                    diagram.add_starter("rejected", id, **{option: count})
+        for options in (
+            {"parameters": {"other": 1}}, {"initial_state": {"x": 1}}, {"channels": 1}, {"width": 1},
+            {"count": 1}, {"parameters": {"gain": True}}, {"parameters": {"gain": "2"}},
+            {"parameters": {"gain": float("inf")}}, {"parameters": {"gain": float("nan")}},
+            {"parameters": {"gain": 10**400}}, {"parameters": {"gain": 2**53 + 1}}, {"parameters": []},
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                diagram.add_starter("rejected", "gain", **options)
+        with self.assertRaises(ValueError):
+            diagram.add_starter("gain", "constant")
+        with self.assertRaises(KeyError):
+            diagram.add_starter("rejected", "Gain")
+        self.assertEqual(diagram.to_dict(), before)
+        self.assertEqual(before["root"]["instances"]["meter"]["parameters"]["gain"], 3)
+        self.assertEqual(before["root"]["instances"]["other"]["parameters"], {})
+        self.assertEqual(diagram.library.get("definition", "gain").definition["parameters"]["gain"], 2)
+        self.assertEqual(diagram.library.get("starter", "gain").definition["parameters"]["gain"], 1)
+
+    def test_server_serves_the_packaged_catalog_and_reused_motor_controller_matches(self):
+        diagram = Diagram.load(ROOT / "examples" / "dc_motor.json")
+        entry = diagram.library.get("definition", "Speed control")
+        self.assertEqual(entry.definition["inputs"], ["speed ref", "speed"])
+        diagram.root.add_instance("Speed control replay", entry.id)
+        diagram.root.connect(("Position Loop", "speed ref"), ("Speed control replay", "speed ref"))
+        diagram.root.connect(("DC Motor", "speed"), ("Speed control replay", "speed"))
+        with server() as base:
+            with urlopen(f"{base}/editor/block-library.json", timeout=5) as response:
+                self.assertEqual(response.headers.get_content_type(), "application/json")
+                self.assertEqual(response.read(), resources.files("rt_sym").joinpath("block_library.json").read_bytes())
+            run = Client(base_url=base).create_run(diagram, step_size=1 / 1024, solver="rk4")
+            run.advance(384)
+            sample = run.sample(384)
+            self.assertEqual(sample.time, 0.375)
+            original = sample.signal("Speed Loop", "amps ref")
+            replay = sample.signal("Speed control replay", "amps ref")
+            self.assertEqual(original, replay)
+            self.assertAlmostEqual(original, 0.3623003697046538, delta=1e-12)
 
 
 def controllers():

@@ -14,6 +14,8 @@ Use **Section** to browse **Basic**, **Electrical**, **Hydraulics**, **Servers**
 
 Place a starter to create a fresh definition. Place a document definition to reuse its existing parameters, source, or subsystem graph. Use **Section** beside a definition to assign it to an existing section or type a new one, even when the definition has no instances. Section names are one line and up to 48 characters after trimming. A blank section or **Document definitions** clears the assignment. The optional `library_section` field survives a Python round trip. Changing it takes one Undo step, and leaves the retained Scope and pinned signals in place.
 
+The [Python block library](python-client.md#browse-the-block-library) uses the same starters, defaults, and channel and lane limits.
+
 The equation, Transfer Function, and Sampled Signal authoring buttons stay available while browsing or searching. **Scope channels** and **Mux and Demux width** appear above the results whenever their matching starters are shown. Press Tab from search to reach these settings.
 
 ### Place several copies of a definition

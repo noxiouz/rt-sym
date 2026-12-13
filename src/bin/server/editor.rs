@@ -7,12 +7,14 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/editor", get(page))
         .route("/editor/examples/dc-motor.json", get(dc_motor))
+        .route("/editor/block-library.json", get(block_catalog))
         .route("/editor/app.js", get(script))
         .route("/editor/equation.js", get(equation_script))
         .route("/editor/transfer.js", get(transfer_script))
         .route("/editor/sampled-signal.js", get(sampled_signal_script))
         .route("/editor/history.js", get(history_script))
         .route("/editor/model.js", get(model_script))
+        .route("/editor/library.js", get(library_script))
         .route("/editor/layout.js", get(layout_script))
         .route("/editor/viewport.js", get(viewport_script))
         .route("/editor/navigation.js", get(navigation_script))
@@ -25,6 +27,13 @@ async fn dc_motor() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "application/json")],
         include_str!("../../../examples/dc_motor.json"),
+    )
+}
+
+async fn block_catalog() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        include_str!("../../../python/rt_sym/block_library.json"),
     )
 }
 
@@ -50,6 +59,13 @@ async fn model_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/model.js"),
+    )
+}
+
+async fn library_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/library.js"),
     )
 }
 

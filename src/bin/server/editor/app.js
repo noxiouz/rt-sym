@@ -5,9 +5,10 @@ import {
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   readDocument, readLibrarySections, rectangleBetween, rectanglesOverlap,
-  restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
-  sameInputDriver, setAppearance, setEntry, starters, wouldRecurse,
+  restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel,
+  sameInputDriver, setAppearance, setEntry, wouldRecurse,
 } from "./model.js";
+import { materializeStarter } from "./library.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
 import { sampledSignalEditor } from "./sampled-signal.js";
@@ -33,6 +34,7 @@ const workspace = inspectorPanel.parentElement;
 const monitor = byId("monitor");
 const scopeCount = byId("scope-count");
 const vectorWidth = byId("vector-width");
+const countFields = new Map([["channels", scopeCount], ["width", vectorWidth]]);
 const library = byId("block-library");
 const librarySection = byId("library-section");
 const librarySearch = byId("library-search");
@@ -102,6 +104,8 @@ let portAction = null;
 let pin = null;
 let librarySections;
 let savedLibrary = [];
+let starterCatalog = { sections: ["Basic", documentLibrarySection], starters: [], counts: {} };
+let starterCatalogStatus = "Loading starter catalog…";
 let sectionEdit = null;
 let branchEdit = null;
 let insertion = null;
@@ -320,8 +324,9 @@ byId("open-file").addEventListener("change", async (event) => {
     && draft === original && draftRevision === revision;
   try {
     const text = await file.text();
+    await starterCatalogReady;
     if (!current()) return;
-    const document = readDocument(text);
+    const document = readDocument(text, starterCatalog.sections);
     if (Object.keys(draft.definitions).length && !confirm("Replace the current draft with this file?")) return;
     setDocument(document, file.name);
     message(`Opened ${file.name}.`);
@@ -346,30 +351,21 @@ byId("save-document").addEventListener("click", () => {
   message(`Saved ${fileName}.`);
 });
 
-function validCount(field, label) {
-  const count = field.valueAsNumber;
-  if (Number.isSafeInteger(count) && count >= 1 && count <= 1000) return count;
-  placement = null;
-  updateTools();
-  message(`Enter a ${label} from 1 to 1000.`, true);
-  field.focus();
-  return null;
-}
-
-function starterDefinition(key) {
-  if (key === "scope") {
-    const count = validCount(scopeCount, "scope channel count");
-    return count === null ? null : scopeDefinition(count);
+function starterDefinition(key, reportError = true) {
+  const entry = starterCatalog.starters.find(starter => starter.id === key);
+  const field = countFields.get(entry?.count?.option);
+  try {
+    return materializeStarter(starterCatalog, key, field ? { [entry.count.option]: field.valueAsNumber } : {});
+  } catch (error) {
+    if (reportError) {
+      placement = null;
+      updateTools();
+      message(error.message, true);
+      field?.focus();
+    }
+    return null;
   }
-  if (key === "mux" || key === "demux") {
-    const width = validCount(vectorWidth, "vector width");
-    return width === null ? null : routingDefinition(key, width);
-  }
-  return starters[key];
 }
-
-const starterLabel = (key) =>
-  blockMarks.get(key)?.label ?? key[0].toUpperCase() + key.slice(1).replaceAll("_", " ");
 
 function canPlaceDefinition(key) {
   return Object.hasOwn(draft.definitions, key)
@@ -409,7 +405,7 @@ function sectionOption(name) {
 }
 
 function showLibrary(definitionId) {
-  librarySections = readLibrarySections(draft.definitions);
+  librarySections = readLibrarySections(draft.definitions, starterCatalog.sections);
   const selected = librarySection.value;
   librarySection.replaceChildren(...[...librarySections.values()].map(sectionOption));
   librarySection.value = librarySections.get(selected.toLowerCase()) ?? "Basic";
@@ -427,10 +423,10 @@ function showLibraryResults() {
   const matches = matchLibrary(query);
   const selected = librarySection.value;
   const starters = byId("starter-blocks");
-  const visibleStarters = starterLibrary.filter(({ id, label }) =>
-    query ? matches(id, label) : selected === "Basic");
-  starters.replaceChildren(...visibleStarters.map(({ id, label, definition }) =>
-    libraryButton("starter", id, definition, label, query ? "Basic · Starter" : "")));
+  const visibleStarters = starterCatalog.starters.filter(({ id, label, section }) =>
+    query ? matches(id, label) : selected === section);
+  starters.replaceChildren(...visibleStarters.map(({ id, label, definition, section }) =>
+    libraryButton("starter", id, definition, label, query ? `${section} · Starter` : "")));
   byId("starter-group").hidden = !visibleStarters.length;
 
   const definitions = document.createDocumentFragment();
@@ -462,10 +458,10 @@ function showLibraryResults() {
     placementPress = null;
     message("Placement cancelled.");
   }
-  byId("scope-options").hidden = !matching.has("scope");
-  byId("vector-options").hidden = !matching.has("mux") && !matching.has("demux");
+  const counts = new Set(visibleStarters.map(starter => starter.count?.option));
+  for (const [option, field] of countFields) field.closest("label").hidden = !counts.has(option);
   byId("library-status").textContent = visibleStarters.length || saved.childElementCount
-    ? "" : query ? "No matching blocks." : `No blocks in ${selected}.`;
+    ? "" : starterCatalogStatus || (query ? "No matching blocks." : `No blocks in ${selected}.`);
 }
 
 function libraryEntry(id) {
@@ -1473,15 +1469,8 @@ function checkInsertion(action) {
   return context;
 }
 
-function insertStarter(id, definition) {
-  if (id === "mux" || id === "demux") {
-    return vectorWidth.valueAsNumber === 1 ? routingDefinition(id, 1) : null;
-  }
-  return definition;
-}
-
 function insertionChoices(context) {
-  const sections = readLibrarySections(draft.definitions);
+  const sections = readLibrarySections(draft.definitions, starterCatalog.sections);
   const available = [];
   function add(candidate, definition, label, section) {
     if (!definition || definition.inputs.length !== 1 || definition.outputs.length !== 1) return;
@@ -1490,9 +1479,9 @@ function insertionChoices(context) {
     catch (failure) { error = failure.message; }
     available.push({ candidate, label, section, error });
   }
-  for (const { id, definition, label } of starterLibrary) {
-    const variant = insertStarter(id, definition);
-    add({ kind: "starter", id, definition: variant }, variant, label, "Basic");
+  for (const { id, label, section } of starterCatalog.starters) {
+    const variant = starterDefinition(id, false);
+    add({ kind: "starter", id, definition: variant }, variant, label, section);
   }
   for (const [id, definition] of entries(draft.definitions)) {
     add({ kind: "definition", id }, definition, identifierLabel(id),
@@ -2440,18 +2429,18 @@ const blockMarks = new Map([
   ["scope", { path: "M2 4H22V18H2Z M5 13H8L11 8L14 14L17 10H19" }],
   ["constant", { path: "M3 18V4 M3 18H21 M6 8H20" }],
   ["step", { path: "M3 18V4 M3 18H21 M5 14H11V7H20" }],
-  ["sine", { path: "M2 11C5 2 9 2 12 11S19 20 22 11", label: "Sine" }],
-  ["sampled_signal", { path: "M2 16L9 6L15 13L22 8M2 15v2M9 5v2M15 12v2M22 7v2", label: "Sampled Signal" }],
+  ["sine", { path: "M2 11C5 2 9 2 12 11S19 20 22 11" }],
+  ["sampled_signal", { path: "M2 16L9 6L15 13L22 8M2 15v2M9 5v2M15 12v2M22 7v2" }],
   ["signed_sum", { text: "Σ" }],
   ["gain", { path: "M4 4L20 11 4 18Z" }],
   ["saturation", { path: "M2 18H7L17 4H22" }],
-  ["dead_zone", { path: "M2 18L8 11H16L22 4", label: "Dead Zone" }],
-  ["pid", { path: "M2 19H22M2 19V3M5 16H7C9 16 9 5 12 5C14 5 14 14 17 13C18 12 19 11 22 11", label: "PID" }],
-  ["mux", { path: "M2 4H7L14 11H22M2 11H14M2 18H7L14 11", label: "Mux" }],
-  ["demux", { path: "M2 11H10L17 4H22M10 11H22M10 11L17 18H22", label: "Demux" }],
-  ["transport_delay", { path: "M2 10H5V3H11V10H15M8 21H11V14H17V21H22", label: "Transport Delay" }],
-  ["unit_delay", { text: "z⁻¹", label: "Unit Delay" }],
-  ["transfer_function", { fraction: true, label: "Transfer Function" }],
+  ["dead_zone", { path: "M2 18L8 11H16L22 4" }],
+  ["pid", { path: "M2 19H22M2 19V3M5 16H7C9 16 9 5 12 5C14 5 14 14 17 13C18 12 19 11 22 11" }],
+  ["mux", { path: "M2 4H7L14 11H22M2 11H14M2 18H7L14 11" }],
+  ["demux", { path: "M2 11H10L17 4H22M10 11H22M10 11L17 18H22" }],
+  ["transport_delay", { path: "M2 10H5V3H11V10H15M8 21H11V14H17V21H22" }],
+  ["unit_delay", { text: "z⁻¹" }],
+  ["transfer_function", { fraction: true }],
   ["integrator", { text: "∫" }],
   ["differentiator", { text: "d/dt", compact: true }],
 ]);
@@ -2500,8 +2489,9 @@ function blockIcon(definition, compact = false) {
 
 function blockType(definition, id) {
   const width = routingWidth(definition);
+  const starter = width && starterCatalog.starters.find(entry => entry.id === definition.operation);
   const label = definition.kind === "built_in"
-    ? (width ? `${blockMarks.get(definition.operation).label} · ${width} ${width === 1 ? "lane" : "lanes"}`
+    ? (width ? `${starter?.label ?? definition.operation} · ${width} ${width === 1 ? "lane" : "lanes"}`
       : definition.operation.replaceAll("_", " ")) : `${definition.kind} · ${id}`;
   const row = element("p", undefined, "block-type");
   const icon = blockIcon(definition);
@@ -3649,8 +3639,9 @@ async function loadStartupExample() {
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const text = await response.text();
+    await starterCatalogReady;
     if (!current()) return;
-    setDocument(readDocument(text), "dc_motor.json");
+    setDocument(readDocument(text, starterCatalog.sections), "dc_motor.json");
     viewport.classList.add("dc-motor-example");
     for (const [control, initial, suggested] of settings) {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
@@ -3665,9 +3656,33 @@ async function loadStartupExample() {
 
 new ResizeObserver(scheduleWires).observe(viewport);
 
-const starterLibrary = Object.entries({
-  ...starters, mux: routingDefinition("mux", 2), demux: routingDefinition("demux", 2), scope: scopeDefinition(2),
-}).map(([id, definition]) => ({ id, definition, label: starterLabel(id) }));
+async function loadStarterCatalog() {
+  try {
+    const data = await request("/editor/block-library.json");
+    if (!Array.isArray(data.sections) || !Array.isArray(data.starters)
+        || [...countFields.keys()].some(option => !data.counts?.[option])) {
+      throw new Error("Invalid starter catalog.");
+    }
+    starterCatalog = data;
+    for (const [option, field] of countFields) {
+      const spec = starterCatalog.counts[option];
+      field.min = spec.min;
+      field.max = spec.max;
+      field.step = 1;
+      field.value = spec.default;
+      field.closest("label").querySelector("span").textContent = spec.label;
+    }
+    starterCatalogStatus = "";
+  } catch (error) {
+    starterCatalogStatus = `Could not load the starter catalog. ${error.message}`;
+  }
+  if (!run) {
+    showLibrary(currentGraph().definitionId);
+    updateTools();
+  }
+}
+
+const starterCatalogReady = loadStarterCatalog();
 const authoring = library.querySelector(".library-authoring");
 const newTransfer = button(undefined, (event) => openDefinition(transfers, event.currentTarget));
 newTransfer.id = "new-transfer";

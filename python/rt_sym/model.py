@@ -11,6 +11,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Iterable, Mapping, Optional, Union
 
+from .library import BlockLibrary, _starter_definition
+
 Endpoint = tuple[str, str]
 
 
@@ -110,6 +112,26 @@ class Diagram:
     def __init__(self) -> None:
         self.root = Graph()
         self._data = {"version": 1, "definitions": {}, "root": self.root._data}
+
+    @property
+    def library(self) -> BlockLibrary:
+        """Discover the shared starters and definitions in this diagram."""
+        return BlockLibrary(self._data["definitions"])
+
+    def add_starter(
+        self,
+        name: str,
+        id: str,
+        *,
+        parameters: Optional[Mapping[str, float]] = None,
+        initial_state: Optional[Mapping[str, float]] = None,
+        **counts: int,
+    ) -> None:
+        """Add a fresh starter definition, with optional defaults and count."""
+        if not isinstance(name, str):
+            raise ValueError("definition identifier must be a string")
+        definition = _starter_definition(id, parameters, initial_state, counts)
+        _insert(self._data["definitions"], name, definition)
 
     def add_builtin(
         self,

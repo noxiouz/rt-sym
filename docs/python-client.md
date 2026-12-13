@@ -87,6 +87,32 @@ Add a filtered PID with `diagram.add_builtin("controller", "pid", inputs=["u"], 
 
 Use `diagram.add_mux("pack", width=2)` and `diagram.add_demux("unpack", width=2)` to define vector ports. The helpers accept widths from 1 to 1,000 and save ordered lane names as ordinary declarations. Connect the Mux output `y` to the Demux input `u` with one ordinary graph connection. The scalar ports are `u1`, `u2` on the Mux and `y1`, `y2` on the Demux. Bind the vector ports through subsystems with ordinary endpoints. A width-one vector still requires a compatible vector input or a flexible sink such as Scope.
 
+### Browse the block library
+
+The browser and the Python package use the same catalog. The Python library is available offline. Use `diagram.library.sections()` to list the standard and custom sections, including empty standard sections. Filter entries by section or by `kind="starter"` or `kind="definition"`. Use `get(kind, id)` for an exact identifier in the chosen namespace. Retrieved declarations are detached copies.
+
+```python
+from rt_sym import Diagram
+
+diagram = Diagram()
+for entry in diagram.library.entries(section="Basic", kind="starter"):
+    print(entry.id, entry.label)
+
+diagram.add_starter("source", "constant", parameters={"value": 2})
+diagram.add_starter("meter_gain", "gain", parameters={"gain": 2})
+diagram.add_starter("plot", "scope", channels=3)
+diagram.root.add_instance("source", "source")
+diagram.root.add_instance("meter", "meter_gain", parameters={"gain": 3})
+diagram.root.add_instance("plot", "plot")
+diagram.root.connect(("source", "y"), ("meter", "u"))
+diagram.root.connect(("meter", "y"), ("plot", "in1"))
+diagram.save("meter-diagram.json")
+```
+
+Open `meter-diagram.json` in the browser. The meter uses its instance gain of 3. Another instance of the same definition starts with the definition default of 2. The third Scope input is available for wiring.
+
+`add_starter` creates a fresh definition with the starter defaults. Optional `parameters` and `initial_state` mappings override declared defaults. Set a Scope's `channels` or a Mux or Demux's `width` to an integer from 1 to 1,000. Each defaults to 2. The corresponding catalog entry has its option name and bounds in `entry.count`.
+
 ### Reuse a saved definition
 
 Use `diagram.to_dict()["definitions"]` to find exact definition IDs in a saved diagram. Pass one of those IDs to `add_instance` to reuse the definition within the same document. For the [DC motor example](dc-motor.md), start the server as shown above and run this from the repository root.

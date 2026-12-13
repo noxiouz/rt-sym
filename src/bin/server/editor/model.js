@@ -19,20 +19,19 @@ export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGr
 export const layoutMargin = { x: 30, y: 28 };
 export const maxLayoutCoordinate = 1_000_000;
 export const documentLibrarySection = "Document definitions";
-export const defaultLibrarySections = ["Basic", "Electrical", "Hydraulics", "Servers", documentLibrarySection];
-const builtinLibrarySections = new Map(defaultLibrarySections.map(name => [name.toLowerCase(), name]));
+const sectionIndex = (names) => new Map(names.map(name => [name.toLowerCase(), name]));
 
-export function librarySectionName(value, sections = builtinLibrarySections) {
+export function librarySectionName(value, sections) {
   if (typeof value !== "string" || /[\r\n\v\f\u0085\u2028\u2029]/u.test(value)) return null;
   const name = value.trim();
   let length = 0;
   for (const _ of name) if (++length > 48) return null;
-  const canonical = sections.get(name.toLowerCase()) ?? name;
-  return canonical === documentLibrarySection ? "" : canonical;
+  const key = name.toLowerCase();
+  return key === documentLibrarySection.toLowerCase() ? "" : sections?.get(key) ?? name;
 }
 
-export function readLibrarySections(definitions) {
-  const sections = new Map(builtinLibrarySections);
+export function readLibrarySections(definitions, builtins = []) {
+  const sections = sectionIndex(builtins);
   for (const [, definition] of entries(definitions)) {
     const name = librarySectionName(definition.library_section, sections);
     if (name) sections.set(name.toLowerCase(), name);
@@ -251,34 +250,6 @@ export function checkSampledSignalEdit(document, id, previous, next) {
       }
     }
   }
-}
-
-export const starters = {
-  constant: builtin("constant", [], { value: 1 }),
-  step: builtin("step", [], { time: 0, before: 0, after: 1 }),
-  sine: builtin("sine", [], { amplitude: 1, frequency: 1, phase: 0, offset: 0 }),
-  signed_sum: builtin("signed_sum", ["a", "b"], { a: 1, b: -1 }),
-  gain: builtin("gain", ["u"], { gain: 1 }),
-  saturation: builtin("saturation", ["u"], { lower: -1, upper: 1 }),
-  dead_zone: builtin("dead_zone", ["u"], { lower: -1, upper: 1 }),
-  pid: builtin("pid", ["u"], { kp: 1, ki: 0, kd: 0, tau: 0.1 }, { integral: 0, filter: 0 }),
-  transport_delay: builtin("transport_delay", ["u"], { delay: 1, initial: 0 }),
-  unit_delay: builtin("unit_delay", ["u"], { initial: 0 }),
-  integrator: builtin("integrator", ["u"], {}, { x: 0 }),
-  differentiator: builtin("differentiator", ["u"], {}),
-};
-
-export function scopeDefinition(count) {
-  return { ...builtin("scope", Array.from({ length: count }, (_, index) => `in${index + 1}`), {}), outputs: [] };
-}
-
-export function routingDefinition(operation, width) {
-  if (!Number.isSafeInteger(width) || width < 1 || width > 1000) {
-    throw new Error("Enter a vector width from 1 to 1000.");
-  }
-  const mux = operation === "mux";
-  const lanes = Array.from({ length: width }, (_, index) => (mux ? "u" : "y") + (index + 1));
-  return { ...builtin(operation, mux ? lanes : ["u"], {}), outputs: mux ? ["y"] : lanes };
 }
 
 export function routingWidth(definition) {
@@ -748,12 +719,12 @@ function checkAppearance(item, field, read) {
 const names = (value) => Array.isArray(value) && value.every((name) => typeof name === "string");
 const numbers = (value) => object(value) && Object.values(value).every(Number.isFinite);
 
-export function readDocument(text) {
+export function readDocument(text, builtins = []) {
   const document = JSON.parse(text);
   if (!object(document) || document.version !== 1 || !object(document.definitions)) {
     throw new Error("Open a version-1 rt-sym diagram.");
   }
-  const sections = new Map(builtinLibrarySections);
+  const sections = sectionIndex(builtins);
   for (const [id, definition] of entries(document.definitions)) {
     if (!object(definition) || !names(definition.inputs) || !names(definition.outputs) ||
         !numbers(definition.parameters) || !numbers(definition.initial_state) ||

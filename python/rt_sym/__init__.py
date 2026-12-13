@@ -15,12 +15,13 @@ from .client import (
     Snapshot,
     TraceResetError,
 )
+from .library import BlockLibrary, LibraryEntry, StarterCount
 from .model import Diagram, Endpoint, Graph
 from .transport import ClientError, ProtocolError, ServerError, TransportError
 
 __all__ = [
-    "Batch", "BatchInterrupted", "BatchSuperseded", "Client", "ClientError",
+    "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
     "Controller", "Cursor", "Diagram", "Endpoint", "Graph",
-    "Observer", "ProtocolError", "QualifiedName", "RunFailed", "Sample",
-    "SamplePage", "ServerError", "Snapshot", "TraceResetError", "TransportError",
+    "LibraryEntry", "Observer", "ProtocolError", "QualifiedName", "RunFailed", "Sample",
+    "SamplePage", "ServerError", "Snapshot", "StarterCount", "TraceResetError", "TransportError",
 ]

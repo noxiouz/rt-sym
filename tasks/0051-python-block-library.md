@@ -1,6 +1,6 @@
 # 0051 · Use the block library from Python
 
-**Status** Open
+**Status** Done
 
 **Dependencies** [0009](0009-python-client.md), [0015](0015-block-library-panel.md), [0034](0034-mux-demux-vector-wires.md), and [0047](0047-library-sections.md).
 
@@ -14,9 +14,9 @@ Discover, inspect and place the same starters and reusable document definitions 
 
 ## Proposed approach
 
-Store starter definitions, labels, sections and count options in one JSON catalog packaged with Python and embedded in the editor server. Maintaining separate tables could make identical selections produce different models. Load the packaged resource offline in Python. The editor uses the same catalog and combines it with the current document's reusable definitions and section assignments.
+Keep one ordered JSON catalog in the Python package and explicitly include it in the wheel. Python reads it offline with the standard library. The server embeds the same file as a static editor asset. Separate tables would let defaults drift. Use the catalog for browser labels, count controls, ordinary placement and insertion on a branch. Keep icons and authoring forms in the editor.
 
-Expose detached library entries by section and exact ID, with separate starter and definition kinds. A starter can create a named document definition with its own defaults. Placing a document definition reuses its ID, with optional instance overrides. Keep the current low-level builders. Scope channel count and Mux/Demux width use the same defaults and bounds as the editor. Equation, Transfer Function and Sampled Signal authoring retain their builders and forms.
+Expose detached declarations by section, kind and exact ID. Apply the editor's section normalization without editing the document. Include unused definitions and empty standard sections. A starter creates a new named version-1 definition with optional changes to declared parameter and state defaults. Reject duplicate names and invalid options before insertion. `Graph.add_instance` reuses a definition with optional instance overrides. Scope count and Mux/Demux width default to 2 and accept integers from 1 through 1,000. Generate numbered ports in numerical order. Keep low-level builders and existing equation, Transfer Function and Sampled Signal builders and forms.
 
 Illustrative API
 
@@ -30,5 +30,10 @@ d.root.add_instance("meter", "meter_gain", parameters={"gain": 3})
 
 ## Acceptance criteria
 
-- [ ] From an installed Python wheel outside the checkout, list starters offline, inspect detached declarations and build definitions. Compare the installed and served catalog, all default browser placements, and nondefault Scope and vector sizes. Invalid sizes leave the model unchanged.
-- [ ] Inspect and reuse `Speed control` from the saved motor with its original inputs. Match its original accepted output through a headless run. Round-trip definitions and sections through Chrome, including punctuation and a starter/document ID collision. Verify separate defaults and overrides and unchanged low-level API behavior. [Motor reference](../docs/dc-motor.md#headless-verification)
+- [x] From a wheel installed outside the checkout, list sections and starters offline and verify detached declarations. Compare the installed and served catalog and every default browser placement. Compare Scope, Mux and Demux at sizes 1, 12 and 1,000, including ordered ports. Invalid sizes, options and duplicate definition names leave the model unchanged.
+- [x] Reuse `Speed control` from the saved motor with its original inputs. At RK4 index 384 both outputs are within 1e−12 A of 0.3623003697046538 A. Round-trip definitions and sections through Chrome, including punctuation and a starter/document ID collision. Verify separate defaults and overrides, and unchanged low-level builders and browser authoring. [Motor reference](../docs/dc-motor.md#headless-verification)
+
+## Verification
+
+- The isolated Python 3.9 wheel worked offline and contained the same catalog bytes served to Chrome. All 15 browser defaults and all 3,000 configurable declarations matched the previous editor declarations. Chrome checked ordered ports at sizes 1, 12 and 1,000 and one-lane branch insertion. Invalid options left the draft unchanged. [Python library workflow](../docs/python-client.md#browse-the-block-library)
+- Chrome round trips preserved exact IDs, custom sections, and the distinction between definition defaults and instance overrides. Both motor speed controllers matched for all 385 RK4 samples and produced 0.3623003697046538 A at index 384. The locked build, formatting, strict Clippy, 78 JavaScript, 145 Rust, 43 Python and three benchmark validation tests passed.

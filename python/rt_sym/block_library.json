@@ -1,0 +1,328 @@
+{
+  "sections": [
+    "Basic",
+    "Electrical",
+    "Hydraulics",
+    "Servers",
+    "Document definitions"
+  ],
+  "counts": {
+    "width": {
+      "label": "Mux and Demux width",
+      "default": 2,
+      "min": 1,
+      "max": 1000
+    },
+    "channels": {
+      "label": "Scope channels",
+      "default": 2,
+      "min": 1,
+      "max": 1000
+    }
+  },
+  "starters": [
+    {
+      "id": "constant",
+      "label": "Constant",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "constant",
+        "inputs": [],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "value": 1
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "step",
+      "label": "Step",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "step",
+        "inputs": [],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "time": 0,
+          "before": 0,
+          "after": 1
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "sine",
+      "label": "Sine",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "sine",
+        "inputs": [],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "amplitude": 1,
+          "frequency": 1,
+          "phase": 0,
+          "offset": 0
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "signed_sum",
+      "label": "Signed sum",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "signed_sum",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "a": 1,
+          "b": -1
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "gain",
+      "label": "Gain",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "gain",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "gain": 1
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "saturation",
+      "label": "Saturation",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "saturation",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "lower": -1,
+          "upper": 1
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "dead_zone",
+      "label": "Dead Zone",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "dead_zone",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "lower": -1,
+          "upper": 1
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "pid",
+      "label": "PID",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "pid",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "kp": 1,
+          "ki": 0,
+          "kd": 0,
+          "tau": 0.1
+        },
+        "initial_state": {
+          "integral": 0,
+          "filter": 0
+        }
+      }
+    },
+    {
+      "id": "transport_delay",
+      "label": "Transport Delay",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "transport_delay",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "delay": 1,
+          "initial": 0
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "unit_delay",
+      "label": "Unit Delay",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "unit_delay",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "initial": 0
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "integrator",
+      "label": "Integrator",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "integrator",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {},
+        "initial_state": {
+          "x": 0
+        }
+      }
+    },
+    {
+      "id": "differentiator",
+      "label": "Differentiator",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "differentiator",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "mux",
+      "label": "Mux",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "mux",
+        "inputs": [
+          "u1",
+          "u2"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {},
+        "initial_state": {}
+      },
+      "count": {
+        "option": "width",
+        "side": "inputs",
+        "prefix": "u"
+      }
+    },
+    {
+      "id": "demux",
+      "label": "Demux",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "demux",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y1",
+          "y2"
+        ],
+        "parameters": {},
+        "initial_state": {}
+      },
+      "count": {
+        "option": "width",
+        "side": "outputs",
+        "prefix": "y"
+      }
+    },
+    {
+      "id": "scope",
+      "label": "Scope",
+      "section": "Basic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "scope",
+        "inputs": [
+          "in1",
+          "in2"
+        ],
+        "outputs": [],
+        "parameters": {},
+        "initial_state": {}
+      },
+      "count": {
+        "option": "channels",
+        "side": "inputs",
+        "prefix": "in"
+      }
+    }
+  ]
+}

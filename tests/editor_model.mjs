@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, defaultLibrarySections, documentLibrarySection,
+  branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection,
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
-  readDocument, readLibrarySections, routingDefinition,
+  readDocument as parseDocument, readLibrarySections,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setAppearance, setEntry, starters, transferDefinition, wire,
+  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
+import { materializeStarter } from "../src/bin/server/editor/library.js";
+import catalog from "../python/rt_sym/block_library.json" with { type: "json" };
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "../src/bin/server/editor/layout.js";
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
@@ -21,6 +23,35 @@ import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materializeStarter(catalog, id)]));
+const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
+const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
+const readDocument = (text) => parseDocument(text, catalog.sections);
+
+test("browser materializes all shipped starters and enforces counted options without mutating the catalog", () => {
+  assert.deepEqual(catalog.starters.map(({ id }) => id), [
+    "constant", "step", "sine", "signed_sum", "gain", "saturation", "dead_zone", "pid", "transport_delay",
+    "unit_delay", "integrator", "differentiator", "mux", "demux", "scope",
+  ]);
+  for (const entry of catalog.starters) {
+    const definition = materializeStarter(catalog, entry.id);
+    assert.deepEqual(definition, entry.definition);
+    definition.inputs.push("untouched");
+    definition.parameters.future = 3;
+    assert.deepEqual(materializeStarter(catalog, entry.id), entry.definition);
+    if (!entry.count) continue;
+    const { option, side, prefix } = entry.count;
+    for (const n of [1, 12, 1000]) {
+      const resized = materializeStarter(catalog, entry.id, { [option]: n });
+      assert.deepEqual(resized[side], Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`));
+    }
+    for (const invalid of [0, 1001, 1.5, true, null, "12", Infinity]) {
+      assert.throws(() => materializeStarter(catalog, entry.id, { [option]: invalid }), /must be an integer/);
+    }
+  }
+  assert.throws(() => materializeStarter(catalog, "gain", { width: 2 }), /does not accept width/);
+  assert.throws(() => materializeStarter(catalog, "Gain"), /Unknown starter/);
+});
 
 test("branch insertion prepares a fresh starter or exact reused definition and changes one ordered edge", () => {
   const model = emptyDocument();
@@ -230,8 +261,8 @@ test("library sections normalize imported names, preserve extensions, and leave 
   assert.deepEqual(Object.values(draft.definitions).map(def => def.library_section),
     ["Pilot drives", "Pilot drives", "Basic", "Electrical", undefined, undefined, undefined, undefined]);
   assert(Object.values(draft.definitions).every(def => def.future));
-  const sections = readLibrarySections(draft.definitions);
-  assert.deepEqual([...sections.values()], [...defaultLibrarySections, "Pilot drives"]);
+  const sections = readLibrarySections(draft.definitions, catalog.sections);
+  assert.deepEqual([...sections.values()], [...catalog.sections, "Pilot drives"]);
   assert.equal(librarySectionName(" pilot DRIVES ", sections), "Pilot drives");
   assert.equal(librarySectionName(documentLibrarySection.toUpperCase(), sections), "");
   assert.equal(librarySectionName("🛠".repeat(48)), "🛠".repeat(48));
