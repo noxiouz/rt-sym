@@ -116,15 +116,18 @@ impl Feed {
         }
     }
 
-    pub fn metadata(&self) -> Vec<u8> {
+    pub fn metadata(&self, control: bool) -> Vec<u8> {
         #[derive(Serialize)]
         struct Metadata<'a> {
             status: &'static str,
             names: Option<&'a Names>,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            control: bool,
         }
         serde_json::to_vec(&Metadata {
             status: self.status(),
             names: self.names.as_ref(),
+            control,
         })
         .expect("native names are JSON strings")
     }
@@ -252,7 +255,7 @@ mod tests {
         assert_eq!(feed.samples(Some(0)), expected[1]);
         assert!(feed.samples(Some(4)).is_empty());
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&feed.metadata()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&feed.metadata(false)).unwrap(),
             serde_json::json!({
                 "status": "ended",
                 "names": {

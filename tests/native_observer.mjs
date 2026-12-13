@@ -89,3 +89,16 @@ test("shared plot draws a line only between adjacent captures and marks isolated
   assert.ok(recorded[1][1] - recorded[0][1] < 2);
   assert.ok(recorded[2][1] - recorded[1][1] > 500);
 });
+
+test("owner revision orders authority even at an unchanged accepted capture", async () => {
+  const { mergeAuthority } = await import("../src/bin/observe_native/samples.js");
+  const old = { revision: 3, link: "live", granted: true, leased: true, mode: "paused", leaseRevision: 1 };
+  const revoked = { ...old, revision: 4, granted: false, leased: false, leaseRevision: 0 };
+  assert.deepEqual(mergeAuthority(old, revoked), revoked);
+  assert.deepEqual(mergeAuthority(revoked, old), revoked);
+  const resumed = { ...revoked, revision: 5, mode: "running" };
+  assert.deepEqual(mergeAuthority(resumed, revoked), resumed);
+  const closed = { ...resumed, link: "lost" };
+  assert.deepEqual(mergeAuthority(resumed, closed), closed);
+  assert.deepEqual(mergeAuthority(closed, resumed), closed);
+});

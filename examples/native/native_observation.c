@@ -84,23 +84,36 @@ static int append_names(rt_sym_observation *feed, uint32_t kind, size_t count) {
     return 1;
 }
 
-int rt_sym_observe_capture(rt_sym_observation *feed, const rt_sym_model *model) {
-    if (!feed || model != feed->model || feed->next_index > MAX_INDEX) return -1;
-    transport *pipe = &feed->pipe;
-    uint8_t *row = pipe->rows + (RING_SIZE + feed->writer) * pipe->row_len;
-    uint64_t index = feed->next_index++;
+static int read_boundary(const rt_sym_observation *feed, uint64_t index, uint8_t *row) {
     double time;
-    if (feed->api.time(model, &time) != RT_SYM_OK || !isfinite(time)) return -1;
+    if (feed->api.time(feed->model, &time) != RT_SYM_OK || !isfinite(time)) return 0;
     put_integer(row, index, 8);
     put_double(row + 8, time);
     for (size_t i = 0; i < feed->signals + feed->states; ++i) {
         double value;
         int is_signal = i < feed->signals;
-        if (feed->api.value(model, is_signal ? RT_SYM_SIGNAL : RT_SYM_STATE,
+        if (feed->api.value(feed->model, is_signal ? RT_SYM_SIGNAL : RT_SYM_STATE,
                             is_signal ? i : i - feed->signals, &value) != RT_SYM_OK ||
-            !isfinite(value)) return -1;
+            !isfinite(value)) return 0;
         put_double(row + 16 + 8 * i, value);
     }
+    return 1;
+}
+
+size_t rt_sym_observe_row_size(const rt_sym_observation *feed) {
+    return feed ? feed->pipe.row_len : 0;
+}
+
+int rt_sym_observe_boundary(const rt_sym_observation *feed, uint8_t *row, size_t size) {
+    return feed && row && size == feed->pipe.row_len && feed->next_index != 0 &&
+        read_boundary(feed, feed->next_index - 1, row);
+}
+
+int rt_sym_observe_capture(rt_sym_observation *feed, const rt_sym_model *model) {
+    if (!feed || model != feed->model || feed->next_index > MAX_INDEX) return -1;
+    transport *pipe = &feed->pipe;
+    uint8_t *row = pipe->rows + (RING_SIZE + feed->writer) * pipe->row_len;
+    if (!read_boundary(feed, feed->next_index++, row)) return -1;
 
     unsigned head = atomic_load_explicit(&pipe->head, memory_order_relaxed);
     int queued = head - atomic_load_explicit(&pipe->tail, memory_order_acquire) < RING_SIZE;

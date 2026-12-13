@@ -1,6 +1,6 @@
 # 0058 · Pause and single-step an opted-in native host
 
-**Status** Open
+**Status** Done
 
 **Dependencies** [0013](0013-standalone-export.md) and [0057](0057-observe-native-host.md).
 
@@ -14,13 +14,19 @@ Offer Pause and Step in the browser when a cooperating native host explicitly gr
 
 ## Proposed approach
 
-Add an opt-in bidirectional channel separate from plot delivery. The loopback companion checks a separate control credential and renewable lease. The handle's owner thread checks its grant and services a bounded mailbox even while paused. It alone calls the ABI and chooses the solver and interval. Direct companion calls would bypass host scheduling. Hide controls for view-only attachments.
+Use a private inherited socket pair for opt-in control alongside the existing telemetry pipe. Sharing plot delivery could stall commands. The loopback companion checks a separate control credential and one renewable lease. The owner services a bounded mailbox even while paused. It alone calls ABI v1 and selects the solver and interval. Hide Pause and Step for view-only attachments.
 
-Pause acknowledges an accepted boundary. Step issues one ABI call while paused. Success accepts one step and stays paused. Failure reports the error at the prior endpoint. Allow one pending request. A retry returns its status without repeating a step. Send mode and snapshot acknowledgements tied to session, lease, request and accepted capture index. After acknowledgement or revocation, reject older live plot and mode observations, even at the same index if their control revision is older.
+Pause acknowledges an accepted boundary. Step attempts one ABI call while paused. Success accepts one step and stays paused. Failure reports the prior endpoint. Allow one pending numbered request per lease. Cache its result for retries and reject stale request numbers. Receipts carry session, grant, lease, request, owner revision and accepted snapshot. Use the owner revision to order mode and permissions. Older plot rows may enter history, but only a strictly newer capture can replace the acknowledged live snapshot.
 
-Revocation, lease expiry or companion loss cancels unstarted commands. An in-flight step can finish. On browser loss the lease expires and the host keeps its running or paused mode. The host can resume locally or grant fresh control. The commands apply only to the authorized native session.
+The owner checks the current grant, lease and its own monotonic deadline before starting each command. Revocation, expiry or control link loss cancels unstarted commands. An in-flight step may finish. The host keeps its mode on loss. Local Resume clears the existing grant and lease. Regrant issues fresh control authority. The read-only launch, ABI and Python observer stay unchanged.
 
 ## Acceptance criteria
 
-- [ ] In Chrome, with plot delivery stalled, pause an external host and Step once at the host's interval. Verify the acknowledgement matches the accepted boundary. Drop its reply and retry without an extra step. Deliver old telemetry after success and revocation and check current values, mode and permissions stay correct.
-- [ ] Force a failed step and confirm state stays fixed. In a Pause-and-Step session, verify remote Resume is absent and refused, and local Resume restores scheduling. Check hidden controls and rejected requests for view-only users, wrong credentials, queued-command revocation and disconnect while paused. Verify local recovery and rejection of requests from a previous lease. [Native host contract](../docs/standalone-export.md#c-abi-version-1)
+- [x] In Chrome, pause a running motor at host boundary 384 and step to 385 at `1/1024` s with telemetry and a plot response held. Retry a lost reply from the same lease without an extra step. Test concurrent tabs and delayed older requests. After success and revocation, deliver old plot and same-index mode data and verify the live readout and authority stay current.
+- [x] At `1/1024` s, fail the step from host boundary 511 in the overflow fixture. Verify the unchanged time, state and capture and one attempt on retry with plotting held. Reject view-only or wrong credentials and remote Resume. Check owner-side expiry under a held control link, pending revocation, disconnect while paused, local Resume and regrant, and stale leases. [Overflow fixture](../tests/fixtures/dead_zone_overflow.json), [Native host contract](../docs/standalone-export.md#c-abi-version-1)
+
+## Verification
+
+- With telemetry and a plot reply held, Chrome paused at the motor's host boundary 384 and accepted one Step to 385 at 0.3759765625 s. Retrying the lost reply reused the outcome without another ABI call. The overflow test made one failed attempt with ABI status 3 at boundary 511 and kept the snapshot at 0.4990234375 s. [Host workflow](../docs/standalone-export.md#pause-and-step-an-opted-in-host)
+- Concurrent tabs, overlapping retries, delayed requests and same-index replies could neither repeat a step nor restore revoked authority. macOS and Linux verified owner-side expiry and revocation of queued commands, loss while paused, local Resume and regrant, rejected remote Resume, and the read-only workflow.
+- The 256-axis run matched 298,496 values across both solvers. The locked build, formatting, strict Clippy, 158 Rust, 95 JavaScript, 49 Python and three benchmark validation tests passed. The opt-in Wasm integration and nine release CPU/Metal comparisons passed.

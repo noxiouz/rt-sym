@@ -1412,3 +1412,62 @@ fn native_observation_recovers_latest_after_a_stalled_pipe_and_survives_reader_l
         }
     }
 }
+
+#[test]
+fn native_control_is_owner_ordered_idempotent_and_bounded_by_the_lease() {
+    let root = Scratch::new();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let host = root.0.join("control-host");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let mut build = Command::new(compiler);
+    build
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread"])
+        .arg("-I")
+        .arg(checkout.join("src/standalone"))
+        .arg("-I")
+        .arg(checkout.join("examples/native"))
+        .arg(checkout.join("tests/fixtures/native_control_host.c"))
+        .arg(checkout.join("examples/native/native_observation.c"))
+        .arg(checkout.join("examples/native/native_control.c"))
+        .arg("-o")
+        .arg(&host)
+        .arg("-lm");
+    if cfg!(target_os = "linux") {
+        build.arg("-ldl");
+    }
+    checked(&mut build);
+    for (name, source) in [
+        ("motor", include_str!("../examples/dc_motor.json")),
+        ("overflow", include_str!("fixtures/dead_zone_overflow.json")),
+    ] {
+        let document = Document::from_json(source).unwrap();
+        let library = export_native(&document, root.0.join(name)).unwrap();
+        for solver in ["euler", "rk4"] {
+            checked(Command::new(&host).arg(&library).args([solver, name]));
+        }
+    }
+}
+
+#[test]
+fn native_control_rejects_an_uninherited_or_non_socket_descriptor() {
+    use std::process::Stdio;
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_rt-sym-observe-native"))
+        .args(["--control-fd", "120"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("inherited stream socket"));
+
+    // The shell opens descriptor 3 as a file without involving a Tokio FD.
+    let output = Command::new("sh")
+        .args(["-c", r#"exec 3</dev/null; exec "$1" --control-fd 3"#, "sh"])
+        .arg(env!("CARGO_BIN_EXE_rt-sym-observe-native"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("inherited stream socket"));
+}

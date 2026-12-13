@@ -1,11 +1,16 @@
-//! Loopback-only read service for an external C host's observation pipe.
+//! Loopback observation and optional control for an external C host.
+#[path = "observe_native/control.rs"]
+mod control;
 #[path = "observe_native/feed.rs"]
 mod feed;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::{routing::get, Router};
+use axum::{
+    routing::{get, post},
+    Router,
+};
 use feed::{Feed, MAX_INDEX};
 use serde::Deserialize;
 use std::io::{self, Write};
@@ -18,24 +23,32 @@ struct Observer {
     session: String,
     credential: String,
     feed: Mutex<Feed>,
+    control: Option<Arc<control::Control>>,
+}
+
+fn credential_matches(headers: &HeaderMap, credential: &str) -> bool {
+    let Some(bearer) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+    else {
+        return false;
+    };
+    secret_matches(bearer, credential)
+}
+
+fn secret_matches(candidate: &str, credential: &str) -> bool {
+    candidate.len() == credential.len()
+        && candidate
+            .bytes()
+            .zip(credential.bytes())
+            .fold(0, |result, (left, right)| result | (left ^ right))
+            == 0
 }
 
 impl Observer {
     fn permits(&self, session: &str, headers: &HeaderMap) -> bool {
-        let Some(bearer) = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-        else {
-            return false;
-        };
-        session == self.session
-            && bearer.len() == self.credential.len()
-            && bearer
-                .bytes()
-                .zip(self.credential.bytes())
-                .fold(0, |result, (left, right)| result | (left ^ right))
-                == 0
+        session == self.session && credential_matches(headers, &self.credential)
     }
 }
 
@@ -49,6 +62,10 @@ fn responses(observer: Arc<Observer>) -> Router {
         .route(
             "/native-observer/samples.js",
             get(|| async { javascript(include_str!("observe_native/samples.js")) }),
+        )
+        .route(
+            "/native-observer/control.js",
+            get(|| async { javascript(include_str!("observe_native/control.js")) }),
         )
         .route(
             "/native-observer/style.css",
@@ -74,6 +91,14 @@ fn responses(observer: Arc<Observer>) -> Router {
             "/observer/style.css",
             get(|| async { styles(include_str!("server/observer/style.css")) }),
         )
+        .route("/v1/native/{session}/host", get(control::host_status))
+        .route("/v1/native/{session}/control/lease", post(control::lease))
+        .route("/v1/native/{session}/control/renew", post(control::renew))
+        .route(
+            "/v1/native/{session}/control/command",
+            post(control::command),
+        )
+        .layer(DefaultBodyLimit::max(1024))
         .route("/v1/native/{session}/metadata", get(metadata))
         .route("/v1/native/{session}/samples", get(samples))
         .with_state(observer)
@@ -119,7 +144,11 @@ async fn metadata(
     }
     (
         [(header::CONTENT_TYPE, "application/json")],
-        observer.feed.lock().unwrap().metadata(),
+        observer
+            .feed
+            .lock()
+            .unwrap()
+            .metadata(observer.control.is_some()),
     )
         .into_response()
 }
@@ -166,31 +195,56 @@ fn random_hex<const N: usize>() -> io::Result<String> {
     Ok(hex)
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let address: SocketAddr = match args.as_slice() {
-        [] => "127.0.0.1:0".parse()?,
-        [flag] if flag == "--help" || flag == "-h" => {
-            println!("usage: rt-sym-observe-native [--listen LOOPBACK:PORT]");
-            return Ok(());
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    const USAGE: &str =
+        "usage: rt-sym-observe-native [--listen LOOPBACK:PORT] [--control-fd INHERITED_FD]";
+    let mut args = std::env::args().skip(1);
+    let mut address: SocketAddr = "127.0.0.1:0".parse()?;
+    let mut fd = None;
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            "--listen" => address = args.next().ok_or(USAGE)?.parse()?,
+            "--control-fd" if fd.is_none() => {
+                let descriptor = args.next().ok_or(USAGE)?.parse::<i32>()?;
+                if descriptor < 3 {
+                    return Err("control requires a dedicated inherited socket descriptor".into());
+                }
+                fd = Some(descriptor);
+            }
+            _ => return Err(USAGE.into()),
         }
-        [flag, address] if flag == "--listen" => address.parse()?,
-        _ => return Err("usage: rt-sym-observe-native [--listen LOOPBACK:PORT]".into()),
-    };
+    }
     if !address.ip().is_loopback() {
         return Err("native observation requires a loopback address".into());
     }
+    let inherited = fd.map(control::prepare).transpose()?;
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(serve(address, inherited))
+}
+
+async fn serve(
+    address: SocketAddr,
+    inherited: Option<control::InheritedControl>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
-    let observer = Arc::new(Observer {
-        session: random_hex::<16>()?,
-        credential: random_hex::<32>()?,
-        feed: Mutex::new(Feed::default()),
-    });
+    let session = random_hex::<16>()?;
+    let credential = random_hex::<32>()?;
     println!("Observer http://{}/native-observer", listener.local_addr()?);
-    println!("Session {}", observer.session);
-    println!("View credential {}", observer.credential);
+    println!("Session {session}");
+    println!("View credential {credential}");
     io::stdout().flush()?;
+    let observer = Arc::new(Observer {
+        session,
+        credential,
+        feed: Mutex::new(Feed::default()),
+        control: inherited.map(control::connect).transpose()?,
+    });
 
     let reader = observer.clone();
     std::thread::spawn(move || {

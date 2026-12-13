@@ -81,7 +81,8 @@ case "$(uname -s)" in
   Linux) library=librt_sym_model.so; set -- -ldl ;;
 esac
 cc -std=c11 -pthread -I "$work_dir/export" examples/native/observed_motor_host.c \
-  examples/native/native_observation.c -o "$work_dir/observed_motor_host" "$@"
+  examples/native/native_observation.c examples/native/native_control.c \
+  -o "$work_dir/observed_motor_host" "$@"
 "$work_dir/observed_motor_host" "$work_dir/export/$library" rk4 --observe-fd 3 3>&1 1>&2 \
   | target/debug/rt-sym-observe-native
 ```
@@ -97,3 +98,20 @@ Press Enter in the host terminal to continue through 3 s and Enter again to stop
 - Call `rt_sym_observe_detach(feed)` before destroying or replacing the handle. The worker gives pending writes up to 200 ms to flush after it sees the detach request, then closes the pipe. Each attachment starts a new feed. The adapter needs a C11 compiler, POSIX threads and lock-free atomics on the host. Metadata and one encoded snapshot are each limited to 1 MiB. Qualified paths have at most 1024 segments.
 
 The companion serves authenticated reads at `GET /v1/native/{session}/metadata` and `GET /v1/native/{session}/samples`. An optional `after` query parameter returns only retained rows with a greater capture index. Metadata lists exact path segments and members in slot order for signals followed by states. Each binary row contains a little-endian unsigned 64-bit index, a binary64 model time, and one binary64 value per slot. Sample responses include `X-RT-Sym-Feed` with `waiting`, `live`, or `ended`. Send the view credential as an Authorization bearer header.
+
+## Pause and step an opted-in host
+
+Build the exporter and C host as in the [native observation example](#observe-a-native-host). Use this launch command in place of the inherited-pipe example.
+
+```sh
+"$work_dir/observed_motor_host" "$work_dir/export/$library" rk4 \
+  --observe-with "$PWD/target/debug/rt-sym-observe-native" --allow-control
+```
+
+The demo waits at host boundary 384 in local mode so you can pause at a reproducible checkpoint. Connect using the printed observer URL, session ID, and view credential. In **Host control**, enter the separate **Control credential** and choose **Take control**. Choose **Pause**. Capture index 0 remains at 0.375 s. Choose **Step once**. The host accepts only its next 1/1024 s step and stays paused at capture index 1 and time 0.3759765625 s. The latest confirmed readings can update even while plot delivery is held.
+
+In the host terminal, type `revoke` and press Enter. The browser loses control and the model remains paused. Type `grant` to issue a fresh control credential and take control again. Type `run` to resume locally and end any current grant and lease. Type `quit` to stop the host. The companion can still show the ended feed. Press Ctrl-C in the terminal to close it. With `--observe-with` alone, the launch offers read-only plotting and local `run` and `quit`.
+
+Use `--at-step 511` with a library exported from [the overflow fixture](../tests/fixtures/dead_zone_overflow.json) to see a failed Step. After Pause, the first Step reports ABI status 3 at the unchanged time of 0.4990234375 s. In a host you integrate yourself, [the C control adapter](../examples/native/native_control.h) runs on the handle owner thread. Call its service loop both while running and while paused. Your callback chooses the interval and publishes a capture only after a successful ABI step.
+
+The control connection uses a private inherited Unix stream separate from telemetry. The companion serves an authenticated view-only host status at `GET /v1/native/{session}/host`. The separate control credential authorizes `POST /v1/native/{session}/control/lease` with an empty JSON object, `/control/renew` with the opaque `lease`, and `/control/command` with `lease`, `request`, and `action` (`pause` or `step`). Supply credentials in the Authorization bearer header. Control responses carry the owner revision, lease and request identity, and one complete binary observation row. The same request number and action return the cached latest receipt within an active lease. The owner checks a three-second monotonic deadline and rejects expired leases even if either transport is delayed.

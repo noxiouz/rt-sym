@@ -23,6 +23,24 @@
       </form>
       <p id="connection" role="status">Disconnected</p>
     </section>
+    <section id="host-control" class="panel native-control" aria-labelledby="host-control-title" hidden>
+      <h2 id="host-control-title">Host control</h2>
+      <dl class="host-control-status">
+        <div><dt>Control link</dt><dd id="control-link">Connecting</dd></div>
+        <div><dt>Last confirmed mode</dt><dd id="host-mode">Unknown</dd></div>
+        <div><dt>Browser authority</dt><dd id="control-authority">Waiting for host</dd></div>
+      </dl>
+      <form id="control-form" method="post" autocomplete="off" hidden>
+        <label>Control credential<input id="control-credential" type="password" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+        <button type="submit">Take control</button>
+      </form>
+      <div id="control-actions" hidden>
+        <button id="pause-host" type="button">Pause</button>
+        <button id="step-host" type="button">Step once</button>
+        <button id="retry-host" type="button" hidden>Retry request</button>
+      </div>
+      <p id="control-status" role="status"></p>
+    </section>
     <section id="observation" aria-label="Native observation" hidden>
       <dl class="metrics panel">
         <div><dt>Feed</dt><dd id="feed-mode"></dd></div>

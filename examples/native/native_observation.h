@@ -22,6 +22,11 @@ rt_sym_observation *rt_sym_observe_attach(int fd, const rt_sym_observation_api *
  * 0 if published to the latest mailbox only, or -1 if capture failed. */
 int rt_sym_observe_capture(rt_sym_observation *feed, const rt_sym_model *model);
 
+/* Read the current accepted boundary with the latest capture's wire index.
+ * Used by the same owner to prepare an independent control receipt. */
+size_t rt_sym_observe_row_size(const rt_sym_observation *feed);
+int rt_sym_observe_boundary(const rt_sym_observation *feed, uint8_t *row, size_t size);
+
 /* Close the feed after a bounded best-effort flush. */
 void rt_sym_observe_detach(rt_sym_observation *feed);
 

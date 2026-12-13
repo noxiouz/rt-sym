@@ -19,3 +19,15 @@
 @media (max-width: 430px) {
   #connect-form { grid-template-columns: minmax(0,1fr); }
 }
+.native-control { padding: 13px 16px; margin-top: 12px; }
+.host-control-status { display: flex; gap: 8px 24px; flex-wrap: wrap; margin: 7px 0 10px; }
+.host-control-status dd { font-size: .94rem; }
+#control-form { grid-template-columns: minmax(0, 24rem) auto; justify-content: start; }
+#control-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.native-control button { min-height: 37px; padding: 5px 12px; }
+.native-control button:disabled { opacity: .55; cursor: default; }
+#control-status { color: var(--muted); font-size: .875rem; margin-top: 5px; }
+#control-status:empty { display: none; }
+@media (max-width: 430px) {
+  #control-form { grid-template-columns: minmax(0,1fr); }
+}

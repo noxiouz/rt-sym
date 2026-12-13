@@ -20,6 +20,12 @@ Filter the signal list by its displayed name and select signals to plot. Each si
 
 Up to 512 snapshots fit in the retained window, subject to a 1 MiB sample payload limit. Expand the unavailable capture indices above the plot to see missing or evicted ranges. Lines break at a missed capture and isolated readings appear as points. The latest received time and continuous state remain visible when the feed ends. **Final boundary unconfirmed** means the last snapshot on screen may precede the host's final accepted step. Use the host's local controls to continue or stop it.
 
+### Host control
+
+If the host was launched with `--allow-control`, the panel shows control connection health, the last confirmed mode, and browser authority separately. **Local host** means the application owns progression, including any local wait at a checkpoint. A stationary or ended plot leaves the last confirmed mode unchanged.
+
+Enter the separate control credential and choose **Take control** to request the single lease. The active tab renews its lease while connected. Choose **Pause**, then **Step once**. A failed step keeps the last accepted values. If an acknowledgement is missing, choose **Retry request** to ask for the same result. When authority is revoked or expires, the panel releases the controls and the plot stays available. Resume is a local host action. [Launch, grant, and revoke example](standalone-export.md#pause-and-step-an-opted-in-host)
+
 ## Verify in a browser
 
 1. Build and start the server with `cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:0`.

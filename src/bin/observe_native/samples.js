@@ -49,3 +49,13 @@ export function missingRanges(rows) {
   }
   return ranges;
 }
+
+export function mergeAuthority(previous, update) {
+  if (previous.link === "lost") return previous;
+  if (update.link === "lost") {
+    const latest = update.revision >= previous.revision ? update : previous;
+    return { ...latest, link: "lost", granted: false, leased: false };
+  }
+  if (update.revision < previous.revision) return previous;
+  return update;
+}

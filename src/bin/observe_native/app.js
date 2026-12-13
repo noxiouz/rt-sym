@@ -1,5 +1,6 @@
 import { colors, drawObservationChart } from "/observer/chart.js";
 import { displayNumber, labelOf, renderState } from "/observer/readings.js";
+import { startNativeControl, stopNativeControl } from "./control.js";
 import { appendSamples, breakBefore, missingRanges, payloadLimit, rowSize, sampleValue } from "./samples.js";
 
 const byId = (id) => document.getElementById(id);
@@ -24,7 +25,9 @@ byId("connect-form").addEventListener("submit", (event) => {
   credential.value = "";
   active?.abort.abort();
   clearTimeout(active?.timer);
+  stopNativeControl();
   byId("observation").hidden = true;
+  byId("feed-mode").textContent = "Waiting";
   filter.value = "";
   byId("gaps").open = false;
   const feed = {
@@ -52,12 +55,21 @@ async function poll(feed) {
     if (!feed.names) {
       const metadata = await (await read(feed, "/metadata")).json();
       if (active !== feed) return;
+      if (metadata.control && !feed.control) {
+        feed.control = true;
+        setConnection("Waiting for plot samples…");
+        startNativeControl(feed, (buffer) => acceptControlBoundary(feed, buffer));
+      }
       if (metadata.names) {
         feed.size = rowSize(metadata.names);
         feed.names = metadata.names;
         feed.signals = metadata.names.signals.map((name, slot) => ({
           source: slot, label: labelOf(name), color: 0,
         }));
+        if (feed.controlBoundary) {
+          acceptControlBoundary(feed, feed.controlBoundary);
+          feed.controlBoundary = null;
+        }
       } else if (metadata.status === "ended") {
         setConnection("Feed ended before any snapshot arrived. Final boundary unconfirmed.");
         return;
@@ -77,17 +89,11 @@ async function poll(feed) {
       if (buffer.byteLength !== length) throw new Error("Incomplete native sample payload.");
       appendSamples(feed.rows, buffer, feed.size);
       const ended = response.headers.get("X-RT-Sym-Feed") === "ended";
-      const status = ended ? "Feed ended. Final boundary unconfirmed." : "Connected · read-only";
+      const status = ended ? "Feed ended. Final boundary unconfirmed."
+        : feed.control ? "Connected to plot feed" : "Connected · read-only";
       setConnection(status);
       byId("feed-mode").textContent = ended ? "Ended" : "Attached";
-      if (!feed.rendered) {
-        showSignalPage(feed);
-        updateReadings(feed);
-        feed.rendered = true;
-        byId("observation").hidden = false;
-      } else if (length) {
-        updateReadings(feed);
-      }
+      if (!feed.rendered || length) showReadings(feed);
       if (ended) return;
     }
   } catch (error) {
@@ -99,6 +105,36 @@ async function poll(feed) {
     }
   }
   if (active === feed) feed.timer = setTimeout(() => poll(feed), 250);
+}
+
+function latestBoundary(feed) {
+  const plotted = feed.rows.at(-1);
+  return plotted && (!feed.acknowledged || plotted.index > feed.acknowledged.index)
+    ? plotted : feed.acknowledged;
+}
+
+function acceptControlBoundary(feed, buffer) {
+  if (active !== feed) return;
+  if (!feed.names) {
+    feed.controlBoundary = buffer;
+    return;
+  }
+  const received = [];
+  appendSamples(received, buffer, feed.size);
+  if (received.length !== 1) throw new Error("Expected one confirmed control boundary.");
+  const boundary = received[0];
+  if (boundary.index <= (latestBoundary(feed)?.index ?? -1)) return;
+  feed.acknowledged = boundary;
+  showReadings(feed);
+}
+
+function showReadings(feed) {
+  if (!feed.rendered) showSignalPage(feed);
+  updateReadings(feed);
+  if (!feed.rendered) {
+    feed.rendered = true;
+    byId("observation").hidden = false;
+  }
 }
 
 function pagination(kind, page, count) {
@@ -148,7 +184,7 @@ function showSignalPage(feed) {
 function showStatePage(feed) {
   const start = feed.statePage * pageSize;
   const states = feed.names.states;
-  const latest = feed.rows.at(-1);
+  const latest = latestBoundary(feed);
   renderState(states.slice(start, start + pageSize).map((state, index) => ({
     ...state, value: sampleValue(latest, feed.signals.length + start + index),
   })));
@@ -173,12 +209,12 @@ for (const [prefix, step] of [["previous", -1], ["next", 1]]) {
 
 function updateReadings(feed) {
   const { rows } = feed;
-  const latest = rows.at(-1);
+  const latest = latestBoundary(feed);
   const count = rows.length;
   byId("model-time").textContent = latest ? `${latest.time} s` : "—";
   byId("live-index").textContent = latest?.index ?? "—";
   byId("retained-samples").textContent = count;
-  byId("sample-count").textContent = latest ? `Index ${rows[0].index}–${latest.index}` : "";
+  byId("sample-count").textContent = count ? `Index ${rows[0].index}–${rows.at(-1).index}` : "";
   const ranges = missingRanges(rows);
   const missing = ranges.reduce((total, [first, last]) => total + (last - first + 1), 0);
   byId("gaps").hidden = missing === 0;
@@ -213,7 +249,7 @@ function draw(feed) {
   byId("sample-time").textContent = inspected ? `${inspected.time} s` : "";
   slider.setAttribute("aria-valuetext", inspected ? `Index ${inspected.index}, ${inspected.time} seconds` : "No samples");
   const series = [...feed.selection.values()];
-  const latest = rows.at(-1);
+  const latest = latestBoundary(feed);
   byId("values").replaceChildren(...series.map(({ source, label }) => {
     const row = document.createElement("tr");
     const name = document.createElement("th");
