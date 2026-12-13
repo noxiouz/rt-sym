@@ -6,6 +6,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 - [0041 · Navigate large diagrams with pan and zoom](0041-diagram-viewport.md)
 - [0042 · Show a compact diagram with symbols](0042-compact-diagram.md)
+- [0043 · Find diagram instances and ports](0043-find-diagram-instances.md)
 
 ## Model and solver
 
