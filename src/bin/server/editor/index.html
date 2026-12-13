@@ -73,6 +73,14 @@
             <button id="up" type="button" hidden>Up</button>
             <h2 id="graph-title">Root diagram</h2>
           </div>
+          <div id="view-tools" class="actions" role="group" aria-label="Diagram view">
+            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+            <output id="zoom-level" aria-label="Diagram zoom">100%</output>
+            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+            <button id="zoom-reset" type="button" aria-label="Reset zoom to 100%">100%</button>
+            <button id="fit-diagram" type="button">Fit diagram</button>
+            <button id="focus-selection" type="button" disabled>Focus selection</button>
+          </div>
           <div id="edit-tools" class="actions">
             <button id="auto-layout" type="button" disabled>Auto layout</button>
             <span id="selection-count" role="status">0 selected</span>
@@ -83,12 +91,14 @@
             <button id="delete-block" type="button" disabled>Delete</button>
           </div>
         </div>
-        <div id="viewport" tabindex="0" aria-label="Scrollable diagram">
-          <div id="surface">
-            <svg id="wires" aria-hidden="true"></svg>
-            <div id="blocks"></div>
-            <div id="selection-rectangle" aria-hidden="true" hidden></div>
-            <p id="empty-graph">Choose a block to place on the diagram.</p>
+        <div id="viewport" tabindex="0" aria-label="Scrollable diagram" aria-describedby="graph-instructions">
+          <div id="diagram-extent">
+            <div id="surface">
+              <svg id="wires" aria-hidden="true"></svg>
+              <div id="blocks"></div>
+              <div id="selection-rectangle" aria-hidden="true" hidden></div>
+              <p id="empty-graph">Choose a block to place on the diagram.</p>
+            </div>
           </div>
         </div>
         <p id="graph-instructions">Drag block headers to move them. Drag on blank canvas to select blocks.</p>

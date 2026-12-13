@@ -62,6 +62,14 @@ print(sample.time, sample.signal("integrator", "y"))
 PY
 ```
 
+## Navigate a large diagram
+
+Use **−** and **+** above the canvas to zoom between 25% and 200%. Choose **100%** to restore the original scale around the current view. **Fit diagram** shows the current graph up to 100%. If the graph is too large to fit at 25%, scroll to reach the rest. **Focus selection** centers the selected blocks at the current scale.
+
+Focus the canvas, then hold Space and drag from an empty area with the mouse to pan. Press Escape during the drag to return to its starting point. You can also use the scrollbars or scroll by touch. Dragging from an empty area without Space still selects blocks.
+
+The controls work in both draft and run views. Pan, zoom, fit and focus leave saved positions, Undo and Redo, and Scope samples intact.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.

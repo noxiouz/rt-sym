@@ -14,6 +14,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/history.js", get(history_script))
         .route("/editor/model.js", get(model_script))
         .route("/editor/layout.js", get(layout_script))
+        .route("/editor/viewport.js", get(viewport_script))
         .route("/editor/wiring.js", get(wiring_script))
         .route("/editor/style.css", get(styles))
 }
@@ -54,6 +55,13 @@ async fn layout_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/layout.js"),
+    )
+}
+
+async fn viewport_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/viewport.js"),
     )
 }
 

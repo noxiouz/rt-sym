@@ -11,9 +11,11 @@ import { sampledSignalEditor } from "./sampled-signal.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph } from "./layout.js";
+import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
+const diagramExtent = byId("diagram-extent");
 const surface = byId("surface");
 const wires = byId("wires");
 const selectionRectangle = byId("selection-rectangle");
@@ -58,6 +60,10 @@ let tracingPort = null;
 let tracedNet = null;
 let traceLayer = null;
 let wireFrame = 0;
+let diagramZoom = 1;
+let viewPadding = null;
+let panReady = false;
+let panDrag = null;
 
 const equations = equationEditor({
   canEdit,
@@ -144,6 +150,10 @@ function namePath(path) {
 function setScope(path) {
   cancelBlockDrag();
   cancelMarquee();
+  cancelPan();
+  const sameGraph = samePath(scope, path);
+  const scroll = sameGraph ? [viewport.scrollLeft, viewport.scrollTop] : [0, 0];
+  if (!sameGraph) viewPadding = null;
   scope = path;
   selected = new Set();
   canvasPointers.clear();
@@ -152,7 +162,7 @@ function setScope(path) {
   scopePress = null;
   placement = null;
   render();
-  viewport.scrollTo(0, 0);
+  viewport.scrollTo(...scroll);
 }
 
 function setDocument({ layout, ...document }, name) {
@@ -164,6 +174,10 @@ function setDocument({ layout, ...document }, name) {
   draft = document;
   fileName = name;
   viewport.classList.remove("dc-motor-example");
+  diagramZoom = 1;
+  viewPadding = null;
+  surface.style.transform = "none";
+  viewport.scrollTo(0, 0);
   layouts = restoreLayouts(document, layout);
   setScope([]);
 }
@@ -175,6 +189,7 @@ function canEdit() {
 function beforeDraftEdit() {
   cancelBlockDrag();
   cancelMarquee();
+  cancelPan();
   return captureDraft(draft, layouts);
 }
 
@@ -185,7 +200,7 @@ function recordDraftEdit(state, label, modelChanged = true, path = scope) {
 }
 
 function draftControlsAvailable() {
-  return canEdit() && !definitionDialogOpen() && blockDrag === null && marquee === null;
+  return canEdit() && !definitionDialogOpen() && blockDrag === null && marquee === null && panDrag === null;
 }
 
 function updateHistoryControls() {
@@ -415,6 +430,11 @@ document.addEventListener("keydown", (event) => {
   const textControl = target instanceof HTMLElement && (target.isContentEditable ||
     target.matches("textarea, select, input:not([type=checkbox]):not([type=radio])"));
   if (event.key === "Escape") {
+    if (panDrag) {
+      event.preventDefault();
+      cancelPan();
+      return;
+    }
     if (blockDrag) {
       cancelBlockDrag();
       return;
@@ -464,15 +484,15 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-surface.addEventListener("click", (event) => {
+diagramExtent.addEventListener("click", (event) => {
   if (event.target.closest(".block")) return;
   if (suppressBlankClick && event.detail) {
     suppressBlankClick = false;
     return;
   }
-  const area = surface.getBoundingClientRect();
   if (placement) {
-    placeAt({ x: Math.max(16, event.clientX - area.left), y: Math.max(16, event.clientY - area.top) });
+    const point = surfacePoint({ x: event.clientX, y: event.clientY });
+    placeAt({ x: Math.max(16, point.x), y: Math.max(16, point.y) });
   } else {
     pendingWire = null;
     setSelection(new Set());
@@ -488,12 +508,20 @@ viewport.addEventListener("keydown", (event) => {
       y: layout.get(block.dataset.instance).y,
       height: block.offsetHeight,
     }));
-    const y = keyboardPlacementY(viewport.scrollTop, cards);
+    const origin = viewOrigin();
+    const y = keyboardPlacementY(Math.max(0, origin.y), cards);
     if (y > maxLayoutCoordinate) {
       message("There is no room below these blocks. Click the diagram to place this block.", true);
       return;
     }
-    if (placeAt({ x: viewport.scrollLeft + 32, y })) viewport.scrollTop = Math.max(0, y - 40);
+    if (placeAt({ x: Math.max(0, origin.x) + 32, y })) {
+      viewport.scrollTop = Math.max(0, y - 40) * diagramZoom + (viewPadding?.top ?? 0);
+    }
+  } else if (event.target === viewport && event.key === " " && !event.altKey && !event.ctrlKey
+      && !event.metaKey && (panReady || viewControlsAvailable())) {
+    event.preventDefault();
+    panReady = true;
+    updatePanMode();
   }
 });
 
@@ -513,7 +541,7 @@ function keepSelectionVisible(afterLayout = false) {
   if (!card) return;
   const box = card.getBoundingClientRect();
   const view = viewport.getBoundingClientRect();
-  const scale = surfaceScale();
+  const scale = viewportScale();
   const left = view.left + 8 * scale.x;
   const gap = matchMedia("(min-width: 851px)").matches ? 40 : 8;
   const right = view.left + (viewport.clientWidth - gap) * scale.x;
@@ -573,7 +601,7 @@ function selectAll() {
 byId("select-all").addEventListener("click", selectAll);
 
 function canvasGestureActive() {
-  return placement || pendingWire || wireDrag || blockDrag || marquee || canvasPointers.size;
+  return placement || pendingWire || wireDrag || blockDrag || marquee || panDrag || canvasPointers.size;
 }
 
 function canvasActionsAvailable() {
@@ -582,11 +610,100 @@ function canvasActionsAvailable() {
 
 function updateCanvasControls() {
   const enabled = canvasActionsAvailable();
+  updateViewControls();
   byId("auto-layout").disabled = !enabled || !byId("blocks").childElementCount;
   syncInspector();
   byId("copy-blocks").disabled = !enabled || !selected.size;
   byId("paste-blocks").disabled = !enabled || !clipboard;
 }
+
+function viewControlsAvailable() {
+  return !definitionDialogOpen() && !canvasGestureActive();
+}
+
+function updateViewControls() {
+  const enabled = viewControlsAvailable();
+  const level = `${Math.round(diagramZoom * 100)}%`;
+  const readout = byId("zoom-level");
+  if (readout.textContent !== level) readout.textContent = level;
+  byId("zoom-out").disabled = !enabled || stepZoom(diagramZoom, -1) === diagramZoom;
+  byId("zoom-in").disabled = !enabled || stepZoom(diagramZoom, 1) === diagramZoom;
+  byId("zoom-reset").disabled = !enabled;
+  byId("fit-diagram").disabled = !enabled;
+  byId("focus-selection").disabled = !enabled || !selected.size;
+}
+
+function viewCenter() {
+  const { x, y } = viewOrigin();
+  return {
+    x: x + viewport.clientWidth / (2 * diagramZoom),
+    y: y + viewport.clientHeight / (2 * diagramZoom),
+  };
+}
+
+function viewOrigin() {
+  return {
+    x: (viewport.scrollLeft - (viewPadding?.left ?? 0)) / diagramZoom,
+    y: (viewport.scrollTop - (viewPadding?.top ?? 0)) / diagramZoom,
+  };
+}
+
+function setView(scale, center = viewCenter(), pad = true) {
+  diagramZoom = scale;
+  surface.style.transform = scale === 1 ? "none" : `scale(${scale})`;
+  const { width, height } = sizeSurface();
+  const offset = centeredScroll(center, scale, viewport.clientWidth, viewport.clientHeight);
+  viewPadding = pad ? focusPadding(offset, viewport.clientWidth, viewport.clientHeight, width, height) : null;
+  sizeExtent(width, height);
+  viewport.scrollTo(offset.left + (viewPadding?.left ?? 0), offset.top + (viewPadding?.top ?? 0));
+  scheduleWires();
+  updateViewControls();
+}
+
+function cardBounds(ids) {
+  const layout = positions(currentGraph().graph);
+  const scale = surfaceScale();
+  let bounds = null;
+  for (const card of byId("blocks").children) {
+    const id = card.dataset.instance;
+    if (ids && !ids.has(id)) continue;
+    const { x, y } = layout.get(id);
+    const rect = card.getBoundingClientRect();
+    const right = x + rect.width / scale.x;
+    const bottom = y + rect.height / scale.y;
+    bounds = bounds ? {
+      left: Math.min(bounds.left, x), top: Math.min(bounds.top, y),
+      right: Math.max(bounds.right, right), bottom: Math.max(bounds.bottom, bottom),
+    } : { left: x, top: y, right, bottom };
+  }
+  return bounds;
+}
+
+for (const [id, direction] of [["zoom-out", -1], ["zoom-in", 1], ["zoom-reset", 0]]) {
+  byId(id).addEventListener("click", () => {
+    if (viewControlsAvailable()) setView(direction ? stepZoom(diagramZoom, direction) : 1);
+  });
+}
+
+byId("fit-diagram").addEventListener("click", () => {
+  if (!viewControlsAvailable()) return;
+  const bounds = cardBounds();
+  if (!bounds) {
+    setView(1, { x: 0, y: 0 }, false);
+    return;
+  }
+  bounds.left = Math.max(0, bounds.left - layoutMargin.x);
+  bounds.top = Math.max(0, bounds.top - layoutMargin.y);
+  bounds.right += layoutMargin.x;
+  bounds.bottom += layoutMargin.y;
+  setView(fitZoom(bounds, viewport.clientWidth, viewport.clientHeight), boundsCenter(bounds), false);
+});
+
+byId("focus-selection").addEventListener("click", () => {
+  if (!viewControlsAvailable() || !selected.size) return;
+  const bounds = cardBounds(selected);
+  if (bounds) setView(diagramZoom, boundsCenter(bounds), true);
+});
 
 byId("auto-layout").addEventListener("click", () => {
   if (!canvasActionsAvailable()) return;
@@ -635,8 +752,9 @@ function pasteSelection() {
   }
   let insertion;
   try {
+    const origin = viewOrigin();
     insertion = preparePaste(draft.definitions, graph, definitionId, clipboard,
-      { x: viewport.scrollLeft, y: viewport.scrollTop }, occupied);
+      { x: Math.max(0, origin.x), y: Math.max(0, origin.y) }, occupied);
   } catch (error) {
     message(error.message, true);
     return;
@@ -663,13 +781,13 @@ function pasteSelection() {
     if (!selected.has(id)) return false;
     const { x, y } = layout.get(id);
     const header = card.querySelector(".block-head");
-    return x + card.offsetWidth <= left + viewport.clientWidth
-      && y + header.offsetHeight <= top + viewport.clientHeight;
+    return x + card.offsetWidth <= left + viewport.clientWidth / diagramZoom
+      && y + header.offsetHeight <= top + viewport.clientHeight / diagramZoom;
   });
   if (!visibleHeader) {
     top = leftmost.y - layoutMargin.y;
   }
-  viewport.scrollTo(left, top);
+  viewport.scrollTo(left * diagramZoom + (viewPadding?.left ?? 0), top * diagramZoom + (viewPadding?.top ?? 0));
   const description = selected.size === 1 ? identifierLabel(singleSelection()) : `${selected.size} blocks`;
   message(`Pasted ${description}.`);
 }
@@ -844,12 +962,9 @@ function portButton(side, id, definitionId, name) {
 let blockDrag = null;
 let scopePress = null;
 
-function surfacePoint(client) {
+function surfacePoint(client, clip = false) {
   const area = surface.getBoundingClientRect();
-  return {
-    x: Math.min(area.width, Math.max(0, client.x - area.left)),
-    y: Math.min(area.height, Math.max(0, client.y - area.top)),
-  };
+  return diagramPoint(client, area, surfaceScale(area), clip);
 }
 
 function surfaceScale(area = surface.getBoundingClientRect()) {
@@ -857,18 +972,69 @@ function surfaceScale(area = surface.getBoundingClientRect()) {
   return { x: area.width / parseFloat(style.width), y: area.height / parseFloat(style.height) };
 }
 
-surface.addEventListener("pointerdown", (event) => {
+function viewportScale() {
+  const scale = surfaceScale();
+  return { x: scale.x / diagramZoom, y: scale.y / diagramZoom };
+}
+
+function updatePanMode() {
+  viewport.classList.toggle("pan-ready", panReady);
+  viewport.classList.toggle("panning", panDrag !== null);
+}
+
+function finishPan(commit) {
+  const drag = panDrag;
+  if (!drag) return;
+  panDrag = null;
+  suppressBlankClick = true;
+  if (!commit) viewport.scrollTo(drag.left, drag.top);
+  if (diagramExtent.hasPointerCapture(drag.pointer)) diagramExtent.releasePointerCapture(drag.pointer);
+  updatePanMode();
+  updateTools();
+}
+
+function cancelPan() {
+  panReady = false;
+  finishPan(false);
+  updatePanMode();
+}
+
+document.addEventListener("keyup", (event) => {
+  if (event.key !== " " || !panReady) return;
+  panReady = false;
+  updatePanMode();
+});
+viewport.addEventListener("blur", cancelPan);
+window.addEventListener("blur", cancelPan);
+diagramExtent.addEventListener("lostpointercapture", (event) => {
+  if (panDrag?.pointer === event.pointerId) cancelPan();
+});
+
+diagramExtent.addEventListener("pointerdown", (event) => {
   suppressBlankClick = false;
+  const blank = !event.target.closest(".block");
+  if (blank && event.pointerType === "mouse" && event.button === 0 && panReady
+      && document.activeElement === viewport && viewControlsAvailable()) {
+    event.preventDefault();
+    panDrag = {
+      pointer: event.pointerId, x: event.clientX, y: event.clientY,
+      left: viewport.scrollLeft, top: viewport.scrollTop, scale: viewportScale(),
+    };
+    diagramExtent.setPointerCapture(event.pointerId);
+    updatePanMode();
+    updateTools();
+    return;
+  }
   if (event.button === 0) {
     canvasPointers.add(event.pointerId);
     updateCanvasControls();
   }
   if (!draftControlsAvailable() || event.pointerType !== "mouse" || event.button !== 0
-      || placement || pendingWire || wireDrag || event.target.closest(".block")) return;
+      || placement || pendingWire || wireDrag || !blank) return;
   viewport.focus({ preventScroll: true });
   const client = { x: event.clientX, y: event.clientY };
   marquee = {
-    pointer: event.pointerId, start: surfacePoint(client), first: client, last: client,
+    pointer: event.pointerId, start: surfacePoint(client, true), first: client, last: client,
     initial: event.shiftKey ? selected : new Set(), moved: false,
   };
   updateTools();
@@ -876,12 +1042,11 @@ surface.addEventListener("pointerdown", (event) => {
 
 function drawMarquee() {
   if (!marquee?.moved) return;
-  const box = rectangleBetween(marquee.start, surfacePoint(marquee.last));
-  const scale = surfaceScale();
+  const box = rectangleBetween(marquee.start, surfacePoint(marquee.last, true));
   selectionRectangle.hidden = false;
   Object.assign(selectionRectangle.style, {
-    left: `${box.left / scale.x}px`, top: `${box.top / scale.y}px`,
-    width: `${(box.right - box.left) / scale.x}px`, height: `${(box.bottom - box.top) / scale.y}px`,
+    left: `${box.left}px`, top: `${box.top}px`,
+    width: `${box.right - box.left}px`, height: `${box.bottom - box.top}px`,
   });
 }
 
@@ -899,13 +1064,14 @@ function finishMarquee(commit) {
     return;
   }
   const area = surface.getBoundingClientRect();
-  const bounds = rectangleBetween(gesture.start, surfacePoint(gesture.last));
+  const scale = surfaceScale(area);
+  const bounds = rectangleBetween(gesture.start, surfacePoint(gesture.last, true));
   const ids = new Set(gesture.initial);
   for (const card of byId("blocks").children) {
     const rect = card.getBoundingClientRect();
     if (rectanglesOverlap(bounds, {
-      left: rect.left - area.left, right: rect.right - area.left,
-      top: rect.top - area.top, bottom: rect.bottom - area.top,
+      left: (rect.left - area.left) / scale.x, right: (rect.right - area.left) / scale.x,
+      top: (rect.top - area.top) / scale.y, bottom: (rect.bottom - area.top) / scale.y,
     })) ids.add(card.dataset.instance);
   }
   setSelection(ids);
@@ -953,6 +1119,10 @@ function translateBlocks(members, dx, dy) {
 }
 
 document.addEventListener("pointermove", (event) => {
+  if (panDrag?.pointer === event.pointerId) {
+    viewport.scrollTo(panScroll(panDrag, { x: event.clientX, y: event.clientY }, panDrag.scale));
+    return;
+  }
   trackScopePress(event);
   if (marquee?.pointer === event.pointerId) {
     marquee.last = { x: event.clientX, y: event.clientY };
@@ -983,6 +1153,11 @@ document.addEventListener("pointermove", (event) => {
 });
 for (const event of ["pointerup", "pointercancel"]) {
   document.addEventListener(event, (pointer) => {
+    if (panDrag?.pointer === pointer.pointerId) {
+      if (event === "pointerup") finishPan(true);
+      else cancelPan();
+      return;
+    }
     if (marquee?.pointer === pointer.pointerId) {
       marquee.last = { x: pointer.clientX, y: pointer.clientY };
       finishMarquee(event === "pointerup" && canEdit());
@@ -1165,16 +1340,27 @@ function positionCards(blocks, layout) {
 }
 
 function sizeSurface() {
-  const { graph } = currentGraph();
-  let width = viewport.clientWidth;
-  let height = viewport.clientHeight;
+  const layout = positions(currentGraph().graph);
+  let width = viewport.clientWidth / diagramZoom;
+  let height = viewport.clientHeight / diagramZoom;
   for (const block of byId("blocks").children) {
-    const { x, y } = positions(graph).get(block.dataset.instance);
+    const { x, y } = layout.get(block.dataset.instance);
     width = Math.max(width, x + block.offsetWidth + 36);
     height = Math.max(height, y + block.offsetHeight + 36);
   }
   surface.style.width = `${width}px`;
   surface.style.height = `${height}px`;
+  const scaledWidth = width * diagramZoom;
+  const scaledHeight = height * diagramZoom;
+  sizeExtent(scaledWidth, scaledHeight);
+  return { width: scaledWidth, height: scaledHeight };
+}
+
+function sizeExtent(width, height) {
+  surface.style.left = `${viewPadding?.left ?? 0}px`;
+  surface.style.top = `${viewPadding?.top ?? 0}px`;
+  diagramExtent.style.width = `${width + (viewPadding?.left ?? 0) + (viewPadding?.right ?? 0)}px`;
+  diagramExtent.style.height = `${height + (viewPadding?.top ?? 0) + (viewPadding?.bottom ?? 0)}px`;
 }
 
 function svg(tag, attributes) {
@@ -1336,8 +1522,8 @@ function render() {
   byId("empty-graph").hidden = Object.keys(graph.instances).length > 0;
   byId("edit-tools").hidden = run !== null;
   byId("graph-instructions").textContent = run
-    ? "Select a block to inspect its live values. Open a subsystem to inspect its instance."
-    : "Drag block headers to move them. Drag on blank canvas to select blocks. Select an output, then an input, to connect.";
+    ? "Select a block to inspect its live values. Focus the canvas, then hold Space and drag blank space to pan."
+    : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Focus the canvas, then hold Space and drag to pan.";
   if (!run) showLibrary(definitionId);
   portElements = new Map();
   hoveredPort = null;
@@ -1771,6 +1957,7 @@ byId("create-run").addEventListener("submit", async (event) => {
   if (!canEdit()) return;
   cancelBlockDrag();
   cancelMarquee();
+  cancelPan();
   wireDrag = null;
   pendingWire = null;
   placement = null;

@@ -11,9 +11,63 @@ import { arrangeGraph } from "../src/bin/server/editor/layout.js";
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
+import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("diagram zoom converts scrolled client coordinates and keeps the viewport center", () => {
+  const scale = { x: 1.5, y: 1.5 };
+  const scrolledRect = { left: -300, top: -150, width: 900, height: 600 };
+  const center = diagramPoint({ x: 150, y: 75 }, scrolledRect, scale);
+  assert.deepEqual(center, { x: 300, y: 150 });
+  assert.deepEqual(centeredScroll(center, 1.5, 300, 150), { left: 300, top: 150 });
+  assert.deepEqual(centeredScroll(center, 1, 300, 150), { left: 150, top: 75 });
+  assert.deepEqual(diagramPoint({ x: -900, y: 700 }, scrolledRect, scale, true), { x: 0, y: 400 });
+  assert.deepEqual(diagramPoint({ x: 70, y: 37 },
+    { left: -80, top: -38, width: 300, height: 200 }, { x: 0.5, y: 0.5 }), center);
+});
+
+test("fit uses both graph dimensions without magnifying or zooming below 25 percent", () => {
+  const chain = { left: 30, top: 15, right: 3840, bottom: 130 };
+  assert.deepEqual(boundsCenter(chain), { x: 1935, y: 72.5 });
+  assert.equal(fitZoom(chain, 1240, 420), 0.32);
+  assert.equal(fitZoom(chain, 1240, 30), 0.26);
+  assert.equal(fitZoom(chain, 310, 420), 0.25);
+  assert.equal(fitZoom(null, 310, 420), 1);
+  assert.equal(fitZoom(chain, 5000, 420), 1);
+  assert.equal(stepZoom(0.32, 1), 0.33);
+  assert.equal(stepZoom(0.32, -1), 0.25);
+  assert.equal(stepZoom(2, 1), 2);
+  assert.equal(stepZoom(0.25, -1), 0.25);
+});
+
+test("panning follows both axes and measures movement from the original scroll", () => {
+  const start = { x: 200, y: 90, left: 300, top: 220 };
+  assert.deepEqual(panScroll(start, { x: 239, y: 31 }, { x: 1, y: 1 }), { left: 261, top: 279 });
+  assert.deepEqual(panScroll(start, { x: 160, y: 130 }, { x: 2, y: 2 }), { left: 320, top: 200 });
+  assert.deepEqual(panScroll(start, start, { x: 1, y: 1 }), { left: start.left, top: start.top });
+});
+
+test("focus adds only the viewport space needed to center an edge selection", () => {
+  assert.deepEqual(focusPadding({ left: 500, top: 10 }, 600, 400, 3000, 1000),
+    { left: 0, top: 0, right: 0, bottom: 0 });
+  assert.deepEqual(focusPadding({ left: -29.5, top: 710.5 }, 600, 400, 3000, 1000),
+    { left: 30, top: 0, right: 0, bottom: 111 });
+  assert.deepEqual(focusPadding({ left: 2700.5, top: -44.5 }, 600, 400, 3000, 1000),
+    { left: 0, top: 45, right: 301, bottom: 0 });
+});
+
+test("points in Focus margins convert to placement coordinates and can still be clipped for marquee", () => {
+  const area = { left: -300, top: -150, width: 900, height: 600 };
+  const scale = { x: 1.5, y: 1.5 };
+  const bottomRight = { x: 630, y: 495 };
+  assert.deepEqual(diagramPoint(bottomRight, area, scale), { x: 620, y: 430 });
+  assert.deepEqual(diagramPoint(bottomRight, area, scale, true), { x: 600, y: 400 });
+  const topLeft = { x: -330, y: -195 };
+  assert.deepEqual(diagramPoint(topLeft, area, scale), { x: -20, y: -30 });
+  assert.deepEqual(diagramPoint(topLeft, area, scale, true), { x: 0, y: 0 });
+});
 
 function layoutMetrics(graph, definitions) {
   const offsets = (definition, side) => new Map(portNames(definition, side)
