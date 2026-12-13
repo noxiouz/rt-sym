@@ -50,7 +50,7 @@ A group of connected blocks can become a named, reusable subsystem with exposed 
 
 The editor will let users give a subsystem placement its own graph and interface while retaining shared child definitions. It will also let authors edit exposed ports and bindings, with a preview of the references affected by a shared change. [Make one subsystem independent](../tasks/0053-independent-subsystem.md), [edit exposed ports](../tasks/0054-subsystem-ports.md)
 
-The planned Block library will group starters and reusable document definitions into named sections and offer search across them. Authors will be able to assign a definition to a section without changing its execution. [Library sections and search](../tasks/0047-library-sections.md)
+The planned Block library will group starters and reusable document definitions into named sections and offer search across them. Authors will be able to assign a definition to a section and place several instances without reselecting it. [Library sections and search](../tasks/0047-library-sections.md), [repeat placement](../tasks/0048-repeat-placement.md)
 
 Python and the editor will use the same starter catalog. Both will be able to copy a reusable definition and its dependencies from a saved model into the current diagram. [Python block library](../tasks/0051-python-block-library.md), [import saved definitions](../tasks/0052-import-saved-block.md)
 
@@ -207,3 +207,5 @@ At a supplied time and state snapshot, the compiled diagram computes outputs in 
 The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The existing constructor selects forward Euler, and a host can explicitly select either fixed-step method when creating a model handle. The library contains the compiled model and runs without the simulation server or its clients.
 
 The planned WebAssembly export will bundle the compiled diagram with a versioned JavaScript host interface for standalone use in browsers and headless hosts. [WebAssembly export](../tasks/0056-webassembly-export.md)
+
+A cooperating native host will be able to publish accepted states and signals to a local browser observer. A separate opt-in grant will allow the browser to pause at an accepted boundary or request a single step. The host will resume locally. [Observe a native host](../tasks/0057-observe-native-host.md), [control a native host](../tasks/0058-control-native-host.md)

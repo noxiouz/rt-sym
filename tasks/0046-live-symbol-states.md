@@ -18,7 +18,7 @@ In the draft inspector, let a Gate valve or Pump definition choose a scalar outp
 
 For a valve, show green **Open** at 1, red **Closed** at 0, and **Partly open** between them. For a pump's actual running flag, show green **Running** at 1 and **Stopped** at 0. Show **Unknown** for an unbound, missing or invalid reading, including a pump flag other than 0 or 1. Use distinct shapes and status text on focus, hover and in the inspector even with tags hidden. Keep card and terminal geometry.
 
-Index each existing editor snapshot once, including after paused edits. Pause keeps the acknowledged value. Show **Unknown** without a live run and **Stale** on a failed read or after two seconds without a confirmed observation. Guard restart and run transitions against late snapshots. Bindings are visual-only, undoable and preserved through Python interchange and ordinary definition edits. A removed member shows **Unknown**. Binding edits preserve the retained Scope. Executable edits follow existing invalidation.
+Index each existing editor snapshot once, including after paused edits. A confirmed pause keeps the acknowledged value. Show **Unknown** without a live run and **Stale** on a failed read or after two seconds without a confirmed observation while running. Guard restart and run transitions against late snapshots. Bindings are visual-only, undoable and preserved through Python interchange and ordinary definition edits. A removed member shows **Unknown**. Binding edits preserve the retained Scope. Executable edits follow existing invalidation.
 
 ## Acceptance criteria
 

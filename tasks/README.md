@@ -4,23 +4,43 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
+Start with the navigation sequence to make large diagrams easier to inspect and trace.
+
+### Navigation
+
 - [0041 · Navigate large diagrams with pan and zoom](0041-diagram-viewport.md)
 - [0042 · Show a compact diagram with symbols](0042-compact-diagram.md)
 - [0043 · Find diagram instances and ports](0043-find-diagram-instances.md)
 - [0044 · Pin a signal and follow it through subsystems](0044-pin-signal-path.md)
+
+### Equipment and library
+
 - [0045 · Show equipment symbols and tags on diagram blocks](0045-equipment-symbols.md)
 - [0046 · Show live states on equipment symbols](0046-live-symbol-states.md)
 - [0047 · Organize and search the block library](0047-library-sections.md)
 - [0048 · Place several instances of a reusable block](0048-repeat-placement.md)
+
+### Wire edits
+
 - [0049 · Disconnect or rewire one input branch](0049-edit-input-branch.md)
 - [0050 · Insert a block on one input branch](0050-insert-on-branch.md)
+
+### Python and imports
+
 - [0051 · Use the block library from Python](0051-python-block-library.md)
 - [0052 · Import a reusable block from a saved diagram](0052-import-saved-block.md)
+
+### Subsystems and checking
+
 - [0053 · Make one subsystem placement independent](0053-independent-subsystem.md)
 - [0054 · Edit exposed subsystem ports and bindings](0054-subsystem-ports.md)
 - [0055 · Check a diagram before creating a run](0055-check-diagram.md)
+
+### Standalone models
+
 - [0056 · Export a standalone WebAssembly model](0056-webassembly-export.md)
 - [0057 · Observe a running native host in the browser](0057-observe-native-host.md)
+- [0058 · Pause and single-step an opted-in native host](0058-control-native-host.md)
 
 ## Model and solver
 
