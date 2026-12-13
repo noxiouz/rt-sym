@@ -77,6 +77,20 @@ jq -n --slurpfile model /tmp/rt-sym-integrator.json \
   -H 'Content-Type: application/json' -d @-
 ```
 
+## Validate an equation definition
+
+Send `POST /v1/equations/validate` with `Content-Type: application/json`. The body contains the proposed version-1 draft as `model` and the exact definition ID as the string `definition`. This request needs no run credential.
+
+```sh
+jq -n --slurpfile model tests/fixtures/native_pilot.json --arg definition plant \
+  '{model: $model[0], definition: $definition}' |
+  curl -fsS "$base/v1/equations/validate" -H 'Content-Type: application/json' -d @-
+```
+
+Success returns HTTP 200 with `{"valid":true}`. The server checks model version, graph references, exposed bindings, and instance overrides, then compiles the named equation's declarations and source. Equation definitions can be unused or have instances with unwired inputs. Creating a run performs the executable wiring, cycle, and initial evaluation checks.
+
+A rejected model or equation definition returns HTTP 422 with an `error` string. Source diagnostics include a line and column when available. Malformed requests use the normal JSON request error statuses. Validation only checks the supplied draft.
+
 ## Read and control a run
 
 The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `Content-Type: application/json`.

@@ -250,6 +250,94 @@ fn signal(snapshot: &Value, instance: &str) -> f64 {
 }
 
 #[test]
+fn validate_equations_in_an_unfinished_draft_with_rust_diagnostics() {
+    let server = Server::launch();
+    let path = "/v1/equations/validate";
+    let mut model = integrator_model();
+    let id = "plant.with.dot";
+    let definition = json!({
+        "kind": "equation", "source": "q'=F\nq=q",
+        "inputs": ["F"], "outputs": ["q"],
+        "parameters": {"m": 1}, "initial_state": {"q": 0}
+    });
+    model["definitions"][id] = definition.clone();
+    let validate = |model: &Value, name: &str| {
+        server.request(
+            "POST",
+            path,
+            None,
+            Some(json!({"model": model, "definition": name})),
+        )
+    };
+    assert_eq!(validate(&model, id), (200, json!({"valid": true})));
+    model["root"]["instances"]["unwired"] =
+        json!({"definition": id, "parameters": {}, "initial_state": {}});
+    assert_eq!(validate(&model, id), (200, json!({"valid": true})));
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/v1/runs",
+                None,
+                Some(json!({"model": model, "step_size": 0.001}))
+            )
+            .0,
+        422
+    );
+    let unknown = validate(&model, "missing");
+    assert_eq!(unknown.0, 422);
+    assert!(unknown.1["error"]
+        .as_str()
+        .unwrap()
+        .contains("unknown definition \"missing\""));
+    let non_equation = validate(&model, "source");
+    assert_eq!(non_equation.0, 422);
+    assert!(non_equation.1["error"]
+        .as_str()
+        .unwrap()
+        .contains("is not an equation"));
+    for body in [
+        json!([]),
+        json!({"model": model}),
+        json!({"model": model, "definition": 5}),
+    ] {
+        let response = server.request("POST", path, None, Some(body));
+        assert_eq!(response.0, 422);
+        assert!(response.1["error"].is_string());
+    }
+
+    for (source, message) in [
+        ("q'=F\nq=(", "line 2: column"),
+        ("q'=F\nq=unknown", "unknown operand \"unknown\""),
+        ("q'=F", "missing assignment for output \"q\""),
+    ] {
+        model["definitions"][id]["source"] = json!(source);
+        let error = validate(&model, id);
+        assert_eq!(error.0, 422);
+        let output = error.1["error"].as_str().unwrap();
+        assert!(
+            output.contains("equation definition \"plant.with.dot\""),
+            "{output}"
+        );
+        assert!(output.contains(message), "{output}");
+    }
+    model["definitions"][id] = definition;
+    model["root"]["instances"]["unwired"]["parameters"] = json!({"m": 2});
+    model["definitions"][id]["parameters"] = json!({});
+    let override_error = validate(&model, id);
+    assert_eq!(override_error.0, 422);
+    let output = override_error.1["error"].as_str().unwrap();
+    assert!(
+        output.contains("root graph, instance \"unwired\""),
+        "{output}"
+    );
+    assert!(output.contains("undeclared parameter \"m\""), "{output}");
+
+    let first_run = server.create(integrator_model(), 0.001);
+    assert_eq!(first_run.path, "/v1/runs/1");
+}
+
+#[test]
 fn create_with_a_fixed_solver_and_report_it_in_observations() {
     let server = Server::launch();
     let mut model = integrator_model();

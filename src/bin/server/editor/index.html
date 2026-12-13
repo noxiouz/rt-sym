@@ -43,7 +43,10 @@
       </div>
     </section>
     <section id="block-library" class="panel library" aria-labelledby="library-title">
-      <h2 id="library-title">Block library</h2>
+      <div class="library-heading">
+        <h2 id="library-title">Block library</h2>
+        <button type="button" class="primary" id="new-equation" aria-haspopup="dialog">New equation block</button>
+      </div>
       <div class="library-groups">
         <div class="library-group">
           <h3 id="starters-title">Starter blocks</h3>
@@ -90,5 +93,57 @@
       <iframe id="monitor" src="/editor/monitor" title="Read-only plots and named states for this editor run"></iframe>
     </section>
   </main>
+  <dialog id="equation-dialog" aria-labelledby="equation-title">
+    <form id="equation-form" method="dialog" novalidate>
+      <header class="equation-header">
+        <h2 id="equation-title">New equation block</h2>
+        <p id="equation-shared" hidden>Changes apply to all instances of this definition.</p>
+      </header>
+      <div class="equation-scroll">
+        <label class="equation-id" for="equation-id">
+          Definition ID
+          <input type="text" id="equation-id" spellcheck="false" autocomplete="off" autocapitalize="off">
+        </label>
+        <div class="equation-grid">
+          <div class="equation-declarations">
+            <fieldset data-field="inputs">
+              <legend>Inputs</legend>
+              <div class="equation-rows"></div>
+              <button type="button" class="equation-add">Add input</button>
+            </fieldset>
+            <fieldset data-field="outputs">
+              <legend>Outputs</legend>
+              <div class="equation-rows"></div>
+              <button type="button" class="equation-add">Add output</button>
+            </fieldset>
+            <fieldset data-field="parameters">
+              <legend>Parameters</legend>
+              <div class="equation-rows"></div>
+              <button type="button" class="equation-add">Add parameter</button>
+            </fieldset>
+            <fieldset data-field="initial_state">
+              <legend>Continuous states</legend>
+              <div class="equation-rows"></div>
+              <button type="button" class="equation-add">Add state</button>
+            </fieldset>
+          </div>
+          <div class="equation-source-pane">
+            <label for="equation-source">Equation source</label>
+            <textarea id="equation-source" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="equation-example"></textarea>
+            <div class="equation-example" id="equation-example">
+              <p>Write one assignment per line. This example uses state <code>x</code>, input <code>u</code>, and output <code>y</code>.</p>
+              <pre><code>x' = u
+y = x</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+      <footer class="equation-footer">
+        <p id="equation-status" role="status"></p>
+        <button type="button" id="equation-cancel">Cancel</button>
+        <button type="submit" class="primary" id="equation-save">Save definition</button>
+      </footer>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -7,6 +7,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use rt_sym::blocks::BlockError;
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, SlotNames};
+use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
 use rt_sym::solver::{DerivativeEvaluator, ForwardEuler, RungeKutta4, Stepper};
 use rt_sym::Document;
@@ -42,6 +43,7 @@ fn router() -> Router {
     Router::new()
         .merge(observer::routes())
         .merge(editor::routes())
+        .route("/v1/equations/validate", post(validate_equation))
         .route("/v1/runs", post(create))
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
@@ -149,6 +151,27 @@ impl Server {
             Ok(run)
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EquationValidation {
+    model: Box<RawValue>,
+    definition: String,
+}
+
+async fn validate_equation(
+    request: Result<Json<JsonObject<EquationValidation>>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    #[derive(Serialize)]
+    struct ValidationResult {
+        valid: bool,
+    }
+
+    let Json(JsonObject(request)) = request.map_err(ApiError::json)?;
+    let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
+    CompiledEquation::compile(&document, &request.definition).map_err(ApiError::invalid)?;
+    Ok(Json(ValidationResult { valid: true }))
 }
 
 #[derive(Deserialize)]

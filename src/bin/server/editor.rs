@@ -7,6 +7,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/editor", get(page))
         .route("/editor/app.js", get(script))
+        .route("/editor/equation.js", get(equation_script))
         .route("/editor/model.js", get(model_script))
         .route("/editor/style.css", get(styles))
 }
@@ -33,6 +34,13 @@ async fn model_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/model.js"),
+    )
+}
+
+async fn equation_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/equation.js"),
     )
 }
 

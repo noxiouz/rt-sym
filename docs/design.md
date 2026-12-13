@@ -46,6 +46,8 @@ The signed sum, gain, and differentiator declare their current-input dependencie
 
 An equation definition stores the declared inputs, outputs, parameter defaults, and continuous-state initial values alongside its source. Write one assignment per nonblank line. Use `state' = expression` once for each state and `output = expression` once for each output. Names start with an ASCII letter or underscore and can also contain ASCII digits after the first character.
 
+Create and edit reusable equation definitions from the browser's Block library. The server checks the declarations and source before the editor applies the change to the draft. The editor places instances from the library and saves the definition in the version-1 model. A shared edit must preserve the declarations used by existing wires, subsystem bindings, and instance overrides. [Browser equation authoring](../tasks/0020-browser-equation-blocks.md)
+
 Expressions use input, parameter, and state names, finite decimal literals with optional exponents, parentheses, unary signs, and the binary operators `+`, `-`, `*`, and `/`. Multiplication and division take precedence over addition and subtraction. Operators of equal precedence associate to the left. The parser bounds nesting of unary signs and parentheses. Input, parameter, and state names must be distinct. An output can share a state name, as in `q = q`, where the right side reads the state.
 
 Compilation resolves names and records the current inputs used by each output. Instances share the compiled expressions and resolve their own parameters and initial state. An output that uses only state and parameters is available before inputs used by other outputs or derivatives.

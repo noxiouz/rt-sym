@@ -12,7 +12,7 @@ The editor opens on an empty diagram. Choose a starter in the **Block library** 
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Wires use horizontal and vertical segments with right-angle turns and an arrow into the input. They update as blocks move. Starter block symbols appear next to their type names. Connecting to an already driven input replaces its previous driver. Select a block header to inspect and edit its numeric parameters or initial state. The inspector shows definition defaults separately from instance overrides. Clear an override to use its definition's value.
 
-For the small integration check, place a constant and an integrator, wire `constant / y` to `integrator / u`, set the source value to 2 and the integrator initial value to 0, and choose **Save JSON**. The downloaded file is a complete version-1 model. **Open JSON** accepts models saved by [Python](python-client.md), including equation source and shared subsystem definitions. Author equation source in Python and reopen it in the editor.
+For the small integration check, place a constant and an integrator, wire `constant / y` to `integrator / u`, set the source value to 2 and the integrator initial value to 0, and choose **Save JSON**. The downloaded file is a complete version-1 model. **Open JSON** accepts models saved by [Python](python-client.md), including equation source and shared subsystem definitions.
 
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
@@ -29,6 +29,23 @@ assert abs(sample.signal("integrator", "y") - 6) < 1e-6
 print(sample.time, sample.signal("integrator", "y"))
 PY
 ```
+
+## Author an equation block
+
+In the **Block library**, choose **New equation block**. Enter a unique definition ID, then add the inputs, outputs, parameter defaults, and continuous-state initial values the block needs. **Add input**, **Add output**, **Add parameter**, and **Add state** focus the new row. Write one assignment per output and one derivative assignment per state in **Equation source**.
+
+For the [pilot plant](pilot.md#diagram), use input `F`, outputs `q` and `v`, parameters `m = 1`, `b = 3`, and `k = 1`, and states `q` and `v` with initial value 0.
+
+```text
+q' = v
+v' = (F - b*v - k*q) / m
+q = q
+v = v
+```
+
+Choose **Save definition** to check the declarations and source on the server. Correct any reported error in the dialog and save again. Once validated, the new definition is listed under **Document definitions**. Choose its placement button, then click the diagram or press Enter to place it. In the pilot, wire `force / y` to `plant / F` and `plant / q` to `error / q`. For a second plant, place the same definition again and wire it to the same force. Set `m` to 2 in its instance inspector.
+
+Use **Edit definition** beside the library entry or in an equation instance's inspector. The edit applies to every instance that shares the definition, including ones inside subsystems. Keep declarations that existing wires, bindings, or instance overrides reference. Use the diagram and inspector to update those references before removing the declaration. **Cancel** or Escape closes the dialog. Use **Save JSON** to save the diagram and its equation definitions for the editor, server, or Python client.
 
 ## Group blocks and reuse a definition
 

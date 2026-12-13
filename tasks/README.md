@@ -29,6 +29,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0017 · Retrieve selected accepted trace signals](0017-select-trace-signals.md)
 - [0018 · Execute compiled diagrams using numeric slots](0018-compiled-numeric-slots.md)
 - [0019 · Select fixed-step Runge–Kutta 4](0019-fixed-step-rk4.md)
+- [0020 · Author equation blocks in the browser](0020-browser-equation-blocks.md)
 
 ## Writing a task
 

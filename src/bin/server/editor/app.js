@@ -2,6 +2,7 @@ import {
   availableName, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
   readDocument, scopeDefinition, setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
+import { equationEditor } from "./equation.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -14,6 +15,7 @@ const library = byId("block-library");
 const svgNamespace = "http://www.w3.org/2000/svg";
 
 let draft = emptyDocument();
+let draftRevision = 0;
 let layouts = new WeakMap();
 let scope = [];
 let chosen = null;
@@ -27,6 +29,16 @@ const invalidatedScopeWindows = new WeakSet();
 let busy = false;
 let fileName = "diagram.json";
 let portElements = new Map();
+
+const equations = equationEditor({
+  canEdit,
+  draftState: () => ({ model: draft, revision: draftRevision }),
+  validate: (model, definition, signal) =>
+    request("/v1/equations/validate", "POST", { model, definition }, undefined, signal),
+  apply: applyEquation,
+});
+
+byId("new-equation").addEventListener("click", (event) => equations.open(event.currentTarget));
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -168,8 +180,43 @@ function showLibrary(definitionId) {
   const saved = byId("saved-blocks");
   saved.replaceChildren(...entries(draft.definitions)
     .filter(([id]) => !wouldRecurse(draft.definitions, id, definitionId))
-    .map(([id, definition]) => libraryButton("definition", id, definition)));
+    .map(([id, definition]) => {
+      const placement = libraryButton("definition", id, definition);
+      if (definition.kind !== "equation") return placement;
+      const entry = element("div", undefined, "equation-library-entry");
+      entry.append(placement, editEquationButton(id));
+      return entry;
+    }));
   byId("saved-group").hidden = !saved.childElementCount;
+}
+
+function editEquationButton(id) {
+  const edit = button("Edit definition", (event) => equations.open(event.currentTarget, id));
+  edit.disabled = !canEdit();
+  edit.dataset.equationId = id;
+  edit.setAttribute("aria-label", `Edit definition ${identifierLabel(id)}`);
+  edit.setAttribute("aria-haspopup", "dialog");
+  return edit;
+}
+
+function applyEquation(id, definition, origin) {
+  const fromInspector = inspector.contains(origin);
+  setEntry(draft.definitions, id, definition);
+  placement = null;
+  pendingWire = null;
+  wireDrag = null;
+  blockDrag = null;
+  scopePress = null;
+  draftChanged();
+  render();
+  message(`Saved definition ${identifierLabel(id)}.`);
+  if (origin.id === "new-equation") {
+    return [...byId("saved-blocks").querySelectorAll("[data-key]")].find((control) =>
+      control.dataset.key === id) ?? origin;
+  }
+  const parent = fromInspector ? inspector : byId("saved-blocks");
+  return [...parent.querySelectorAll("[data-equation-id]")].find((control) =>
+    control.dataset.equationId === id) ?? byId("new-equation");
 }
 
 function placeAt(position) {
@@ -198,7 +245,7 @@ function placeAt(position) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !placement) return;
+  if (event.key !== "Escape" || !placement || byId("equation-dialog").open) return;
   placement = null;
   updateTools();
   message("Placement cancelled.");
@@ -531,7 +578,7 @@ function drawWires() {
 
 function updateTools() {
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
-  for (const control of library.querySelectorAll("button")) {
+  for (const control of library.querySelectorAll("button[data-kind]")) {
     const armed = placement?.kind === control.dataset.kind && placement.key === control.dataset.key;
     control.setAttribute("aria-pressed", String(armed));
   }
@@ -704,6 +751,7 @@ function invalidateScope(child) {
 }
 
 function draftChanged() {
+  draftRevision += 1;
   retainedObserver = null;
   for (const view of scopeWindows.values()) {
     if (!view.window.closed) {
@@ -803,20 +851,25 @@ function renderInspector() {
   }
   draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.");
   draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, "Leave blank to use the definition default.");
-  draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.");
-  draftFields("Definition initial state", definition.initial_state, definition.initial_state, false, "Applies to instances without overrides.");
+  if (definition.kind === "equation") {
+    inspector.append(editEquationButton(instance.definition));
+  } else {
+    draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.");
+    draftFields("Definition initial state", definition.initial_state, definition.initial_state, false, "Applies to instances without overrides.");
+  }
 }
 
 class RequestRejected extends Error {}
 
-async function request(path, method = "GET", data, credential) {
+async function request(path, method = "GET", data, credential, signal) {
   const headers = { Accept: "application/json" };
   if (data !== undefined) headers["Content-Type"] = "application/json";
   if (credential) headers.Authorization = `Bearer ${credential}`;
+  const timeout = AbortSignal.timeout(5000);
   const response = await fetch(path, {
     method, headers, credentials: "omit", cache: "no-store", redirect: "error",
     body: data === undefined ? undefined : JSON.stringify(data),
-    signal: AbortSignal.timeout(5000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (response.status >= 400 && response.status < 500) {
     const body = await response.json().catch(() => ({}));
