@@ -141,6 +141,12 @@ Compare by model time when the runs use different step sizes. The slider inspect
 
 The baseline stays in that Scope tab through Restart, Return to draft, layout moves, and a new run of the same executable draft. Changes to the executable draft and reloading the Scope clear it. Use **Remove baseline** to pin another trace. Each baseline can store up to 250,000 numbers across recorded times and the unique sources of the selected channels. Select fewer sources or pin a shorter run if the trace exceeds the limit.
 
+### Inspect a smaller plot range
+
+Drag a rectangle inside the Scope axes to fix both the model time and value limits. Drag again to narrow that window further. Press Escape during a drag to cancel it. For exact limits, open **Plot range**, edit the four bounds, and choose **Apply range**. Use **Fit** to show the full extent of the displayed traces.
+
+Both traces use the same fixed limits, and the window stays in place while the run advances or restarts, while you choose channels, and when you run the same draft again. Each Scope tab has its own window. Reloading the tab or changing the executable draft clears it. The sample slider still inspects the full current trace, including samples outside the window.
+
 ## Check the pilot round trip
 
 Save a full PI model with a nonzero disturbance from Python.
@@ -173,5 +179,5 @@ With a zero-disturbance pilot, compare editor and Python traces at the same acce
 Run the editor's model and routing regression tests with Node.js 24.
 
 ```sh
-node --test tests/editor_model.mjs tests/scope_baseline.mjs
+node --test tests/editor_model.mjs tests/scope_baseline.mjs tests/scope_plot.mjs
 ```

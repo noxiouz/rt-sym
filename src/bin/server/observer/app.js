@@ -1,5 +1,6 @@
 import { identifierLabel } from "/editor/model.js";
 import { baselineLimit, baselineSize, captureBaseline, nearestSampleIndex } from "./baseline.js";
+import { axisTicks, clipPlotSegment, fitAxis, inPlot, plotTransform, selectedRange, validPlotRange } from "./plot.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
@@ -8,6 +9,12 @@ const slider = byId("sample-index");
 const canvas = byId("plot");
 const signalList = byId("signal-list");
 const scopeWindow = location.pathname === "/editor/scope";
+const rangeControls = {
+  timeStart: byId("time-start"), timeEnd: byId("time-end"),
+  valueMin: byId("value-min"), valueMax: byId("value-max"),
+};
+const rangeDetails = byId("plot-range");
+const plotPreview = byId("plot-selection");
 const requestTimeout = 3000;
 const colors = ["#0c7771", "#9a471a", "#5555a0", "#a33164", "#356326", "#30618f"];
 const number = new Intl.NumberFormat("en-US", {maximumSignificantDigits: 10, useGrouping: false});
@@ -26,6 +33,9 @@ const labelOf = (signal) => [...signal.instance, signal.member]
 
 let active = null;
 let baseline = null;
+let fixedRange = null;
+let displayedPlot = null;
+let plotDrag = null;
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -98,6 +108,8 @@ if (location.pathname === "/editor/monitor" && window.parent !== window) {
 if (scopeWindow) {
   document.body.classList.add("scope-window");
   byId("scope-heading").hidden = false;
+  byId("plot-zoom").hidden = false;
+  installPlotZoom();
   document.title = "Scope · rt-sym";
   const status = byId("scope-status");
   const opener = window.opener;
@@ -112,6 +124,10 @@ if (scopeWindow) {
       if (config?.type === "rt-sym-scope-invalidated") {
         invalidated = true;
         baseline = null;
+        cancelPlotDrag();
+        fixedRange = null;
+        rangeDetails.open = false;
+        byId("plot-feedback").textContent = "";
         byId("baseline-description").value = "";
         detach();
         render(null);
@@ -398,7 +414,7 @@ byId("remove-baseline").addEventListener("click", () => {
 });
 
 function renderComparison(session, series, inspected) {
-  byId("observation").hidden = !session && !baseline;
+  byId("observation").hidden = !session && !baseline && !fixedRange;
   byId("run-metrics").hidden = !session?.snapshotReady;
   if (!session?.snapshotReady) byId("run-failure").hidden = true;
   byId("signals-panel").hidden = !session?.signalInfo.size;
@@ -488,14 +504,242 @@ function render(session) {
 
 const uniqueSeries = (series) => [...new Map(series.map((info) => [info.source, info])).values()];
 
+function fillRangeFields() {
+  const range = displayedPlot?.transform.range;
+  for (const [key, input] of Object.entries(rangeControls)) {
+    input.value = range ? String(range[key]) : "";
+  }
+}
+
+function usePlotRange(range) {
+  fixedRange = range;
+  byId("plot-feedback").textContent = "";
+  render(active);
+}
+
+function cancelPlotDrag() {
+  if (!plotDrag) return;
+  const { pointer } = plotDrag;
+  plotDrag = null;
+  plotPreview.hidden = true;
+  if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+}
+
+function pointerPosition(event) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+function clampToPlot({ x, y }, { left, right, top, bottom }) {
+  return { x: Math.max(left, Math.min(right, x)), y: Math.max(top, Math.min(bottom, y)) };
+}
+
+function installPlotZoom() {
+  rangeDetails.querySelector("summary").addEventListener("click", () => {
+    if (!rangeDetails.open) fillRangeFields();
+  });
+  byId("plot-range-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const range = Object.fromEntries(Object.entries(rangeControls).map(([key, input]) => [key, input.valueAsNumber]));
+    if (!validPlotRange(range)) {
+      byId("plot-feedback").textContent = "Enter finite, distinct limits with the end above the start and the maximum above the minimum.";
+      return;
+    }
+    cancelPlotDrag();
+    usePlotRange(range);
+    rangeDetails.open = false;
+    rangeDetails.querySelector("summary").focus();
+  });
+  byId("fit-plot").addEventListener("click", () => {
+    cancelPlotDrag();
+    usePlotRange(null);
+    if (rangeDetails.open) fillRangeFields();
+  });
+
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "mouse" || !event.isPrimary || event.button !== 0 || plotDrag ||
+        !displayedPlot?.drawable) return;
+    const transform = displayedPlot.transform;
+    const first = pointerPosition(event);
+    if (first.x < transform.left || first.x > transform.right ||
+        first.y < transform.top || first.y > transform.bottom) return;
+    plotDrag = { pointer: event.pointerId, transform, first };
+    byId("plot-feedback").textContent = "";
+    canvas.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== plotDrag?.pointer) return;
+    const { first, transform } = plotDrag;
+    const last = clampToPlot(pointerPosition(event), transform);
+    plotPreview.hidden = false;
+    plotPreview.style.left = `${Math.min(first.x, last.x)}px`;
+    plotPreview.style.top = `${Math.min(first.y, last.y)}px`;
+    plotPreview.style.width = `${Math.abs(first.x - last.x)}px`;
+    plotPreview.style.height = `${Math.abs(first.y - last.y)}px`;
+  });
+  canvas.addEventListener("pointerup", (event) => {
+    if (event.pointerId !== plotDrag?.pointer) return;
+    const { first, transform } = plotDrag;
+    const last = clampToPlot(pointerPosition(event), transform);
+    cancelPlotDrag();
+    if (Math.abs(last.x - first.x) < 6 || Math.abs(last.y - first.y) < 6) {
+      redraw();
+      return;
+    }
+    const range = selectedRange(transform, first, last);
+    if (!validPlotRange(range)) {
+      byId("plot-feedback").textContent = "The selected limits round to the same value. Drag a larger rectangle or use Plot range.";
+      redraw();
+      return;
+    }
+    usePlotRange(range);
+  });
+  for (const name of ["pointercancel", "lostpointercapture"]) {
+    canvas.addEventListener(name, (event) => {
+      if (event.pointerId !== plotDrag?.pointer) return;
+      cancelPlotDrag();
+      redraw();
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !plotDrag) return;
+    event.preventDefault();
+    cancelPlotDrag();
+    redraw();
+  });
+  window.addEventListener("resize", () => {
+    if (!plotDrag) return;
+    cancelPlotDrag();
+    redraw();
+  });
+}
+
+function redraw() {
+  if (active || baseline || fixedRange) draw(active, selectedSeries(active), active?.samples[Number(slider.value)]);
+}
+
+function drawAxes(ctx, { width, left, right, top, bottom, range }) {
+  const time = axisTicks(range.timeStart, range.timeEnd, width < 430 ? 3 : 5);
+  const value = axisTicks(range.valueMin, range.valueMax, 4);
+  ctx.font = "12px system-ui";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#4a5d6b";
+  ctx.strokeStyle = "#d6e0e3";
+  ctx.lineWidth = 1;
+  ctx.textAlign = "right";
+  for (const { fraction, label } of value.ticks) {
+    const pixel = bottom - fraction * (bottom - top);
+    ctx.beginPath();
+    ctx.moveTo(left, pixel);
+    ctx.lineTo(right, pixel);
+    ctx.stroke();
+    ctx.fillText(label, left - 7, pixel, left - 9);
+  }
+  const labelWidth = Math.max(1, Math.min(135, (right - left - 8) / 2));
+  const labelPositions = time.ticks.map(({ fraction, label }) => {
+    const pixel = left + (right - left) * fraction;
+    const textWidth = Math.min(labelWidth, ctx.measureText(label).width);
+    const start = fraction === 0 ? pixel : fraction === 1 ? pixel - textWidth : pixel - textWidth / 2;
+    return { fraction, label, pixel, start, end: start + textWidth };
+  });
+  const shown = [labelPositions[0], labelPositions.at(-1)];
+  for (const tick of labelPositions.slice(1, -1)) {
+    if (shown.every((label) => tick.end + 6 <= label.start || tick.start >= label.end + 6)) shown.push(tick);
+  }
+  for (const { fraction, label, pixel } of shown) {
+    ctx.textAlign = fraction === 0 ? "left" : fraction === 1 ? "right" : "center";
+    ctx.fillText(label, pixel, bottom + 16, labelWidth);
+  }
+  ctx.textAlign = "center";
+  ctx.fillText(time.offset === null ? "Model time (s)" : `Model time (s) · offset ${time.offset}`,
+    (left + right) / 2, bottom + 39, right - left);
+  ctx.textAlign = "left";
+  ctx.fillText(value.offset === null ? "Value" : `Value · offset ${value.offset}`, left, 7, right - left);
+}
+
+function drawTrace(ctx, trace, { range, x, y, pixelX, pixelY }) {
+  let visible = false;
+  ctx.lineJoin = "round";
+  for (const { source, color } of trace.series) {
+    ctx.setLineDash(trace.pinned ? [7, 5] : []);
+    ctx.beginPath();
+    let previous = null;
+    let pathEnd = null;
+    let hasSpan = false;
+    const points = [];
+    for (let index = 0; index < trace.count; index += 1) {
+      const time = trace.timeAt(index);
+      const value = trace.valueAt(index, source);
+      if (!Number.isFinite(time) || !Number.isFinite(value)) {
+        previous = null;
+        pathEnd = null;
+        continue;
+      }
+      const point = { time, value };
+      if (previous) {
+        const segment = clipPlotSegment(previous, point, range);
+        if (segment) {
+          const [a, b] = segment;
+          const ax = pixelX(a.time), ay = pixelY(a.value);
+          const bx = pixelX(b.time), by = pixelY(b.value);
+          if (ax === bx && ay === by) {
+            const last = points.at(-1);
+            if (last?.x !== ax || last.y !== ay) points.push({ x: ax, y: ay });
+          } else {
+            if (pathEnd?.time !== a.time || pathEnd.value !== a.value) ctx.moveTo(ax, ay);
+            ctx.lineTo(bx, by);
+            pathEnd = b;
+            hasSpan = true;
+          }
+        } else {
+          pathEnd = null;
+        }
+      }
+      previous = point;
+    }
+    if (trace.pinned) {
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 5;
+      ctx.stroke();
+    }
+    ctx.strokeStyle = ctx.fillStyle = colors[color];
+    ctx.lineWidth = 2;
+    // Keep the dashed segments visible when the two curves coincide.
+    if (trace.pinned) ctx.globalAlpha = 0.75;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (trace.count === 1 && previous && inPlot(previous, range)) {
+      points.push({ x: x(previous.time), y: y(previous.value) });
+    }
+    if (!hasSpan && points.length) {
+      ctx.setLineDash([]);
+      for (const point of points) {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, trace.pinned ? 5 : 3.5, 0, Math.PI * 2);
+        if (trace.pinned) ctx.stroke();
+        else ctx.fill();
+      }
+    }
+    visible ||= hasSpan || points.length > 0;
+  }
+  return visible;
+}
+
 function draw(session, series, inspected) {
+  if (scopeWindow) {
+    byId("plot-mode").hidden = !fixedRange;
+    byId("fit-plot").disabled = !fixedRange;
+  }
   const { width, height } = canvas.getBoundingClientRect();
+  if (plotDrag && (plotDrag.transform.width !== width || plotDrag.transform.height !== height)) cancelPlotDrag();
+  displayedPlot = null;
   if (width === 0 || height === 0) return;
   const scale = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext("2d");
-  ctx.scale(scale, scale);
+  ctx.scale(canvas.width / width, canvas.height / height);
 
   const traces = [];
   if (series.length && session.samples.length) {
@@ -512,11 +756,6 @@ function draw(session, series, inspected) {
       valueAt: (index, source) => baseline.values.get(source)[index],
     });
   }
-  const empty = byId("plot-empty");
-  empty.hidden = traces.length > 0;
-  empty.textContent = series.length ? "Waiting for accepted samples." : "Select a signal to plot its accepted samples.";
-  if (!empty.hidden) return;
-
   let lower = Infinity;
   let upper = -Infinity;
   let first = Infinity;
@@ -533,48 +772,31 @@ function draw(session, series, inspected) {
       }
     }
   }
-  if (!Number.isFinite(lower)) {
-    empty.hidden = false;
-    empty.textContent = "The selected signals have no accepted values.";
-    return;
+  const drawable = [lower, upper, first, last].every(Number.isFinite);
+  const empty = byId("plot-empty");
+  empty.hidden = drawable;
+  empty.textContent = traces.length ? "The selected signals have no accepted values."
+    : series.length ? "Waiting for accepted samples." : "Select a signal to plot its accepted samples.";
+  canvas.classList.toggle("zoom-ready", scopeWindow && drawable);
+  let range = plotDrag?.transform.range ?? fixedRange;
+  if (!range && drawable) {
+    const [timeStart, timeEnd] = fitAxis(first, last);
+    const [valueMin, valueMax] = fitAxis(lower, upper);
+    range = { timeStart, timeEnd, valueMin, valueMax };
   }
+  const transform = range ? plotTransform(width, height, range) : null;
+  if (!transform) return;
+  displayedPlot = { transform, drawable };
+  drawAxes(ctx, transform);
+  if (!drawable) return;
 
-  const magnitude = Math.max(Math.abs(lower), Math.abs(upper), Number.MIN_VALUE);
-  lower /= magnitude;
-  upper /= magnitude;
-  if (lower === upper) { lower -= 0.05; upper += 0.05; }
-  const left = width < 430 ? 58 : 74;
-  const top = 20;
-  const right = width - 18;
-  const bottom = height - 52;
-  const span = last - first;
-  const x = (time) => left + ((span ? (time - first) / span : 0) * (right - left));
-  const y = (value) => bottom - ((value / magnitude - lower) / (upper - lower)) * (bottom - top);
-  const tick = new Intl.NumberFormat("en-US", {maximumSignificantDigits: 4, notation: "compact"});
-  ctx.font = "12px system-ui";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#4a5d6b";
-  ctx.strokeStyle = "#d6e0e3";
-  ctx.lineWidth = 1;
-  ctx.textAlign = "right";
-  for (let i = 0; i <= 4; i += 1) {
-    const pixel = bottom - (i / 4) * (bottom - top);
-    ctx.beginPath();
-    ctx.moveTo(left, pixel);
-    ctx.lineTo(right, pixel);
-    ctx.stroke();
-    ctx.fillText(tick.format((lower + (i / 4) * (upper - lower)) * magnitude), left - 7, pixel, left - 9);
-  }
-  ctx.textAlign = "center";
-  const divisions = width < 430 ? 3 : 5;
-  for (let i = 0; i <= (span ? divisions : 0); i += 1) {
-    ctx.fillText(tick.format(first + span * i / divisions), left + (right - left) * i / divisions, bottom + 16);
-  }
-  ctx.fillText("Model time (s)", (left + right) / 2, bottom + 39);
-  ctx.textAlign = "left";
-  ctx.fillText("Value", left, 7);
-
-  if (inspected) {
+  const { left, right, top, bottom, x, y } = transform;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, top, right - left, bottom - top);
+  ctx.clip();
+  const inspectTime = inspected && inspected.time >= range.timeStart && inspected.time <= range.timeEnd;
+  if (inspectTime) {
     ctx.strokeStyle = "#7b8d98";
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
@@ -584,49 +806,26 @@ function draw(session, series, inspected) {
     ctx.setLineDash([]);
   }
 
-  ctx.lineJoin = "round";
+  let visible = false;
   for (const trace of traces) {
-    for (const { source, color } of trace.series) {
-      ctx.setLineDash(trace.pinned ? [7, 5] : []);
-      ctx.beginPath();
-      let drawing = false;
-      for (let index = 0; index < trace.count; index += 1) {
-        const value = trace.valueAt(index, source);
-        if (!Number.isFinite(value)) { drawing = false; continue; }
-        if (drawing) ctx.lineTo(x(trace.timeAt(index)), y(value));
-        else ctx.moveTo(x(trace.timeAt(index)), y(value));
-        drawing = true;
-      }
-      if (trace.pinned) {
-        ctx.strokeStyle = "#fff";
-        ctx.lineWidth = 5;
-        ctx.stroke();
-      }
-      ctx.strokeStyle = colors[color];
-      ctx.lineWidth = 2;
-      // Keep the dashed segments visible when the two curves coincide.
-      if (trace.pinned) ctx.globalAlpha = 0.75;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      if (trace.pinned && trace.count === 1) {
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.arc(x(trace.timeAt(0)), y(trace.valueAt(0, source)), 5, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
+    if (drawTrace(ctx, trace, transform)) visible = true;
   }
-  for (const { source, color } of uniqueSeries(series)) {
-    const value = inspected?.values.get(source);
-    if (Number.isFinite(value)) {
+  if (inspectTime && session.samples.length > 1) {
+    for (const { source, color } of uniqueSeries(series)) {
+      const value = inspected.values.get(source);
+      if (!Number.isFinite(value) || !inPlot({ time: inspected.time, value }, range)) continue;
       ctx.fillStyle = colors[color];
       ctx.beginPath();
       ctx.arc(x(inspected.time), y(value), 3.5, 0, Math.PI * 2);
       ctx.fill();
+      visible = true;
     }
+  }
+  ctx.restore();
+  if (!visible) {
+    empty.hidden = false;
+    empty.textContent = "No curves in this window.";
   }
 }
 
-new ResizeObserver(() => {
-  if (active || baseline) draw(active, selectedSeries(active), active?.samples[Number(slider.value)]);
-}).observe(canvas.parentElement);
+new ResizeObserver(redraw).observe(canvas.parentElement);

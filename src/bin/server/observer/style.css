@@ -59,7 +59,7 @@ fieldset { margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
 #sample-count { font-size: .8rem; }
 .chart { position: relative; width: 100%; height: clamp(250px, 35vw, 360px); margin: 7px 0 9px; }
 canvas { display: block; width: 100%; height: 100%; }
-#plot-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 1rem; text-align: center; color: var(--muted); }
+#plot-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 1rem; text-align: center; color: var(--muted); pointer-events: none; }
 .sample-label { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sample-selection { display: flex; gap: 12px; color: var(--muted); font-size: .875rem; }
 #sample-index { width: 100%; accent-color: var(--accent); margin: 8px 0 12px; }
@@ -114,3 +114,22 @@ td { font-variant-numeric: tabular-nums; }
 #baseline-inspection h3 { margin: 0 0 4px; font-size: .88rem; }
 #baseline-inspection th:first-child { width: 66%; }
 #baseline-values .swatch { margin: 0 6px 2px 0; }
+#plot-zoom { display: flow-root; margin: 9px 0 5px; }
+.plot-fit-controls { float: right; display: flex; gap: 8px; align-items: center; }
+#plot-mode { color: var(--muted); font-size: .8rem; }
+#plot-range summary { width: max-content; padding: 6px 0; color: var(--accent); font-size: .85rem; font-weight: 650; cursor: pointer; }
+#plot-range-form { clear: both; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 6px 0; }
+.plot-range-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.plot-range-fields input { min-width: 0; min-height: 34px; padding: 3px 6px; font-variant-numeric: tabular-nums; }
+#plot-zoom button { min-height: 32px; padding: 4px 12px; font-size: .82rem; }
+#fit-plot { background: white; color: var(--accent); }
+#fit-plot:disabled { opacity: .55; cursor: default; }
+#plot-feedback { color: #9e302a; }
+.scope-window #plot { user-select: none; }
+#plot.zoom-ready { cursor: crosshair; }
+#plot-selection { position: absolute; pointer-events: none; border: 1px solid #137064; background: #208c7930; }
+@media (max-width: 660px) {
+  #plot-range-form { grid-template-columns: minmax(0, 1fr); }
+  .plot-range-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #plot-range-form button { justify-self: start; }
+}

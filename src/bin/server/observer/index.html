@@ -67,8 +67,28 @@
               <button id="remove-baseline" type="button">Remove baseline</button>
             </div>
           </div>
+          <div id="plot-zoom" hidden>
+            <div class="plot-fit-controls">
+              <span id="plot-mode" hidden>Fixed window</span>
+              <button id="fit-plot" type="button" disabled>Fit</button>
+            </div>
+            <details id="plot-range">
+              <summary>Plot range</summary>
+              <form id="plot-range-form" novalidate>
+                <div class="plot-range-fields">
+                  <label>Time start (s)<input id="time-start" type="number" step="any" required></label>
+                  <label>Time end (s)<input id="time-end" type="number" step="any" required></label>
+                  <label>Minimum value<input id="value-min" type="number" step="any" required></label>
+                  <label>Maximum value<input id="value-max" type="number" step="any" required></label>
+                </div>
+                <button type="submit">Apply range</button>
+              </form>
+            </details>
+            <p id="plot-feedback" class="comparison-note" role="status"></p>
+          </div>
           <div id="accepted-plot" class="chart">
             <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
+            <div id="plot-selection" aria-hidden="true" hidden></div>
             <p id="plot-empty">Select a signal to plot its accepted samples.</p>
           </div>
           <div id="current-inspection">

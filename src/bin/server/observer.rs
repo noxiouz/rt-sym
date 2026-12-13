@@ -10,6 +10,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/scope", get(page))
         .route("/observer/app.js", get(script))
         .route("/observer/baseline.js", get(baseline_script))
+        .route("/observer/plot.js", get(plot_script))
         .route("/observer/style.css", get(styles))
 }
 
@@ -43,6 +44,13 @@ async fn baseline_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("observer/baseline.js"),
+    )
+}
+
+async fn plot_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("observer/plot.js"),
     )
 }
 

@@ -24,6 +24,8 @@ The [Scope block](../tasks/0016-oscilloscope.md) opens a separate browser tab fo
 
 A Scope can pin one set of accepted channel curves as a baseline. The tab overlays the baseline and the current trace by their recorded model times, with each run, generation, and capture extent identified. The baseline survives Restart and a new run of the same executable draft. It stays in the open Scope tab and clears when the draft's executable model changes or the tab reloads. [Scope run comparison](../tasks/0025-compare-scope-runs.md)
 
+In Scope, drag a rectangle on the plot or enter time and value limits to inspect a smaller region. The selected limits stay fixed as the traces update. **Fit** restores the full extent of the displayed curves. The sample slider continues to inspect the current run by accepted index. [Scope plot zoom](../tasks/0026-zoom-scope-plot.md)
+
 ## Authoring a model
 
 A block declares named inputs and outputs. Depending on the block, it may also declare parameters and continuous states with default initial values. An instance can override each state's initial value by name. A connection carries a signal from an output to an input. The same output can feed a feedback path and a plot. The pilot starter library contains a constant source, a step source, a signed sum, a gain, an integrator, and a differentiator.
