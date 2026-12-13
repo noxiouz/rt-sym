@@ -39,7 +39,7 @@ form.addEventListener("submit", (event) => {
 
 function detach() {
   if (active) {
-    active.abort.abort();
+    active.projection?.abort.abort();
     clearTimeout(active.timer);
     active.token = "";
   }
@@ -48,23 +48,29 @@ function detach() {
   signalList.replaceChildren();
 }
 
-function attach(runId, token, channels = null) {
-  if (active?.runId === runId && active.token === token && channels) return;
+function attach(runId, token, channels = null, generation = null) {
+  if (active?.runId === runId && active.token === token && generation !== null) {
+    if (active.generation === null || generation > active.generation) {
+      setGeneration(active, generation);
+      selectProjection(active);
+    }
+    return;
+  }
   detach();
   const session = {
-    runId, token, scoped: channels !== null, abort: new AbortController(), timer: null,
+    runId, token, scoped: channels !== null, projection: null, timer: null,
     generation: null, samples: [], signalInfo: new Map(), selected: new Set(),
     live: new Map(), available: 0, followLatest: true,
   };
   active = session;
   if (channels) {
     for (const { channel, source } of channels) {
-      addSeries(session, channel, `${channel} · ${labelOf(source)}`, keyOf(source), true);
+      addSeries(session, channel, `${channel} · ${labelOf(source)}`, source, true);
     }
   }
   byId("trace-status").textContent = "";
   setConnection("Connecting…");
-  poll(session);
+  selectProjection(session);
 }
 
 if (location.pathname === "/editor/monitor" && window.parent !== window) {
@@ -78,7 +84,7 @@ if (location.pathname === "/editor/monitor" && window.parent !== window) {
       message?.type === "rt-sym-monitor-run" &&
       /^[1-9][0-9]*$/.test(String(message.runId)) && typeof message.credential === "string"
     ) {
-      attach(String(message.runId), message.credential);
+      attach(String(message.runId), message.credential, null, message.generation);
     }
   });
 }
@@ -107,7 +113,7 @@ if (location.pathname === "/editor/scope") {
         status.textContent = config.status;
         status.hidden = !config.status;
         if (/^[1-9][0-9]*$/.test(String(config.runId)) && typeof config.credential === "string") {
-          attach(String(config.runId), config.credential, config.channels);
+          attach(String(config.runId), config.credential, config.channels, config.generation);
         } else {
           detach();
           byId("connection").hidden = true;
@@ -125,15 +131,19 @@ function setConnection(message, error = false, connected = false) {
   status.toggleAttribute("data-error", error);
 }
 
-async function read(session, resource) {
+async function read(session, resource, parent, body) {
   const request = new AbortController();
   const cancel = () => request.abort();
-  if (session.abort.signal.aborted) cancel();
-  session.abort.signal.addEventListener("abort", cancel, { once: true });
+  if (parent.aborted) cancel();
+  parent.addEventListener("abort", cancel, { once: true });
   const timer = setTimeout(() => request.abort(new Error("Request timed out.")), requestTimeout);
   try {
+    const headers = { Authorization: `Bearer ${session.token}` };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     const response = await fetch(`/v1/runs/${session.runId}/${resource}`, {
-      headers: { Authorization: `Bearer ${session.token}` },
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      body: JSON.stringify(body),
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
@@ -151,37 +161,60 @@ async function read(session, resource) {
     throw request.signal.reason ?? error;
   } finally {
     clearTimeout(timer);
-    session.abort.signal.removeEventListener("abort", cancel);
+    parent.removeEventListener("abort", cancel);
   }
 }
 
 function setGeneration(session, generation) {
   if (session.generation === generation) return;
+  byId("observation").hidden = true;
   if (session.generation !== null) {
     byId("trace-status").textContent = `Trace restarted. Showing generation ${generation}.`;
+    setConnection("Loading restarted trace…");
   }
   session.generation = generation;
   session.samples = [];
+  session.live = new Map();
+  session.available = 0;
+  session.projection.nextIndex = 0;
   session.followLatest = true;
   slider.value = "0";
   byId("generation").textContent = generation;
 }
 
-async function poll(session) {
+function selectProjection(session) {
+  const unique = new Map();
+  for (const key of session.selected) {
+    const info = session.signalInfo.get(key);
+    unique.set(info.source, info.selector);
+  }
+  session.projection?.abort.abort();
+  clearTimeout(session.timer);
+  const projection = { signals: [...unique.values()], nextIndex: 0, abort: new AbortController() };
+  session.projection = projection;
+  poll(session, projection);
+}
+
+async function poll(session, projection) {
+  const signal = projection.abort.signal;
   try {
-    const snapshot = await read(session, "snapshot");
-    if (session !== active) return;
+    const snapshot = await read(session, "snapshot", signal);
+    if (signal.aborted) return;
     const generation = snapshot.generation;
-    const start = generation === session.generation ? session.samples.length : 0;
+    setGeneration(session, generation);
+    const start = projection.nextIndex;
     const fetched = [];
     for (let page = 0; page < 4; page += 1) {
       const index = start + fetched.length;
       const limit = Math.min(256, snapshot.sample_count - index);
       if (limit <= 0) break;
-      const result = await read(session, `samples?generation=${generation}&index=${index}&limit=${limit}`);
-      if (session !== active) return;
+      const result = await read(session, "samples/query", signal, {
+        generation, index, limit, signals: projection.signals,
+      });
+      if (signal.aborted) return;
       if (result.reset || result.generation !== generation) {
-        session.timer = setTimeout(() => poll(session), 0);
+        setGeneration(session, result.generation);
+        session.timer = setTimeout(() => poll(session, projection), 0);
         return;
       }
       if (result.next_index !== index + result.samples.length ||
@@ -193,13 +226,15 @@ async function poll(session) {
       }
       if (result.samples.length < limit) break;
     }
-    setGeneration(session, generation);
-    session.samples.push(...fetched);
+    for (const [offset, sample] of fetched.entries()) {
+      session.samples[start + offset] = sample;
+    }
+    projection.nextIndex = start + fetched.length;
     showSnapshot(session, snapshot);
     render(session);
     setConnection(`Connected to run ${session.runId}`, false, true);
   } catch (error) {
-    if (session !== active || session.abort.signal.aborted) return;
+    if (signal.aborted) return;
     if (error.credentialRejected) {
       session.token = "";
       byId("observation").hidden = true;
@@ -208,7 +243,7 @@ async function poll(session) {
     }
     setConnection(`${error.message} Retrying…`, true);
   }
-  session.timer = setTimeout(() => poll(session), 250);
+  session.timer = setTimeout(() => poll(session, projection), 250);
 }
 
 function showSnapshot(session, snapshot) {
@@ -219,8 +254,11 @@ function showSnapshot(session, snapshot) {
   const failure = byId("run-failure");
   failure.hidden = !snapshot.failure;
   failure.textContent = snapshot.failure || "";
-  byId("no-signals").hidden = snapshot.signals.length !== 0;
-  byId("outputs").hidden = snapshot.signals.length === 0;
+  const hasSignals = snapshot.signals.length > 0;
+  byId("no-signals").hidden = hasSignals;
+  byId("signals-panel").hidden = !hasSignals;
+  byId("accepted-plot").hidden = !hasSignals;
+  byId("accepted-values").hidden = !hasSignals;
   byId("no-state").hidden = snapshot.state.length !== 0;
   byId("state-table").hidden = snapshot.state.length === 0;
   byId("state-values").replaceChildren(...snapshot.state.map((state) => {
@@ -236,7 +274,7 @@ function showSnapshot(session, snapshot) {
   if (!session.scoped) {
     for (const signal of snapshot.signals) {
       const key = keyOf(signal);
-      if (!session.signalInfo.has(key)) addSeries(session, key, labelOf(signal), key, false);
+      if (!session.signalInfo.has(key)) addSeries(session, key, labelOf(signal), signal, false);
     }
   }
   byId("observation").hidden = false;
@@ -256,11 +294,16 @@ function addSeries(session, key, title, source, checked) {
   name.textContent = title;
   label.append(checkbox, swatch, name);
   signalList.append(label);
-  session.signalInfo.set(key, { name: title, swatch, source });
+  const { instance, member } = source;
+  session.signalInfo.set(key, {
+    name: title, swatch, source: keyOf(source), selector: { instance, member },
+  });
   checkbox.addEventListener("change", () => {
+    if (session !== active || !session.token) return;
     if (checkbox.checked) session.selected.add(key);
     else session.selected.delete(key);
     render(session);
+    selectProjection(session);
   });
 }
 

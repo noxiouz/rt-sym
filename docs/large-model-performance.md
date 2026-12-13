@@ -102,6 +102,38 @@ Each submission sent a 219,511-byte model body including the step size. The star
 
 The stepping profile showed allocator and free leaves, temporary input-map construction, B-tree work, cloning qualified names, `CompiledDiagram::evaluate_sample` and equation evaluation. In one 1 ms profile the top-of-stack counts included 64 in the tiny allocator, 50 in free, 23 in `evaluate_sample`, and 9 in the equation evaluator. These are sampled stack leaves, not disjoint stage durations. The solver builds a snapshot for the derivative query and then another for acceptance. The server also yields between groups of 32 steps. The retrieval profile showed Serde string and number formatting, buffer copies, and socket writes. This supports separating numerical execution and name/allocation work during stepping from serialization and decoding during retrieval. The separately profiled process reported a 421 MiB peak footprint during retrieval of one run on this host. The first and repeated measurement process retained a maximum of four runs before exit.
 
+### Selected trace delivery over TCP
+
+Run the paired trace comparison with a locked release server and the same model and RK4 reference. The comparison requires Python and Rust.
+
+```sh
+out=$(mktemp -d)
+export PYTHONPATH=python
+export PYTHONDONTWRITEBYTECODE=1
+cargo build --locked --release --bin rt-sym-server
+python3 examples/large_model/benchmark.py prepare "$out"
+python3 examples/large_model/benchmark.py projection "$out"
+```
+
+The comparison uses the same loopback TCP connection and completed run for both read paths in each pair. The first pair starts with a fresh server process. Three warm pairs submit fresh runs to that process. Read order alternates between the full GET and the selected POST. Retrieval starts before building the first request and ends after the client has decoded and extracted the nine values and times at all 1,001 indices. Each mode's end-to-end time adds its own retrieval time to the shared submission and stepping time once. Accuracy checks run outside those timers.
+
+On the Apple M6 host and toolchain above, each mode used 32 requests per pair. The numbers count HTTP bodies, excluding headers and framing.
+
+| Read | Request bytes | Response bytes | Named records |
+| --- | ---: | ---: | ---: |
+| Full | 0 | 138,613,745 | 2,050,048 |
+| Selected | 13,435 | 675,662 | 9,009 |
+
+| Pair | First read | Shared submit and step (s) | Full retrieve (s) | Selected retrieve (s) | Full total (s) | Selected total (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| First | Full | 0.71558 | 1.69351 | 0.01304 | 2.40909 | 0.72862 |
+| Warm 1 | Selected | 0.64041 | 1.72423 | 0.02024 | 2.36464 | 0.66065 |
+| Warm 2 | Full | 0.71478 | 1.74404 | 0.01347 | 2.45882 | 0.72826 |
+| Warm 3 | Selected | 0.64522 | 1.61310 | 0.02106 | 2.25832 | 0.66628 |
+| Warm median | | 0.64522 | 1.72423 | 0.02024 | 2.36464 | 0.66628 |
+
+Selected responses used 0.487% of the full response bytes. Warm median retrieval was 85.2 times as fast. The decoded float64 times and selected values matched bit for bit between routes at every index. Both routes met the RK4 tolerances above, with peak errors of 0.000126841 m in position, 0.000478706 m/s in velocity, and 0.000272800 m·s in the integral. The benchmark saves all pair measurements in `projection.json`.
+
 ### Matched compact CPU and Metal
 
 All times are milliseconds to a host-owned compact trace. The cold columns show the three new processes in execution-order index. Warm medians and ranges use 90 runs per mode across those processes. Modes ran in rotated order, with one chain in flight.

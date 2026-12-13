@@ -39,6 +39,7 @@ dd { margin: 2px 0 0; font-size: 1.18rem; font-weight: 700; font-variant-numeric
 .trace-status, .failure { margin: 0 0 8px; font-size: .875rem; }
 .trace-status:empty { display: none; }
 .workspace { display: grid; grid-template-columns: minmax(210px, .33fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.workspace:has(> .signals-panel[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .signals-panel, .plot-panel, .state-panel { padding: 16px; min-width: 0; }
 .state-panel { margin-top: 14px; }
 .state-panel table, .state-panel p { margin-top: 10px; }

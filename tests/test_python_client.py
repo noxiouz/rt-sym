@@ -253,6 +253,23 @@ class PythonClientTests(unittest.TestCase):
             self.assertEqual([sample.time for sample in page.samples], [0, 0.25, 0.5])
             self.assertEqual(page.samples[-1].signal(("left", "gain"), "y"), 1)
             self.assertEqual(observer.sample(2, generation=page.generation), page.samples[-1])
+            selectors = [(("left", "gain"), "y"), ("source.left", "y")]
+            projected = observer.samples(limit=3, signals=selectors)
+            timeline = observer.samples(limit=3, signals=[])
+            self.assertEqual(projected.cursor, page.cursor)
+            self.assertEqual(timeline.cursor, page.cursor)
+            for selected, empty, full in zip(projected.samples, timeline.samples, page.samples):
+                self.assertEqual((selected.index, selected.generation, selected.time),
+                                 (full.index, full.generation, full.time))
+                self.assertEqual(empty.signals, {})
+                self.assertEqual(empty.time, full.time)
+                self.assertEqual(selected.signals, {
+                    (("left", "gain"), "y"): full.signal(("left", "gain"), "y"),
+                    (("source.left",), "y"): full.signal("source.left", "y"),
+                })
+            self.assertEqual(
+                run.sample(2, generation=page.generation, signals=selectors), projected.samples[-1]
+            )
 
             resumed = run.advance(2)
             self.assertEqual(resumed.time, 1)
@@ -263,8 +280,22 @@ class PythonClientTests(unittest.TestCase):
             )
             with self.assertRaises(LookupError):
                 observer.sample_at_time(0.51, tolerance=1e-3)
+            self.assertEqual(
+                observer.sample_at_time(
+                    0.5000000001, tolerance=1e-8, generation=page.generation, signals=selectors
+                ),
+                projected.samples[-1],
+            )
+            with self.assertRaises(LookupError):
+                observer.sample_at_time(0.51, tolerance=1e-3, signals=selectors)
             continuation = observer.samples(page.cursor)
             self.assertEqual([sample.time for sample in continuation.samples], [0.75, 1])
+            selected_continuation = observer.samples(projected.cursor, signals=selectors)
+            self.assertEqual(selected_continuation.cursor, continuation.cursor)
+            self.assertEqual(
+                [sample.signal(("left", "gain"), "y") for sample in selected_continuation.samples],
+                [2, 2],
+            )
             restarted = run.restart()
             self.assertEqual(restarted.time, 0)
             self.assertEqual(restarted.state(("left", "accumulator"), "x"), 4)
@@ -275,6 +306,15 @@ class PythonClientTests(unittest.TestCase):
             self.assertEqual([sample.index for sample in reset.samples], [0])
             with self.assertRaises(TraceResetError):
                 observer.sample(2, generation=page.generation)
+            projected_reset = observer.samples(selected_continuation.cursor, signals=selectors)
+            self.assertTrue(projected_reset.reset)
+            self.assertEqual(projected_reset.cursor, reset.cursor)
+            self.assertEqual((projected_reset.samples[0].index, projected_reset.samples[0].time), (0, 0))
+            self.assertEqual(projected_reset.samples[0].signal(("left", "gain"), "y"), 2)
+            with self.assertRaises(TraceResetError):
+                observer.sample(2, generation=page.generation, signals=selectors)
+            with self.assertRaises(TraceResetError):
+                observer.sample_at_time(0, tolerance=0, generation=page.generation, signals=[])
 
     def test_client_errors_and_stopped_batch_wait(self):
         with self.assertRaises(ValueError):
@@ -456,6 +496,10 @@ class PythonClientTests(unittest.TestCase):
                 observer = remote.observer(attached.run_id, attached.credential)
                 self.assertEqual(observer.snapshot(), run.snapshot())
                 self.assertEqual(observer.sample(4), run.sample(4))
+                selectors = [("right", "value")]
+                projected = run.sample(4, signals=selectors)
+                self.assertEqual(projected, observer.sample(4, signals=selectors))
+                self.assertEqual(projected.signals, {(("right",), "value"): 6})
                 self.assertEqual(observer.snapshot().state(("right", "accumulator"), "x"), 6)
             self.assertFalse(socket_path.exists())
 

@@ -15,6 +15,7 @@ from .transport import ClientError, ProtocolError, TransportError, _Transport
 
 QualifiedName = tuple[tuple[str, ...], str]
 Path = Union[str, Sequence[str]]
+SignalSelection = Sequence[tuple[Path, str]]
 
 
 def _segments(path: Path) -> tuple[str, ...]:
@@ -207,25 +208,45 @@ class Observer:
         return _decode(Snapshot._parse, self._request("GET", "snapshot"))
 
     def samples(
-        self, cursor: Optional[Cursor] = None, *, limit: int = 128
+        self,
+        cursor: Optional[Cursor] = None,
+        *,
+        limit: int = 128,
+        signals: Optional[SignalSelection] = None,
     ) -> SamplePage:
-        """Read one page. A stale cursor yields a reset page from the new trace."""
+        """Read one page, optionally selecting outputs by (path, member)."""
         generation = cursor.generation if cursor else None
         index = cursor.index if cursor else 0
-        return self._page(index, generation, limit)
+        return self._page(index, generation, limit, signals)
 
-    def _page(self, index: int, generation: Optional[int], limit: int) -> SamplePage:
+    def _page(
+        self, index: int, generation: Optional[int], limit: int,
+        signals: Optional[SignalSelection],
+    ) -> SamplePage:
         query = {"index": index, "limit": limit}
         if generation is not None:
             query["generation"] = generation
-        return _decode(
-            SamplePage._parse,
-            self._request("GET", f"samples?{urlencode(query)}"),
-        )
+        if signals is None:
+            payload = self._request("GET", f"samples?{urlencode(query)}")
+        else:
+            selection = [
+                {"instance": _segments(path), "member": member}
+                for path, member in signals
+            ]
+            payload = self._request(
+                "POST", "samples/query", data={**query, "signals": selection}
+            )
+        return _decode(SamplePage._parse, payload)
 
-    def sample(self, index: int, *, generation: Optional[int] = None) -> Sample:
+    def sample(
+        self,
+        index: int,
+        *,
+        generation: Optional[int] = None,
+        signals: Optional[SignalSelection] = None,
+    ) -> Sample:
         """Read one accepted sample by its index in the requested generation."""
-        page = self._page(index, generation, 1)
+        page = self._page(index, generation, 1, signals)
         if page.reset:
             raise TraceResetError(generation, page.generation)
         if not page.samples:
@@ -238,6 +259,7 @@ class Observer:
         *,
         tolerance: float,
         generation: Optional[int] = None,
+        signals: Optional[SignalSelection] = None,
     ) -> Sample:
         """Return the nearest accepted sample within the given absolute tolerance."""
         if not math.isfinite(model_time) or not math.isfinite(tolerance) or tolerance < 0:
@@ -250,7 +272,7 @@ class Observer:
         distance = math.inf
         while low < high:
             index = (low + high) // 2
-            sample = self.sample(index, generation=snapshot.generation)
+            sample = self.sample(index, generation=snapshot.generation, signals=signals)
             difference = abs(sample.time - model_time)
             if nearest is None or (difference, sample.index) < (distance, nearest.index):
                 nearest, distance = sample, difference

@@ -6,6 +6,8 @@ Start a run from Python. Obtain the existing run's observer handle with `run.obs
 
 Select the signals to plot, such as `reference / y` and `plant / q` for the pilot diagram. The plot uses model time in seconds. Use the sample slider to inspect a recorded timestamp and read the selected values in the table. The zero-based index beside the time identifies that sample within the displayed generation. The table lists live values separately, since a paused edit can change the live observation while the accepted sample stays fixed. The live continuous state table lists every state by its block path and name, including states without output signals.
 
+The page retrieves accepted values for the selected outputs from time zero. You can change the selection while inspecting an older sample. Clear all signals to inspect accepted times with the same slider.
+
 Pause and continue from Python to stop and extend the trace. A restart begins a new generation at time zero. The browser replaces the previous plot and keeps the same signal selection. The observer page uses read requests throughout. If a response times out, the page keeps the last displayed values and retries from its accepted sample cursor.
 
 ## Verify in a browser
@@ -15,3 +17,4 @@ Pause and continue from Python to stop and extend the trace. A restart begins a 
 3. Tab through Run ID, Observer credential, and Connect. After connecting, select two signals using Tab and Space. Move the accepted-sample slider with the arrow keys and compare the displayed values with Python's `sample` at that index.
 4. Pause and continue from Python. Restart and check that only the new generation remains. Confirm a controller command sent using the observer credential receives HTTP 403.
 5. Repeat the observation at a narrow viewport and verify that the time, signals, plot, and sample controls remain readable.
+6. In the browser network log, inspect the `POST /samples/query` requests. A page with no selected outputs sends `"signals":[]`. Select an output after several pages have loaded and verify that the next query starts at index zero with its exact name. Change the selection again while a page is pending and compare accepted values at index zero and across a page boundary.

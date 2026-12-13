@@ -251,6 +251,127 @@ fn signal(snapshot: &Value, instance: &str) -> f64 {
 }
 
 #[test]
+fn query_samples_projects_exact_names_in_full_page_order() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["inner"] = json!({
+        "kind": "subsystem", "inputs": ["input"], "outputs": ["position"],
+        "parameters": {}, "initial_state": {},
+        "graph": {
+            "instances": {
+                "integral": {"definition": "integrator", "parameters": {}, "initial_state": {}}
+            },
+            "connections": []
+        },
+        "bindings": {
+            "inputs": {"input": [{"instance": "integral", "port": "u"}]},
+            "outputs": {"position": {"instance": "integral", "port": "y"}}
+        }
+    });
+    model["definitions"]["outer"] = json!({
+        "kind": "subsystem", "inputs": ["input"], "outputs": ["result"],
+        "parameters": {}, "initial_state": {},
+        "graph": {
+            "instances": {
+                "inner.part": {"definition": "inner", "parameters": {}, "initial_state": {}}
+            },
+            "connections": []
+        },
+        "bindings": {
+            "inputs": {"input": [{"instance": "inner.part", "port": "input"}]},
+            "outputs": {"result": {"instance": "inner.part", "port": "position"}}
+        }
+    });
+    model["root"] = json!({
+        "instances": {
+            "source.with.dot": {"definition": "source", "parameters": {}, "initial_state": {}},
+            "second": {"definition": "source", "parameters": {"value": 3}, "initial_state": {}},
+            "left/axis": {"definition": "outer", "parameters": {}, "initial_state": {}},
+            "right": {"definition": "outer", "parameters": {}, "initial_state": {}}
+        },
+        "connections": [
+            {"source": {"instance": "source.with.dot", "port": "y"},
+             "destination": {"instance": "left/axis", "port": "input"}},
+            {"source": {"instance": "second", "port": "y"},
+             "destination": {"instance": "right", "port": "input"}}
+        ]
+    });
+    let credentials = server.create(model, 0.125);
+    let path = format!("{}/samples/query", credentials.path);
+    server.control(&credentials, "start", Some(json!({"steps": 6})), 202);
+    let endpoint = server.wait_snapshot(&credentials, |snapshot| snapshot["mode"] == "paused");
+    assert_eq!(endpoint["sample_count"], 7);
+    let leaf = json!({"instance": ["left/axis", "inner.part", "integral"], "member": "y"});
+    let signals = vec![
+        json!({"instance": ["right", "inner.part", "integral"], "member": "y"}),
+        leaf.clone(),
+        json!({"instance": ["left/axis", "inner.part"], "member": "position"}),
+        json!({"instance": ["source.with.dot"], "member": "y"}),
+        leaf,
+    ];
+    for (index, limit) in [(0, 3), (3, 3), (6, 3), (7, 3)] {
+        let full = server.read(
+            &credentials,
+            &format!("samples?generation=0&index={index}&limit={limit}"),
+        );
+        for selection in [&signals[..], &[][..]] {
+            let mut expected = full.clone();
+            for sample in expected["samples"].as_array_mut().unwrap() {
+                let values = sample["signals"].as_array_mut().unwrap();
+                values.retain(|value| {
+                    selection.iter().any(|signal| {
+                        signal["instance"] == value["instance"]
+                            && signal["member"] == value["member"]
+                    })
+                });
+                assert_eq!(values.len(), if selection.is_empty() { 0 } else { 4 });
+            }
+            let body =
+                json!({"generation": 0, "index": index, "limit": limit, "signals": selection});
+            for token in [&credentials.controller, &credentials.observer] {
+                let response = server.request("POST", &path, Some(token), Some(body.clone()));
+                assert_eq!(response, (200, expected.clone()));
+            }
+        }
+    }
+
+    let unknown = json!({
+        "index": 7, "signals": [{"instance": ["source", "with", "dot"], "member": "y"}]
+    });
+    for (body, status) in [
+        (unknown.clone(), 400),
+        (json!({"index": 8, "signals": []}), 400),
+        (json!({"limit": 0, "signals": []}), 400),
+        (json!({"limit": 513, "signals": []}), 400),
+        (json!({"limit": 1}), 422),
+        (json!([0, 0, 1, []]), 422),
+        (json!({"signals": [[["source.with.dot"], "y"]]}), 422),
+        (
+            json!({"signals": [{"instance": "source.with.dot", "member": "y"}]}),
+            422,
+        ),
+    ] {
+        let response = server.request("POST", &path, Some(&credentials.observer), Some(body));
+        assert_eq!(response.0, status);
+        assert!(response.1["error"].is_string());
+    }
+    let unauthorized = server.request("POST", &path, Some("invalid"), Some(unknown));
+    assert_eq!(unauthorized.0, 401);
+    assert!(unauthorized.1["error"].is_string());
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                &format!("{}/pause", credentials.path),
+                Some(&credentials.observer),
+                None
+            )
+            .0,
+        403
+    );
+}
+
+#[test]
 fn observer_joins_an_advancing_run_and_reads_the_paused_boundary() {
     let server = Server::launch();
     let model = integrator_model();

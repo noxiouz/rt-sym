@@ -37,8 +37,8 @@
       <p id="trace-status" class="trace-status" role="status"></p>
 
       <p id="no-signals" class="trace-status" hidden>This run declares no output signals.</p>
-      <div id="outputs" class="workspace">
-        <section class="panel signals-panel" aria-labelledby="signals-title">
+      <div class="workspace">
+        <section id="signals-panel" class="panel signals-panel" aria-labelledby="signals-title">
           <h2 id="signals-title">Signals</h2>
           <p>Choose signals to compare on the plot.</p>
           <fieldset id="signal-controls">
@@ -49,7 +49,7 @@
 
         <section class="panel plot-panel" aria-labelledby="trace-title">
           <div class="plot-heading"><h2 id="trace-title">Accepted trace</h2><span id="sample-count"></span></div>
-          <div class="chart">
+          <div id="accepted-plot" class="chart">
             <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
             <p id="plot-empty">Select a signal to plot its accepted samples.</p>
           </div>
@@ -58,7 +58,7 @@
             <output class="sample-selection" for="sample-index"><span id="sample-number"></span><span id="sample-time"></span></output>
           </div>
           <input id="sample-index" type="range" min="0" max="0" value="0" disabled>
-          <div class="table-wrap">
+          <div id="accepted-values" class="table-wrap">
             <table>
               <caption class="visually-hidden">Live values and values at the inspected accepted sample</caption>
               <thead><tr><th scope="col">Signal</th><th scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>

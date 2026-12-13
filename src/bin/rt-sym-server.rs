@@ -9,11 +9,13 @@ use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
 use rt_sym::run::{Run, RunMode};
 use rt_sym::solver::ForwardEuler;
 use rt_sym::Document;
-use serde::{Deserialize, Serialize};
+use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::Write as _;
+use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,6 +45,7 @@ fn router() -> Router {
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
         .route("/v1/runs/{id}/samples", get(samples))
+        .route("/v1/runs/{id}/samples/query", post(query_samples))
         .route("/v1/runs/{id}/start", post(start))
         .route("/v1/runs/{id}/batches/{batch}", get(batch_receipt))
         .route("/v1/runs/{id}/pause", post(pause))
@@ -447,6 +450,46 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectedPageQuery {
+    generation: Option<u64>,
+    #[serde(default)]
+    index: usize,
+    limit: Option<usize>,
+    signals: Vec<JsonObject<SignalSelector>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignalSelector {
+    instance: Vec<String>,
+    member: String,
+}
+
+// Serde's derived structs also accept positional sequences. This API uses objects.
+struct JsonObject<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+            type Value = JsonObject<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(JsonObject)
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor(PhantomData))
+    }
+}
+
 #[derive(Serialize)]
 struct Page<'a> {
     generation: u64,
@@ -470,6 +513,41 @@ async fn samples(
 ) -> Result<Response, ApiError> {
     let run = server.authorized_run(&id, &headers, Role::Reader)?;
     let Query(request) = request.map_err(|error| ApiError::bad_request(error.body_text()))?;
+    sample_page(&run, request, None)
+}
+
+async fn query_samples(
+    State(server): State<Server>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    request: Result<Json<JsonObject<SelectedPageQuery>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let run = server.authorized_run(&id, &headers, Role::Reader)?;
+    let Json(JsonObject(request)) = request.map_err(ApiError::json)?;
+    let selection = request
+        .signals
+        .into_iter()
+        .map(|JsonObject(signal)| QualifiedName {
+            instance: signal.instance,
+            member: signal.member,
+        })
+        .collect();
+    sample_page(
+        &run,
+        PageQuery {
+            generation: request.generation,
+            index: request.index,
+            limit: request.limit,
+        },
+        Some(&selection),
+    )
+}
+
+fn sample_page(
+    run: &HostedRun,
+    request: PageQuery,
+    selection: Option<&BTreeSet<QualifiedName>>,
+) -> Result<Response, ApiError> {
     let limit = request.limit.unwrap_or(DEFAULT_PAGE_SIZE);
     if !(1..=MAX_PAGE_SIZE).contains(&limit) {
         return Err(ApiError::bad_request(format!(
@@ -478,6 +556,13 @@ async fn samples(
     }
     let (generation, reset, start, records) = {
         let execution = run.execution.lock().unwrap();
+        if let Some(selection) = selection {
+            for name in selection {
+                if !execution.run.observation().signals.contains_key(name) {
+                    return Err(ApiError::bad_request(format!("unknown output {name}")));
+                }
+            }
+        }
         let generation = execution.run.trace_generation();
         let reset = request
             .generation
@@ -496,7 +581,13 @@ async fn samples(
         .map(|(index, record)| WireSample {
             index: start + index,
             time: record.time,
-            signals: signals(&record.snapshot),
+            signals: match selection {
+                Some(names) => names
+                    .iter()
+                    .map(|name| named_value(name, record.snapshot.signals[name]))
+                    .collect(),
+                None => signals(&record.snapshot),
+            },
         })
         .collect();
     Ok(Json(Page {

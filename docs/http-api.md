@@ -84,6 +84,7 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `GET /model` | Either | HTTP 200 with the uploaded model object. Runtime parameter edits are kept in the run. |
 | `GET /snapshot` | Either | HTTP 200 with the current observation. |
 | `GET /samples` | Either | HTTP 200 with a page of accepted samples. |
+| `POST /samples/query` | Either | HTTP 200 with a page of accepted samples projected to the requested outputs. |
 | `POST /start` | Controller | HTTP 202 with an observation at scheduling time, a `batch_id`, and a `run_scope`. Body `{"steps": 3000}` starts or resumes a batch of 1 to 10,000 steps. |
 | `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
@@ -126,6 +127,16 @@ curl -fsS "$base/v1/runs/$run_id/samples?generation=0&index=3000&limit=1" \
   -H "Authorization: Bearer $observer"
 ```
 
+Use `POST /samples/query` to retrieve the same accepted times and indices with selected outputs. Either run credential can issue this read. Send the optional `generation`, `index`, and `limit` fields in a JSON body with a required `signals` array.
+
+```sh
+curl -fsS "$base/v1/runs/$run_id/samples/query" \
+  -H "Authorization: Bearer $observer" -H 'Content-Type: application/json' \
+  -d '{"generation":0,"index":3000,"limit":1,"signals":[{"instance":["integral"],"member":"y"}]}'
+```
+
+Each selector gives the exact instance path segments and output name. A literal dot or slash belongs to its segment. An exposed subsystem output and its internal source are distinct names. Duplicates collapse and signals keep the full page's qualified-name order. An empty selection returns only the timeline, with an empty `signals` array on every sample. An unknown output returns HTTP 400, including at the end of the trace. Changing the selection applies to any requested page, including samples accepted before the selection was made.
+
 ## Errors
 
-API errors return a JSON object with an `error` string. HTTP 400 identifies malformed input or an out-of-range step count, limit, or index. HTTP 401 identifies a missing or invalid run credential. HTTP 403 identifies an observer attempting a controller command. HTTP 409 identifies a run-scope mismatch or an active batch when a second start or a parameter edit was requested. HTTP 422 covers invalid models, solver configuration, parameter edits, and restart evaluations. A malformed request body can also return HTTP 413 for the body size limit or HTTP 415 for the content type. Failed commands leave the run's prior accepted boundary and trace available.
+API errors return a JSON object with an `error` string. HTTP 400 identifies invalid JSON syntax or query fields, an unknown selected output, or an out-of-range step count, limit, or index. HTTP 401 identifies a missing or invalid run credential. HTTP 403 identifies an observer attempting a controller command. HTTP 409 identifies a run-scope mismatch or an active batch when a second start or a parameter edit was requested. HTTP 422 covers JSON request shapes and field types, invalid models, solver configuration, parameter edits, and restart evaluations. A request body can also return HTTP 413 for exceeding the body size limit or HTTP 415 for the content type. Failed commands leave the run's prior accepted boundary and trace available.

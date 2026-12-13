@@ -675,7 +675,9 @@ function openScopeWindow(id, definition) {
 }
 
 function sendScope(view) {
-  const observer = run ? { id: run.id, credential: run.observer } : retainedObserver;
+  const observer = run ? {
+    id: run.id, credential: run.observer, generation: run.snapshot.generation,
+  } : retainedObserver;
   const connected = view.channels.length > 0;
   const status = !connected ? "Connect a signal to a scope input to plot it."
     : !observer ? "Create a run for this draft to see accepted samples."
@@ -685,6 +687,7 @@ function sendScope(view) {
   if (observer && connected) {
     data.runId = observer.id;
     data.credential = observer.credential;
+    data.generation = observer.generation;
   }
   view.window.postMessage(data, location.origin);
 }
@@ -829,7 +832,10 @@ function runRequest(current, action, method = "GET", data) {
 }
 
 function monitorSession() {
-  const data = run ? { type: "rt-sym-monitor-run", runId: run.id, credential: run.observer }
+  const data = run ? {
+    type: "rt-sym-monitor-run", runId: run.id, credential: run.observer,
+    generation: run.snapshot.generation,
+  }
     : { type: "rt-sym-monitor-clear" };
   monitor.contentWindow.postMessage(data, location.origin);
 }
@@ -857,7 +863,12 @@ function updateRunControls() {
 }
 
 function updateSnapshot(snapshot) {
+  const restarted = run.snapshot.generation !== snapshot.generation;
   run.snapshot = snapshot;
+  if (restarted) {
+    monitorSession();
+    sendScopeWindows();
+  }
   byId("run-summary").textContent =
     `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation}`;
   if (snapshot.failure) message(snapshot.failure, true);
@@ -950,7 +961,9 @@ byId("return-draft").addEventListener("click", () => {
     run = null;
     clearTimeout(previous.timer);
     previous.controller = "";
-    retainedObserver = { id: previous.id, credential: previous.observer };
+    retainedObserver = {
+      id: previous.id, credential: previous.observer, generation: snapshot.generation,
+    };
     previous.observer = "";
     monitorSession();
     setScope([]);

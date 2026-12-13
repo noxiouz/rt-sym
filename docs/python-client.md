@@ -101,6 +101,18 @@ assert accepted.index == matching.index
 
 A page includes its generation, samples, next index, and a reset flag. When `reset` is true, replace the old trace and continue from the returned cursor. A direct indexed or time-based lookup raises `TraceResetError` if its requested generation has changed. `sample_at_time` finds the nearest accepted timestamp within its explicit absolute tolerance.
 
+Pass `signals` to any of these methods on an observer or controller to retrieve particular outputs. Each item is a `(path, member)` pair, using the same instance path convention as `Sample.signal`. Omitting `signals` or passing `None` reads all outputs. An empty sequence reads the accepted times and indices with empty signal maps.
+
+```python
+selection = [("left.axis", "position"), (("left.axis", "integral"), "y")]
+page = observer.samples(limit=64, signals=selection)
+more = observer.samples(page.cursor, limit=64, signals=selection)
+accepted = observer.sample(100, generation=finished.generation, signals=selection)
+matching = observer.sample_at_time(0.1, tolerance=1e-9, signals=selection)
+```
+
+A cursor carries the trace position and generation. Pass the desired selection on each call. To load earlier history for a changed selection, start again with `observer.samples(signals=selection)`. Selected values belong to accepted samples, including when a paused parameter edit changes the live snapshot at the same time.
+
 HTTP command rejections raise `ServerError` with a `status` field. Connection failures raise `TransportError`. Invalid server responses raise `ProtocolError`. [Simulation HTTP API](http-api.md) documents the endpoint behavior.
 
 ## Run the client tests

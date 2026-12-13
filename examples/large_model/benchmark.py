@@ -228,9 +228,7 @@ def profile(pid, path, seconds):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def server_trial(address, model, expected, pid, profile_dir=None):
-    http = Http(address)
-    factors = {}
+def finish_server_run(http, model, pid, profile_dir=None):
     start = time.perf_counter()
     body = json.dumps({"model": model, "step_size": STEP}, separators=(",", ":")).encode()
     submitted = time.perf_counter()
@@ -255,15 +253,30 @@ def server_trial(address, model, expected, pid, profile_dir=None):
     require(len(endpoint["state"]) == 3 * AXES, "batch receipt has the wrong continuous state count")
     if measuring_step is not None and measuring_step.wait(timeout=10):
         raise RuntimeError("macOS stepping profiler failed")
-    retrieval_start = time.perf_counter()
-    measuring_read = profile(pid, profile_dir / "retrieval.sample.txt", 2) if profile_dir else None
+    factors = {
+        "json_encode_s": submitted - start,
+        "upload_compile_s": compiled - submitted,
+        "step_record_poll_s": finished_step - compiled,
+    }
+    return location, created["observer"], endpoint, start, factors
+
+
+def read_server_trace(http, location, credential, endpoint, *, projected=False):
     samples = []
+    times = []
     wire_records = 0
-    signal_count = len(endpoint["signals"])
     selected = {key: column for column, key in enumerate(KEYS)}
+    selectors = [{"instance": path, "member": member} for path, member in KEYS]
+    signal_count = len(selectors) if projected else len(endpoint["signals"])
+    phase = "projected_trace" if projected else "trace"
     for start_index in range(0, STEPS + 1, PAGE_SIZE):
-        query = urlencode({"index": start_index, "limit": PAGE_SIZE, "generation": endpoint["generation"]})
-        page = http.request("trace", "GET", f"{location}/samples?{query}", credential=created["observer"])
+        query = {"index": start_index, "limit": PAGE_SIZE, "generation": endpoint["generation"]}
+        if projected:
+            body = json.dumps({**query, "signals": selectors}, separators=(",", ":")).encode()
+            page = http.request(phase, "POST", f"{location}/samples/query", body, credential)
+        else:
+            page = http.request(phase, "GET", f"{location}/samples?{urlencode(query)}",
+                                credential=credential)
         require(not page["reset"] and page["generation"] == endpoint["generation"],
                 f"trace reset or changed generation at index {start_index}")
         end_index = min(start_index + PAGE_SIZE, STEPS + 1)
@@ -274,7 +287,8 @@ def server_trial(address, model, expected, pid, profile_dir=None):
             require(sample["index"] == index, f"out-of-order accepted sample at index {index}")
             require(abs(sample["time"] - index * STEP) < 1e-12,
                     f"invalid model time at index {index}: {sample['time']}")
-            values = [None] * 9
+            times.append(sample["time"])
+            values = [None] * len(KEYS)
             require(len(sample["signals"]) == signal_count, f"wrong signal count at index {index}")
             wire_records += len(sample["signals"])
             for record in sample["signals"]:
@@ -283,20 +297,26 @@ def server_trial(address, model, expected, pid, profile_dir=None):
                     require(values[column] is None, f"duplicate selected signal at index {index}, column {column}")
                     values[column] = record["value"]
             samples.append(values)
+    return times, samples, wire_records
+
+
+def server_trial(address, model, expected, pid, profile_dir=None):
+    http = Http(address)
+    location, credential, endpoint, start, factors = finish_server_run(http, model, pid, profile_dir)
+    retrieval_start = time.perf_counter()
+    measuring_read = profile(pid, profile_dir / "retrieval.sample.txt", 2) if profile_dir else None
+    _, samples, wire_records = read_server_trace(http, location, credential, endpoint)
     received = time.perf_counter()
     maxima = checked(samples, expected)
     if measuring_read is not None and measuring_read.wait(timeout=10):
         raise RuntimeError("macOS retrieval profiler failed")
     http.connection.close()
-    factors["json_encode_s"] = submitted - start
-    factors["upload_compile_s"] = compiled - submitted
-    factors["step_record_poll_s"] = finished_step - compiled
     factors["retrieve_decode_project_s"] = received - retrieval_start
     factors["total_s"] = received - start
     return {
         **factors, "request_body_bytes": dict(http.ingress), "response_body_bytes": dict(http.egress),
         "http_roundtrip_s": dict(http.wire_time), "client_json_decode_s": dict(http.decode_time),
-        "returned_signal_records": wire_records, "signal_count": signal_count,
+        "returned_signal_records": wire_records, "signal_count": len(endpoint["signals"]),
         "state_count": len(endpoint["state"]), "max_error_by_channel": maxima,
         "final": samples[-1],
         "neighbor_at_1_s": next(state["value"] for state in endpoint["state"]
@@ -357,6 +377,66 @@ def run_server(binary, output, collect_profile):
     print(json.dumps({"warm_median_total_s": results["warm_median_total_s"], "neighbor_effect_at_1_s": delta}))
 
 
+def projection_trial(address, model, expected, pid, projected_first):
+    http = Http(address)
+    try:
+        location, credential, endpoint, _, phases = finish_server_run(http, model, pid)
+        shared = sum(phases.values())
+        order = ("selected", "full") if projected_first else ("full", "selected")
+        measurements = {}
+        traces = {}
+        for mode in order:
+            projected = mode == "selected"
+            phase = "projected_trace" if projected else "trace"
+            start = time.perf_counter()
+            times, samples, count = read_server_trace(
+                http, location, credential, endpoint, projected=projected,
+            )
+            duration = time.perf_counter() - start
+            measurements[mode] = {
+                "retrieve_decode_project_s": duration,
+                "total_s": shared + duration,
+                "trace_request_body_bytes": http.ingress[phase],
+                "trace_response_body_bytes": http.egress[phase],
+                "returned_signal_records": count,
+                "max_error_by_channel": checked(samples, expected),
+            }
+            traces[mode] = [struct.pack("<10d", t, *row) for t, row in zip(times, samples)]
+        require(traces["full"] == traces["selected"],
+                "selected trace differs from the full trace in stored times or values")
+        require(measurements["selected"]["returned_signal_records"] == (STEPS + 1) * len(KEYS),
+                "projected response returned the wrong number of signal records")
+        return {"order": order, "shared_submit_step_s": shared, **measurements}
+    finally:
+        http.connection.close()
+
+
+def run_projection(binary, output):
+    model = Diagram.load(output / "chain.json").to_dict()
+    expected = json.loads((output / "reference.json").read_text())["samples"]
+    validate_trace(expected, "reference trace")
+    with server(binary.resolve()) as (address, pid):
+        pairs = []
+        for index in range(4):
+            pair = projection_trial(address, model, expected, pid, projected_first=index % 2 == 1)
+            pairs.append(pair)
+            print(json.dumps({"trial": index, **pair}), flush=True)
+    medians = {
+        mode: {key: statistics.median(pair[mode][key] for pair in pairs[1:])
+               for key in ("retrieve_decode_project_s", "total_s")}
+        for mode in ("full", "selected")
+    }
+    results = {"pairs": pairs, "warm_medians": medians}
+    (output / "projection.json").write_text(json.dumps(results, indent=2))
+    print(json.dumps({"warm_medians": medians}))
+    require(all(pair["selected"]["trace_response_body_bytes"] * 100
+                <= pair["full"]["trace_response_body_bytes"] for pair in pairs),
+            "the projected trace uses more than 1% of the full response bytes")
+    require(medians["selected"]["retrieve_decode_project_s"] * 2
+            <= medians["full"]["retrieve_decode_project_s"],
+            "the projected warm median retrieval uses more than half the full time")
+
+
 def verify(paths, output):
     expected = json.loads((output / "reference.json").read_text())["samples"]
     validate_trace(expected, "reference trace")
@@ -377,6 +457,9 @@ if __name__ == "__main__":
     measure.add_argument("output", type=Path)
     measure.add_argument("--binary", type=Path, default=Path("target/release/rt-sym-server"))
     measure.add_argument("--profile", action="store_true")
+    projection = commands.add_parser("projection")
+    projection.add_argument("output", type=Path)
+    projection.add_argument("--binary", type=Path, default=Path("target/release/rt-sym-server"))
     validation = commands.add_parser("verify")
     validation.add_argument("output", type=Path)
     validation.add_argument("traces", type=Path, nargs="+")
@@ -386,6 +469,8 @@ if __name__ == "__main__":
             prepare(args.output)
         elif args.action == "server":
             run_server(args.binary, args.output, args.profile)
+        elif args.action == "projection":
+            run_projection(args.binary, args.output)
         else:
             verify(args.traces, args.output)
     except (OSError, ValueError, RuntimeError) as error:
