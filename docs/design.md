@@ -26,6 +26,8 @@ A Scope can pin one set of accepted channel curves as a baseline. The tab overla
 
 In Scope, drag a rectangle on the plot or enter time and value limits to inspect a smaller region. The selected limits stay fixed as the traces update. **Fit** restores the full extent of the displayed curves. The sample slider continues to inspect the current run by accepted index. [Scope plot zoom](../tasks/0026-zoom-scope-plot.md)
 
+Scope has two measurement cursors, A and B. Place a cursor on the plot or enter a model time. For each displayed trace, Scope reports the nearest accepted sample within the trace's time range, its recorded time and channel values, and the signed differences from A to B. The cursors are local to the Scope tab and independent of the sample slider and zoom. [Scope measurement cursors](../tasks/0027-scope-measurement-cursors.md)
+
 ## Authoring a model
 
 A block declares named inputs and outputs. Depending on the block, it may also declare parameters and continuous states with default initial values. An instance can override each state's initial value by name. A connection carries a signal from an output to an input. The same output can feed a feedback path and a plot. The pilot starter library contains a constant source, a step source, a signed sum, a gain, an integrator, and a differentiator.

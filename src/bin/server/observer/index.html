@@ -86,11 +86,29 @@
             </details>
             <p id="plot-feedback" class="comparison-note" role="status"></p>
           </div>
+          <details id="measurements" hidden>
+            <summary>Measurements</summary>
+            <p class="comparison-note">Click the plot or enter a time to place the selected cursor.</p>
+            <form id="measurement-form" novalidate>
+              <label>Cursor<select id="cursor-target"><option>A</option><option>B</option></select></label>
+              <label>Anchor time (s)<input id="cursor-time" type="number" step="any" required></label>
+              <div class="measurement-actions">
+                <button type="submit">Set cursor</button>
+                <button id="clear-cursors" type="button" disabled>Clear cursors</button>
+              </div>
+            </form>
+            <dl class="cursor-anchors" aria-live="polite">
+              <div><dt>Anchor A</dt><dd id="anchor-a">Not set</dd></div>
+              <div><dt>Anchor B</dt><dd id="anchor-b">Not set</dd></div>
+            </dl>
+            <p id="cursor-status" class="comparison-note" role="status"></p>
+          </details>
           <div id="accepted-plot" class="chart">
             <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
             <div id="plot-selection" aria-hidden="true" hidden></div>
             <p id="plot-empty">Select a signal to plot its accepted samples.</p>
           </div>
+          <section id="measurement-readings" aria-label="Cursor measurements" hidden></section>
           <div id="current-inspection">
             <div class="sample-label">
               <label for="sample-index">Inspect accepted sample</label>

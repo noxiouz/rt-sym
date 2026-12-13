@@ -1,6 +1,7 @@
 import { identifierLabel } from "/editor/model.js";
 import { baselineLimit, baselineSize, captureBaseline, nearestSampleIndex } from "./baseline.js";
-import { axisTicks, clipPlotSegment, fitAxis, inPlot, plotTransform, selectedRange, validPlotRange } from "./plot.js";
+import { createMeasurements } from "./measurements.js";
+import { axisTicks, axisValue, clipPlotSegment, fitAxis, inPlot, plotTransform, selectedRange, validPlotRange } from "./plot.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
@@ -15,6 +16,7 @@ const rangeControls = {
 };
 const rangeDetails = byId("plot-range");
 const plotPreview = byId("plot-selection");
+const plotDragThreshold = 6;
 const requestTimeout = 3000;
 const colors = ["#0c7771", "#9a471a", "#5555a0", "#a33164", "#356326", "#30618f"];
 const number = new Intl.NumberFormat("en-US", {maximumSignificantDigits: 10, useGrouping: false});
@@ -36,6 +38,7 @@ let baseline = null;
 let fixedRange = null;
 let displayedPlot = null;
 let plotDrag = null;
+const measurements = scopeWindow ? createMeasurements(redraw) : null;
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -126,6 +129,7 @@ if (scopeWindow) {
         baseline = null;
         cancelPlotDrag();
         fixedRange = null;
+        measurements.reset();
         rangeDetails.open = false;
         byId("plot-feedback").textContent = "";
         byId("baseline-description").value = "";
@@ -414,7 +418,7 @@ byId("remove-baseline").addEventListener("click", () => {
 });
 
 function renderComparison(session, series, inspected) {
-  byId("observation").hidden = !session && !baseline && !fixedRange;
+  byId("observation").hidden = !session && !baseline && !fixedRange && !measurements.hasAnchors();
   byId("run-metrics").hidden = !session?.snapshotReady;
   if (!session?.snapshotReady) byId("run-failure").hidden = true;
   byId("signals-panel").hidden = !session?.signalInfo.size;
@@ -443,7 +447,7 @@ function renderComparison(session, series, inspected) {
   byId("baseline-identity").textContent = `Baseline · Run ${runId} · generation ${generation}`;
   const extent = `${countText(times.length)} accepted ${last === 0 ? "sample" : "samples"} · ${range}`;
   byId("baseline-summary").textContent = description ? `${description} · ${extent}` : extent;
-  const index = nearestSampleIndex(times, inspected?.time);
+  const index = nearestSampleIndex(times.length, (index) => times[index], inspected?.time);
   byId("baseline-sample").textContent = index !== null ? `Index ${index} · ${displayNumber(times[index])} s`
     : inspected ? "No baseline sample at this time." : "Awaiting a current accepted sample.";
   byId("baseline-values").replaceChildren(...baseline.series.map((info) => {
@@ -499,10 +503,33 @@ function render(session) {
   }
   byId("values").replaceChildren(...rows);
   if (scopeWindow) renderComparison(session, series, inspected);
-  draw(session, series, inspected);
+  const datasets = traceDatasets(session, series);
+  measurements?.update(datasets);
+  draw(datasets, series, inspected);
 }
 
 const uniqueSeries = (series) => [...new Map(series.map((info) => [info.source, info])).values()];
+
+function traceDatasets(session, series) {
+  const datasets = [];
+  if (series.length) {
+    const { runId, generation, samples } = session;
+    datasets.push({
+      kind: "Current", runId, generation, series, count: samples.length,
+      timeAt: (index) => samples[index].time,
+      valueAt: (index, source) => samples[index].values.get(source),
+    });
+  }
+  if (baseline) {
+    const { runId, generation, times, values } = baseline;
+    datasets.push({
+      kind: "Baseline", runId, generation, series: baseline.series, count: times.length, pinned: true,
+      timeAt: (index) => times[index],
+      valueAt: (index, source) => values.get(source)[index],
+    });
+  }
+  return datasets;
+}
 
 function fillRangeFields() {
   const range = displayedPlot?.transform.range;
@@ -534,6 +561,10 @@ function clampToPlot({ x, y }, { left, right, top, bottom }) {
   return { x: Math.max(left, Math.min(right, x)), y: Math.max(top, Math.min(bottom, y)) };
 }
 
+function insidePlot({ x, y }, { left, right, top, bottom }) {
+  return x >= left && x <= right && y >= top && y <= bottom;
+}
+
 function installPlotZoom() {
   rangeDetails.querySelector("summary").addEventListener("click", () => {
     if (!rangeDetails.open) fillRangeFields();
@@ -561,9 +592,8 @@ function installPlotZoom() {
         !displayedPlot?.drawable) return;
     const transform = displayedPlot.transform;
     const first = pointerPosition(event);
-    if (first.x < transform.left || first.x > transform.right ||
-        first.y < transform.top || first.y > transform.bottom) return;
-    plotDrag = { pointer: event.pointerId, transform, first };
+    if (!insidePlot(first, transform)) return;
+    plotDrag = { pointer: event.pointerId, transform, first, measuring: measurements.isOpen(), moved: false };
     byId("plot-feedback").textContent = "";
     canvas.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -571,7 +601,11 @@ function installPlotZoom() {
   canvas.addEventListener("pointermove", (event) => {
     if (event.pointerId !== plotDrag?.pointer) return;
     const { first, transform } = plotDrag;
-    const last = clampToPlot(pointerPosition(event), transform);
+    const point = pointerPosition(event);
+    if (Math.abs(point.x - first.x) >= plotDragThreshold || Math.abs(point.y - first.y) >= plotDragThreshold) {
+      plotDrag.moved = true;
+    }
+    const last = clampToPlot(point, transform);
     plotPreview.hidden = false;
     plotPreview.style.left = `${Math.min(first.x, last.x)}px`;
     plotPreview.style.top = `${Math.min(first.y, last.y)}px`;
@@ -580,10 +614,16 @@ function installPlotZoom() {
   });
   canvas.addEventListener("pointerup", (event) => {
     if (event.pointerId !== plotDrag?.pointer) return;
-    const { first, transform } = plotDrag;
-    const last = clampToPlot(pointerPosition(event), transform);
+    const { first, transform, moved, measuring } = plotDrag;
+    const point = pointerPosition(event);
+    const last = clampToPlot(point, transform);
     cancelPlotDrag();
-    if (Math.abs(last.x - first.x) < 6 || Math.abs(last.y - first.y) < 6) {
+    if (Math.abs(last.x - first.x) < plotDragThreshold || Math.abs(last.y - first.y) < plotDragThreshold) {
+      if (measuring && measurements.isOpen() && !moved && insidePlot(point, transform) &&
+          Math.abs(point.x - first.x) < plotDragThreshold && Math.abs(point.y - first.y) < plotDragThreshold) {
+        const { left, right, range } = transform;
+        if (measurements.place(axisValue(range.timeStart, range.timeEnd, (point.x - left) / (right - left)))) return;
+      }
       redraw();
       return;
     }
@@ -616,7 +656,12 @@ function installPlotZoom() {
 }
 
 function redraw() {
-  if (active || baseline || fixedRange) draw(active, selectedSeries(active), active?.samples[Number(slider.value)]);
+  if (active || baseline || fixedRange || measurements?.hasAnchors()) {
+    const series = selectedSeries(active);
+    draw(traceDatasets(active, series), series, active?.samples[Number(slider.value)]);
+  } else if (scopeWindow) {
+    byId("observation").hidden = true;
+  }
 }
 
 function drawAxes(ctx, { width, left, right, top, bottom, range }) {
@@ -726,7 +771,7 @@ function drawTrace(ctx, trace, { range, x, y, pixelX, pixelY }) {
   return visible;
 }
 
-function draw(session, series, inspected) {
+function draw(datasets, series, inspected) {
   if (scopeWindow) {
     byId("plot-mode").hidden = !fixedRange;
     byId("fit-plot").disabled = !fixedRange;
@@ -734,28 +779,19 @@ function draw(session, series, inspected) {
   const { width, height } = canvas.getBoundingClientRect();
   if (plotDrag && (plotDrag.transform.width !== width || plotDrag.transform.height !== height)) cancelPlotDrag();
   displayedPlot = null;
-  if (width === 0 || height === 0) return;
+  if (width === 0 || height === 0) {
+    measurements?.showWindow(null);
+    return;
+  }
   const scale = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext("2d");
   ctx.scale(canvas.width / width, canvas.height / height);
 
-  const traces = [];
-  if (series.length && session.samples.length) {
-    traces.push({
-      series: uniqueSeries(series), count: session.samples.length,
-      timeAt: (index) => session.samples[index].time,
-      valueAt: (index, source) => session.samples[index].values.get(source),
-    });
-  }
-  if (baseline) {
-    traces.push({
-      series: uniqueSeries(baseline.series), count: baseline.times.length, pinned: true,
-      timeAt: (index) => baseline.times[index],
-      valueAt: (index, source) => baseline.values.get(source)[index],
-    });
-  }
+  const traces = datasets.filter(({ count }) => count > 0).map((trace) => ({
+    ...trace, series: uniqueSeries(trace.series),
+  }));
   let lower = Infinity;
   let upper = -Infinity;
   let first = Infinity;
@@ -785,17 +821,17 @@ function draw(session, series, inspected) {
     range = { timeStart, timeEnd, valueMin, valueMax };
   }
   const transform = range ? plotTransform(width, height, range) : null;
+  measurements?.showWindow(transform?.range ?? null);
   if (!transform) return;
   displayedPlot = { transform, drawable };
   drawAxes(ctx, transform);
-  if (!drawable) return;
 
   const { left, right, top, bottom, x, y } = transform;
   ctx.save();
   ctx.beginPath();
   ctx.rect(left, top, right - left, bottom - top);
   ctx.clip();
-  const inspectTime = inspected && inspected.time >= range.timeStart && inspected.time <= range.timeEnd;
+  const inspectTime = drawable && inspected && inspected.time >= range.timeStart && inspected.time <= range.timeEnd;
   if (inspectTime) {
     ctx.strokeStyle = "#7b8d98";
     ctx.setLineDash([4, 4]);
@@ -810,7 +846,7 @@ function draw(session, series, inspected) {
   for (const trace of traces) {
     if (drawTrace(ctx, trace, transform)) visible = true;
   }
-  if (inspectTime && session.samples.length > 1) {
+  if (inspectTime && datasets[0]?.kind === "Current" && datasets[0].count > 1) {
     for (const { source, color } of uniqueSeries(series)) {
       const value = inspected.values.get(source);
       if (!Number.isFinite(value) || !inPlot({ time: inspected.time, value }, range)) continue;
@@ -821,8 +857,9 @@ function draw(session, series, inspected) {
       visible = true;
     }
   }
+  measurements?.draw(ctx, transform);
   ctx.restore();
-  if (!visible) {
+  if (drawable && !visible) {
     empty.hidden = false;
     empty.textContent = "No curves in this window.";
   }

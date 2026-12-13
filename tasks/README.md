@@ -36,6 +36,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0024 · Copy and paste diagram blocks](0024-copy-paste-blocks.md)
 - [0025 · Compare runs in Scope](0025-compare-scope-runs.md)
 - [0026 · Zoom the Scope plot](0026-zoom-scope-plot.md)
+- [0027 · Measure accepted samples in Scope](0027-scope-measurement-cursors.md)
 
 ## Writing a task
 

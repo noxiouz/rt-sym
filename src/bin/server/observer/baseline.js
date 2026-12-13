@@ -25,17 +25,17 @@ export function captureBaseline(runId, generation, description, channels, sample
   return { runId, generation, description, series, times, values };
 }
 
-export function nearestSampleIndex(times, time) {
-  if (!Number.isFinite(time) || !times.length || time < times[0] || time > times[times.length - 1]) {
+export function nearestSampleIndex(count, timeAt, time) {
+  if (!Number.isFinite(time) || count === 0 || time < timeAt(0) || time > timeAt(count - 1)) {
     return null;
   }
   let first = 0;
-  let last = times.length - 1;
+  let last = count - 1;
   while (first < last) {
     const middle = first + Math.floor((last - first) / 2);
-    if (times[middle] < time) first = middle + 1;
+    if (timeAt(middle) < time) first = middle + 1;
     else last = middle;
   }
-  if (first > 0 && time - times[first - 1] <= times[first] - time) return first - 1;
+  if (first > 0 && time - timeAt(first - 1) <= timeAt(first) - time) return first - 1;
   return first;
 }

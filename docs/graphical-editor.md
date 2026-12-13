@@ -147,6 +147,14 @@ Drag a rectangle inside the Scope axes to fix both the model time and value limi
 
 Both traces use the same fixed limits, and the window stays in place while the run advances or restarts, while you choose channels, and when you run the same draft again. Each Scope tab has its own window. Reloading the tab or changing the executable draft clears it. The sample slider still inspects the full current trace, including samples outside the window.
 
+### Measure between two times
+
+Open **Measurements** and click two times on the plot to place A and B. To set either cursor by keyboard or touch, choose A or B, enter its **Anchor time (s)**, and choose **Set cursor**. You can enter a time covered by the current trace or the baseline even when it is outside the zoom window. Dragging a rectangle still zooms the plot, and the sample slider moves independently.
+
+Each trace reports its own nearest accepted sample at A and B. Its table lists the accepted indices, recorded times, channel values, and signed differences from A to B. The earlier sample wins an exact tie. A trace that has yet to reach an anchor shows that reading as unavailable. Rounded readings provide the exact values in their tooltips and to screen readers.
+
+Closing **Measurements** hides the guides and tables. Restart and new runs of the same draft keep the anchors. **Clear cursors**, reloading the Scope, or changing the executable draft removes both anchors.
+
 ## Check the pilot round trip
 
 Save a full PI model with a nonzero disturbance from Python.
@@ -179,5 +187,5 @@ With a zero-disturbance pilot, compare editor and Python traces at the same acce
 Run the editor's model and routing regression tests with Node.js 24.
 
 ```sh
-node --test tests/editor_model.mjs tests/scope_baseline.mjs tests/scope_plot.mjs
+node --test tests/editor_model.mjs tests/scope_baseline.mjs tests/scope_plot.mjs tests/scope_measurements.mjs
 ```

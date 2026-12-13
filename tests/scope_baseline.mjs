@@ -43,12 +43,13 @@ test("baseline size counts time and unique sources and rejects before copying va
 
 test("baseline inspection returns the closest accepted index in range and breaks ties earlier", () => {
   const times = Float64Array.of(0, 0.125, 0.5, 0.625);
-  assert.equal(nearestSampleIndex(times, 0.09375), 1);
-  assert.equal(nearestSampleIndex(times, 0.0625), 0);
-  assert.equal(nearestSampleIndex(times, 0.3125), 1);
-  assert.equal(nearestSampleIndex(times, 0.625), 3);
-  assert.equal(nearestSampleIndex(times, 0.62501), null);
-  assert.equal(nearestSampleIndex(times, -0.001), null);
-  assert.equal(nearestSampleIndex(times, undefined), null);
-  assert.equal(nearestSampleIndex(Float64Array.of(0), 0), 0);
+  const nearest = (time) => nearestSampleIndex(times.length, (index) => times[index], time);
+  assert.equal(nearest(0.09375), 1);
+  assert.equal(nearest(0.0625), 0);
+  assert.equal(nearest(0.3125), 1);
+  assert.equal(nearest(0.625), 3);
+  assert.equal(nearest(0.62501), null);
+  assert.equal(nearest(-0.001), null);
+  assert.equal(nearest(undefined), null);
+  assert.equal(nearestSampleIndex(1, () => 0, 0), 0);
 });
