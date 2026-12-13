@@ -50,6 +50,8 @@ A group of connected blocks can become a named, reusable subsystem with exposed 
 
 The planned Block library will group starters and reusable document definitions into named sections and offer search across them. Authors will be able to assign a definition to a section without changing its execution. [Library sections and search](../tasks/0047-library-sections.md)
 
+Python and the editor will use the same starter catalog. Both will be able to copy a reusable definition and its dependencies from a saved model into the current diagram. [Python block library](../tasks/0051-python-block-library.md), [import saved definitions](../tasks/0052-import-saved-block.md)
+
 ### Starter block declarations
 
 An executable version-1 built-in definition names one of the operations below. Each operation defines its required declarations. Most signal-producing starters have one output named `y`. Scope is a sink. Definition values supply defaults, and instances can override them by name.
