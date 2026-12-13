@@ -231,7 +231,8 @@ function validScopeCount() {
 
 function libraryButton(kind, key, definition) {
   const label = kind === "starter"
-    ? key[0].toUpperCase() + key.slice(1).replaceAll("_", " ") : identifierLabel(key);
+    ? (blockMarks.get(key)?.label ?? key[0].toUpperCase() + key.slice(1).replaceAll("_", " "))
+    : identifierLabel(key);
   const control = button(undefined, (event) => {
     if (!canEdit()) return;
     pendingWire = null;
@@ -860,6 +861,7 @@ const blockMarks = new Map([
   ["signed_sum", { text: "Σ" }],
   ["gain", { path: "M4 4L20 11 4 18Z" }],
   ["saturation", { path: "M2 18H7L17 4H22" }],
+  ["dead_zone", { path: "M2 18L8 11H16L22 4", label: "Dead Zone" }],
   ["integrator", { text: "∫" }],
   ["differentiator", { text: "d/dt", compact: true }],
 ]);

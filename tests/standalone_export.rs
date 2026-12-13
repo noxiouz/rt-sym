@@ -210,17 +210,28 @@ fn native_rk4_pilot_matches_rust_at_each_reported_boundary() {
 }
 
 #[test]
-fn native_saturation_matches_accepted_boundaries_with_defaults_and_instance_limits() {
+fn native_limit_operations_match_accepted_boundaries() {
     let model = include_str!("fixtures/saturation_ramp.json");
-    for (overrides, expected) in [
-        (json!({}), [-1.0, -1.0, -1.0, 0.0, 1.0, 1.0, 1.0]),
+    for (operation, overrides, expected) in [
         (
+            "saturation",
+            json!({}),
+            [-1.0, -1.0, -1.0, 0.0, 1.0, 1.0, 1.0],
+        ),
+        (
+            "saturation",
             json!({"lower": 2, "upper": 3}),
             [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 3.0],
+        ),
+        (
+            "dead_zone",
+            json!({"lower": -2, "upper": 1}),
+            [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0],
         ),
     ] {
         let root = Scratch::new();
         let mut model: Value = serde_json::from_str(model).unwrap();
+        model["definitions"]["limit"]["operation"] = json!(operation);
         model["definitions"]["actuator"]["graph"]["instances"]["limit"]["parameters"] = overrides;
         let document = Document::from_json(&model.to_string()).unwrap();
         let library = export_native(&document, root.0.join("export")).unwrap();
@@ -242,7 +253,9 @@ fn native_saturation_matches_accepted_boundaries_with_defaults_and_instance_limi
             let mut snapshot = diagram.restart(time, &state).unwrap();
             for (index, limited) in expected.into_iter().enumerate() {
                 assert_eq!(snapshot.signals[&signal], limited);
-                assert_eq!(samples[7 * series + index], [time, limited, state[0]]);
+                let measured = &samples[7 * series + index];
+                assert_eq!(measured, &[time, limited, state[0]]);
+                assert_eq!(measured[1].to_bits(), limited.to_bits());
                 if index < 6 {
                     let next = advance(&mut diagram, stepper, time, &state, 1.0).unwrap();
                     time = next.time;
@@ -252,6 +265,31 @@ fn native_saturation_matches_accepted_boundaries_with_defaults_and_instance_limi
             }
         }
     }
+}
+
+#[test]
+fn native_dead_zone_reports_overflow_and_preserves_the_accepted_boundary_for_retry() {
+    let root = Scratch::new();
+    let document = Document::from_json(include_str!("fixtures/dead_zone_overflow.json")).unwrap();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let samples = rows(&run_moved_artifact(
+        &root.0,
+        &library,
+        "tests/fixtures/native_saturation.c",
+        &["overflow"],
+    ));
+    let h = f64::from_bits(0x7fe0000000000000);
+    assert_eq!(
+        samples,
+        [
+            [0.0, h, 0.0],
+            [0.0, h, 0.0],
+            [0.25, h, 0.25],
+            [0.0, h, 0.0],
+            [0.0, h, 0.0],
+            [0.25, h, 0.25]
+        ],
+    );
 }
 
 #[test]

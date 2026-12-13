@@ -238,6 +238,17 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
             )
             .unwrap();
         }
+        NumericOp::DeadZone {
+            input,
+            lower,
+            upper,
+        } => {
+            writeln!(
+                source,
+                "    {destination} = {{ let input = endpoint.signals[{input}]; finite(input - input.clamp(PARAMETERS[{lower}], PARAMETERS[{upper}]))? }};"
+            )
+            .unwrap();
+        }
         NumericOp::Sum(terms) => {
             source.push_str("    let mut sum = 0.0_f64;\n");
             for (parameter, input) in terms {

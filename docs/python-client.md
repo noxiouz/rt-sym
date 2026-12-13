@@ -69,6 +69,8 @@ Loading and saving a browser-authored diagram preserves its optional [layout met
 
 Add a Saturation definition with `diagram.add_builtin("limit", "saturation", inputs=["u"], parameters={"lower": -1, "upper": 1})`. Add an instance with `diagram.root.add_instance("actuator_limit", "limit")`, wire the input to `("actuator_limit", "u")`, and read its output at `("actuator_limit", "y")`. Each instance can override both limits. The defaults and effective limits must be finite and ordered. Equal limits are valid.
 
+Add a Dead Zone definition with `diagram.add_builtin("zone", "dead_zone", inputs=["u"], parameters={"lower": -2, "upper": 1})`. Wire the input to `u` and read the output at `y`. An input of −3, 0, or 3 produces −1, 0, or 2 respectively. A Dead Zone can also have equal limits. For example, both limits at 2 give an output of `u - 2` with zero at 2.
+
 ## Control and observe a run
 
 ```python
@@ -94,7 +96,7 @@ To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram,
 
 Use `pause` to stop at an accepted boundary. An edit changes the live observation at that time and preserves recorded samples and the completed batch's endpoint. A restart starts a new trace at time zero with the edited parameters.
 
-When editing a Saturation limit, the server checks the proposed value against the other effective limit on that instance. For example, to move `[-1, 1]` to `[2, 3]`, edit `upper` to 3 before editing `lower` to 2.
+When editing a Saturation or Dead Zone limit, the server checks the proposed value against the other effective limit on that instance. For example, to move `[-1, 1]` to `[2, 3]`, edit `upper` to 3 before editing `lower` to 2. If a Dead Zone output overflows, the server rejects the edit or step and preserves the prior observation.
 
 `run.observer()` returns a read-only handle. To attach from another process or transport, share its `run_id` and `credential` and call `other_client.observer(run_id, credential)`. Use `client.controller(run_id, credential)` to reconnect with an existing controller credential. The server enforces the credential's role. `observer.model()` returns the uploaded diagram, including its original configuration.
 

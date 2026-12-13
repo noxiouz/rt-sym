@@ -40,7 +40,7 @@ A group of connected blocks can become a named, reusable subsystem with exposed 
 
 ### Starter block declarations
 
-An executable version-1 built-in definition names one of the operations below. Each operation defines its required declarations. The seven signal-producing operations each declare one output named `y`. Scope is a sink. Definition values supply defaults, and instances can override them by name.
+An executable version-1 built-in definition names one of the operations below. Each operation defines its required declarations. Signal-producing starter operations each declare one output named `y`. Scope is a sink. Definition values supply defaults, and instances can override them by name.
 
 | Operation | Inputs | Parameters | Continuous states | Output |
 | --- | --- | --- | --- | --- |
@@ -49,13 +49,16 @@ An executable version-1 built-in definition names one of the operations below. E
 | `signed_sum` | One or more named inputs | A parameter of the same name for each input with a value of -1 or 1 | None | Sum of each input multiplied by its sign |
 | `gain` | `u` | `gain` | None | `gain * u` |
 | `saturation` | `u` | `lower`, `upper` | None | Limit `u` to the closed interval `[lower, upper]` |
+| `dead_zone` | `u` | `lower`, `upper` | None | `u - lower` below `lower`, zero inside the closed interval, and `u - upper` above `upper` |
 | `integrator` | `u` | None | `x` | Current state `x`, with state derivative `x' = u` |
 | `differentiator` | `u` | None | None | Backward difference over accepted samples |
 | `scope` | One or more named inputs, each of which can be left unwired | None | None | None |
 
-The signed sum, gain, saturation, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
+The signed sum, gain, saturation, dead zone, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
 
-The Saturation starter supplies `lower = -1` and `upper = 1`. An executable definition and each instance's effective limits must have finite values with `lower <= upper`. Equal limits produce that value. Each paused edit checks the resulting pair against the instance's current effective limits before updating the live observation. [Saturation block](../tasks/0028-saturation-block.md)
+The Saturation and Dead Zone starters supply `lower = -1` and `upper = 1`. Their executable defaults and each instance's effective limits must be finite with `lower <= upper`. Each paused edit checks the resulting pair against the instance's current effective limits before updating the live observation. [Saturation block](../tasks/0028-saturation-block.md)
+
+Equal limits `c` give the constant output `c` for Saturation and the shifted signal `u - c` for Dead Zone, with zero at `u = c`. A Dead Zone subtraction that produces a non-finite output rejects the candidate evaluation. [Dead Zone block](../tasks/0029-dead-zone-block.md)
 
 ### Equation block source
 

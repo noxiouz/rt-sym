@@ -45,6 +45,7 @@ export const starters = {
   signed_sum: builtin("signed_sum", ["a", "b"], { a: 1, b: -1 }),
   gain: builtin("gain", ["u"], { gain: 1 }),
   saturation: builtin("saturation", ["u"], { lower: -1, upper: 1 }),
+  dead_zone: builtin("dead_zone", ["u"], { lower: -1, upper: 1 }),
   integrator: builtin("integrator", ["u"], {}, { x: 0 }),
   differentiator: builtin("differentiator", ["u"], {}),
 };

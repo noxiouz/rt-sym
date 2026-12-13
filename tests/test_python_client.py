@@ -104,6 +104,98 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_dead_zone_round_trip_and_selected_ramp_with_each_solver(self):
+        data = Diagram.load(ROOT / "tests" / "fixtures" / "saturation_ramp.json").to_dict()
+        data["definitions"]["limit"].update(
+            operation="dead_zone", parameters={"lower": -2, "upper": 1},
+        )
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "dead-zone.json"
+            Diagram.from_dict(data).save(path)
+            model = Diagram.load(path)
+        self.assertEqual(model.to_dict(), data)
+        limit = ("actuator", "limit")
+        alias = ("actuator",)
+        expected = [-1, 0, 0, 0, 0, 1, 2]
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    run = client.create_run(model, 1, solver=solver)
+                    finished = run.advance(6)
+                    self.assertEqual(finished.state("ramp", "x"), 3.0)
+                    samples = run.observer().samples(signals=[(limit, "y"), (alias, "limited")]).samples
+                    self.assertEqual([sample.time for sample in samples], list(range(7)))
+                    self.assertEqual([sample.signal(limit, "y") for sample in samples], expected)
+                    self.assertEqual([sample.signal(alias, "limited") for sample in samples], expected)
+                    self.assertTrue(all(len(sample.signals) == 2 for sample in samples))
+
+    def test_dead_zone_euler_edit_overflow_preserves_effective_limits_and_sampled_history(self):
+        h = float.fromhex("0x1p+1023")
+        model = Diagram()
+        model.add_builtin("source", "constant", parameters={"value": h})
+        model.add_builtin("zone", "dead_zone", inputs=["u"], parameters={"lower": -h, "upper": h})
+        model.add_builtin("rate", "differentiator", inputs=["u"], parameters={})
+        inner = Graph()
+        inner.add_instance("limit", "zone")
+        model.add_subsystem("actuator", inner, inputs={"command": [("limit", "u")]},
+                            outputs={"limited": ("limit", "y")})
+        for name in ("source", "actuator", "rate"):
+            model.root.add_instance(name, name)
+        model.root.connect(("source", "y"), ("actuator", "command"))
+        model.root.connect(("actuator", "limited"), ("rate", "u"))
+
+        limit = ("actuator", "limit")
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(model, 0.5, solver="euler")
+            run.advance(1)
+            run.pause()
+            accepted = run.samples().samples
+            self.assertEqual(accepted[-1].time, 0.5)
+            self.assertEqual(accepted[-1].signal(limit, "y"), 0.0)
+            edited = run.edit_parameter(limit, "upper", h / 2)
+            self.assertEqual(edited.signal(limit, "y"), h / 2)
+            self.assertEqual(edited.signal("rate", "y"), 0.0)
+            with self.assertRaisesRegex(ServerError, r"dead_zone requires lower <= upper"):
+                run.edit_parameter(limit, "lower", h)
+            self.assertEqual(run.snapshot(), edited)
+            self.assertEqual(run.samples().samples, accepted)
+            with self.assertRaises(ServerError) as overflow:
+                run.edit_parameter(limit, "upper", -h)
+            self.assertIn('output ["actuator", "limit"]."y": non-finite block output',
+                          str(overflow.exception))
+            self.assertEqual(run.snapshot(), edited)
+            self.assertEqual(run.samples().samples, accepted)
+            advanced = run.advance(1)
+            self.assertEqual(advanced.time, 1)
+            self.assertEqual(advanced.signal(limit, "y"), h / 2)
+            self.assertEqual(advanced.signal("rate", "y"), h)
+            reset = run.restart()
+            self.assertEqual((reset.time, reset.generation, reset.sample_count), (0, 1, 1))
+            self.assertEqual(reset.signal(limit, "y"), h / 2)
+            self.assertEqual(reset.signal("rate", "y"), 0.0)
+
+    def test_dead_zone_overflowing_restart_keeps_the_accepted_run(self):
+        h = float.fromhex("0x1p+1023")
+        data = Diagram.load(ROOT / "tests" / "fixtures" / "dead_zone_overflow.json").to_dict()
+        data["definitions"]["switch"]["parameters"] = {"time": 0.5, "before": h, "after": 0}
+        data["definitions"]["limit"]["parameters"] = {"lower": -h, "upper": h}
+        limit = ("actuator", "limit")
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(Diagram.from_dict(data), 0.5, solver="euler")
+            run.advance(1)
+            run.pause()
+            accepted = run.samples().samples
+            live = run.edit_parameter(limit, "upper", -h)
+            self.assertEqual(live.signal(limit, "y"), h)
+            self.assertEqual(live.state("ramp", "x"), 0.5)
+            with self.assertRaises(ServerError) as overflow:
+                run.restart()
+            self.assertIn('output ["actuator", "limit"]."y": non-finite block output',
+                          str(overflow.exception))
+            self.assertEqual(run.snapshot(), live)
+            self.assertEqual(run.samples().samples, accepted)
+
     def test_saturation_round_trip_and_selected_ramp_with_each_solver(self):
         model = Diagram.load(ROOT / "tests" / "fixtures" / "saturation_ramp.json")
         with TemporaryDirectory() as temporary:

@@ -1,8 +1,8 @@
 //! Compilation and evaluation of connected blocks and subsystem instances.
 
 use crate::blocks::{
-    validate_saturation_limits, validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation,
-    Sample, Values,
+    validate_ordered_limits, validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation, Sample,
+    Values,
 };
 use crate::equations::{CompiledEquation, EquationInstance};
 use crate::{Definition, DefinitionKind, Document, Graph, Instance, SubsystemBindings};
@@ -71,7 +71,11 @@ struct ParameterGroup {
 enum ParameterRule {
     Finite,
     Signs,
-    Saturation { lower: usize, upper: usize },
+    OrderedLimits {
+        operation: &'static str,
+        lower: usize,
+        upper: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -222,7 +226,11 @@ impl CompiledDiagram {
             match group.rule {
                 ParameterRule::Finite => {}
                 ParameterRule::Signs => validate_sign(&parameter.member, value)?,
-                ParameterRule::Saturation { lower, upper } => {
+                ParameterRule::OrderedLimits {
+                    operation,
+                    lower,
+                    upper,
+                } => {
                     let proposed = |limit| {
                         if slot == limit {
                             value
@@ -230,7 +238,7 @@ impl CompiledDiagram {
                             self.parameters[limit]
                         }
                     };
-                    validate_saturation_limits(proposed(lower), proposed(upper))?;
+                    validate_ordered_limits(operation, proposed(lower), proposed(upper))?;
                 }
             }
             Ok(slot)
@@ -379,11 +387,14 @@ impl Compiler<'_> {
             let rule = match &leaf.block {
                 Executable::BuiltIn(block) => match block.resolved_operation().0 {
                     Operation::SignedSum => ParameterRule::Signs,
-                    Operation::Saturation => ParameterRule::Saturation {
-                        lower: slots["lower"],
-                        upper: slots["upper"],
+                    operation => match operation.ordered_limits_name() {
+                        Some(operation) => ParameterRule::OrderedLimits {
+                            operation,
+                            lower: slots["lower"],
+                            upper: slots["upper"],
+                        },
+                        None => ParameterRule::Finite,
                     },
-                    _ => ParameterRule::Finite,
                 },
                 Executable::Equation(_) => ParameterRule::Finite,
             };

@@ -56,6 +56,7 @@ pub(crate) enum Operation {
     SignedSum,
     Gain,
     Saturation,
+    DeadZone,
     Integrator,
     Differentiator,
     Scope,
@@ -91,6 +92,7 @@ impl BuiltIn {
             "signed_sum" => Operation::SignedSum,
             "gain" => Operation::Gain,
             "saturation" => Operation::Saturation,
+            "dead_zone" => Operation::DeadZone,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
             "scope" => Operation::Scope,
@@ -119,13 +121,14 @@ impl BuiltIn {
                 validate_signs(&definition.parameters)?;
                 validate_signs(&parameters)?;
             }
-            Operation::Saturation => {
-                validate_saturation_limits(
+            Operation::Saturation | Operation::DeadZone => {
+                validate_ordered_limits(
+                    operation,
                     definition.parameters["lower"],
                     definition.parameters["upper"],
                 )
                 .map_err(|error| error_with_limits_context("default", error))?;
-                validate_saturation_limits(parameters["lower"], parameters["upper"])
+                validate_ordered_limits(operation, parameters["lower"], parameters["upper"])
                     .map_err(|error| error_with_limits_context("effective", error))?;
             }
             _ => {}
@@ -134,6 +137,7 @@ impl BuiltIn {
             Operation::SignedSum
             | Operation::Gain
             | Operation::Saturation
+            | Operation::DeadZone
             | Operation::Differentiator => definition.inputs.clone(),
             _ => BTreeSet::new(),
         };
@@ -256,6 +260,10 @@ impl BlockEvaluator for BuiltIn {
             Operation::Gain => self.parameters["gain"] * value(values.inputs, "input", "u")?,
             Operation::Saturation => value(values.inputs, "input", "u")?
                 .clamp(self.parameters["lower"], self.parameters["upper"]),
+            Operation::DeadZone => {
+                let input = value(values.inputs, "input", "u")?;
+                input - input.clamp(self.parameters["lower"], self.parameters["upper"])
+            }
             Operation::Integrator => value(values.state, "state", "x")?,
             Operation::Differentiator => {
                 self.stage_sample(values, false)?
@@ -275,13 +283,21 @@ impl BlockEvaluator for BuiltIn {
 }
 
 impl Operation {
+    pub(crate) fn ordered_limits_name(self) -> Option<&'static str> {
+        match self {
+            Self::Saturation => Some("saturation"),
+            Self::DeadZone => Some("dead_zone"),
+            _ => None,
+        }
+    }
+
     fn validate_declarations(self, name: &str, definition: &Definition) -> Result<(), BlockError> {
         let (inputs, parameters, states): (&[&str], &[&str], &[&str]) = match self {
             Self::Constant => (&[], &["value"], &[]),
             Self::Step => (&[], &["after", "before", "time"], &[]),
             Self::SignedSum => (&[], &[], &[]),
             Self::Gain => (&["u"], &["gain"], &[]),
-            Self::Saturation => (&["u"], &["lower", "upper"], &[]),
+            Self::Saturation | Self::DeadZone => (&["u"], &["lower", "upper"], &[]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
             Self::Scope => (&[], &[], &[]),
@@ -363,10 +379,14 @@ pub(crate) fn validate_sign(input: &str, sign: f64) -> Result<(), BlockError> {
     Ok(())
 }
 
-pub(crate) fn validate_saturation_limits(lower: f64, upper: f64) -> Result<(), BlockError> {
+pub(crate) fn validate_ordered_limits(
+    operation: &str,
+    lower: f64,
+    upper: f64,
+) -> Result<(), BlockError> {
     if lower > upper {
         return Err(error(format_args!(
-            "saturation requires lower <= upper, received lower={lower} and upper={upper}"
+            "{operation} requires lower <= upper, received lower={lower} and upper={upper}"
         )));
     }
     Ok(())

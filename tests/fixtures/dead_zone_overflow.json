@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "definitions": {
+    "constant": {
+      "kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"],
+      "parameters": {"value": 1}, "initial_state": {}
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 0}
+    },
+    "switch": {
+      "kind": "built_in", "operation": "step", "inputs": [], "outputs": ["y"],
+      "parameters": {"before": 0, "after": 8.98846567431158e307, "time": 0.5}, "initial_state": {}
+    },
+    "limit": {
+      "kind": "built_in", "operation": "dead_zone", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"lower": -8.98846567431158e307, "upper": -8.98846567431158e307}, "initial_state": {}
+    },
+    "actuator": {
+      "kind": "subsystem", "inputs": ["command"], "outputs": ["limited"],
+      "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"limit": {"definition": "limit", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"command": [{"instance": "limit", "port": "u"}]},
+        "outputs": {"limited": {"instance": "limit", "port": "y"}}
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "source": {"definition": "constant", "parameters": {}, "initial_state": {}},
+      "ramp": {"definition": "integrator", "parameters": {}, "initial_state": {}},
+      "switch": {"definition": "switch", "parameters": {}, "initial_state": {}},
+      "actuator": {"definition": "actuator", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "source", "port": "y"}, "destination": {"instance": "ramp", "port": "u"}},
+      {"source": {"instance": "switch", "port": "y"}, "destination": {"instance": "actuator", "port": "command"}}
+    ]
+  }
+}

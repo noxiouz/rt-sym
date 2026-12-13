@@ -16,6 +16,8 @@ For the small integration check, place a constant and an integrator, wire `const
 
 Use **Saturation** to limit a signal to a fixed interval. Wire the signal to `u` and use `y` for the limited output. The starter uses `lower = -1` and `upper = 1`. Set new limits in the inspector's definition defaults or instance overrides. **Create run** identifies the instance if its limits are inverted. Equal limits are valid. In a paused run, each limit edit must keep the interval ordered. To move an interval upward beyond its old limits, raise the upper limit first.
 
+Use **Dead Zone** to ignore a band of input values and return the excursion beyond the nearer limit. The starter uses `lower = -1` and `upper = 1`. For an asymmetric example, set `lower` to −2 and leave `upper` at 1. With an input of −3, 0, or 3 on `u`, the output on `y` is −1, 0, or 2 respectively. The same inspector fields and paused edit rules apply.
+
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
 ```sh

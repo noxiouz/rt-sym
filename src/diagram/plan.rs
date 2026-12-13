@@ -48,6 +48,11 @@ pub(super) enum NumericOp {
         lower: usize,
         upper: usize,
     },
+    DeadZone {
+        input: usize,
+        lower: usize,
+        upper: usize,
+    },
     Sum(Box<[(usize, usize)]>),
     Differentiator {
         input: usize,
@@ -107,6 +112,11 @@ impl Plan {
                         input: output.inputs["u"],
                     },
                     Operation::Saturation => NumericOp::Saturation {
+                        input: output.inputs["u"],
+                        lower: parameter_slots["lower"],
+                        upper: parameter_slots["upper"],
+                    },
+                    Operation::DeadZone => NumericOp::DeadZone {
                         input: output.inputs["u"],
                         lower: parameter_slots["lower"],
                         upper: parameter_slots["upper"],
@@ -290,6 +300,14 @@ impl Assignment {
                 lower,
                 upper,
             } => Ok(frame.signals[*input].clamp(parameters[*lower], parameters[*upper])),
+            NumericOp::DeadZone {
+                input,
+                lower,
+                upper,
+            } => {
+                let input = frame.signals[*input];
+                finite_result(input - input.clamp(parameters[*lower], parameters[*upper]))
+            }
             NumericOp::Sum(terms) => {
                 let mut sum = 0.0;
                 for &(parameter, input) in terms {
