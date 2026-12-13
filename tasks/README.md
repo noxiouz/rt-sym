@@ -5,6 +5,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 ## Planned work
 
 - [0041 · Navigate large diagrams with pan and zoom](0041-diagram-viewport.md)
+- [0042 · Show a compact diagram with symbols](0042-compact-diagram.md)
 
 ## Model and solver
 
