@@ -87,6 +87,28 @@ Add a filtered PID with `diagram.add_builtin("controller", "pid", inputs=["u"], 
 
 Use `diagram.add_mux("pack", width=2)` and `diagram.add_demux("unpack", width=2)` to define vector ports. The helpers accept widths from 1 to 1,000 and save ordered lane names as ordinary declarations. Connect the Mux output `y` to the Demux input `u` with one ordinary graph connection. The scalar ports are `u1`, `u2` on the Mux and `y1`, `y2` on the Demux. Bind the vector ports through subsystems with ordinary endpoints. A width-one vector still requires a compatible vector input or a flexible sink such as Scope.
 
+### Reuse a saved definition
+
+Use `diagram.to_dict()["definitions"]` to find exact definition IDs in a saved diagram. Pass one of those IDs to `add_instance` to reuse the definition within the same document. For the [DC motor example](dc-motor.md), start the server as shown above and run this from the repository root.
+
+```python
+from rt_sym import Client, Diagram
+
+diagram = Diagram.load("examples/dc_motor.json")
+print(list(diagram.to_dict()["definitions"]))
+diagram.root.add_instance("Speed Loop 2", "Speed control")
+diagram.root.connect(("Position Loop", "speed ref"), ("Speed Loop 2", "speed ref"))
+diagram.root.connect(("DC Motor", "speed"), ("Speed Loop 2", "speed"))
+
+client = Client(base_url="http://127.0.0.1:8080")
+run = client.create_run(diagram, step_size=1 / 1024, solver="rk4")
+run.advance(384)
+sample = run.sample(384)
+print(sample.signal("Speed Loop", "amps ref"), sample.signal("Speed Loop 2", "amps ref"))
+```
+
+At 0.375 s, both speed controllers report about `0.36230037` A. The new occurrence has its own state and receives the same reference and measured speed as the original.
+
 ## Control and observe a run
 
 ```python
