@@ -3,6 +3,7 @@
 
 use std::mem;
 use std::slice;
+use delay::{histories, DelayHistory};
 
 const OK: i32 = 0;
 const INVALID_ARGUMENT: i32 = 1;
@@ -56,11 +57,18 @@ struct Endpoint {
     history: Vec<Option<Sample>>,
 }
 
+struct DelayCapture {
+    input: usize,
+    output: usize,
+    delay: usize,
+}
+
 pub struct Model {
     solver: u32,
     time: f64,
     state: Vec<f64>,
     endpoint: Endpoint,
+    delays: Vec<DelayHistory>,
 }
 
 fn finite(value: f64) -> Result<f64, i32> {
@@ -92,14 +100,29 @@ fn sample_at(time: f64, input: f64, previous: Option<Sample>) -> Result<Sample, 
     })
 }
 
-fn evaluate(time: f64, state: &[f64], history: &[Option<Sample>]) -> Result<Endpoint, i32> {
+fn evaluate(
+    time: f64,
+    state: &[f64],
+    history: &[Option<Sample>],
+    delays: &[DelayHistory],
+) -> Result<Endpoint, i32> {
     let mut endpoint = Endpoint {
         signals: vec![0.0; SIGNAL_COUNT],
         rates: vec![0.0; INITIAL_STATE.len()],
         history: vec![None; HISTORY_COUNT],
     };
-    evaluate_model(time, state, history, &mut endpoint)?;
+    evaluate_model(time, state, history, delays, &mut endpoint)?;
     Ok(endpoint)
+}
+
+fn accept_delays(delays: &mut [DelayHistory], time: f64, signals: &[f64]) -> Result<(), i32> {
+    for (capture, history) in DELAY_CAPTURES.iter().zip(delays.iter_mut()) {
+        history.reserve(time, signals[capture.input]).map_err(|_| NUMERICAL_ERROR)?;
+    }
+    for (capture, history) in DELAY_CAPTURES.iter().zip(delays) {
+        history.accept(time, signals[capture.input], signals[capture.output], PARAMETERS[capture.delay]);
+    }
+    Ok(())
 }
 
 fn names(kind: u32) -> Option<&'static [Name]> {
@@ -127,15 +150,23 @@ pub unsafe extern "C" fn rt_sym_create_with_solver(solver: u32, out: *mut *mut M
     }
     let time = 0.0;
     let state = INITIAL_STATE.to_vec();
-    let endpoint = match evaluate(time, &state, &vec![None; HISTORY_COUNT]) {
+    let endpoint = match evaluate(time, &state, &vec![None; HISTORY_COUNT], &[]) {
         Ok(endpoint) => endpoint,
         Err(status) => return status,
     };
+    let mut delays = match histories(DELAY_CAPTURES.len()) {
+        Ok(delays) => delays,
+        Err(_) => return NUMERICAL_ERROR,
+    };
+    if let Err(status) = accept_delays(&mut delays, time, &endpoint.signals) {
+        return status;
+    }
     out.write(Box::into_raw(Box::new(Model {
         solver,
         time,
         state,
         endpoint,
+        delays,
     })));
     OK
 }
@@ -152,7 +183,7 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
     let Some(model) = model.as_mut() else {
         return INVALID_ARGUMENT;
     };
-    if !step.is_finite() || step <= 0.0 {
+    if !step.is_finite() || step <= 0.0 || step > MINIMUM_DELAY {
         return INVALID_ARGUMENT;
     }
     let time = model.time + step;
@@ -170,7 +201,8 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
         SOLVER_RK4 => rk4::candidate(
             model.time, time, elapsed, &model.state,
             |trial_time, trial_state| {
-                evaluate(trial_time, trial_state, &model.endpoint.history).map(|trial| trial.rates)
+                evaluate(trial_time, trial_state, &model.endpoint.history, &model.delays)
+                    .map(|trial| trial.rates)
             },
             |_| NUMERICAL_ERROR,
         ),
@@ -180,16 +212,16 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
         Ok(state) => state,
         Err(status) => return status,
     };
-    let endpoint = match evaluate(time, &state, &model.endpoint.history) {
+    let endpoint = match evaluate(time, &state, &model.endpoint.history, &model.delays) {
         Ok(endpoint) => endpoint,
         Err(status) => return status,
     };
-    *model = Model {
-        solver: model.solver,
-        time,
-        state,
-        endpoint,
-    };
+    if let Err(status) = accept_delays(&mut model.delays, time, &endpoint.signals) {
+        return status;
+    }
+    model.time = time;
+    model.state = state;
+    model.endpoint = endpoint;
     OK
 }
 

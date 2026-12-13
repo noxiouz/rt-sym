@@ -39,6 +39,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0027 · Measure accepted samples in Scope](0027-scope-measurement-cursors.md)
 - [0028 · Add the Saturation block](0028-saturation-block.md)
 - [0029 · Add the Dead Zone block](0029-dead-zone-block.md)
+- [0030 · Add the Transport Delay block](0030-transport-delay-block.md)
 
 ## Writing a task
 

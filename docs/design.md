@@ -52,6 +52,7 @@ An executable version-1 built-in definition names one of the operations below. E
 | `dead_zone` | `u` | `lower`, `upper` | None | `u - lower` below `lower`, zero inside the closed interval, and `u - upper` above `upper` |
 | `integrator` | `u` | None | `x` | Current state `x`, with state derivative `x' = u` |
 | `differentiator` | `u` | None | None | Backward difference over accepted samples |
+| `transport_delay` | `u` | `delay`, `initial` | None | Interpolate accepted inputs at model time `t - delay` |
 | `scope` | One or more named inputs, each of which can be left unwired | None | None | None |
 
 The signed sum, gain, saturation, dead zone, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
@@ -79,6 +80,12 @@ Accepting a timestamp commits its input sample and freezes the differentiator ou
 For a ramp of slope 3, the first output is 0 and later outputs are 3 within numerical tolerance. For a unit step that jumps at an accepted sample after startup with step size `h`, the output is `1/h` at the jump and returns to 0 at the next sample. Restart outputs 0 and seeds the history with the input at time zero.
 
 For example, pause on the accepted sample at 1 s with a constant input of 0, then edit the constant to 1. Reads of the differentiator at 1 s still give 0. With a 0.25 s step, the accepted output at 1.25 s is 4 on every read, and the output at 1.50 s is 0. Restart with the edited constant seeds the history with input 1 and gives output 0 both initially and at the next sample.
+
+### Transport Delay
+
+Transport Delay returns the configured `initial` value when the delayed lookup time `t - delay` falls before the run start. Starting at the run start plus `delay`, it reads its accepted input samples at the delayed model time, interpolating linearly between them. The starter uses a delay of 1 s and initial value 0. The delay must be finite, positive, and at least the requested step. This lets Euler and RK4 use the accepted history throughout the step, including in feedback paths. Both parameters are fixed for a run. Return to the draft to change them. [Transport Delay block](../tasks/0030-transport-delay-block.md)
+
+The block records its input after the full graph accepts a sample, and restart seeds a fresh history. Trial evaluations and failed steps leave committed history intact. Retain the samples in the trailing delay interval and an earlier sample when needed to bracket the next query.
 
 ## Running an experiment
 
@@ -128,7 +135,7 @@ Compilation resolves subsystem connections to their internal blocks and preserve
 
 The CPU evaluator compiles built-in operations and equation operands to numeric slots before stepping. It uses qualified names for model validation, parameter edits, diagnostics, and observation. The server records accepted output values by slot and uses the compiled names when serving full or selected trace reads. [Compiled evaluator task](../tasks/0018-compiled-numeric-slots.md)
 
-At a supplied time and state snapshot, the compiled diagram computes outputs in dependency order, then computes all state derivatives from that same snapshot. Candidate evaluation leaves sampled history unchanged. Accepting a sample commits each differentiator's history after the entire graph succeeds. Restart uses fresh sampled history and commits it after the same checks.
+At a supplied time and state snapshot, the compiled diagram computes outputs in dependency order, then computes all state derivatives from that same snapshot. Candidate evaluation leaves sampled history unchanged. Accepting a sample commits differentiator and transport-delay history after the entire graph succeeds. Restart uses fresh sampled history and commits it after the same checks.
 
 ## Standalone execution
 

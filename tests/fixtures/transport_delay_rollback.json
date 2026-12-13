@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "definitions": {
+    "switch": {
+      "kind": "built_in", "operation": "step", "inputs": [], "outputs": ["y"],
+      "parameters": {"time": 1, "before": 0, "after": 6}, "initial_state": {}
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 0}
+    },
+    "guard": {
+      "kind": "equation", "source": "y = 1 / (u - 1)",
+      "inputs": ["u"], "outputs": ["y"], "parameters": {}, "initial_state": {}
+    },
+    "transport": {
+      "kind": "built_in", "operation": "transport_delay", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"delay": 1, "initial": -1}, "initial_state": {}
+    }
+  },
+  "root": {
+    "instances": {
+      "switch": {"definition": "switch", "parameters": {}, "initial_state": {}},
+      "plant": {"definition": "integrator", "parameters": {}, "initial_state": {}},
+      "guard": {"definition": "guard", "parameters": {}, "initial_state": {}},
+      "lag": {"definition": "transport", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "switch", "port": "y"}, "destination": {"instance": "plant", "port": "u"}},
+      {"source": {"instance": "plant", "port": "y"}, "destination": {"instance": "guard", "port": "u"}},
+      {"source": {"instance": "plant", "port": "y"}, "destination": {"instance": "lag", "port": "u"}}
+    ]
+  }
+}

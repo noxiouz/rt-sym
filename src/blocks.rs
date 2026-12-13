@@ -1,5 +1,6 @@
 //! Scalar block evaluation for the pilot.
 
+use crate::delay::DelayHistory;
 use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -47,6 +48,7 @@ pub struct BuiltIn {
     initial_state: Values,
     output_inputs: BTreeSet<String>,
     last_sample: Option<Sample>,
+    delay_history: DelayHistory,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +59,7 @@ pub(crate) enum Operation {
     Gain,
     Saturation,
     DeadZone,
+    TransportDelay,
     Integrator,
     Differentiator,
     Scope,
@@ -93,6 +96,7 @@ impl BuiltIn {
             "gain" => Operation::Gain,
             "saturation" => Operation::Saturation,
             "dead_zone" => Operation::DeadZone,
+            "transport_delay" => Operation::TransportDelay,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
             "scope" => Operation::Scope,
@@ -131,6 +135,9 @@ impl BuiltIn {
                 validate_ordered_limits(operation, parameters["lower"], parameters["upper"])
                     .map_err(|error| error_with_limits_context("effective", error))?;
             }
+            Operation::TransportDelay if parameters["delay"] <= 0.0 => {
+                return Err(error("transport_delay requires a positive effective delay"));
+            }
             _ => {}
         }
         let output_inputs = match kind {
@@ -147,6 +154,7 @@ impl BuiltIn {
             initial_state,
             output_inputs,
             last_sample: None,
+            delay_history: DelayHistory::default(),
         })
     }
 
@@ -158,15 +166,41 @@ impl BuiltIn {
     /// Commit the sampled behavior of this instance at an accepted timestamp.
     /// Repeated calls at that timestamp leave the committed sample unchanged.
     pub fn accept_sample(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
+        if matches!(self.operation, Operation::TransportDelay) {
+            let time = finite_time(values.time)?;
+            if self.delay_history.latest_time() == Some(time) {
+                return Ok(());
+            }
+            let output = self.delay_output(time)?;
+            let input = value(values.inputs, "input", "u")?;
+            self.delay_history.reserve(time, input).map_err(error)?;
+            self.delay_history
+                .accept(time, input, output, self.parameters["delay"]);
+            return Ok(());
+        }
         if let Some(sample) = self.stage_sample(values, false)? {
             self.commit_sample(sample);
         }
         Ok(())
     }
 
-    /// Seed the differentiator from the current input at a new run's start time.
+    /// Seed sampled block history from the current input at a new run's start time.
     /// Continuous state is initialized separately by the caller.
     pub fn restart(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
+        if matches!(self.operation, Operation::TransportDelay) {
+            let time = finite_time(values.time)?;
+            let input = value(values.inputs, "input", "u")?;
+            let mut fresh = DelayHistory::default();
+            fresh.reserve(time, input).map_err(error)?;
+            fresh.accept(
+                time,
+                input,
+                self.parameters["initial"],
+                self.parameters["delay"],
+            );
+            self.delay_history = fresh;
+            return Ok(());
+        }
         if let Some(sample) = self.stage_sample(values, true)? {
             self.commit_sample(sample);
         }
@@ -175,6 +209,12 @@ impl BuiltIn {
 
     pub(crate) fn derivative_input(&self) -> Option<&'static str> {
         matches!(self.operation, Operation::Integrator).then_some("u")
+    }
+
+    fn delay_output(&self, time: f64) -> Result<f64, BlockError> {
+        self.delay_history
+            .output(time, self.parameters["delay"], self.parameters["initial"])
+            .map_err(error)
     }
 
     fn commit_sample(&mut self, sample: Sample) {
@@ -264,6 +304,7 @@ impl BlockEvaluator for BuiltIn {
                 let input = value(values.inputs, "input", "u")?;
                 input - input.clamp(self.parameters["lower"], self.parameters["upper"])
             }
+            Operation::TransportDelay => self.delay_output(finite_time(values.time)?)?,
             Operation::Integrator => value(values.state, "state", "x")?,
             Operation::Differentiator => {
                 self.stage_sample(values, false)?
@@ -298,6 +339,7 @@ impl Operation {
             Self::SignedSum => (&[], &[], &[]),
             Self::Gain => (&["u"], &["gain"], &[]),
             Self::Saturation | Self::DeadZone => (&["u"], &["lower", "upper"], &[]),
+            Self::TransportDelay => (&["u"], &["delay", "initial"], &[]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
             Self::Scope => (&[], &[], &[]),

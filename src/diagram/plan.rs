@@ -5,6 +5,7 @@ use super::{
     SlotNames,
 };
 use crate::blocks::{finite_result, BlockError, Operation, Sample};
+use crate::delay::DelayHistory;
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,7 +15,16 @@ pub(super) struct Plan {
     pub outputs: Vec<Assignment>,
     pub derivatives: Vec<Assignment>,
     pub history_count: usize,
+    pub delays: Vec<DelayCapture>,
     stack_size: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct DelayCapture {
+    pub input: usize,
+    pub output: usize,
+    pub delay: usize,
+    pub name: Arc<QualifiedName>,
 }
 
 #[derive(Debug)]
@@ -58,6 +68,11 @@ pub(super) enum NumericOp {
         input: usize,
         history: usize,
     },
+    TransportDelay {
+        history: usize,
+        delay: usize,
+        initial: usize,
+    },
     Expression {
         definition: Arc<str>,
         line: usize,
@@ -85,6 +100,7 @@ impl Plan {
             outputs: Vec::with_capacity(outputs.len()),
             derivatives: Vec::with_capacity(names.states.len()),
             history_count: 0,
+            delays: Vec::new(),
             stack_size: 0,
         };
         for slot in order {
@@ -128,6 +144,21 @@ impl Plan {
                         NumericOp::Differentiator {
                             input: output.inputs["u"],
                             history,
+                        }
+                    }
+                    Operation::TransportDelay => {
+                        let history = plan.delays.len();
+                        let delay = parameter_slots["delay"];
+                        plan.delays.push(DelayCapture {
+                            input: leaf.require_input("u")?,
+                            output: slot,
+                            delay,
+                            name: Arc::clone(&output.name),
+                        });
+                        NumericOp::TransportDelay {
+                            history,
+                            delay,
+                            initial: parameter_slots["initial"],
                         }
                     }
                     Operation::Scope => unreachable!("scope has no scheduled output"),
@@ -213,12 +244,14 @@ impl Plan {
         state: &[f64],
         parameters: &[f64],
         previous: Option<&[Option<Sample>]>,
+        delays: &[DelayHistory],
     ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
         let mut evaluation = Evaluation {
             time,
             state,
             parameters,
             previous,
+            delays,
             signals: vec![0.0; self.outputs.len()],
             staged: vec![None; self.history_count],
             stack: Vec::with_capacity(self.stack_size),
@@ -239,6 +272,34 @@ impl Plan {
             evaluation.staged,
         ))
     }
+
+    pub fn accept_delays(
+        &self,
+        delays: &mut [DelayHistory],
+        time: f64,
+        parameters: &[f64],
+        signals: &[f64],
+    ) -> Result<(), BlockError> {
+        for (capture, history) in self.delays.iter().zip(delays.iter_mut()) {
+            history
+                .reserve(time, signals[capture.input])
+                .map_err(|error| {
+                    at(
+                        format_args!("output {}", capture.name),
+                        BlockError::new(error.to_string()),
+                    )
+                })?;
+        }
+        for (capture, history) in self.delays.iter().zip(delays) {
+            history.accept(
+                time,
+                signals[capture.input],
+                signals[capture.output],
+                parameters[capture.delay],
+            );
+        }
+        Ok(())
+    }
 }
 
 struct Evaluation<'a> {
@@ -246,6 +307,7 @@ struct Evaluation<'a> {
     state: &'a [f64],
     parameters: &'a [f64],
     previous: Option<&'a [Option<Sample>]>,
+    delays: &'a [DelayHistory],
     signals: Vec<f64>,
     staged: Vec<Option<Sample>>,
     stack: Vec<f64>,
@@ -324,6 +386,19 @@ impl Assignment {
                 frame.staged[*history] = Some(sample);
                 sample.output
             }),
+            NumericOp::TransportDelay {
+                history,
+                delay,
+                initial,
+            } => {
+                let initial = parameters[*initial];
+                match frame.delays.get(*history) {
+                    Some(history) => history
+                        .output(frame.time, parameters[*delay], initial)
+                        .map_err(|error| BlockError::new(error.to_string())),
+                    None => Ok(initial),
+                }
+            }
             NumericOp::Expression {
                 definition,
                 line,

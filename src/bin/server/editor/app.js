@@ -862,6 +862,7 @@ const blockMarks = new Map([
   ["gain", { path: "M4 4L20 11 4 18Z" }],
   ["saturation", { path: "M2 18H7L17 4H22" }],
   ["dead_zone", { path: "M2 18L8 11H16L22 4", label: "Dead Zone" }],
+  ["transport_delay", { path: "M2 10H5V3H11V10H15M8 21H11V14H17V21H22", label: "Transport Delay" }],
   ["integrator", { text: "∫" }],
   ["differentiator", { text: "d/dt", compact: true }],
 ]);
@@ -1057,7 +1058,8 @@ function numberField(parent, path, name, start, placeholder, change) {
   field.value = textValue(start);
   field.placeholder = placeholder === undefined ? "" : String(placeholder);
   field.setAttribute("aria-label", `${path} ${name}`);
-  field.addEventListener("change", async () => {
+  field.readOnly = !change;
+  if (change) field.addEventListener("change", async () => {
     const before = textValue(start);
     if (field.validity.badInput || (field.value && !Number.isFinite(field.valueAsNumber))) {
       message("Enter a finite number.", true);
@@ -1254,11 +1256,20 @@ function renderInspector() {
     inspector.append(element("h3", "Live block values"), live);
     updateSelectedLive();
     if (definition.kind !== "subsystem" && Object.keys(definition.parameters).length) {
-      inspector.append(element("h3", "Runtime parameters"), element("p", "Pause to edit this instance."));
+      const fixed = definition.kind === "built_in" && definition.operation === "transport_delay";
+      const help = fixed
+        ? "Return to the draft and create a new run to change these values."
+        : "Pause to edit this instance.";
+      inspector.append(element("h3", "Runtime parameters"), element("p", help));
       for (const [name, value] of entries(definition.parameters)) {
+        const effectiveDraft = Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value;
+        if (fixed) {
+          numberField(inspector, "Runtime parameter", name, effectiveDraft);
+          continue;
+        }
         const key = JSON.stringify([path, name]);
         const unconfirmed = run.unconfirmed.has(key);
-        const effective = run.parameters.get(key) ?? (Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value);
+        const effective = run.parameters.get(key) ?? effectiveDraft;
         const visible = () => Array.from(inspector.querySelectorAll(".runtime-parameter"))
           .some((input) => input.dataset.parameterKey === key);
         const field = numberField(inspector, "Runtime parameter", name, unconfirmed ? undefined : effective, undefined, (number, control) => {

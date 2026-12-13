@@ -11,6 +11,17 @@ import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/edit
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
 
+test("Transport Delay starter preserves declarations and per-instance values when reopened", () => {
+  assert.deepEqual(starters.transport_delay, {
+    kind: "built_in", operation: "transport_delay", inputs: ["u"], outputs: ["y"],
+    parameters: { delay: 1, initial: 0 }, initial_state: {},
+  });
+  const model = emptyDocument();
+  model.definitions.delay = starters.transport_delay;
+  model.root.instances.lag = { ...instance("delay"), parameters: { delay: 0.375, initial: -1 } };
+  assert.deepEqual(readDocument(JSON.stringify(model)), model);
+});
+
 test("selection rectangles are direction independent and need positive intersection area", () => {
   const a = {x: 8.5, y: 21};
   const b = {x: 60, y: 3};

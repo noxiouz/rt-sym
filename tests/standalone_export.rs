@@ -105,6 +105,92 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn native_transport_delay_matches_rust_with_fixed_variable_and_decimal_steps() {
+    let path = "tests/fixtures/native_transport_delay.c";
+    let delay = named(&["actuator", "lag"], "y");
+    for (mode, steps) in [
+        ("fixed", vec![0.25; 4]),
+        ("variable", vec![0.25, 0.125, 0.125, 0.1875]),
+        ("decimal", vec![0.1; 24]),
+    ] {
+        let root = Scratch::new();
+        let mut document =
+            Document::from_json(include_str!("fixtures/transport_delay.json")).unwrap();
+        if mode == "decimal" {
+            document
+                .definitions
+                .get_mut("transport")
+                .unwrap()
+                .parameters
+                .insert("delay".into(), 0.1);
+        }
+        let library = export_native(&document, root.0.join("export")).unwrap();
+        let samples = rows(&run_moved_artifact(&root.0, &library, path, &[mode]));
+        assert_eq!(samples.len(), 2 * (steps.len() + 1));
+        for (index, stepper) in [&ForwardEuler as &dyn Stepper, &RungeKutta4]
+            .into_iter()
+            .enumerate()
+        {
+            let mut diagram = CompiledDiagram::compile(&document).unwrap();
+            let x = diagram.state_slot(&named(&["plant"], "x")).unwrap();
+            let z = diagram.state_slot(&named(&["ramp"], "z")).unwrap();
+            let mut time = 0.0;
+            let mut state = diagram.initial_state().to_vec();
+            let mut snapshot = diagram.restart(time, &state).unwrap();
+            let offset = index * (steps.len() + 1);
+            for boundary in 0..=steps.len() {
+                let row = &samples[offset + boundary];
+                assert_eq!(
+                    *row,
+                    [time, snapshot.signals[&delay], state[x], state[z]],
+                    "{mode}"
+                );
+                if mode == "variable" {
+                    assert_eq!(
+                        (row[0], row[1]),
+                        [
+                            (0.0, 0.0),
+                            (0.25, 0.0),
+                            (0.375, 2.0),
+                            (0.5, 2.5),
+                            (0.6875, 3.625)
+                        ][boundary]
+                    );
+                }
+                if let Some(&step) = steps.get(boundary) {
+                    let next = advance(&mut diagram, stepper, time, &state, step).unwrap();
+                    (time, state, snapshot) = (next.time, next.state, next.snapshot);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn native_transport_delay_failed_candidate_and_oversized_step_preserve_history() {
+    let root = Scratch::new();
+    let document =
+        Document::from_json(include_str!("fixtures/transport_delay_rollback.json")).unwrap();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let samples = rows(&run_moved_artifact(
+        &root.0,
+        &library,
+        "tests/fixtures/native_transport_delay.c",
+        &["rollback"],
+    ));
+    assert_eq!(
+        samples,
+        [
+            vec![0.0, -1.0, 0.0],
+            vec![0.5, -1.0, 0.0],
+            vec![1.0, 0.0, 0.5],
+            vec![1.5, 0.0, 3.5],
+            vec![2.0, 0.5, 6.5],
+        ]
+    );
+}
+
+#[test]
 fn export_arranged_instrumented_pilot_and_compare_with_uninstrumented_engine() {
     let root = Scratch::new();
     let model_path = root.0.join("pilot.json");

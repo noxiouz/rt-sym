@@ -114,6 +114,8 @@ pub struct AcceptedStep {
 /// time and state before advancing. Adopt the returned time and state on success.
 /// The requested step size selects the floating-point endpoint. The stepper
 /// receives the representable elapsed time between the start and that endpoint.
+/// With transport delays, the requested step must fit every effective delay
+/// and the starting time must match the last accepted boundary.
 pub fn advance(
     diagram: &mut CompiledDiagram,
     stepper: &dyn Stepper,
@@ -137,6 +139,7 @@ pub(crate) fn advance_numeric(
     step_size: f64,
 ) -> Result<(f64, Vec<f64>, NumericSnapshot), BlockError> {
     let (end_time, elapsed) = step_endpoint(time, step_size)?;
+    diagram.check_delay_step(step_size, Some(time))?;
     let state_len = diagram.initial_state().len();
     validate_state("current", state, state_len)?;
     let candidate = stepper.step_to(

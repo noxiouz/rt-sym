@@ -104,6 +104,61 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_transport_delay_ramp_through_a_resolved_subsystem_with_both_solvers(self):
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "transport_delay.json")
+        lag = ("actuator", "lag")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            with self.assertRaisesRegex(ServerError, r'actuator.*lag.*smaller than the requested step'):
+                client.create_run(model, 0.5)
+            for solver, positions in (
+                ("euler", [0, 0, 0, 5 / 8, 7 / 4]),
+                ("rk4", [0, 0, 7 / 16, 59 / 48, 133 / 48]),
+            ):
+                with self.subTest(solver=solver):
+                    run = client.create_run(model, 0.25, solver=solver)
+                    for position in positions[1:]:
+                        self.assertAlmostEqual(run.advance(1).state("plant", "x"), position)
+                    samples = run.observer().samples(
+                        signals=[(lag, "y"), ("actuator", "delayed")],
+                    ).samples
+                    self.assertEqual([sample.time for sample in samples], [0, 0.25, 0.5, 0.75, 1])
+                    self.assertEqual([sample.signal(lag, "y") for sample in samples], [0, 0, 2.5, 4.5, 8.5])
+                    self.assertEqual([sample.signal("actuator", "delayed") for sample in samples],
+                                     [sample.signal(lag, "y") for sample in samples])
+
+    def test_transport_delay_paused_source_edits_and_restart_keep_capture_at_accepted_boundaries(self):
+        model = Diagram()
+        model.add_builtin("constant", "constant", parameters={"value": 2})
+        model.add_builtin("transport", "transport_delay", inputs=["u"],
+                          parameters={"delay": 1, "initial": 0})
+        model.root.add_instance("source", "constant")
+        model.root.add_instance("lag", "transport", parameters={"delay": 0.375})
+        model.root.connect(("source", "y"), ("lag", "u"))
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(model, 0.25, solver="rk4")
+            before = run.advance(1)
+            self.assertEqual((before.time, before.signal("lag", "y")), (0.25, 0))
+            run.pause()
+            samples = run.samples().samples
+            edited = run.edit_parameter("source", "value", 6)
+            self.assertEqual((edited.signal("source", "y"), edited.signal("lag", "y")), (6, 0))
+            for member in ("delay", "initial"):
+                with self.assertRaisesRegex(ServerError, r'lag.*fixed for this run.*Return to the draft'):
+                    run.edit_parameter("lag", member, 0.75)
+            self.assertEqual(run.snapshot(), edited)
+            self.assertEqual(run.samples().samples, samples)
+            for time, signal in [(0.5, 2), (0.75, 4), (1, 6)]:
+                current = run.advance(1)
+                self.assertEqual((current.time, current.signal("lag", "y")), (time, signal))
+            self.assertEqual([sample.signal("source", "y") for sample in run.samples().samples],
+                             [2, 2, 6, 6, 6])
+            restart = run.restart()
+            self.assertEqual((restart.time, restart.generation, restart.sample_count), (0, 1, 1))
+            self.assertEqual(restart.signal("lag", "y"), 0)
+            self.assertEqual(run.advance(2).signal("lag", "y"), 6)
+            self.assertEqual([sample.signal("lag", "y") for sample in run.samples().samples], [0, 0, 6])
+
     def test_dead_zone_round_trip_and_selected_ramp_with_each_solver(self):
         data = Diagram.load(ROOT / "tests" / "fixtures" / "saturation_ramp.json").to_dict()
         data["definitions"]["limit"].update(

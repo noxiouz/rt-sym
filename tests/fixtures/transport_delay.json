@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "definitions": {
+    "ramp": {
+      "kind": "equation", "source": "z' = 4\nu = 2 + z*z",
+      "inputs": [], "outputs": ["u"], "parameters": {}, "initial_state": {"z": 0}
+    },
+    "transport": {
+      "kind": "built_in", "operation": "transport_delay", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"delay": 0.375, "initial": 0}, "initial_state": {}
+    },
+    "actuator": {
+      "kind": "subsystem", "inputs": ["command"], "outputs": ["delayed"],
+      "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"lag": {"definition": "transport", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"command": [{"instance": "lag", "port": "u"}]},
+        "outputs": {"delayed": {"instance": "lag", "port": "y"}}
+      }
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 0}
+    }
+  },
+  "root": {
+    "instances": {
+      "ramp": {"definition": "ramp", "parameters": {}, "initial_state": {}},
+      "actuator": {"definition": "actuator", "parameters": {}, "initial_state": {}},
+      "plant": {"definition": "integrator", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "ramp", "port": "u"}, "destination": {"instance": "actuator", "port": "command"}},
+      {"source": {"instance": "actuator", "port": "delayed"}, "destination": {"instance": "plant", "port": "u"}}
+    ]
+  }
+}

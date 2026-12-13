@@ -29,6 +29,8 @@ A supplied model may include the optional [editor layout](graphical-editor.md#sa
 
 The optional `solver` string selects `euler` for forward Euler or `rk4` for classical fixed-step Runge–Kutta 4. Omitting the field selects Euler. An explicit null, another JSON type, or an unknown name returns HTTP 422. To choose RK4, add `"solver":"rk4"` beside `step_size` in the run request. The solver stays with the run through batches, paused edits, and restarts.
 
+If the model uses `transport_delay`, `step_size` must be at most the shortest effective `delay` in the expanded diagram. A larger step returns HTTP 422 with the qualified instance. The `delay` and `initial` parameters are fixed for the run. A paused controller request to change either through `POST /v1/runs/{run_id}/parameter` returns HTTP 422. Upstream edits enter delay history at the next accepted step. Restart replaces that history with a fresh time-zero sample.
+
 The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.
 
 ```sh

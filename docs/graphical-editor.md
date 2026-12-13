@@ -18,6 +18,8 @@ Use **Saturation** to limit a signal to a fixed interval. Wire the signal to `u`
 
 Use **Dead Zone** to ignore a band of input values and return the excursion beyond the nearer limit. The starter uses `lower = -1` and `upper = 1`. For an asymmetric example, set `lower` to −2 and leave `upper` at 1. With an input of −3, 0, or 3 on `u`, the output on `y` is −1, 0, or 2 respectively. The same inspector fields and paused edit rules apply.
 
+Choose **Transport Delay** in the Block library and place it on the schematic. Wire the signal to `u` and connect `y` to the next block or a Scope. The starter uses a `delay` of 1 model second and an `initial` output of 0. Set effective values in the draft inspector. Choose a run step no greater than the shortest delay in the diagram. The output stays at `initial` until the delay first reaches the run start. It then follows the accepted input history, with linear interpolation between samples. Both fields are read-only during the run. Use **Return to draft** to change them. **Restart** starts a fresh history with the same settings and samples the current input at time zero.
+
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
 ```sh
