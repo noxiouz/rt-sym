@@ -31,6 +31,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0019 · Select fixed-step Runge–Kutta 4](0019-fixed-step-rk4.md)
 - [0020 · Author equation blocks in the browser](0020-browser-equation-blocks.md)
 - [0021 · Save diagram layout and restore wire routing](0021-save-diagram-layout.md)
+- [0022 · Undo and redo draft edits](0022-draft-undo-redo.md)
 
 ## Writing a task
 

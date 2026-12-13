@@ -18,6 +18,10 @@
         <button type="button" id="new-document">New</button>
         <label class="button file-button">Open JSON<input id="open-file" type="file" accept=".json,application/json"></label>
         <button type="button" id="save-document">Save JSON</button>
+        <div class="actions" role="group" aria-label="Draft history">
+          <button type="button" id="undo" disabled>Undo</button>
+          <button type="button" id="redo" disabled>Redo</button>
+        </div>
       </div>
       <form id="create-run" class="actions" method="post">
         <label for="step-size">Step (s)</label>

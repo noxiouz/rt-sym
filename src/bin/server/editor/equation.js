@@ -7,7 +7,7 @@ const declarationLabels = {
   initial_state: { name: "state", value: "initial value" },
 };
 
-export function equationEditor({ canEdit, draftState, validate, apply }) {
+export function equationEditor({ canEdit, draftState, validate, apply, updateHistoryControls }) {
   const dialog = document.getElementById("equation-dialog");
   const form = document.getElementById("equation-form");
   const title = document.getElementById("equation-title");
@@ -39,6 +39,7 @@ export function equationEditor({ canEdit, draftState, validate, apply }) {
     active?.validation?.abort();
     active = null;
     dialog.close();
+    updateHistoryControls();
     focus?.focus();
   }
 
@@ -78,7 +79,7 @@ export function equationEditor({ canEdit, draftState, validate, apply }) {
     row.append(input);
     if (labels.value) {
       const number = field("value", labels.value === "initial value" ? "Initial" : "Default");
-      number.value = value === undefined ? "" : String(value);
+      number.value = value === undefined ? "" : Object.is(value, -0) ? "-0" : String(value);
       row.append(number);
     }
     const remove = document.createElement("button");
@@ -130,6 +131,7 @@ export function equationEditor({ canEdit, draftState, validate, apply }) {
       }
     }
     dialog.showModal();
+    updateHistoryControls();
     (original ? source : definitionId).focus();
   }
 

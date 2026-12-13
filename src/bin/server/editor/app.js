@@ -4,6 +4,7 @@ import {
   setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
+import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -14,9 +15,12 @@ const monitor = byId("monitor");
 const scopeCount = byId("scope-count");
 const library = byId("block-library");
 const svgNamespace = "http://www.w3.org/2000/svg";
+const history = new DraftHistory();
+const equationDialog = byId("equation-dialog");
 
 let draft = emptyDocument();
 let draftRevision = 0;
+let openRequest = 0;
 let layouts = new WeakMap();
 let scope = [];
 let chosen = null;
@@ -37,9 +41,10 @@ const equations = equationEditor({
   validate: (model, definition, signal) =>
     request("/v1/equations/validate", "POST", { model, definition }, undefined, signal),
   apply: applyEquation,
+  updateHistoryControls,
 });
 
-byId("new-equation").addEventListener("click", (event) => equations.open(event.currentTarget));
+byId("new-equation").addEventListener("click", (event) => openEquation(event.currentTarget));
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -86,17 +91,22 @@ function namePath(path) {
 }
 
 function setScope(path) {
+  cancelBlockDrag();
   scope = path;
   chosen = null;
   selected = new Set();
   pendingWire = null;
+  wireDrag = null;
+  scopePress = null;
   placement = null;
   render();
   viewport.scrollTo(0, 0);
 }
 
 function setDocument({ layout, ...document }, name) {
+  cancelBlockDrag();
   draftChanged();
+  history.clear();
   draft = document;
   fileName = name;
   layouts = restoreLayouts(document, layout);
@@ -105,6 +115,53 @@ function setDocument({ layout, ...document }, name) {
 
 function canEdit() {
   return run === null && !busy;
+}
+
+function beforeDraftEdit() {
+  cancelBlockDrag();
+  return captureDraft(draft, layouts);
+}
+
+function recordDraftEdit(state, label, modelChanged = true, path = scope) {
+  history.record({ state, label, modelChanged, path: [...path] });
+  draftChanged(modelChanged);
+  updateHistoryControls();
+}
+
+function canUseHistory() {
+  return canEdit() && !equationDialog.open && blockDrag === null;
+}
+
+function updateHistoryControls() {
+  const enabled = canUseHistory();
+  byId("undo").disabled = !enabled || !history.canUndo;
+  byId("redo").disabled = !enabled || !history.canRedo;
+}
+
+function survivingScope(path) {
+  let graph = draft.root;
+  const resolved = [];
+  for (const id of path) {
+    if (!Object.hasOwn(graph.instances, id)) break;
+    const definition = draft.definitions[graph.instances[id].definition];
+    if (definition.kind !== "subsystem") break;
+    resolved.push(id);
+    graph = definition.graph;
+  }
+  return resolved;
+}
+
+function changeHistory(direction) {
+  if (!canUseHistory() || !(direction === "undo" ? history.canUndo : history.canRedo)) return;
+  const change = history.step(direction, captureDraft(draft, layouts));
+  ({ draft, layouts } = restoreDraft(change.state));
+  draftChanged(change.modelChanged);
+  setScope(survivingScope(change.path));
+  message(`${direction === "undo" ? "Undid" : "Redid"} ${change.label}.`);
+}
+
+for (const direction of ["undo", "redo"]) {
+  byId(direction).addEventListener("click", () => changeHistory(direction));
 }
 
 byId("new-document").addEventListener("click", () => {
@@ -119,19 +176,25 @@ byId("open-file").addEventListener("change", async (event) => {
   event.target.value = "";
   if (!file || !canEdit()) return;
   const original = draft;
+  const revision = draftRevision;
+  const request = ++openRequest;
+  const current = () => canEdit() && !equationDialog.open && request === openRequest
+    && draft === original && draftRevision === revision;
   try {
-    const document = readDocument(await file.text());
-    if (!canEdit() || draft !== original) return;
+    const text = await file.text();
+    if (!current()) return;
+    const document = readDocument(text);
     if (Object.keys(draft.definitions).length && !confirm("Replace the current draft with this file?")) return;
     setDocument(document, file.name);
     message(`Opened ${file.name}.`);
   } catch (error) {
-    message(error.message, true);
+    if (current()) message(error.message, true);
   }
 });
 
 byId("save-document").addEventListener("click", () => {
   if (!canEdit()) return;
+  cancelBlockDrag();
   const saved = { ...draft, layout: saveLayout(draft, layouts) };
   const file = new Blob([JSON.stringify(saved, null, 2) + "\n"], { type: "application/json" });
   const url = URL.createObjectURL(file);
@@ -193,7 +256,7 @@ function showLibrary(definitionId) {
 }
 
 function editEquationButton(id) {
-  const edit = button("Edit definition", (event) => equations.open(event.currentTarget, id));
+  const edit = button("Edit definition", (event) => openEquation(event.currentTarget, id));
   edit.disabled = !canEdit();
   edit.dataset.equationId = id;
   edit.setAttribute("aria-label", `Edit definition ${identifierLabel(id)}`);
@@ -201,15 +264,26 @@ function editEquationButton(id) {
   return edit;
 }
 
+function openEquation(origin, id) {
+  if (!canEdit()) return;
+  cancelBlockDrag();
+  equations.open(origin, id);
+}
+
 function applyEquation(id, definition, origin) {
+  const previous = Object.hasOwn(draft.definitions, id) ? draft.definitions[id] : null;
+  if (previous && sameEquation(previous, definition)) {
+    message(`Definition ${identifierLabel(id)} is unchanged.`);
+    return origin;
+  }
   const fromInspector = inspector.contains(origin);
+  const before = beforeDraftEdit();
   setEntry(draft.definitions, id, definition);
   placement = null;
   pendingWire = null;
   wireDrag = null;
-  blockDrag = null;
   scopePress = null;
-  draftChanged();
+  recordDraftEdit(before, previous ? "edit equation definition" : "create equation definition");
   render();
   message(`Saved definition ${identifierLabel(id)}.`);
   if (origin.id === "new-equation") {
@@ -221,12 +295,24 @@ function applyEquation(id, definition, origin) {
     control.dataset.equationId === id) ?? byId("new-equation");
 }
 
+function sameEquation(previous, definition) {
+  return previous.source === definition.source
+    && ["inputs", "outputs"].every((key) => samePath(previous[key], definition[key]))
+    && ["parameters", "initial_state"].every((key) => {
+      const before = previous[key];
+      const after = definition[key];
+      return Object.keys(before).length === Object.keys(after).length
+        && Object.keys(before).every((name) => Object.hasOwn(after, name) && Object.is(before[name], after[name]));
+    });
+}
+
 function placeAt(position) {
   if (!placement || !canEdit()) return false;
   const { kind, key } = placement;
   const isScopeStarter = kind === "starter" && key === "scope";
   const count = isScopeStarter ? validScopeCount() : null;
   if (isScopeStarter && count === null) return false;
+  const before = beforeDraftEdit();
   const { graph } = currentGraph();
   let definitionId = key;
   if (kind === "starter") {
@@ -240,7 +326,7 @@ function placeAt(position) {
     x: Math.min(maxLayoutCoordinate, position.x),
     y: Math.min(maxLayoutCoordinate, position.y),
   });
-  draftChanged();
+  recordDraftEdit(before, "place block");
   placement = null;
   chosen = id;
   selected.clear();
@@ -250,10 +336,34 @@ function placeAt(position) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !placement || byId("equation-dialog").open) return;
-  placement = null;
-  updateTools();
-  message("Placement cancelled.");
+  if (equationDialog.open || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    if (blockDrag) {
+      cancelBlockDrag();
+      return;
+    }
+    if (wireDrag || pendingWire) {
+      wireDrag = null;
+      pendingWire = null;
+      updateTools();
+    }
+    if (placement) {
+      placement = null;
+      updateTools();
+      message("Placement cancelled.");
+    }
+    return;
+  }
+
+  const target = event.target;
+  if (target instanceof HTMLElement && (target.isContentEditable ||
+      target.matches("textarea, select, input:not([type=checkbox]):not([type=radio])"))) return;
+  if (!canUseHistory() || event.altKey || event.ctrlKey === event.metaKey) return;
+  const key = event.key.toLowerCase();
+  if (key === "z" || (key === "y" && event.ctrlKey && !event.shiftKey)) {
+    event.preventDefault();
+    changeHistory(key === "y" || event.shiftKey ? "redo" : "undo");
+  }
 });
 
 surface.addEventListener("click", (event) => {
@@ -286,6 +396,7 @@ byId("group").addEventListener("click", () => {
   if (!canEdit() || !selected.size) return;
   const name = prompt("Name the new subsystem");
   if (name === null) return;
+  const before = beforeDraftEdit();
   const id = name.trim();
   const { graph, definition } = currentGraph();
   const layout = positions(graph);
@@ -314,7 +425,7 @@ byId("group").addEventListener("click", () => {
     selected.clear();
     pendingWire = null;
     chosen = wrapper;
-    draftChanged();
+    recordDraftEdit(before, "group blocks");
     placement = null;
     render();
     message(`Grouped blocks into ${wrapper}.`);
@@ -333,11 +444,12 @@ byId("delete-block").addEventListener("click", () => {
     message("This block participates in an exposed subsystem binding.", true);
     return;
   }
+  const before = beforeDraftEdit();
   graph.connections = graph.connections.filter(({ source, destination }) =>
     source.instance !== chosen && destination.instance !== chosen);
   delete graph.instances[chosen];
-  draftChanged();
   positions(graph).delete(chosen);
+  recordDraftEdit(before, "delete block");
   selected.delete(chosen);
   chosen = null;
   pendingWire = null;
@@ -356,6 +468,7 @@ function pickPort(side, pointer) {
   } else if (pendingWire) {
     const { graph, definition } = currentGraph();
     try {
+      const before = beforeDraftEdit();
       const result = wire(graph, pendingWire, pointer, definition);
       pendingWire = null;
       updateTools();
@@ -363,7 +476,7 @@ function pickPort(side, pointer) {
         message("These ports are already connected.");
         return;
       }
-      draftChanged();
+      recordDraftEdit(before, result === "replaced" ? "replace connection" : "connect blocks");
       drawWires();
       message(result === "replaced" ? "Replaced the input's previous connection." : "Connected the ports.");
     } catch (error) {
@@ -375,15 +488,18 @@ function pickPort(side, pointer) {
 let wireDrag = null;
 document.addEventListener("pointerup", (event) => {
   const source = wireDrag;
+  if (!source || source.pointerId !== event.pointerId) return;
   wireDrag = null;
-  if (!source) return;
+  if (!source.button.isConnected || !canEdit()) return;
   const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("button.port.in");
   if (target && target !== source.button) {
     pendingWire = source.pointer;
     pickPort("in", endpoint(target.dataset.instance, target.dataset.port));
   }
 });
-document.addEventListener("pointercancel", () => { wireDrag = null; });
+document.addEventListener("pointercancel", (event) => {
+  if (wireDrag?.pointerId === event.pointerId) wireDrag = null;
+});
 
 function portButton(side, id, name) {
   const pointer = endpoint(id, name);
@@ -396,8 +512,10 @@ function portButton(side, id, name) {
   control.disabled = run !== null;
   control.append(element("i"), element("span", name));
   if (side === "out") {
-    control.addEventListener("pointerdown", () => {
-      if (canEdit()) wireDrag = { button: control, pointer };
+    control.addEventListener("pointerdown", (event) => {
+      if (canEdit() && event.button === 0 && !wireDrag) {
+        wireDrag = { button: control, pointer, pointerId: event.pointerId };
+      }
     });
   }
   portElements.set(`${side}:${endpointKey(pointer)}`, control);
@@ -406,6 +524,28 @@ function portButton(side, id, name) {
 
 let blockDrag = null;
 let scopePress = null;
+
+function finishBlockDrag(commit) {
+  const drag = blockDrag;
+  if (!drag) return;
+  blockDrag = null;
+  const { x, y } = drag.start;
+  if (drag.position.x !== x || drag.position.y !== y) {
+    if (commit && canEdit()) {
+      recordDraftEdit(drag.before, "move block", false, drag.path);
+    } else {
+      Object.assign(drag.position, drag.start);
+      moveBlock(drag.block, drag.position);
+      sizeSurface();
+      drawWires();
+    }
+  }
+  updateHistoryControls();
+}
+
+function cancelBlockDrag() {
+  finishBlockDrag(false);
+}
 
 function trackScopePress(event) {
   if (scopePress?.pointer !== event.pointerId) return;
@@ -418,9 +558,14 @@ document.addEventListener("pointermove", (event) => {
   trackScopePress(event);
   const drag = blockDrag;
   if (!drag || drag.pointer !== event.pointerId || !canEdit()) return;
-  const x = Math.min(maxLayoutCoordinate, Math.max(15, event.clientX - drag.offsetX));
-  const y = Math.min(maxLayoutCoordinate, Math.max(15, event.clientY - drag.offsetY));
+  const x = Math.min(maxLayoutCoordinate, Math.max(
+    Math.min(15, drag.start.x), drag.start.x + (event.clientX - drag.clientX),
+  ));
+  const y = Math.min(maxLayoutCoordinate, Math.max(
+    Math.min(15, drag.start.y), drag.start.y + (event.clientY - drag.clientY),
+  ));
   if (!drag.moved && Math.abs(x - drag.position.x) + Math.abs(y - drag.position.y) < 4) return;
+  if (!drag.moved) drag.before = captureDraft(draft, layouts);
   drag.moved = true;
   drag.position.x = x;
   drag.position.y = y;
@@ -430,7 +575,7 @@ document.addEventListener("pointermove", (event) => {
 });
 for (const event of ["pointerup", "pointercancel"]) {
   document.addEventListener(event, (pointer) => {
-    if (blockDrag?.pointer === pointer.pointerId) blockDrag = null;
+    if (blockDrag?.pointer === pointer.pointerId) finishBlockDrag(event === "pointerup");
     if (event === "pointerup") trackScopePress(pointer);
     else if (scopePress?.pointer === pointer.pointerId) scopePress = null;
   });
@@ -439,11 +584,12 @@ for (const event of ["pointerup", "pointercancel"]) {
 function attachDrag(handle, block, position) {
   let action = null;
   handle.addEventListener("pointerdown", (event) => {
-    if (!canEdit() || event.button !== 0) return;
+    if (blockDrag || !canEdit() || event.button !== 0) return;
     action = blockDrag = {
-      block, position, pointer: event.pointerId, moved: false,
-      offsetX: event.clientX - position.x, offsetY: event.clientY - position.y,
+      block, position, start: { ...position }, path: [...scope], pointer: event.pointerId, moved: false,
+      clientX: event.clientX, clientY: event.clientY,
     };
+    updateHistoryControls();
   });
   handle.addEventListener("click", (event) => {
     if (action?.moved && event.detail > 0) event.stopImmediatePropagation();
@@ -598,6 +744,7 @@ function drawWires() {
 
 function updateTools() {
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
+  updateHistoryControls();
   for (const control of library.querySelectorAll("button[data-kind]")) {
     const armed = placement?.kind === control.dataset.kind && placement.key === control.dataset.key;
     control.setAttribute("aria-pressed", String(armed));
@@ -641,11 +788,12 @@ function numberField(parent, path, name, start, placeholder, change) {
   const field = element("input");
   field.type = "number";
   field.step = "any";
-  field.value = start === undefined ? "" : String(start);
+  const textValue = (number) => number === undefined ? "" : Object.is(number, -0) ? "-0" : String(number);
+  field.value = textValue(start);
   field.placeholder = placeholder === undefined ? "" : String(placeholder);
   field.setAttribute("aria-label", `${path} ${name}`);
   field.addEventListener("change", async () => {
-    const before = start === undefined ? "" : String(start);
+    const before = textValue(start);
     if (field.validity.badInput || (field.value && !Number.isFinite(field.valueAsNumber))) {
       message("Enter a finite number.", true);
       field.value = before;
@@ -670,11 +818,12 @@ function draftFields(title, table, overrides, optional, description) {
       if (!canEdit()) return false;
       const previous = Object.hasOwn(overrides, name) ? overrides[name] : undefined;
       if (Object.is(number, previous)) return true;
+      if (number === undefined && !optional) {
+        message("Enter a numeric default.", true);
+        return false;
+      }
+      const before = beforeDraftEdit();
       if (number === undefined) {
-        if (!optional) {
-          message("Enter a numeric default.", true);
-          return false;
-        }
         delete overrides[name];
       } else {
         setEntry(overrides, name, number);
@@ -687,7 +836,7 @@ function draftFields(title, table, overrides, optional, description) {
           }
         }
       }
-      draftChanged();
+      recordDraftEdit(before, optional ? "edit instance value" : "edit definition default");
       message("Updated the draft.");
       return true;
     });
@@ -770,8 +919,10 @@ function invalidateScope(child) {
   child.postMessage({ type: "rt-sym-scope-invalidated" }, location.origin);
 }
 
-function draftChanged() {
+function draftChanged(modelChanged = true) {
   draftRevision += 1;
+  if (!modelChanged) return;
+  wireDrag = null;
   retainedObserver = null;
   for (const view of scopeWindows.values()) {
     if (!view.window.closed) {
@@ -918,6 +1069,7 @@ monitor.addEventListener("load", monitorSession);
 function updateRunControls() {
   const mode = run?.snapshot.mode;
   byId("draft-tools").hidden = run !== null;
+  updateHistoryControls();
   library.hidden = run !== null;
   scopeCount.disabled = !canEdit();
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
@@ -966,6 +1118,9 @@ async function pollRun(current) {
 byId("create-run").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!canEdit()) return;
+  cancelBlockDrag();
+  wireDrag = null;
+  pendingWire = null;
   placement = null;
   busy = true;
   updateTools();

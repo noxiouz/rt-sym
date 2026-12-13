@@ -30,6 +30,14 @@ print(sample.time, sample.signal("integrator", "y"))
 PY
 ```
 
+## Undo and redo draft edits
+
+Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.
+
+The editor keeps the latest 50 completed draft edits for the current document. Each drag, placement, connection change, deletion, grouping, committed numeric field change, or saved equation definition takes one step. Undo or Redo returns to the affected diagram, including edits inside a subsystem. A new edit clears Redo. Escape cancels a block drag and restores its starting position.
+
+History is available in draft view, including after **Return to draft**. Run controls and runtime parameter changes belong to the server run. Undoing or redoing a layout move keeps the retained Scope available. An executable draft edit, including its undo or redo, clears that Scope association. A successful **New** or **Open JSON** begins a fresh history. **Save JSON** writes the current model and layout.
+
 ## Saved layout
 
 A version-1 model file can include a top-level `layout` member alongside its executable fields.

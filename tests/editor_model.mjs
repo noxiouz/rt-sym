@@ -4,9 +4,63 @@ import {
   emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout, readDocument,
   restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
+import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("draft history restores independent layouts with their root and nested graph keys", () => {
+  const model = emptyDocument();
+  model.definitions.source = starters.constant;
+  model.definitions["shared / PI"] = {
+    kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: {instances: {["__proto__"]: instance("source")}, connections: []},
+    bindings: {inputs: {}, outputs: {}},
+  };
+  model.root.instances = {left: instance("shared / PI"), right: instance("shared / PI")};
+  const inner = model.definitions["shared / PI"].graph;
+  const rootLayout = new Map([["left", {x: 28.5, y: 31}]]);
+  const innerLayout = new Map([["__proto__", {x: 58, y: 88}]]);
+  const layouts = new WeakMap([[model.root, rootLayout], [inner, innerLayout]]);
+  const saved = captureDraft(model, layouts);
+  rootLayout.get("left").x = 99;
+  innerLayout.delete("__proto__");
+  delete model.root.instances.right;
+  const restored = restoreDraft(saved);
+  assert.deepEqual(restored.draft.root.instances.right, instance("shared / PI"));
+  assert.equal(restored.layouts.has(model.root), false);
+  assert.equal(restored.layouts.has(inner), false);
+  assert.deepEqual(restored.layouts.get(restored.draft.root).get("left"), {x: 28.5, y: 31});
+  assert.deepEqual(restored.layouts.get(restored.draft.definitions["shared / PI"].graph).get("__proto__"),
+    {x: 58, y: 88});
+});
+
+test("draft history keeps the latest 50 adjacent states and clears redo after a new edit", () => {
+  const history = new DraftHistory();
+  for (let count = 0; count < 55; count += 1) {
+    history.record({state: count, path: ["shared"], label: "move block", modelChanged: false});
+  }
+  let current = 55;
+  let steps = 0;
+  while (history.canUndo) {
+    const entry = history.step("undo", current);
+    assert.equal(entry.state, current - 1);
+    assert.deepEqual(entry.path, ["shared"]);
+    assert.equal(entry.modelChanged, false);
+    current = entry.state;
+    steps += 1;
+  }
+  assert.equal(steps, 50);
+  assert.equal(current, 5);
+  assert.equal(history.step("redo", current).state, 6);
+  assert.equal(history.canRedo, true);
+  history.record({state: 6, label: "place block", path: [], modelChanged: true});
+  assert.equal(history.canRedo, false);
+  assert.equal(history.step("undo", 56).modelChanged, true);
+  history.clear();
+  assert.equal(history.canUndo, false);
+  assert.equal(history.canRedo, false);
+});
 
 test("visible qualified names distinguish whitespace, controls and literal escapes", () => {
   const ids = ["pump A", "pump  A", String.raw`pump\u0020\u0020A`, "pump\tA", String.raw`pump\tA`, "pump\n", "channel/1"];
