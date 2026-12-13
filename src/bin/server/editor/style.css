@@ -117,6 +117,19 @@ label { font-size: .84rem; font-weight: 600; }
 .compact-diagram .port { width: 19px; min-height: 22px; padding: 0 2px; pointer-events: auto; }
 .compact-diagram .port span { display: none; }
 #diagram-identity { position: fixed; z-index: 2; max-width: min(285px, calc(100vw - 16px)); padding: 5px 8px; border-radius: 5px; background: var(--ink); color: white; font-size: .79rem; overflow-wrap: anywhere; pointer-events: none; }
+#port-actions { position: fixed; z-index: 3; max-width: calc(100% - 16px); padding: 6px; border: 1px solid var(--edge); border-radius: 7px; background: white; box-shadow: 0 3px 12px #18273538; }
+#port-action-status, #pin-status { color: var(--muted); font-size: .79rem; }
+#port-action-status:not(:empty) { padding: 4px; }
+#signal-pin { padding: 8px 13px; border-top: 1px solid var(--edge); background: #f2f8f7; }
+.pin-heading { gap: 6px; }
+#pin-source { color: var(--accent); overflow-wrap: anywhere; }
+.pin-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); gap: 12px; margin-top: 5px; }
+.pin-links:not(:has(li)), .pin-links section:not(:has(li)), #pin-status:empty { display: none; }
+.pin-links section { min-width: 0; }
+.pin-links ul { list-style: none; margin: 0; padding: 3px; max-height: 104px; overflow: auto; }
+.pin-links button { width: 100%; min-height: 28px; margin-bottom: 3px; text-align: left; overflow-wrap: anywhere; }
+#more-pin-results { margin-top: 5px; }
+#more-pin-results[aria-disabled="true"] { opacity: .48; cursor: default; }
 #find-dialog { width: min(480px, calc(100% - 24px)); max-height: min(650px, calc(100% - 32px)); padding: 16px; border: 1px solid var(--edge); border-radius: 11px; color: var(--ink); }
 #find-dialog::backdrop { background: #18273575; }
 .find-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 9px; }

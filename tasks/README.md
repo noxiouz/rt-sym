@@ -4,12 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-Start with the navigation sequence to make large diagrams easier to inspect and trace.
-
-### Navigation
-
-- [0044 · Pin a signal and follow it through subsystems](0044-pin-signal-path.md)
-
 ### Equipment and library
 
 - [0045 · Show equipment symbols and tags on diagram blocks](0045-equipment-symbols.md)
@@ -90,6 +84,7 @@ Start with the navigation sequence to make large diagrams easier to inspect and 
 - [0041 · Navigate large diagrams with pan and zoom](0041-diagram-viewport.md)
 - [0042 · Show a compact diagram with symbols](0042-compact-diagram.md)
 - [0043 · Find diagram instances and ports](0043-find-diagram-instances.md)
+- [0044 · Pin a signal and follow it through subsystems](0044-pin-signal-path.md)
 
 ## Writing a task
 

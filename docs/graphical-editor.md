@@ -78,6 +78,10 @@ Choose **Find** and type an instance name, qualified path, or port. Results show
 
 Choose an ancestor above the canvas to move up, or use the diagram's **Back** to restore the previous selection, focus, presentation, zoom and scroll position. Finding a Scope selects its card. Activate that card to open its plot. Find and Back are available during a run and leave the accepted samples and draft history intact.
 
+Right-click an output or a driven input and choose **Pin signal**. From the keyboard, focus the terminal and press Shift+F10 to open the same action. Use the pinned source, receiver, and subsystem port links to follow the signal. **Back** restores your previous view with the signal still highlighted. **Show more** continues a long trace. **Clear pin** returns to ordinary hover and focus highlighting.
+
+The pin follows the whole vector on a vector wire and stops at each receiving block. A bound terminal can be highlighted even when the current diagram has no local wire. Pinning a signal leaves the run and Scope baseline in place. Model topology changes clear the pin.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.

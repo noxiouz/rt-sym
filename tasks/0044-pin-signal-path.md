@@ -1,6 +1,6 @@
 # 0044 · Pin a signal and follow it through subsystems
 
-**Status** Open
+**Status** Done
 
 **Dependencies** [0034](0034-mux-demux-vector-wires.md), [0039](0039-readable-orthogonal-wiring.md), and [0043](0043-find-diagram-instances.md).
 
@@ -22,6 +22,12 @@ Traverse iteratively with bounded work per batch. Guard against revisiting ports
 
 ## Acceptance criteria
 
-- [ ] In the 256-axis fixture, pin `pi128 / integral / u`. Verify the source `e128 / y`, boundary input `pi128 / error`, and exactly two consumers, `pi128 / proportional / u` and `pi128 / integral / u`. Follow the source link, then use Back. Verify focus returns to `pi128 / integral / u` and both inner inputs remain highlighted without a local SVG wire. Verify that pinning from the source resolves the same path and that `pi127` shows none of it. [Benchmark fixture](../examples/large_model/benchmark.py)
-- [ ] In a nested fixture follow one signal through at least two levels of output aliases and input bindings. Verify all alias links, a vector wire, and two distinct Scope inputs fed by the same source. Check that the walk stops at an ordinary Gain input. Exercise more than one result batch and a malformed or stale target.
-- [ ] In Chrome, pin, jump and clear by pointer and keyboard in draft and active run. Check that incidental hover and Back preserve the pin, layout and zoom keep it, and a topology edit clears it. Scope links reveal their ports without opening new tabs. Verify the accepted samples and any pinned Scope baseline remain available through view navigation.
+- [x] In the 256-axis fixture, pin `pi128 / integral / u`. Verify the source `e128 / y`, boundary input `pi128 / error`, and exactly two consumers, `pi128 / proportional / u` and `pi128 / integral / u`. Follow the source link, then use Back. Verify focus returns to `pi128 / integral / u` and both inner inputs remain highlighted without a local SVG wire. Verify that pinning from the source resolves the same path and that `pi127` shows none of it. [Benchmark fixture](../examples/large_model/benchmark.py)
+- [x] In a nested fixture follow one signal through at least two levels of output aliases and input bindings. Verify all alias links, a vector wire, and two distinct Scope inputs fed by the same source. Check that the walk stops at an ordinary Gain input. Exercise more than one result batch and a malformed or stale target.
+- [x] In Chrome, pin, jump and clear by pointer and keyboard in draft and active run. Check that incidental hover and Back preserve the pin, layout and zoom keep it, and a topology edit clears it. Scope links reveal their ports without opening new tabs. Verify the accepted samples and any pinned Scope baseline remain available through view navigation.
+
+## Verification
+
+- Chrome traced `pi128 / integral / u` to `e128 / y`, restored terminal focus with Back, and highlighted both inner inputs without a local wire. `pi127` stayed unhighlighted. Pinning from the source returned the same path.
+- The nested vector check found 70 receivers and six boundary ports across two levels. Local highlights were correct before loading later pages. Distinct Scope inputs remained separate and tracing stopped at Gain. Malformed duplicate drivers reported an incomplete path. An independent comparison matched 148 terminal starts and 165 local projections.
+- Pointer and keyboard actions passed in draft and at 390 CSS px during a run. Hover, view changes and layout edits preserved the pin, and topology edits cleared it. Scope links opened no extra tab and retained the baseline and 3,073 motor samples. The locked build, formatting, strict Clippy, 63 JavaScript, 145 Rust, 39 Python and three benchmark validation tests passed. [Pin workflow](../docs/graphical-editor.md#navigate-a-large-diagram)

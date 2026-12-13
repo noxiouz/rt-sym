@@ -16,6 +16,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/layout.js", get(layout_script))
         .route("/editor/viewport.js", get(viewport_script))
         .route("/editor/navigation.js", get(navigation_script))
+        .route("/editor/signal-path.js", get(signal_path_script))
         .route("/editor/wiring.js", get(wiring_script))
         .route("/editor/style.css", get(styles))
 }
@@ -70,6 +71,13 @@ async fn navigation_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/navigation.js"),
+    )
+}
+
+async fn signal_path_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/signal-path.js"),
     )
 }
 

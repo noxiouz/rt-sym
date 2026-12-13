@@ -13,6 +13,7 @@ import { routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph } from "./layout.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
 import { findTargets, occurrenceLabel as namePath, resolveTarget, revalidateView } from "./navigation.js";
+import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -37,6 +38,8 @@ const findDialog = byId("find-dialog");
 const findQuery = byId("find-query");
 const findResults = byId("find-results");
 const findSubtree = byId("find-subtree");
+const portActions = byId("port-actions");
+const pinAction = byId("pin-signal");
 const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
@@ -71,13 +74,16 @@ let wirePorts = new Map();
 let wireViews = new Map();
 let hoveredPort = null;
 let tracingPort = null;
-let tracedNet = null;
+let tracedViews = new Set();
+let tracedPorts = new Set();
 let traceLayer = null;
 let wireFrame = 0;
 let diagramZoom = 1;
 let viewPadding = null;
 let panReady = false;
 let panDrag = null;
+let portAction = null;
+let pin = null;
 
 const equations = equationEditor({
   canEdit,
@@ -185,7 +191,7 @@ function setScope(path, view) {
 function setDocument({ layout, ...document }, name) {
   cancelBlockDrag();
   cancelMarquee();
-  draftChanged();
+  draftChanged(true, true);
   history.clear();
   backStack.length = 0;
   findQuery.value = "";
@@ -215,9 +221,9 @@ function beforeDraftEdit() {
   return captureDraft(draft, layouts);
 }
 
-function recordDraftEdit(state, label, modelChanged = true, path = scope) {
-  history.record({ state, label, modelChanged, path: [...path] });
-  draftChanged(modelChanged);
+function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope } = {}) {
+  history.record({ state, label, modelChanged, topologyChanged, path: [...path] });
+  draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
 }
 
@@ -248,7 +254,7 @@ function changeHistory(direction) {
   if (!draftControlsAvailable() || !(direction === "undo" ? history.canUndo : history.canRedo)) return;
   const change = history.step(direction, captureDraft(draft, layouts));
   ({ draft, layouts } = restoreDraft(change.state));
-  draftChanged(change.modelChanged);
+  draftChanged(change.modelChanged, change.topologyChanged);
   setScope(survivingScope(change.path));
   message(`${direction === "undo" ? "Undid" : "Redid"} ${change.label}.`);
 }
@@ -393,7 +399,10 @@ function applyDefinition(id, definition, origin) {
   const key = definitionEditorKey(definition);
   const { label } = definitionEditors[key];
   const newButton = `new-${key}`;
-  recordDraftEdit(before, `${previous ? "edit" : "create"} ${label}`);
+  const topologyChanged = Boolean(previous && (previous.kind !== definition.kind
+    || previous.operation !== definition.operation
+    || ["inputs", "outputs"].some((side) => !samePath(previous[side], definition[side]))));
+  recordDraftEdit(before, `${previous ? "edit" : "create"} ${label}`, { topologyChanged });
   render();
   message(`Saved definition ${identifierLabel(id)}.`);
   if (origin.id === newButton) {
@@ -450,6 +459,11 @@ document.addEventListener("keydown", (event) => {
   const textControl = target instanceof HTMLElement && (target.isContentEditable ||
     target.matches("textarea, select, input:not([type=checkbox]):not([type=radio])"));
   if (event.key === "Escape") {
+    if (portAction) {
+      event.preventDefault();
+      closePortActions(true);
+      return;
+    }
     if (panDrag) {
       event.preventDefault();
       cancelPan();
@@ -1026,7 +1040,7 @@ byId("auto-layout").addEventListener("click", () => {
     positionCards(blocks, next);
     sizeSurface();
     drawWires();
-    recordDraftEdit(before, "auto layout", false);
+    recordDraftEdit(before, "auto layout", { modelChanged: false });
     keepSelectionVisible(true);
     message("Arranged the diagram.");
   } catch (error) {
@@ -1232,8 +1246,11 @@ function portButton(side, id, definitionId, name) {
   control.className = `port ${side}`;
   control.dataset.instance = id;
   control.dataset.port = name;
-  control.disabled = run !== null;
-  if (run) control.setAttribute("aria-disabled", "true");
+  if (run) {
+    control.setAttribute("aria-disabled", "true");
+    control.setAttribute("aria-description", "Read-only port. Press Shift+F10 for signal actions.");
+  }
+  control.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
   control.append(element("i"), element("span", name));
   setPortShape(control, side, id, definitionId, name);
   control.addEventListener("pointerenter", (event) => {
@@ -1249,6 +1266,15 @@ function portButton(side, id, definitionId, name) {
   control.addEventListener("blur", () => {
     if (tracingPort === control) traceWire(hoveredPort);
   });
+  const actions = (event) => {
+    if (!viewControlsAvailable()) return;
+    event.preventDefault();
+    openPortActions(control, { path: [...scope, id], side: side === "out" ? "outputs" : "inputs", port: name });
+  };
+  control.addEventListener("contextmenu", actions);
+  control.addEventListener("keydown", (event) => {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) actions(event);
+  });
   if (side === "out") {
     control.addEventListener("pointerdown", (event) => {
       if (canEdit() && event.button === 0 && !wireDrag) {
@@ -1259,6 +1285,175 @@ function portButton(side, id, definitionId, name) {
   portElements.set(`${side}:${endpointKey(pointer)}`, control);
   return control;
 }
+
+function closePortActions(restoreFocus = false) {
+  const action = portAction;
+  if (!action) return;
+  portAction = null;
+  portActions.hidden = true;
+  if (restoreFocus && action.control.isConnected) action.control.focus({ preventScroll: true });
+}
+
+function placePortActions(control) {
+  const box = control.getBoundingClientRect();
+  portActions.style.left = `${Math.max(8, Math.min(box.left, innerWidth - portActions.offsetWidth - 8))}px`;
+  portActions.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - portActions.offsetHeight - 8))}px`;
+}
+
+function openPortActions(control, target) {
+  closePortActions();
+  const action = { control, iterator: signalTrace(draft, target), origin: null };
+  portAction = action;
+  portActions.hidden = false;
+  const status = byId("port-action-status");
+  const input = target.side === "inputs";
+  pinAction.disabled = input;
+  status.textContent = input ? "Finding the driver…" : "";
+  placePortActions(control);
+  (input ? portActions : pinAction).focus({ preventScroll: true });
+  if (!input) return;
+  function checkDriver() {
+    if (action !== portAction) return;
+    const { events, done } = advanceSignal(action.iterator, 384, 1);
+    if (!events.length && !done) {
+      requestAnimationFrame(checkDriver);
+      return;
+    }
+    action.origin = events[0] ?? { incomplete: true };
+    pinAction.disabled = !action.origin.source && !action.origin.incomplete;
+    status.textContent = pinAction.disabled ? "This input has no driver." : "";
+    placePortActions(control);
+    if (!pinAction.disabled && document.activeElement === portActions) pinAction.focus({ preventScroll: true });
+  }
+  checkDriver();
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (portAction && !portActions.contains(event.target)) closePortActions();
+}, true);
+portActions.addEventListener("focusout", (event) => {
+  if (!portActions.contains(event.relatedTarget)) closePortActions();
+});
+
+const pinPageSize = 24;
+const pinSource = byId("pin-source");
+const pinMore = byId("more-pin-results");
+const pinPanel = byId("signal-pin");
+const pinReceivers = byId("pin-receivers");
+const pinBoundaries = byId("pin-boundaries");
+const signalLabel = (target) => `${namePath(target.path)} · ${target.side.slice(0, -1)} ${identifierLabel(target.port)}`;
+
+function registerPinPort(state, target) {
+  const path = JSON.stringify(target.path.slice(0, -1));
+  if (!state.local.has(path)) state.local.set(path, new Set());
+  state.local.get(path).add(`${target.side === "inputs" ? "in" : "out"}:${
+    endpointKey(endpoint(target.path.at(-1), target.port))}`);
+}
+
+function acceptPinResult(state, result) {
+  if (result.source) {
+    state.source = result.source;
+    for (const terminal of result.upstream) registerPinPort(state, terminal);
+    pinSource.hidden = false;
+    pinSource.textContent = `Source · ${signalLabel(result.source)}`;
+  }
+  if (result.target) {
+    state.results.push(result);
+    registerPinPort(state, result.target);
+  }
+  if (result.incomplete) state.incomplete = true;
+}
+
+function showPinLinks(state) {
+  for (; state.shown < Math.min(state.limit, state.results.length); state.shown += 1) {
+    const { role, target } = state.results[state.shown];
+    const row = element("li");
+    row.append(button(signalLabel(target), () => jumpTo(target)));
+    (role === "receiver" ? pinReceivers : pinBoundaries).append(row);
+  }
+  const more = state.results.length > state.limit;
+  if (!more && !state.loading && document.activeElement === pinMore) {
+    (pinBoundaries.querySelector("li:last-child button")
+      ?? pinReceivers.querySelector("li:last-child button") ?? pinSource).focus();
+  }
+  pinMore.hidden = !more && (!state.loading || state.limit === pinPageSize);
+  pinMore.setAttribute("aria-disabled", String(state.loading));
+}
+
+function advancePin(state) {
+  if (pin !== state) return;
+  const allowance = Math.max(1, state.limit + 1 - state.results.length);
+  const { events, done } = advanceSignal(state.iterator, 512, allowance);
+  for (const event of events) acceptPinResult(state, event);
+  state.loading = !done && state.results.length <= state.limit;
+  if (state.loading) requestAnimationFrame(() => advancePin(state));
+  showPinLinks(state);
+  refreshTrace();
+  revealPinAnchor(state);
+}
+
+function revealPinAnchor(state) {
+  if (!state.loading && (!state.source || state.projection?.done) && state.anchor) {
+    if (document.activeElement === state.anchor) revealInWindow(state.anchor);
+    state.anchor = null;
+  }
+}
+
+function projectPin(state, pathKey) {
+  if (state.projection?.key === pathKey) return;
+  const projection = { key: pathKey, iterator: localSignalTrace(draft, state.source, [...scope]), done: false };
+  state.projection = projection;
+  function advance() {
+    if (pin !== state || state.projection !== projection || JSON.stringify(scope) !== pathKey) return;
+    const { events, done } = advanceSignal(projection.iterator, 512, 96);
+    for (const event of events) {
+      if (event.target) registerPinPort(state, event.target);
+      if (event.incomplete) state.incomplete = true;
+    }
+    projection.done = done;
+    if (!done) requestAnimationFrame(advance);
+    refreshTrace();
+    revealPinAnchor(state);
+  }
+  requestAnimationFrame(advance);
+}
+
+function clearPin(restoreFocus = false) {
+  if (!pin) return;
+  pin = null;
+  pinPanel.hidden = true;
+  pinSource.hidden = true;
+  pinReceivers.replaceChildren();
+  pinBoundaries.replaceChildren();
+  refreshTrace();
+  if (restoreFocus) focusControl(lastCanvasFocus).focus({ preventScroll: true });
+}
+
+pinAction.addEventListener("click", () => {
+  const action = portAction;
+  if (!action || pinAction.disabled) return;
+  closePortActions(true);
+  clearPin();
+  const state = {
+    iterator: action.iterator, source: null, local: new Map(), results: [],
+    shown: 0, limit: pinPageSize, incomplete: false, loading: true, anchor: action.control,
+  };
+  pin = state;
+  pinPanel.hidden = false;
+  if (action.origin) acceptPinResult(state, action.origin);
+  advancePin(state);
+  revealInWindow(action.control);
+});
+pinSource.addEventListener("click", () => {
+  if (pin?.source) jumpTo(pin.source);
+});
+byId("clear-pin").addEventListener("click", () => clearPin(true));
+pinMore.addEventListener("click", () => {
+  if (!pin || pin.loading) return;
+  pin.limit += pinPageSize;
+  pin.loading = true;
+  advancePin(pin);
+});
 
 let blockDrag = null;
 let scopePress = null;
@@ -1392,7 +1587,8 @@ function finishBlockDrag(commit) {
       translateBlocks(drag.members, 0, 0);
       if (selected !== drag.initialSelection) setSelection(drag.initialSelection);
     } else if (drag.dx || drag.dy) {
-      recordDraftEdit(drag.before, drag.members.length === 1 ? "move block" : "move blocks", false, drag.path);
+      recordDraftEdit(drag.before, drag.members.length === 1 ? "move block" : "move blocks",
+        { modelChanged: false, path: drag.path });
     }
     scheduleWires();
   }
@@ -1684,23 +1880,61 @@ function wireData(segments, showGaps) {
 
 function traceWire(port = tracingPort) {
   tracingPort = port;
-  const view = wirePorts.get(port);
-  if (view === tracedNet) return;
-  for (const [net, active] of [[tracedNet, false], [view, true]]) {
-    if (!net) continue;
-    net.group.classList.toggle("traced", active);
-    for (const port of net.ports) port.classList.toggle("traced", active);
+  if (!pin) refreshTrace();
+}
+
+function refreshTrace() {
+  const views = new Set();
+  const ports = new Set();
+  if (pin) {
+    const pathKey = JSON.stringify(scope);
+    if (pin.source) projectPin(pin, pathKey);
+    const keys = pin.local.get(pathKey) ?? [];
+    for (const key of keys) {
+      const port = portElements.get(key);
+      if (!port) continue;
+      ports.add(port);
+      const view = key.startsWith("out:") ? wireViews.get(key.slice(4)) : null;
+      if (view) views.add(view);
+    }
+    const status = [];
+    if (pin.loading) status.push("Tracing signal…");
+    else if (pin.source && !pin.projection.done) status.push("Checking this diagram…");
+    if (pin.incomplete) status.push("Part of the signal path is incomplete.");
+    if (!pin.loading && pin.projection?.done && !pin.incomplete && !ports.size) {
+      status.push("No part of this signal is in this diagram.");
+    }
+    if (!pin.loading && !pin.source && !pin.incomplete) status.push("This input has no driver.");
+    const message = status.join(" ");
+    if (byId("pin-status").textContent !== message) byId("pin-status").textContent = message;
+  } else {
+    const view = wirePorts.get(tracingPort);
+    if (view) {
+      views.add(view);
+      for (const port of view.ports) ports.add(port);
+    }
   }
-  wires.classList.toggle("tracing", Boolean(view));
-  tracedNet = view;
+  const equal = (a, b) => a.size === b.size && [...a].every((item) => b.has(item));
+  if (equal(views, tracedViews) && equal(ports, tracedPorts)) return;
+  for (const view of tracedViews) view.group.classList.remove("traced");
+  for (const port of tracedPorts) port.classList.remove("traced");
+  for (const view of views) view.group.classList.add("traced");
+  for (const port of ports) port.classList.add("traced");
+  wires.classList.toggle("tracing", views.size > 0);
+  tracedViews = views;
+  tracedPorts = ports;
   traceLayer?.remove();
   traceLayer = null;
-  if (view) {
-    traceLayer = svg("g", { class: view.vector ? "wire-trace vector-net" : "wire-trace" });
-    const path = wireData(view.segments, false);
-    traceLayer.append(svg("path", { class: "wire-halo", d: path }), svg("path", { class: "wire", d: path }));
-    for (const marker of view.group.querySelectorAll(".wire-arrow, .wire-junction")) {
-      traceLayer.append(marker.cloneNode());
+  if (views.size) {
+    traceLayer = svg("g", {});
+    for (const view of views) {
+      const group = svg("g", { class: view.vector ? "wire-trace vector-net" : "wire-trace" });
+      const path = wireData(view.segments, false);
+      group.append(svg("path", { class: "wire-halo", d: path }), svg("path", { class: "wire", d: path }));
+      for (const marker of view.group.querySelectorAll(".wire-arrow, .wire-junction")) {
+        group.append(marker.cloneNode());
+      }
+      traceLayer.append(group);
     }
     wires.append(traceLayer);
   }
@@ -1786,11 +2020,8 @@ function drawWires() {
     wireViews.set(net.source, view);
   }
   if (!moving) wires.replaceChildren(...output);
-  if (run) {
-    for (const port of portElements.values()) port.disabled = presentation === "full" && !wirePorts.has(port);
-  }
   if (identityTarget) showIdentity();
-  traceWire();
+  refreshTrace();
 }
 
 function updateTools() {
@@ -1824,14 +2055,15 @@ function updateTools() {
 }
 
 function render() {
+  closePortActions();
   shapeFor = portShapes(draft.definitions);
   const { graph, definitionId } = currentGraph();
   renderPath();
   byId("empty-graph").hidden = Object.keys(graph.instances).length > 0;
   byId("edit-tools").hidden = run !== null;
   byId("graph-instructions").textContent = run
-    ? "Select a block to inspect its live values. Focus the canvas, then hold Space and drag blank space to pan."
-    : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Focus the canvas, then hold Space and drag to pan.";
+    ? "Select a block to inspect live values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal."
+    : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal.";
   if (!run) showLibrary(definitionId);
   portElements = new Map();
   hoveredPort = null;
@@ -1912,7 +2144,7 @@ function draftFields(title, table, overrides, optional, description, fields = en
           }
         }
       }
-      recordDraftEdit(before, optional ? "edit instance value" : "edit definition default");
+      recordDraftEdit(before, optional ? "edit instance value" : "edit definition default", { topologyChanged: false });
       message("Updated the draft.");
       return true;
     }, units?.get(name));
@@ -2002,8 +2234,9 @@ function invalidateScope(child) {
   child.postMessage({ type: "rt-sym-scope-invalidated" }, location.origin);
 }
 
-function draftChanged(modelChanged = true) {
+function draftChanged(modelChanged, topologyChanged) {
   draftRevision += 1;
+  if (topologyChanged) clearPin();
   if (!modelChanged) return;
   pruneNavigation();
   wireDrag = null;

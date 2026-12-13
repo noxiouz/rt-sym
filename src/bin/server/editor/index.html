@@ -103,6 +103,25 @@
             <button id="delete-block" type="button" disabled>Delete</button>
           </div>
         </div>
+        <section id="signal-pin" aria-labelledby="signal-pin-title" hidden>
+          <div class="actions pin-heading">
+            <h3 id="signal-pin-title">Pinned signal</h3>
+            <button id="pin-source" type="button" hidden></button>
+            <button id="clear-pin" type="button">Clear pin</button>
+          </div>
+          <p id="pin-status" role="status"></p>
+          <div class="pin-links">
+            <section aria-labelledby="pin-receivers-title">
+              <h3 id="pin-receivers-title">Receivers</h3>
+              <ul id="pin-receivers"></ul>
+            </section>
+            <section aria-labelledby="pin-boundaries-title">
+              <h3 id="pin-boundaries-title">Subsystem ports</h3>
+              <ul id="pin-boundaries"></ul>
+            </section>
+          </div>
+          <button id="more-pin-results" type="button" hidden>Show more</button>
+        </section>
         <div id="viewport" tabindex="0" aria-label="Scrollable diagram" aria-describedby="graph-instructions">
           <div id="diagram-extent">
             <div id="surface">
@@ -127,6 +146,10 @@
       <iframe id="monitor" src="/editor/monitor" title="Read-only plots and named states for this editor run"></iframe>
     </section>
   </main>
+  <div id="port-actions" role="group" aria-label="Port actions" tabindex="-1" hidden>
+    <button id="pin-signal" type="button">Pin signal</button>
+    <p id="port-action-status" role="status"></p>
+  </div>
   <dialog id="find-dialog" aria-labelledby="find-title">
     <div class="find-heading">
       <h2 id="find-title">Find instances and ports</h2>

@@ -13,9 +13,132 @@ import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
 import { findTargets, occurrenceLabel, resolveTarget, revalidateView } from "../src/bin/server/editor/navigation.js";
+import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+const signalTerminal = (path, side, port) => ({ path, side, port });
+
+function inspectSignal(model, start, budget = 13, resultLimit = 4) {
+  const iterator = signalTrace(model, start);
+  const result = [];
+  for (let slices = 0; slices < 2000; slices += 1) {
+    const batch = advanceSignal(iterator, budget, resultLimit);
+    assert(batch.work <= budget && batch.events.length <= resultLimit);
+    result.push(...batch.events);
+    if (batch.done) return { result, slices: slices + 1 };
+  }
+  assert.fail("signal trace did not terminate");
+}
+
+test("one vector trace follows both levels of aliases and bindings but stops at each receiving terminal", () => {
+  const model = emptyDocument();
+  const subsystem = (inputs, outputs, instances, bindings, connections = []) =>
+    ({ kind: "subsystem", inputs, outputs, parameters: {}, initial_state: {},
+      graph: { instances, connections }, bindings });
+  model.definitions = {
+    mux: routingDefinition("mux", 2), demux: routingDefinition("demux", 2),
+    scope: scopeDefinition(2), gain: starters.gain,
+    innerSource: subsystem([], ["a.b"], { mux: instance("mux") },
+      { inputs: {}, outputs: { "a.b": endpoint("mux", "y") } }),
+    outerSource: subsystem([], ["vector / out"], { "inner / source": instance("innerSource") },
+      { inputs: {}, outputs: { "vector / out": endpoint("inner / source", "a.b") } }),
+    innerSink: subsystem(["inner in"], [], { ["__proto__"]: instance("scope"), demux: instance("demux"),
+      gain: instance("gain"), after: instance("scope") },
+      { inputs: { "inner in": [endpoint("__proto__", "in1"), endpoint("__proto__", "in2"), endpoint("demux", "u")] },
+        outputs: {} }, [connection(endpoint("demux", "y1"), endpoint("gain", "u")),
+        connection(endpoint("gain", "y"), endpoint("after", "in1"))]),
+    outerSink: subsystem(["bus"], [], { "inner.sink": instance("innerSink") },
+      { inputs: { bus: [endpoint("inner.sink", "inner in")] }, outputs: {} }),
+  };
+  model.root.instances = { left: instance("outerSource"), right: instance("outerSink"), sibling: instance("outerSink") };
+  model.root.connections = [connection(endpoint("left", "vector / out"), endpoint("right", "bus"))];
+  const source = signalTerminal(["left", "inner / source", "mux"], "outputs", "y");
+  const toScope = signalTerminal(["right", "inner.sink", "__proto__"], "inputs", "in2");
+  const { result, slices } = inspectSignal(model, toScope);
+  assert(slices > 1);
+  assert.deepEqual(result[0].source, source);
+  assert.deepEqual(result[0].upstream[0], toScope);
+  assert.deepEqual(inspectSignal(model, source).result.slice(1), result.slice(1));
+  assert.deepEqual(result.filter(row => row.role === "boundary").map(row => signalKey(row.target)), [
+    signalTerminal(["left", "inner / source"], "outputs", "a.b"),
+    signalTerminal(["left"], "outputs", "vector / out"),
+    signalTerminal(["right"], "inputs", "bus"),
+    signalTerminal(["right", "inner.sink"], "inputs", "inner in"),
+  ].map(signalKey));
+  assert.deepEqual(result.filter(row => row.role === "receiver").map(row => signalKey(row.target)), [
+    signalTerminal(["right", "inner.sink", "__proto__"], "inputs", "in1"), toScope,
+    signalTerminal(["right", "inner.sink", "demux"], "inputs", "u"),
+  ].map(signalKey));
+  const demuxOutput = signalTerminal(["right", "inner.sink", "demux"], "outputs", "y1");
+  assert.deepEqual(inspectSignal(model, demuxOutput).result, [{ source: demuxOutput, upstream: [demuxOutput] }, {
+    target: signalTerminal(["right", "inner.sink", "gain"], "inputs", "u"), role: "receiver",
+  }]);
+});
+
+test("signal traversal resumes through narrow work slices, reports invalid paths, and terminates alias recursion", () => {
+  const model = emptyDocument();
+  model.definitions.source = starters.constant;
+  model.definitions.scope = scopeDefinition(1);
+  model.root.instances.feed = instance("source");
+  for (let i = 0; i < 75; i++) {
+    model.root.instances[i] = instance("scope");
+    model.root.connections.push(connection(endpoint("feed", "y"), endpoint(String(i), "in1")));
+  }
+  const source = signalTerminal(["feed"], "outputs", "y");
+  const result = inspectSignal(model, source, 2, 1);
+  assert.equal(result.result.slice(1).length, 75);
+  assert(result.slices > 24);
+  assert.deepEqual(inspectSignal(model, signalTerminal(["missing"], "inputs", "in1")).result, [{ incomplete: true }]);
+  model.root.connections = [connection(endpoint("feed", "y"), endpoint("not here", "in1"))];
+  assert.deepEqual(inspectSignal(model, source).result, [{ source, upstream: [source] }, { incomplete: true }]);
+  model.definitions.recursion = {
+    kind: "subsystem", inputs: ["u"], outputs: ["y"], parameters: {}, initial_state: {},
+    graph: { instances: { self: instance("recursion") }, connections: [] },
+    bindings: { inputs: { u: [endpoint("self", "u")] }, outputs: { y: endpoint("self", "y") } },
+  };
+  model.root.instances.loop = instance("recursion");
+  model.root.connections = [connection(endpoint("feed", "y"), endpoint("loop", "u"))];
+  assert.equal(inspectSignal(model, source).result.at(-1).incomplete, true);
+  assert.deepEqual(inspectSignal(model, signalTerminal(["loop"], "outputs", "y")).result, [{ incomplete: true }]);
+});
+
+test("local signal projection follows one exact occurrence without expanding sibling fan-out", () => {
+  const model = emptyDocument();
+  model.definitions = { source: starters.constant, scope: scopeDefinition(1) };
+  for (let depth = 0; depth < 18; depth++) {
+    const child = depth ? String(depth - 1) : "scope";
+    const port = depth ? "bus" : "in1";
+    model.definitions[depth] = {
+      kind: "subsystem", inputs: ["bus"], outputs: [], parameters: {}, initial_state: {},
+      graph: { instances: { a: instance(child), b: instance(child) }, connections: [] },
+      bindings: { inputs: { bus: [endpoint("a", port), endpoint("b", port)] }, outputs: {} },
+    };
+  }
+  model.root.instances = { feed: instance("source"), first: instance("17"), second: instance("17") };
+  model.root.connections = ["first", "second"].map(to => connection(endpoint("feed", "y"), endpoint(to, "bus")));
+  const source = signalTerminal(["feed"], "outputs", "y");
+  const path = ["second", ...Array.from({ length: 17 }, () => "b")];
+  const projected = advanceSignal(localSignalTrace(model, source, path), 512, 3);
+  assert.equal(projected.done, true);
+  assert.deepEqual(projected.events.map(event => event.target), ["a", "b"].map(id =>
+    signalTerminal([...path, id], "inputs", "in1")));
+});
+
+test("signal traversal reports duplicate drivers from an output as well as from the receiving input", () => {
+  const model = emptyDocument();
+  model.definitions = { source: starters.constant, gain: starters.gain };
+  model.root.instances = { alpha: instance("source"), beta: instance("source"), g: instance("gain"), h: instance("gain") };
+  model.root.connections = [["alpha", "g"], ["beta", "g"], ["beta", "h"]].map(([from, to]) =>
+    connection(endpoint(from, "y"), endpoint(to, "u")));
+  const alpha = signalTerminal(["alpha"], "outputs", "y");
+  const input = signalTerminal(["g"], "inputs", "u");
+  assert.deepEqual(inspectSignal(model, alpha).result.slice(1), [{ target: input, role: "receiver", incomplete: true }]);
+  assert.deepEqual(inspectSignal(model, input).result, [{ incomplete: true }]);
+  assert.deepEqual(advanceSignal(localSignalTrace(model, alpha, []), 100, 5).events,
+    [{ target: input, role: "receiver", incomplete: true }]);
+});
 
 test("Find keeps occurrence segments and terminal sides distinct through shared definitions", () => {
   const model = emptyDocument();
