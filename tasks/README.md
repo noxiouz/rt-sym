@@ -1,6 +1,10 @@
 # Task tracker
 
-Each task lives in its own Markdown file. Start with the model format while the architect works through the remaining scope decisions. The Python client and browser observer can proceed separately once the server API is available.
+Each task has a Markdown record with its scope, status and acceptance checks.
+
+## Planned work
+
+- [0041 · Navigate large diagrams with pan and zoom](0041-diagram-viewport.md)
 
 ## Model and solver
 
