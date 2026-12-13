@@ -7,7 +7,7 @@ const declarationLabels = {
   initial_state: { name: "state", value: "initial value" },
 };
 
-export function equationEditor({ canEdit, draftState, validate, apply, updateHistoryControls }) {
+export function equationEditor({ canEdit, draftState, validate, apply, updateControls }) {
   const dialog = document.getElementById("equation-dialog");
   const form = document.getElementById("equation-form");
   const title = document.getElementById("equation-title");
@@ -39,7 +39,7 @@ export function equationEditor({ canEdit, draftState, validate, apply, updateHis
     active?.validation?.abort();
     active = null;
     dialog.close();
-    updateHistoryControls();
+    updateControls();
     focus?.focus();
   }
 
@@ -131,7 +131,7 @@ export function equationEditor({ canEdit, draftState, validate, apply, updateHis
       }
     }
     dialog.showModal();
-    updateHistoryControls();
+    updateControls();
     (original ? source : definitionId).focus();
   }
 

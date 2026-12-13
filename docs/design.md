@@ -16,6 +16,8 @@ The editor connects ports with horizontal and vertical wire segments and shows t
 
 The editor can undo and redo the last 50 completed changes to the current draft, including model edits and block movements. New and Open start a new history when they replace the draft. The history is local to the editor session. [Draft undo and redo](../tasks/0022-draft-undo-redo.md)
 
+In a draft, users can select multiple blocks in the current graph and move, group, or delete them together. The inspector shows details for one selected block. Block toggles and a rectangle dragged on the canvas use the same selection. [Multiple block selection](../tasks/0023-multiple-block-selection.md)
+
 The [Scope block](../tasks/0016-oscilloscope.md) opens a separate browser tab for the accepted history of its wired inputs. The tab overlays the connected channels on one model-time axis. A Scope can live inside a subsystem, where its channels follow the selected subsystem instance. It has no outputs or simulation state. The editor keeps its schematic and run controls in the original tab.
 
 ## Authoring a model

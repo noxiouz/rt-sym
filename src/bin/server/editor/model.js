@@ -10,6 +10,18 @@ export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
 export const layoutMargin = { x: 30, y: 28 };
 export const maxLayoutCoordinate = 1_000_000;
+export function rectangleBetween(a, b) {
+  return {
+    left: Math.min(a.x, b.x), right: Math.max(a.x, b.x),
+    top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y),
+  };
+}
+
+export function rectanglesOverlap(a, b) {
+  return Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
+    Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
+}
+
 const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 export const entries = (table) => Object.entries(table).sort(([a], [b]) => order(a, b));
 const owns = (table, name) => Object.hasOwn(table, name);

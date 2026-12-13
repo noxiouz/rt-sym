@@ -2,12 +2,25 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout, readDocument,
+  rectangleBetween, rectanglesOverlap,
   restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("selection rectangles are direction independent and need positive intersection area", () => {
+  const a = {x: 8.5, y: 21};
+  const b = {x: 60, y: 3};
+  const bounds = rectangleBetween(a, b);
+  assert.deepEqual(bounds, rectangleBetween(b, a));
+  assert.deepEqual(bounds, {left: 8.5, right: 60, top: 3, bottom: 21});
+  assert.equal(rectanglesOverlap(bounds, {left: 59, right: 80, top: 20, bottom: 24}), true);
+  assert.equal(rectanglesOverlap(bounds, {left: 60, right: 80, top: 20, bottom: 24}), false);
+  assert.equal(rectanglesOverlap(bounds, {left: 59, right: 80, top: 21, bottom: 24}), false);
+  assert.equal(rectanglesOverlap(rectangleBetween(a, a), bounds), false);
+});
 
 test("draft history restores independent layouts with their root and nested graph keys", () => {
   const model = emptyDocument();

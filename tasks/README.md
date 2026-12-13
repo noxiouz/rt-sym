@@ -32,6 +32,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0020 · Author equation blocks in the browser](0020-browser-equation-blocks.md)
 - [0021 · Save diagram layout and restore wire routing](0021-save-diagram-layout.md)
 - [0022 · Undo and redo draft edits](0022-draft-undo-redo.md)
+- [0023 · Select and edit multiple blocks](0023-multiple-block-selection.md)
 
 ## Writing a task
 

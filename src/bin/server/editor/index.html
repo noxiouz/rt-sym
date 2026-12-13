@@ -73,6 +73,8 @@
             <h2 id="graph-title">Root diagram</h2>
           </div>
           <div id="edit-tools" class="actions">
+            <span id="selection-count" role="status">0 selected</span>
+            <button id="select-all" type="button" disabled>Select all</button>
             <button id="group" type="button" disabled>Group</button>
             <button id="delete-block" type="button" disabled>Delete</button>
           </div>
@@ -81,10 +83,11 @@
           <div id="surface">
             <svg id="wires" aria-hidden="true"></svg>
             <div id="blocks"></div>
+            <div id="selection-rectangle" aria-hidden="true" hidden></div>
             <p id="empty-graph">Choose a block to place on the diagram.</p>
           </div>
         </div>
-        <p id="graph-instructions">Drag block headers to arrange them. Select an output, then an input, to connect.</p>
+        <p id="graph-instructions">Drag block headers to move them. Drag on blank canvas to select blocks.</p>
       </div>
       <aside class="panel inspector" aria-labelledby="inspector-title">
         <h2 id="inspector-title">Inspector</h2>

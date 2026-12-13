@@ -38,6 +38,9 @@ label { font-size: .84rem; font-weight: 600; }
 .run-mode #viewport { height: min(40vh, 480px); min-height: 270px; }
 #surface { min-width: 100%; min-height: 100%; position: relative; background-image: radial-gradient(#c9d6d9 1px, transparent 1px); background-size: 18px 18px; }
 #surface.placing { cursor: crosshair; }
+#surface.marquee-active { user-select: none; }
+#selection-rectangle { position: absolute; border: 1px solid #137064; background: #208c7924; pointer-events: none; }
+#selection-count { color: var(--muted); font-size: .83rem; white-space: nowrap; }
 #empty-graph { position: absolute; top: 36px; left: 28px; color: var(--muted); font-size: .93rem; }
 #wires, #blocks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .wire { fill: none; stroke: #527e85; stroke-width: 2.1; }

@@ -80,9 +80,17 @@ Choose **Save definition** to check the declarations and source on the server. C
 
 Use **Edit definition** beside the library entry or in an equation instance's inspector. The edit applies to every instance that shares the definition, including ones inside subsystems. Keep declarations that existing wires, bindings, or instance overrides reference. Use the diagram and inspector to update those references before removing the declaration. **Cancel** or Escape closes the dialog. Use **Save JSON** to save the diagram and its equation definitions for the editor, server, or Python client.
 
+## Select and edit blocks
+
+In a draft, click a block header to select that block and show its inspector. Shift-click a header, or use Command-click on macOS and Ctrl-click elsewhere, to toggle it in the selection. Each card also has a checkbox you can toggle with Space. Use **Select all**, or press Command+A or Ctrl+A while the diagram has focus, to select every block in the current diagram. Click blank canvas or press Escape to clear the selection. Use an ordinary click on the Scope header to open its tab. The checkbox and modifiers only change selection.
+
+Drag a selection rectangle on blank canvas with the mouse. Hold Shift when starting the drag to add the intersecting cards to the selection. Escape cancels the rectangle. Drag a selected header to move the selected blocks together, or drag an unselected header to move that block alone. A completed move takes one Undo step.
+
+The diagram toolbar shows the selection count. Choose **Group** and enter a subsystem name, or use **Delete** to remove the indicated blocks and their connections. Delete keeps definitions available in the library. If a selected block participates in an exposed subsystem binding, Delete identifies that block and leaves the entire selection in place.
+
 ## Group blocks and reuse a definition
 
-Check the grouping boxes on the blocks to include, choose **Group**, and enter a new subsystem name. The new block takes the group's top-left position. Inside the subsystem, the grouped blocks retain their relative placement. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
+The new block takes the group's top-left position. Inside the subsystem, the grouped blocks retain their relative placement. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
 
 Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Choose the new definition under **Document definitions** in the library to place another instance. A starter selection creates a fresh definition. The document group reuses the selected definition, including imported equations and built-ins. Nested diagrams omit definitions that would create recursive nesting. Each instance has independent continuous state when the diagram runs.
 
