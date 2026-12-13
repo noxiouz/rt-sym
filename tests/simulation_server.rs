@@ -250,6 +250,16 @@ fn signal(snapshot: &Value, instance: &str) -> f64 {
 }
 
 #[test]
+fn editor_serves_the_checked_in_dc_motor_model() {
+    let server = Server::launch();
+    let (status, model) = server.request("GET", "/editor/examples/dc-motor.json", None, None);
+    assert_eq!(status, 200);
+    let checked_in: Value =
+        serde_json::from_str(include_str!("../examples/dc_motor.json")).unwrap();
+    assert_eq!(model, checked_in);
+}
+
+#[test]
 fn uploaded_layout_round_trips_without_affecting_accepted_samples() {
     let server = Server::launch();
     let model = integrator_model();

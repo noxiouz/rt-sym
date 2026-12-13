@@ -10,6 +10,7 @@ The first pilot follows a position controller from a change in its setpoint to t
 - [Python client](docs/python-client.md) shows how to author a diagram and run it from a terminal.
 - [Simulation HTTP API](docs/http-api.md) shows how to start the server and control or observe a run.
 - [Pilot experiment](docs/pilot.md) gives the diagram, parameters, and expected results.
+- [Cascaded DC motor demo](docs/dc-motor.md) runs three feedback loops and compares the position response before and after a gain edit.
 - [Standalone native export](docs/standalone-export.md) shows how to export and run a model in a C host.
 - [Task tracker](tasks/README.md) lists the pilot work in dependency order and links to each ticket.
 - [Agent instructions](AGENTS.md) describe how to work in this repository.

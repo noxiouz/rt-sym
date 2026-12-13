@@ -6,6 +6,7 @@ use axum::Router;
 pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/editor", get(page))
+        .route("/editor/examples/dc-motor.json", get(dc_motor))
         .route("/editor/app.js", get(script))
         .route("/editor/equation.js", get(equation_script))
         .route("/editor/transfer.js", get(transfer_script))
@@ -13,6 +14,13 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/history.js", get(history_script))
         .route("/editor/model.js", get(model_script))
         .route("/editor/style.css", get(styles))
+}
+
+async fn dc_motor() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        include_str!("../../../examples/dc_motor.json"),
+    )
 }
 
 async fn page() -> impl IntoResponse {

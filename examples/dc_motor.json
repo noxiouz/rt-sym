@@ -1,0 +1,564 @@
+{
+  "version": 1,
+  "definitions": {
+    "Move profile": {
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "interpolation": 0,
+        "t0": 0.0,
+        "v0": 0.0,
+        "t1": 0.125,
+        "v1": 0.0,
+        "t2": 0.375,
+        "v2": 1.0,
+        "t3": 3.0,
+        "v3": 1.0
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "sampled_signal"
+    },
+    "Shaft load": {
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "before": 0,
+        "after": 0.05,
+        "time": 1.5
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "step"
+    },
+    "Difference": {
+      "inputs": [
+        "ref",
+        "meas"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "ref": 1,
+        "meas": -1
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "signed_sum"
+    },
+    "PID": {
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "kp": 1,
+        "ki": 0,
+        "kd": 0,
+        "tau": 0.1
+      },
+      "initial_state": {
+        "integral": 0,
+        "filter": 0
+      },
+      "kind": "built_in",
+      "operation": "pid"
+    },
+    "Position control": {
+      "inputs": [
+        "angle ref",
+        "angle"
+      ],
+      "outputs": [
+        "speed ref"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Error": {
+            "definition": "Difference",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "PID": {
+            "definition": "PID",
+            "parameters": {
+              "kp": 5,
+              "ki": 0
+            },
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Error",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "PID",
+              "port": "u"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "angle ref": [
+            {
+              "instance": "Error",
+              "port": "ref"
+            }
+          ],
+          "angle": [
+            {
+              "instance": "Error",
+              "port": "meas"
+            }
+          ]
+        },
+        "outputs": {
+          "speed ref": {
+            "instance": "PID",
+            "port": "y"
+          }
+        }
+      }
+    },
+    "Speed control": {
+      "inputs": [
+        "speed ref",
+        "speed"
+      ],
+      "outputs": [
+        "amps ref"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Error": {
+            "definition": "Difference",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "PID": {
+            "definition": "PID",
+            "parameters": {
+              "kp": 0.3,
+              "ki": 3
+            },
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Error",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "PID",
+              "port": "u"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "speed ref": [
+            {
+              "instance": "Error",
+              "port": "ref"
+            }
+          ],
+          "speed": [
+            {
+              "instance": "Error",
+              "port": "meas"
+            }
+          ]
+        },
+        "outputs": {
+          "amps ref": {
+            "instance": "PID",
+            "port": "y"
+          }
+        }
+      }
+    },
+    "Current control": {
+      "inputs": [
+        "amps ref",
+        "current"
+      ],
+      "outputs": [
+        "voltage"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Error": {
+            "definition": "Difference",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "PID": {
+            "definition": "PID",
+            "parameters": {
+              "kp": 4,
+              "ki": 400
+            },
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Error",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "PID",
+              "port": "u"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "amps ref": [
+            {
+              "instance": "Error",
+              "port": "ref"
+            }
+          ],
+          "current": [
+            {
+              "instance": "Error",
+              "port": "meas"
+            }
+          ]
+        },
+        "outputs": {
+          "voltage": {
+            "instance": "PID",
+            "port": "y"
+          }
+        }
+      }
+    },
+    "Motor dynamics": {
+      "inputs": [
+        "v",
+        "load"
+      ],
+      "outputs": [
+        "angle",
+        "speed",
+        "current"
+      ],
+      "parameters": {
+        "r": 2,
+        "l": 0.02,
+        "j": 0.001,
+        "b": 0.01,
+        "kt": 0.1,
+        "ke": 0.1
+      },
+      "initial_state": {
+        "angle": 0,
+        "speed": 0,
+        "current": 0
+      },
+      "kind": "equation",
+      "source": "angle' = speed\nspeed' = (kt*current - b*speed - load)/j\ncurrent' = (v - r*current - ke*speed)/l\nangle = angle\nspeed = speed\ncurrent = current"
+    },
+    "Scope pair": {
+      "inputs": [
+        "Setpoint",
+        "Measured"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    }
+  },
+  "root": {
+    "instances": {
+      "Command": {
+        "definition": "Move profile",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Position Loop": {
+        "definition": "Position control",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Speed Loop": {
+        "definition": "Speed control",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Current Loop": {
+        "definition": "Current control",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "DC Motor": {
+        "definition": "Motor dynamics",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Load Step": {
+        "definition": "Shaft load",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Position Scope (rad)": {
+        "definition": "Scope pair",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Speed Scope (rad per s)": {
+        "definition": "Scope pair",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Current Scope (A)": {
+        "definition": "Scope pair",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "Command",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Position Loop",
+          "port": "angle ref"
+        }
+      },
+      {
+        "source": {
+          "instance": "Position Loop",
+          "port": "speed ref"
+        },
+        "destination": {
+          "instance": "Speed Loop",
+          "port": "speed ref"
+        }
+      },
+      {
+        "source": {
+          "instance": "Speed Loop",
+          "port": "amps ref"
+        },
+        "destination": {
+          "instance": "Current Scope (A)",
+          "port": "Setpoint"
+        }
+      },
+      {
+        "source": {
+          "instance": "Current Loop",
+          "port": "voltage"
+        },
+        "destination": {
+          "instance": "DC Motor",
+          "port": "v"
+        }
+      },
+      {
+        "source": {
+          "instance": "DC Motor",
+          "port": "angle"
+        },
+        "destination": {
+          "instance": "Position Loop",
+          "port": "angle"
+        }
+      },
+      {
+        "source": {
+          "instance": "DC Motor",
+          "port": "speed"
+        },
+        "destination": {
+          "instance": "Speed Loop",
+          "port": "speed"
+        }
+      },
+      {
+        "source": {
+          "instance": "DC Motor",
+          "port": "current"
+        },
+        "destination": {
+          "instance": "Current Loop",
+          "port": "current"
+        }
+      },
+      {
+        "source": {
+          "instance": "Command",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Position Scope (rad)",
+          "port": "Setpoint"
+        }
+      },
+      {
+        "source": {
+          "instance": "Load Step",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "DC Motor",
+          "port": "load"
+        }
+      },
+      {
+        "source": {
+          "instance": "DC Motor",
+          "port": "current"
+        },
+        "destination": {
+          "instance": "Current Scope (A)",
+          "port": "Measured"
+        }
+      },
+      {
+        "source": {
+          "instance": "DC Motor",
+          "port": "speed"
+        },
+        "destination": {
+          "instance": "Speed Scope (rad per s)",
+          "port": "Measured"
+        }
+      },
+      {
+        "source": {
+          "instance": "Speed Loop",
+          "port": "amps ref"
+        },
+        "destination": {
+          "instance": "Current Loop",
+          "port": "amps ref"
+        }
+      },
+      {
+        "source": {
+          "instance": "Position Loop",
+          "port": "speed ref"
+        },
+        "destination": {
+          "instance": "Speed Scope (rad per s)",
+          "port": "Setpoint"
+        }
+      },
+      {
+        "source": {
+          "instance": "DC Motor",
+          "port": "angle"
+        },
+        "destination": {
+          "instance": "Position Scope (rad)",
+          "port": "Measured"
+        }
+      }
+    ]
+  },
+  "layout": {
+    "root": {
+      "Command": {
+        "x": 28,
+        "y": 10.46875
+      },
+      "Position Loop": {
+        "x": 238,
+        "y": 16
+      },
+      "Speed Loop": {
+        "x": 452,
+        "y": 16
+      },
+      "Current Loop": {
+        "x": 666,
+        "y": 16
+      },
+      "DC Motor": {
+        "x": 678,
+        "y": 183
+      },
+      "Load Step": {
+        "x": 468,
+        "y": 325
+      },
+      "Position Scope (rad)": {
+        "x": 42,
+        "y": 177
+      },
+      "Speed Scope (rad per s)": {
+        "x": 256,
+        "y": 177
+      },
+      "Current Scope (A)": {
+        "x": 468,
+        "y": 183
+      }
+    },
+    "subsystems": {
+      "Position control": {
+        "Error": {
+          "x": 205,
+          "y": 85
+        },
+        "PID": {
+          "x": 495,
+          "y": 85
+        }
+      },
+      "Speed control": {
+        "Error": {
+          "x": 205,
+          "y": 85
+        },
+        "PID": {
+          "x": 495,
+          "y": 85
+        }
+      },
+      "Current control": {
+        "Error": {
+          "x": 205,
+          "y": 85
+        },
+        "PID": {
+          "x": 495,
+          "y": 85
+        }
+      }
+    }
+  }
+}

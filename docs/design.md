@@ -141,6 +141,12 @@ Several traces can share a time axis, for example the commanded and measured pos
 
 The run controller advances synchronously by one accepted step at a time. A paused edit addresses an individual leaf instance by its qualified path and updates the live observation after successful evaluation at the paused time and state. Recorded samples keep their original values, including the sample at the paused timestamp. Continuation appends one sample at each later accepted timestamp. The HTTP restart and its pause take effect together at an accepted boundary, and a failed restart preserves the run and its outstanding batch.
 
+### DC motor demonstration
+
+The DC motor example uses nested position, speed and winding-current feedback. Each loop takes a reference and measurement, and the three Scope tabs show their pairs separately in rad, rad/s and A. A ramped position command and a later opposing load show both tracking and disturbance recovery. The motor equation includes winding inductance, resistance, back EMF, torque and viscous friction. [DC motor demonstration task](../tasks/0037-cascaded-dc-motor-demo.md)
+
+Open the checked-in model through Open JSON or the dedicated DC motor demo link. The link loads the same model as an editable draft with suggested run settings. Create a run and advance 3,072 steps at 1/1024 s with RK4. Pin the recorded position curve to compare a restarted run after tuning the position gain.
+
 ## Numerical execution
 
 A proposed implementation translates the connected model into equations for the solver. For the pilot plant, using position `q` and velocity `v` as states gives a small matrix equation for their derivatives.

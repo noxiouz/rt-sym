@@ -2,6 +2,7 @@
 
 use rt_sym::diagram::standalone::export_native;
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
+use rt_sym::run::Run;
 use rt_sym::solver::{advance, ForwardEuler, RungeKutta4, Stepper};
 use rt_sym::Document;
 use serde_json::{json, Value};
@@ -105,6 +106,58 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
                 .collect()
         })
         .collect()
+}
+
+fn dc_motor_check<S: Stepper>(solver_name: &str, solver: S) {
+    let document = Document::from_json(include_str!("../examples/dc_motor.json")).unwrap();
+    let root = Scratch::new();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let transcript = run_moved_artifact(
+        &root.0,
+        &library,
+        "examples/native/dc_motor_host.c",
+        &[solver_name],
+    );
+    let (header, readings) = transcript.split_once('\n').unwrap();
+    assert_eq!(header, "index time_s angle_ref_rad angle_rad speed_ref_rad_s speed_rad_s current_ref_A current_A voltage_V load_Nm");
+    let native = rows(readings);
+    let columns = [
+        ("Command", "y"),
+        ("DC Motor", "angle"),
+        ("Position Loop", "speed ref"),
+        ("DC Motor", "speed"),
+        ("Speed Loop", "amps ref"),
+        ("DC Motor", "current"),
+        ("Current Loop", "voltage"),
+        ("Load Step", "y"),
+    ]
+    .map(|(path, member)| named(&[path], member));
+    let indices = [0, 384, 1536, 1600, 3072];
+    assert_eq!(native.len(), indices.len());
+    let diagram = CompiledDiagram::compile(&document).unwrap();
+    let mut run = Run::new(diagram, solver, 1.0 / 1024.0).unwrap();
+    for _ in 0..3072 {
+        run.step().unwrap();
+    }
+    assert_eq!(run.trace().len(), 3073);
+    for (row, index) in native.into_iter().zip(indices) {
+        let accepted = &run.trace()[index];
+        assert_eq!(row.len(), columns.len() + 2);
+        assert_eq!(row[0], index as f64);
+        assert_eq!(row[1], accepted.time);
+        for (actual, signal) in row[2..].iter().zip(&columns) {
+            assert_eq!(
+                *actual, accepted.snapshot.signals[signal],
+                "{signal} at index {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dc_motor_moved_native_library_matches_rust_scope_pairs_and_voltage() {
+    dc_motor_check("euler", ForwardEuler);
+    dc_motor_check("rk4", RungeKutta4);
 }
 
 #[test]

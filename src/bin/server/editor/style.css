@@ -24,6 +24,7 @@ button:disabled { opacity: .48; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 select, input:not([type=checkbox]) { padding: 4px 7px; }
 input[type=number] { width: 86px; }
+#step-size { width: 144px; font-variant-numeric: tabular-nums; }
 label { font-size: .84rem; font-weight: 600; }
 .file-button { display: inline-flex; position: relative; align-items: center; }
 .file-button input { opacity: 0; position: absolute; inset: 0; width: 100%; cursor: pointer; }
@@ -36,6 +37,9 @@ label { font-size: .84rem; font-weight: 600; }
 #graph-title { overflow-wrap: anywhere; }
 #viewport { height: min(58vh, 630px); min-height: 340px; overflow: auto; border-block: 1px solid var(--edge); background: #f7faf9; }
 .run-mode #viewport { height: min(40vh, 480px); min-height: 270px; }
+@media (min-width: 851px) {
+  .run-mode .drawing:has(#up[hidden]) #viewport.dc-motor-example { height: min(62vh, 540px); }
+}
 #surface { min-width: 100%; min-height: 100%; position: relative; background-image: radial-gradient(#c9d6d9 1px, transparent 1px); background-size: 18px 18px; }
 #surface.placing { cursor: crosshair; }
 #surface.marquee-active { user-select: none; }

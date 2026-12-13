@@ -28,6 +28,7 @@ from rt_sym import (
     Snapshot,
     TraceResetError,
 )
+from rt_sym.dc_motor import build_dc_motor
 from rt_sym.pilot import build_pilot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -838,6 +839,36 @@ class PythonClientTests(unittest.TestCase):
             self.assertIn("time=3.000000000 integral=6.000000000", example.stdout)
             saved = Diagram.load(model_file)
             self.assertEqual(saved.to_dict()["version"], 1)
+
+    def test_dc_motor_model_and_public_headless_reference_check(self):
+        checked_in = ROOT / "examples" / "dc_motor.json"
+        with TemporaryDirectory() as temporary, server() as endpoint:
+            regenerated = Path(temporary) / "motor.json"
+            command = [sys.executable, "-m", "rt_sym.dc_motor"]
+            subprocess.run(
+                [*command, "--write-model", str(regenerated)], cwd=ROOT, text=True,
+                capture_output=True, check=True, timeout=15,
+            )
+            self.assertEqual(regenerated.read_bytes(), checked_in.read_bytes())
+            self.assertEqual(Diagram.load(checked_in).to_dict(), build_dc_motor().to_dict())
+
+            run = [*command, "--base-url", endpoint, "--model"]
+            report = subprocess.run(
+                [*run, str(checked_in)], cwd=ROOT, text=True, capture_output=True,
+                check=True, timeout=30,
+            )
+            self.assertIn("3072 3.000000000 0.9999402185", report.stdout)
+            self.assertIn("3072 3.000000000 0.9999385831", report.stdout)
+            self.assertIn("Tuning preserved the accepted boundary", report.stdout)
+            self.assertIn("0.359161 A to 0.270458 A", report.stdout)
+
+            changed = Path(temporary) / "different-angle.json"
+            build_dc_motor(position_kp=3).save(changed)
+            failure = subprocess.run(
+                [*run, str(changed)], cwd=ROOT, text=True, capture_output=True, timeout=15,
+            )
+            self.assertEqual(failure.returncode, 1)
+            self.assertIn("euler angle at 384", failure.stderr)
 
     def test_pilot_terminal_workflows_use_the_configurable_server(self):
         with TemporaryDirectory() as temporary, server() as endpoint:

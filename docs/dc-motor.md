@@ -1,0 +1,61 @@
+# Cascaded DC motor demo
+
+Start the server from the repository root.
+
+```sh
+cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
+```
+
+Open the [DC motor demo](http://127.0.0.1:8080/editor?example=dc-motor). The editor loads the editable diagram and fills in **Runge–Kutta 4**, a step of **0.0009765625 s**, and **3072** steps. Choose **Create run**, then **Start / continue**. To open the same model manually, use **Open JSON** with [examples/dc_motor.json](../examples/dc_motor.json). Select that solver and step before creating the run, and enter **3072** in **Steps** before starting.
+
+The **Command** ramps from 0 to 1 rad between 0.125 and 0.375 s. The **Position Loop** commands speed, the **Speed Loop** commands winding current, and the **Current Loop** commands voltage. Select a loop and choose **Open subsystem** to see its error calculation and PID. The motor model uses illustrative constants and ideal, unsaturated voltage actuation. It includes winding resistance and inductance, back EMF, torque, and viscous friction. At 1.5 s, **Load Step** adds an opposing shaft torque of 0.05 N·m. [Independent reference calculation](../tasks/0037-cascaded-dc-motor-demo.md#independent-reference)
+
+Open **Position Scope (rad)**, **Speed Scope (rad per s)**, and **Current Scope (A)** from their diagram cards. Each tab plots **Setpoint** and **Measured** in the indicated unit. A completed run has 3,073 accepted samples through exactly 3 s.
+
+## Compare a gain change
+
+1. Finish the original 3,072-step run. In Position Scope, enter a baseline description such as `Kp = 5` and choose **Pin baseline**.
+2. In the editor, choose **Restart**, set **Steps** to **384**, and start that shorter batch. It finishes paused at 0.375 s.
+3. Open **Position Loop**, select **PID**, and set its **Runtime parameters** `kp` field to **3**. In Speed Scope, the live speed setpoint changes to about **1.87219944 rad/s**. The accepted sample at index 384 still shows **3.12033241 rad/s**. The plant state stays at the accepted boundary.
+4. Choose **Restart** again, set **Steps** to **3072**, and run. Position Scope keeps its pinned baseline. At index 384 the tuned position is about **0.24756 rad**, compared with **0.37593 rad** in the baseline. At 3 s the tuned position reaches **0.99788 rad**. The peak current before the load decreases from about **0.359 A** to **0.270 A**.
+
+The runtime gain persists across restart. To save it in a model, choose **Return to draft**, open **Position Loop**, and set the PID instance's `kp` override before saving JSON.
+
+## Headless verification
+
+```sh
+PYTHONPATH=python python3 -m rt_sym.dc_motor \
+  --base-url http://127.0.0.1:8080 --model examples/dc_motor.json
+```
+
+The command checks both solvers against the reference and compares the saved model with the public `rt_sym.dc_motor.build_dc_motor()` builder at all accepted samples. It also checks that a paused edit preserves the boundary and that restart agrees with a fresh model built with `position_kp=3`. It exits nonzero if a check fails. To generate a copy of the arranged model, run `PYTHONPATH=python python3 -m rt_sym.dc_motor --write-model /tmp/dc_motor.json`.
+
+The `--model` check expects the original gain of 5. A gain-3 variant fails that reference check. Save it under a separate filename and open it in the editor to run it.
+
+| Index | Time (s) | RK4 angle (rad) | Speed setpoint (rad/s) | Speed (rad/s) | Current setpoint (A) | Current (A) | Voltage (V) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 384 | 0.375 | 0.3759335184 | 3.1203324081 | 2.8987432365 | 0.3623003697 | 0.3591607532 | 1.0133647243 |
+| 1600 | 1.5625 | 0.9525357336 | 0.2373213321 | −0.8833411966 | 0.4959164332 | 0.4800591724 | 0.9323126994 |
+| 3072 | 3 | 0.9999385831 | 0.0003070843 | 0.0003789532 | 0.5000134634 | 0.5000145348 | 1.0000651684 |
+
+Euler gives angles of 0.3750861990, 0.9524796669, and 0.9999402185 rad at the same indices. After the load step, the position falls to 0.9085643190 rad at index 1710 with RK4 and 0.9081261122 rad at index 1709 with Euler. At the exact load boundary, index 1536, RK4's final trial sees the new load. The accepted speed is −0.0043737653 rad/s with RK4 and +0.0036903661 rad/s with Euler. Both solvers recover near 1 rad with about 0.5 A and 1 V at 3 s.
+
+## Run the exported model
+
+Use the [native export toolchain](standalone-export.md) on macOS or Linux. Compile the [C host](../examples/native/dc_motor_host.c) against the generated header, then run it beside the moved library.
+
+```sh
+work_dir=$(mktemp -d /tmp/rt-sym-motor.XXXXXX)
+cargo run --locked --bin rt-sym-export -- examples/dc_motor.json "$work_dir/export"
+mkdir "$work_dir/runtime"
+case "$(uname -s)" in
+  Darwin) library=librt_sym_model.dylib; set -- ;;
+  Linux) library=librt_sym_model.so; set -- -ldl ;;
+esac
+cc -std=c11 -I "$work_dir/export" examples/native/dc_motor_host.c \
+  -o "$work_dir/runtime/dc_motor_host" "$@"
+mv "$work_dir/export/$library" "$work_dir/runtime/"
+(cd "$work_dir/runtime" && ./dc_motor_host "./$library" euler && ./dc_motor_host "./$library" rk4)
+```
+
+The host prints the three setpoint and measurement pairs, applied voltage, and load at indices 0, 384, 1536, 1600, and 3072 for each solver.

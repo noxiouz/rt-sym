@@ -152,6 +152,7 @@ function setDocument({ layout, ...document }, name) {
   clipboard = null;
   draft = document;
   fileName = name;
+  viewport.classList.remove("dc-motor-example");
   layouts = restoreLayouts(document, layout);
   setScope([]);
 }
@@ -1636,6 +1637,54 @@ byId("return-draft").addEventListener("click", () => {
   });
 });
 
+async function loadStartupExample() {
+  if (new URLSearchParams(location.search).get("example") !== "dc-motor") return;
+  const original = draft;
+  const revision = draftRevision;
+  const initialOpenRequest = openRequest;
+  const loading = new AbortController();
+  const { signal } = loading;
+  const current = () => !signal.aborted && canEdit() && !definitionDialogOpen()
+    && openRequest === initialOpenRequest && draft === original && draftRevision === revision;
+  const abandon = () => loading.abort();
+  library.addEventListener("click", (event) => {
+    if (event.target.closest("button")) abandon();
+  }, { capture: true, signal });
+  byId("new-document").addEventListener("click", abandon, { signal });
+  byId("open-file").addEventListener("click", abandon, { signal });
+  byId("create-run").addEventListener("submit", abandon, { signal });
+  const edited = new Set();
+  const settings = [
+    [byId("solver"), "euler", "rk4"],
+    [byId("step-size"), byId("step-size").defaultValue, "0.0009765625"],
+    [byId("run-steps"), byId("run-steps").defaultValue, "3072"],
+  ];
+  for (const [control] of settings) {
+    const markEdited = () => edited.add(control);
+    control.addEventListener("input", markEdited, { signal });
+    control.addEventListener("change", markEdited, { signal });
+  }
+  try {
+    const response = await fetch("/editor/examples/dc-motor.json", {
+      credentials: "omit", cache: "no-store", redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const text = await response.text();
+    if (!current()) return;
+    setDocument(readDocument(text), "dc_motor.json");
+    viewport.classList.add("dc-motor-example");
+    for (const [control, initial, suggested] of settings) {
+      if (!edited.has(control) && control.value === initial) control.value = suggested;
+    }
+    message("Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
+  } catch (error) {
+    if (current()) message(`Could not open the DC motor example. ${error.message}`, true);
+  } finally {
+    abandon();
+  }
+}
+
 new ResizeObserver(() => {
   sizeSurface();
   drawWires();
@@ -1657,3 +1706,4 @@ newSampledSignal.append(blockIcon({ kind: "built_in", operation: "sampled_signal
 byId("starter-blocks").append(newSampledSignal);
 render();
 updateRunControls();
+loadStartupExample();
