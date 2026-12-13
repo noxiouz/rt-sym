@@ -1,12 +1,13 @@
 #![cfg(unix)]
 
-use rt_sym::diagram::standalone::export_native;
+use rt_sym::diagram::standalone::{export_native, export_wasm};
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
 use rt_sym::run::Run;
 use rt_sym::solver::{advance, ForwardEuler, RungeKutta4, Stepper};
 use rt_sym::Document;
 use serde_json::{json, Value};
 use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1079,4 +1080,195 @@ fn export_rejects_existing_destination_and_invalid_model() {
     let absent = root.0.join("invalid");
     assert!(export_native(&document, &absent).is_err());
     assert!(!absent.exists());
+}
+
+fn wasm_exporter(model: &Path, destination: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rt-sym-export"));
+    command
+        .args(["--target", "wasm"])
+        .arg(model)
+        .arg(destination);
+    command
+}
+
+#[test]
+fn wasm_export_failures_leave_destination_and_neighbours_intact() {
+    let root = Scratch::new();
+    let model = root.0.join("model.json");
+    fs::write(&model, include_str!("fixtures/native_pilot.json")).unwrap();
+    let invalid = root.0.join("invalid.json");
+    fs::write(&invalid, r#"{"version":2}"#).unwrap();
+    let destination = root.0.join("bundle");
+    let missing = root.0.join("no-such-rustc");
+    let reject = |input: &Path, compiler: &Path, expected| {
+        let output = wasm_exporter(input, &destination)
+            .env("RUSTC", compiler)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.contains(expected), "{message}");
+        assert!(fs::symlink_metadata(&destination).is_err());
+        assert!(fs::read_dir(&root.0).unwrap().all(|item| !item
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".rt-sym-export-")));
+    };
+    reject(&invalid, &missing, "UnsupportedVersion(2)");
+    reject(&model, &missing, "could not start rustc");
+    reject(
+        &model,
+        Path::new("/usr/bin/true"),
+        "nonempty regular library",
+    );
+    let script = root.0.join("compiler-test");
+    let executable = fs::Permissions::from_mode(0o700);
+    fs::write(
+        &script,
+        "#!/bin/sh\nprintf 'error[E0463]: cannot find crate for std\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, executable).unwrap();
+    reject(&model, &script, "rustup target add wasm32-unknown-unknown");
+    fs::write(&script, "#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\nprintf '\\000asm\\001\\000\\000\\000' > \"$2\"\n").unwrap();
+    reject(&model, &script, "did not produce a WebAssembly 1 module");
+    fs::write(&script, "#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\nprintf '\\000asm\\001\\000\\000\\000x' > \"$2\"\ntouch \"$(dirname \"$2\")/extra\"\n").unwrap();
+    reject(&model, &script, "unexpected files");
+    let protected = root.0.join("keep");
+    fs::write(&protected, "untouched").unwrap();
+    fs::write(&script, "#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\nprintf '\\000asm\\001\\000\\000\\000x' > \"$2\"\nln -s \"$(dirname \"$0\")/keep\" \"$(dirname \"$2\")/rt_sym_model.mjs\"\n").unwrap();
+    reject(&model, &script, "AlreadyExists");
+    assert_eq!(fs::read_to_string(protected).unwrap(), "untouched");
+
+    let existing = root.0.join("existing");
+    fs::create_dir(&existing).unwrap();
+    fs::write(existing.join("original"), "unchanged").unwrap();
+    for target in [&existing, &missing] {
+        symlink(target, &destination).unwrap();
+        let output = wasm_exporter(&model, &destination)
+            .env("RUSTC", &missing)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("destination already exists"));
+        assert_eq!(fs::read_link(&destination).unwrap(), *target);
+        fs::remove_file(&destination).unwrap();
+    }
+    let output = wasm_exporter(&model, &existing)
+        .env("RUSTC", &missing)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(existing.join("original")).unwrap(),
+        "unchanged"
+    );
+}
+
+fn unicode_model() -> Document {
+    let instance = unit_delay_models::instance;
+    Document::from_json(&json!({
+        "version":1,
+        "definitions": {
+            "source":{"kind":"built_in","operation":"constant","inputs":[],"outputs":["y"],"parameters":{"value":2},"initial_state":{}},
+            "state":{"kind":"built_in","operation":"integrator","inputs":["u"],"outputs":["y"],"parameters":{},"initial_state":{"x":0}},
+            "branch":{"kind":"subsystem","inputs":[],"outputs":["\u{feff}out\0 [2]"],"parameters":{},"initial_state":{},
+                "bindings":{"inputs":{},"outputs":{"\u{feff}out\0 [2]":{"instance":"source\0.1","port":"y"}}},
+                "graph":{"instances":{"source\0.1":instance("source"),"x/γ":instance("state")},
+                    "connections":[unit_delay_models::wire(("source\0.1","y"),("x/γ","u"))]}}
+        },
+        "root":{"instances":{"\u{feff}branch / A":instance("branch"),"branch / A":instance("source")},"connections":[]}
+    }).to_string()).unwrap()
+}
+
+#[test]
+#[ignore = "requires rustc target wasm32-unknown-unknown, Node.js and a native C compiler"]
+fn wasm_target_matches_moved_native_and_node_hosts() {
+    let root = Scratch::new();
+    let host = root.0.join("host");
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let mut build = Command::new(compiler);
+    build
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg("-I")
+        .arg(checkout.join("src/standalone"))
+        .arg("-I")
+        .arg(checkout.join("examples/native"))
+        .arg(checkout.join("tests/fixtures/native_wasm_host.c"))
+        .arg("-o")
+        .arg(&host)
+        .arg("-lm");
+    if cfg!(target_os = "linux") {
+        build.arg("-ldl");
+    }
+    checked(&mut build);
+
+    let overflow = Document::from_json(&json!({
+        "version":1,
+        "definitions":{
+            "source":{"kind":"built_in","operation":"constant","inputs":[],"outputs":["y"],"parameters":{"value":1e308},"initial_state":{}},
+            "gain":{"kind":"built_in","operation":"gain","inputs":["u"],"outputs":["y"],"parameters":{"gain":2},"initial_state":{}}
+        },
+        "root":{"instances":{"source":unit_delay_models::instance("source"),"gain":unit_delay_models::instance("gain")},
+            "connections":[unit_delay_models::wire(("source","y"),("gain","u"))]}
+    }).to_string()).unwrap();
+    let models = [
+        (
+            "motor",
+            Document::from_json(include_str!("../examples/dc_motor.json")).unwrap(),
+        ),
+        (
+            "vector",
+            Document::from_json(include_str!("fixtures/vector_feedback.json")).unwrap(),
+        ),
+        ("unicode", unicode_model()),
+        ("guard", unit_delay_models::guarded_feedback()),
+        (
+            "transport",
+            Document::from_json(include_str!("fixtures/transport_delay_rollback.json")).unwrap(),
+        ),
+        ("startup", overflow),
+    ];
+    let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
+    for (name, document) in models {
+        let parent = root.0.join(name);
+        fs::create_dir(&parent).unwrap();
+        let native = export_native(&document, parent.join("native")).unwrap();
+        let source = parent.join("model.json");
+        fs::write(&source, document.to_json().unwrap()).unwrap();
+        let bundle = parent.join("bundle");
+        let artifact = if name == "motor" {
+            let output = checked(&mut wasm_exporter(&source, &bundle));
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                bundle.join("rt_sym_model.wasm").to_str().unwrap()
+            );
+            bundle.join("rt_sym_model.wasm")
+        } else {
+            export_wasm(&document, &bundle).unwrap()
+        };
+        let header = fs::read(artifact).unwrap();
+        assert!(header.len() > 8 && &header[..8] == b"\0asm\x01\0\0\0");
+        assert_eq!(fs::read_dir(&bundle).unwrap().count(), 2);
+        let isolated = parent.join("isolated");
+        fs::rename(bundle, &isolated).unwrap();
+        fs::remove_file(source).unwrap();
+        for (name, content) in [
+            ("wasm_host.mjs", include_str!("fixtures/wasm_host.mjs")),
+            ("wasm_cases.mjs", include_str!("fixtures/wasm_cases.mjs")),
+        ] {
+            fs::write(isolated.join(name), content).unwrap();
+        }
+        checked(
+            Command::new(&node)
+                .args(["wasm_host.mjs", name])
+                .arg(&host)
+                .arg(native)
+                .current_dir(isolated),
+        );
+    }
 }

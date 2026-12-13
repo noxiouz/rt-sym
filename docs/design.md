@@ -222,6 +222,6 @@ At a supplied time and state snapshot, the compiled diagram computes outputs in 
 
 The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The existing constructor selects forward Euler, and a host can explicitly select either fixed-step method when creating a model handle. The library contains the compiled model and runs without the simulation server or its clients.
 
-The planned WebAssembly export will bundle the compiled diagram with a versioned JavaScript host interface for standalone use in browsers and headless hosts. [WebAssembly export](../tasks/0056-webassembly-export.md)
+The WebAssembly export bundles the same compiled evaluator and solvers with a versioned JavaScript host interface for browsers and Node.js. It exposes independent model instances, variable step intervals, and accepted state and signal reads through exact qualified names. The artifacts run locally without the source diagram or simulation server. [WebAssembly export guide](wasm-export.md)
 
 A cooperating native host will be able to publish accepted states and signals to a local browser observer. A separate opt-in grant will allow the browser to pause at an accepted boundary or request a single step. The host will resume locally. [Observe a native host](../tasks/0057-observe-native-host.md), [control a native host](../tasks/0058-control-native-host.md)

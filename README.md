@@ -12,6 +12,7 @@ The first pilot follows a position controller from a change in its setpoint to t
 - [Pilot experiment](docs/pilot.md) gives the diagram, parameters, and expected results.
 - [Cascaded DC motor demo](docs/dc-motor.md) runs three feedback loops and compares the position response before and after a gain edit.
 - [Standalone native export](docs/standalone-export.md) shows how to export and run a model in a C host.
+- [Standalone WebAssembly export](docs/wasm-export.md) runs a compiled model in Node.js or a browser.
 - [Task tracker](tasks/README.md) lists the pilot work in dependency order and links to each ticket.
 - [Agent instructions](AGENTS.md) describe how to work in this repository.
 

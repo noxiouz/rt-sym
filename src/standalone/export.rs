@@ -1,4 +1,4 @@
-//! Generate a native library from the same resolved graph used by the solver.
+//! Generate a standalone library from the same resolved graph used by the solver.
 
 use super::plan::{NumericInstruction, NumericOp, PidOutput, Value};
 use super::{CompiledDiagram, QualifiedName};
@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,22 +20,59 @@ pub fn export_native(
     document: &Document,
     destination: impl AsRef<Path>,
 ) -> Result<PathBuf, Box<dyn Error>> {
+    export(document, destination.as_ref(), Target::Native)
+}
+
+/// Build a portable WebAssembly module and JavaScript host in a new directory.
+/// Requires a host `rustc` with the `wasm32-unknown-unknown` target installed.
+pub fn export_wasm(
+    document: &Document,
+    destination: impl AsRef<Path>,
+) -> Result<PathBuf, Box<dyn Error>> {
+    export(document, destination.as_ref(), Target::Wasm)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Native,
+    Wasm,
+}
+
+fn export(
+    document: &Document,
+    destination: &Path,
+    target: Target,
+) -> Result<PathBuf, Box<dyn Error>> {
     let diagram = CompiledDiagram::compile(document)?;
-    let destination = destination.as_ref();
     require_new_destination(destination)?;
     let parent = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty());
     let mut stage = StagingDirectory::create(parent.unwrap_or_else(|| Path::new(".")))?;
     let source = stage.path.join("model.rs");
-    fs::write(&source, generate(&diagram))?;
-    let library = format!(
-        "{}rt_sym_model{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
+    let mut code = generate(&diagram);
+    let (library, host_name, host_source) = match target {
+        Target::Native => (
+            format!(
+                "{}rt_sym_model{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            ),
+            "rt_sym_model.h",
+            include_str!("rt_sym_model.h"),
+        ),
+        Target::Wasm => {
+            code.push_str(include_str!("wasm_shim.rs"));
+            (
+                "rt_sym_model.wasm".into(),
+                "rt_sym_model.mjs",
+                include_str!("rt_sym_model.mjs"),
+            )
+        }
+    };
+    fs::write(&source, code)?;
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let mut compiler = Command::new(rustc);
+    let mut compiler = Command::new(&rustc);
     compiler.args([
         "--edition=2021",
         "--crate-type=cdylib",
@@ -46,18 +83,34 @@ pub fn export_native(
         "panic=abort",
     ]);
     #[cfg(target_os = "macos")]
-    compiler
-        .arg("-C")
-        .arg(format!("link-arg=-Wl,-install_name,@rpath/{library}"));
+    if target == Target::Native {
+        compiler
+            .arg("-C")
+            .arg(format!("link-arg=-Wl,-install_name,@rpath/{library}"));
+    }
+    if target == Target::Wasm {
+        compiler.args(["--target", "wasm32-unknown-unknown", "-C", "strip=symbols"]);
+    }
     let library_path = stage.path.join(&library);
     let result = compiler
         .arg(&source)
         .arg("-o")
         .arg(&library_path)
-        .output()?;
+        .output()
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("could not start rustc {rustc:?}: {error}"),
+            )
+        })?;
     if !result.status.success() {
+        let hint = if target == Target::Wasm {
+            "\nCheck whether this rustc has wasm32-unknown-unknown support. For a rustup toolchain, use rustup target add wasm32-unknown-unknown."
+        } else {
+            ""
+        };
         return Err(io::Error::other(format!(
-            "rustc failed with {}\n{}",
+            "rustc failed with {}\n{}{hint}",
             result.status,
             String::from_utf8_lossy(&result.stderr)
         ))
@@ -72,15 +125,40 @@ pub fn export_native(
         ))
         .into());
     }
+    if target == Target::Wasm {
+        check_wasm_header(&library_path)?;
+    }
     fs::remove_file(source)?;
-    fs::write(
-        stage.path.join("rt_sym_model.h"),
-        include_str!("rt_sym_model.h"),
-    )?;
+    let host_path = stage.path.join(host_name);
+    if target == Target::Wasm {
+        let mut host = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(host_path)?;
+        io::Write::write_all(&mut host, host_source.as_bytes())?;
+        let entries = fs::read_dir(&stage.path)?.collect::<io::Result<Vec<_>>>()?;
+        if entries.len() != 2 {
+            return Err(io::Error::other("unexpected files in the WebAssembly export").into());
+        }
+    } else {
+        fs::write(host_path, host_source)?;
+    }
     require_new_destination(destination)?;
     fs::rename(&stage.path, destination)?;
     stage.published = true;
     Ok(destination.join(library))
+}
+
+fn check_wasm_header(path: &Path) -> io::Result<()> {
+    let mut header = [0; 9];
+    let mut artifact = fs::File::open(path)?;
+    if artifact.read_exact(&mut header).is_err() || &header[..8] != b"\0asm\x01\0\0\0" {
+        return Err(io::Error::other(format!(
+            "rustc did not produce a WebAssembly 1 module: {}",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 fn require_new_destination(destination: &Path) -> io::Result<()> {

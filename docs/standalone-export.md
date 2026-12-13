@@ -4,6 +4,8 @@ The exporter turns a checked version 1 diagram into a native shared library with
 
 You can export a file saved by the browser editor. Native export uses the executable model, including its equations and connections, from files with or without [saved layout](graphical-editor.md#saved-layout).
 
+For a browser or Node.js host, see [Standalone WebAssembly export](wasm-export.md).
+
 ## Export and run the pilot
 
 Run these commands from the repository root. The export machine needs Cargo to build the exporter and a host Rust toolchain with its standard library and platform linker. The exporter invokes `rustc` from `PATH` or the executable supplied in `RUSTC`. It invokes the compiler directly with no network access or dependency resolution. The example host needs a C11 compiler.
