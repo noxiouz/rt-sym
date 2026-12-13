@@ -56,6 +56,7 @@ The [C header](../src/standalone/rt_sym_model.h) defines the function signatures
 - `rt_sym_time` returns the current accepted model time. `rt_sym_value` returns one accepted state or output, by kind and index.
 - `rt_sym_name_count`, `rt_sym_name`, and `rt_sym_name_segment` enumerate the available names. Signals include exposed aliases as well as leaf outputs. States include states with no exposed output. Indices are scoped by kind and stable within a particular artifact.
 - `rt_sym_lookup` resolves a kind, an ordered array of instance segments, and a member name to its index. For example, the pilot integral state uses segments `controller` and `integral` and member `x`. A single segment containing punctuation is passed as one element. All names are length-tagged UTF-8 bytes. Treat returned bytes as immutable borrowed memory valid until the library unloads.
+- Read each Mux output lane as a scalar signal member such as `y[2]`. An exposed subsystem vector uses its own port name with the same lane suffix, such as `bus[2]`. A Demux output keeps its ordinary scalar member such as `y2`.
 
 Functions returning a status report `RT_SYM_OK`, `RT_SYM_INVALID_ARGUMENT` for invalid arguments, `RT_SYM_NOT_FOUND` for a missing name or out-of-range index, or `RT_SYM_NUMERICAL_ERROR` for creation or stepping that produces an invalid numeric result. Failed operations leave output arguments untouched. An unknown kind gives zero from `rt_sym_name_count`.
 

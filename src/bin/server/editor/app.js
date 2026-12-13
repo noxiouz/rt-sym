@@ -1,8 +1,8 @@
 import {
   availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
-  isTransferFunction,
-  layoutMargin, maxLayoutCoordinate, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
-  restoreLayouts, saveLayout, scopeDefinition,
+  isTransferFunction, keyboardPlacementY, laneNames,
+  layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
+  restoreLayouts, routingDefinition, routingWidth, saveLayout, scopeDefinition, shapeLabel,
   setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
@@ -17,6 +17,7 @@ const selectionRectangle = byId("selection-rectangle");
 const inspector = byId("inspector");
 const monitor = byId("monitor");
 const scopeCount = byId("scope-count");
+const vectorWidth = byId("vector-width");
 const library = byId("block-library");
 const svgNamespace = "http://www.w3.org/2000/svg";
 const history = new DraftHistory();
@@ -25,6 +26,7 @@ const transferDialog = byId("transfer-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open;
 
 let draft = emptyDocument();
+let shapeFor = portShapes(draft.definitions);
 let draftRevision = 0;
 let openRequest = 0;
 let layouts = new WeakMap();
@@ -231,14 +233,26 @@ byId("save-document").addEventListener("click", () => {
 
 byId("up").addEventListener("click", () => setScope(scope.slice(0, -1)));
 
-function validScopeCount() {
-  const count = scopeCount.valueAsNumber;
+function validCount(field, label) {
+  const count = field.valueAsNumber;
   if (Number.isSafeInteger(count) && count >= 1 && count <= 1000) return count;
   placement = null;
   updateTools();
-  message("Enter a scope channel count from 1 to 1000.", true);
-  scopeCount.focus();
+  message(`Enter a ${label} from 1 to 1000.`, true);
+  field.focus();
   return null;
+}
+
+function starterDefinition(key) {
+  if (key === "scope") {
+    const count = validCount(scopeCount, "scope channel count");
+    return count === null ? null : scopeDefinition(count);
+  }
+  if (key === "mux" || key === "demux") {
+    const width = validCount(vectorWidth, "vector width");
+    return width === null ? null : routingDefinition(key, width);
+  }
+  return starters[key];
 }
 
 function libraryButton(kind, key, definition) {
@@ -248,7 +262,7 @@ function libraryButton(kind, key, definition) {
   const control = button(undefined, (event) => {
     if (!canEdit()) return;
     pendingWire = null;
-    if (kind === "starter" && key === "scope" && validScopeCount() === null) return;
+    if (kind === "starter" && starterDefinition(key) === null) return;
     placement = { kind, key };
     updateTools();
     viewport.focus({ preventScroll: event.detail !== 0 });
@@ -338,15 +352,14 @@ function sameDefinition(previous, definition) {
 function placeAt(position) {
   if (!placement || !canEdit()) return false;
   const { kind, key } = placement;
-  const isScopeStarter = kind === "starter" && key === "scope";
-  const count = isScopeStarter ? validScopeCount() : null;
-  if (isScopeStarter && count === null) return false;
+  const starter = kind === "starter" ? starterDefinition(key) : null;
+  if (kind === "starter" && starter === null) return false;
   const before = beforeDraftEdit();
   const { graph } = currentGraph();
   let definitionId = key;
   if (kind === "starter") {
     definitionId = availableName(draft.definitions, key);
-    setEntry(draft.definitions, definitionId, isScopeStarter ? scopeDefinition(count) : structuredClone(starters[key]));
+    setEntry(draft.definitions, definitionId, structuredClone(starter));
   }
   const id = availableName(graph.instances, key);
   const layout = positions(graph);
@@ -438,7 +451,15 @@ viewport.addEventListener("keydown", (event) => {
     event.preventDefault();
     const { graph } = currentGraph();
     const layout = positions(graph);
-    const y = Math.max(viewport.scrollTop + 35, ...Array.from(layout.values(), (position) => position.y + 130));
+    const cards = Array.from(byId("blocks").children, (block) => ({
+      y: layout.get(block.dataset.instance).y,
+      height: block.offsetHeight,
+    }));
+    const y = keyboardPlacementY(viewport.scrollTop, cards);
+    if (y > maxLayoutCoordinate) {
+      message("There is no room below these blocks. Click the diagram to place this block.", true);
+      return;
+    }
     if (placeAt({ x: viewport.scrollLeft + 32, y })) viewport.scrollTop = Math.max(0, y - 40);
   }
 });
@@ -624,7 +645,7 @@ function pickPort(side, pointer) {
     const { graph, definition } = currentGraph();
     try {
       const before = beforeDraftEdit();
-      const result = wire(graph, pendingWire, pointer, definition);
+      const result = wire(graph, pendingWire, pointer, definition, draft.definitions);
       pendingWire = null;
       updateTools();
       if (result === "unchanged") {
@@ -632,6 +653,9 @@ function pickPort(side, pointer) {
         return;
       }
       recordDraftEdit(before, result === "replaced" ? "replace connection" : "connect blocks");
+      shapeFor = portShapes(draft.definitions);
+      setPortShape(portElements.get(`in:${endpointKey(pointer)}`), "in", pointer.instance,
+        graph.instances[pointer.instance].definition, pointer.port);
       drawWires();
       message(result === "replaced" ? "Replaced the input's previous connection." : "Connected the ports.");
     } catch (error) {
@@ -658,16 +682,28 @@ document.addEventListener("pointercancel", (event) => {
   if (wireDrag?.pointerId === event.pointerId) wireDrag = null;
 });
 
-function portButton(side, id, name) {
+function setPortShape(control, side, id, definitionId, name) {
+  const declared = shapeFor(definitionId, side === "out" ? "outputs" : "inputs", name);
+  const shape = declared ?? (side === "in" ? (driver(scope, id, name)?.shape ?? null) : null);
+  const detail = shape === "scalar" ? "" : `, ${shapeLabel(shape)}`;
+  control.title = name + detail;
+  control.setAttribute("aria-label", `${id} ${side === "out" ? "output" : "input"} ${name}${detail}`);
+  control.classList.toggle("vector", typeof shape === "number");
+  control.querySelector(".port-width")?.remove();
+  if (typeof shape === "number") {
+    control.insertBefore(element("span", `×${shape}`, "port-width"), control.lastElementChild);
+  }
+}
+
+function portButton(side, id, definitionId, name) {
   const pointer = endpoint(id, name);
   const control = button(undefined, () => pickPort(side, pointer));
   control.className = `port ${side}`;
   control.dataset.instance = id;
   control.dataset.port = name;
-  control.title = name;
-  control.setAttribute("aria-label", `${id} ${side === "out" ? "output" : "input"} ${name}`);
   control.disabled = run !== null;
   control.append(element("i"), element("span", name));
+  setPortShape(control, side, id, definitionId, name);
   if (side === "out") {
     control.addEventListener("pointerdown", (event) => {
       if (canEdit() && event.button === 0 && !wireDrag) {
@@ -881,6 +917,8 @@ const blockMarks = new Map([
   ["saturation", { path: "M2 18H7L17 4H22" }],
   ["dead_zone", { path: "M2 18L8 11H16L22 4", label: "Dead Zone" }],
   ["pid", { path: "M2 19H22M2 19V3M5 16H7C9 16 9 5 12 5C14 5 14 14 17 13C18 12 19 11 22 11", label: "PID" }],
+  ["mux", { path: "M2 4H7L14 11H22M2 11H14M2 18H7L14 11", label: "Mux" }],
+  ["demux", { path: "M2 11H10L17 4H22M10 11H22M10 11L17 18H22", label: "Demux" }],
   ["transport_delay", { path: "M2 10H5V3H11V10H15M8 21H11V14H17V21H22", label: "Transport Delay" }],
   ["unit_delay", { text: "z⁻¹", label: "Unit Delay" }],
   ["transfer_function", { fraction: true, label: "Transfer Function" }],
@@ -909,8 +947,10 @@ function blockIcon(definition) {
 }
 
 function blockType(definition, id) {
+  const width = routingWidth(definition);
   const label = definition.kind === "built_in"
-    ? definition.operation.replaceAll("_", " ") : `${definition.kind} · ${id}`;
+    ? (width ? `${blockMarks.get(definition.operation).label} · ${width} ${width === 1 ? "lane" : "lanes"}`
+      : definition.operation.replaceAll("_", " ")) : `${definition.kind} · ${id}`;
   const row = element("p", undefined, "block-type");
   const icon = blockIcon(definition);
   if (icon) row.append(icon);
@@ -962,8 +1002,8 @@ function blockElement(id, instance, position) {
   const ports = element("div", undefined, "ports");
   const inputs = element("div");
   const outputs = element("div");
-  for (const input of new Set(definition.inputs)) inputs.append(portButton("in", id, input));
-  for (const output of new Set(definition.outputs)) outputs.append(portButton("out", id, output));
+  for (const input of portNames(definition, "inputs")) inputs.append(portButton("in", id, instance.definition, input));
+  for (const output of portNames(definition, "outputs")) outputs.append(portButton("out", id, instance.definition, output));
   ports.append(inputs, outputs);
   block.append(header, blockType(definition, instance.definition), ports);
   attachDrag(name, id);
@@ -1007,7 +1047,8 @@ function drawWires() {
   const output = [defs];
   const occupied = [];
   for (const { source, destination } of currentGraph().graph.connections) {
-    const from = portElements.get(`out:${endpointKey(source)}`)?.querySelector("i");
+    const port = portElements.get(`out:${endpointKey(source)}`);
+    const from = port?.querySelector("i");
     const to = portElements.get(`in:${endpointKey(destination)}`)?.querySelector("i");
     if (!from || !to) continue;
     const a = from.getBoundingClientRect();
@@ -1018,7 +1059,7 @@ function drawWires() {
       card: cardRects.get(destination.instance) };
     const route = wirePath(start, end, cards, origin.width, origin.height, occupied);
     occupied.push(...route.segments);
-    output.push(svg("path", { class: "wire", d: route.path,
+    output.push(svg("path", { class: port.classList.contains("vector") ? "wire vector-wire" : "wire", d: route.path,
       "marker-end": "url(#arrow)" }));
   }
   wires.replaceChildren(...output);
@@ -1055,6 +1096,7 @@ function updateTools() {
 }
 
 function render() {
+  shapeFor = portShapes(draft.definitions);
   const { graph, definitionId } = currentGraph();
   byId("up").hidden = scope.length === 0;
   byId("graph-title").textContent = scope.length ? namePath(scope) : "Root diagram";
@@ -1145,7 +1187,11 @@ function driver(path, id, port) {
   const { graph, definition } = graphAt(path);
   const connection = graph.connections.find(({ destination }) =>
     destination.instance === id && destination.port === port);
-  if (connection) return { path: [...path, connection.source.instance], member: connection.source.port };
+  if (connection) {
+    const { instance, port } = connection.source;
+    const shape = shapeFor(graph.instances[instance].definition, "outputs", port);
+    return { path: [...path, instance], member: port, shape };
+  }
   if (!definition) return null;
   for (const [exposed, targets] of entries(definition.bindings.inputs)) {
     if (targets.some((target) => target.instance === id && target.port === port)) {
@@ -1170,13 +1216,16 @@ function openScopeWindow(id, definition) {
   }
   const channels = [];
   const unconnected = [];
-  for (const name of new Set(definition.inputs)) {
+  for (const name of portNames(definition, "inputs")) {
     const source = driver(scope, id, name);
     if (source) {
-      channels.push({
-        channel: name,
-        source: { instance: source.path, member: source.member },
-      });
+      if (typeof source.shape === "number") {
+        laneNames(source.member, source.shape).forEach((member, index) => channels.push({
+          channel: name, lane: index + 1, source: { instance: source.path, member },
+        }));
+      } else {
+        channels.push({ channel: name, source: { instance: source.path, member: source.member } });
+      }
     } else {
       unconnected.push(identifierLabel(name));
     }
@@ -1253,11 +1302,24 @@ function updateSelectedLive() {
   function item(label, value) {
     values.append(element("dt", label), element("dd", numericText(value)));
   }
-  for (const port of new Set(definition.inputs)) {
+  for (const port of portNames(definition, "inputs")) {
     const source = driver(scope, chosen, port);
-    item(`Input ${port}`, source ? read(snapshot.signals, source.path, source.member) : undefined);
+    if (typeof source?.shape === "number") {
+      laneNames(source.member, source.shape).forEach((member, index) =>
+        item(`Input ${identifierLabel(port)} lane ${index + 1}`, read(snapshot.signals, source.path, member)));
+    } else {
+      item(`Input ${port}`, source ? read(snapshot.signals, source.path, source.member) : undefined);
+    }
   }
-  for (const output of new Set(definition.outputs)) item(`Output ${output}`, read(snapshot.signals, path, output));
+  for (const port of portNames(definition, "outputs")) {
+    const shape = shapeFor(graph.instances[chosen].definition, "outputs", port);
+    if (typeof shape === "number") {
+      laneNames(port, shape).forEach((member, index) =>
+        item(`Output ${identifierLabel(port)} lane ${index + 1}`, read(snapshot.signals, path, member)));
+    } else {
+      item(`Output ${port}`, read(snapshot.signals, path, port));
+    }
+  }
   for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(snapshot.state, path, name));
 }
 
@@ -1385,6 +1447,7 @@ function updateRunControls() {
   else updateTools();
   library.hidden = run !== null;
   scopeCount.disabled = !canEdit();
+  vectorWidth.disabled = !canEdit();
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
@@ -1521,7 +1584,9 @@ new ResizeObserver(() => {
   drawWires();
 }).observe(viewport);
 
-byId("starter-blocks").append(...Object.entries({ ...starters, scope: scopeDefinition(2) })
+byId("starter-blocks").append(...Object.entries({
+  ...starters, mux: routingDefinition("mux", 2), demux: routingDefinition("demux", 2), scope: scopeDefinition(2),
+})
   .map(([key, definition]) => libraryButton("starter", key, definition)));
 const newTransfer = button(undefined, (event) => openDefinition(transfers, event.currentTarget));
 newTransfer.id = "new-transfer";

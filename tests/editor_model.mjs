@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
-  maxLayoutCoordinate, preparePaste, readDocument,
+  keyboardPlacementY, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
@@ -11,6 +11,111 @@ import { coefficientList } from "../src/bin/server/editor/transfer.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("keyboard placement clears tall cards and retains ordinary card spacing and scroll anchoring", () => {
+  assert.equal(keyboardPlacementY(0, []), 35);
+  assert.equal(keyboardPlacementY(0, [{ y: 35, height: 98 }]), 165);
+  const demux = { y: 35, height: 385 };
+  const mux = { y: keyboardPlacementY(0, [demux]), height: 385 };
+  assert.equal(mux.y, demux.y + demux.height + 20);
+  assert.equal(keyboardPlacementY(260, [demux, mux]), mux.y + mux.height + 20);
+  assert.equal(keyboardPlacementY(1000, [demux, mux]), 1035);
+});
+
+test("routing lanes retain numerical order and reject duplicate declarations on every side", () => {
+  const model = emptyDocument();
+  model.definitions.mux = routingDefinition("mux", 12);
+  model.definitions.demux = routingDefinition("demux", 12);
+  model.definitions.mux.inputs.reverse();
+  model.definitions.demux.outputs.reverse();
+  const parsed = readDocument(JSON.stringify(model));
+  assert.deepEqual(portNames(parsed.definitions.mux, "inputs"), Array.from({length: 12}, (_, i) => `u${i + 1}`));
+  assert.deepEqual(portNames(parsed.definitions.demux, "outputs"), Array.from({length: 12}, (_, i) => `y${i + 1}`));
+  for (const [kind, field, port, side] of [
+    ["mux", "inputs", "u1", "input"], ["mux", "outputs", "y", "output"],
+    ["demux", "inputs", "u", "input"], ["demux", "outputs", "y12", "output"],
+  ]) {
+    const invalid = structuredClone(model);
+    invalid.definitions[kind][field].push(port);
+    assert.throws(() => readDocument(JSON.stringify(invalid)), new RegExp(`repeats ${side} port ${port}`));
+  }
+  for (const width of [0, 0.5, 1001]) assert.throws(() => routingDefinition("mux", width), /width/);
+});
+
+test("vector compatibility keeps the prior wire, tracks removed bindings and preserves grouped clipboard routes", () => {
+  const model = emptyDocument();
+  const { definitions, root } = model;
+  definitions.mux = routingDefinition("mux", 2);
+  definitions.wide = routingDefinition("mux", 3);
+  definitions.demux = routingDefinition("demux", 2);
+  definitions.viewer = scopeDefinition(1);
+  definitions.wrapper = {
+    kind: "subsystem", inputs: ["bus", "__proto__"], outputs: [], parameters: {}, initial_state: {},
+    graph: {instances: {inner: instance("demux"), scope: instance("viewer"), local: instance("mux")}, connections: []},
+    bindings: {inputs: {bus: [endpoint("inner", "u"), endpoint("scope", "in1")]}, outputs: {}},
+  };
+  root.instances = {driver: instance("mux"), wide: instance("wide"), target: instance("wrapper")};
+  const sink = endpoint("target", "bus");
+  assert.equal(wire(root, endpoint("driver", "y"), sink, null, definitions), "connected");
+  assert.throws(() => wire(root, endpoint("wide", "y"), sink, null, definitions), /width 3.*width 2/);
+  assert.deepEqual(root.connections, [connection(endpoint("driver", "y"), sink)]);
+  assert.equal(portShapes(definitions)("wrapper", "inputs", "__proto__"), null);
+
+  const wrapper = definitions.wrapper;
+  wire(wrapper.graph, endpoint("local", "y"), endpoint("inner", "u"), wrapper, definitions);
+  assert.equal(portShapes(definitions)("wrapper", "inputs", "bus"), null);
+  wire(wrapper.graph, endpoint("inner", "y1"), endpoint("scope", "in1"), wrapper, definitions);
+  assert.deepEqual(wrapper.bindings.inputs.bus, []);
+  assert.equal(wire(root, endpoint("wide", "y"), sink, null, definitions), "replaced");
+  wire(wrapper.graph, endpoint("local", "y"), endpoint("scope", "in1"), wrapper, definitions);
+  const selected = new Set(["inner", "local", "scope"]);
+  const layout = initialLayout(wrapper.graph, definitions);
+  const clipboard = copyBlocks(definitions, wrapper.graph, layout, selected);
+  const insertion = preparePaste(definitions, wrapper.graph, "wrapper", clipboard, {x:0,y:0}, null);
+  assert.equal(insertion.connections.length, 2);
+  const grouped = group(model, wrapper.graph, wrapper, selected, "inside");
+  assert.equal(grouped, "inside");
+  assert.equal(definitions.inside.graph.connections.length, 2);
+});
+
+test("grouping reserves actual lane aliases without renaming endpoints in either order", () => {
+  for (const scalarFirst of [false, true]) {
+    for (const enclosingOnly of [false, true]) {
+      const model = emptyDocument();
+      const { definitions, root } = model;
+      definitions.mux = routingDefinition("mux", 1);
+      definitions.pack = {
+        kind:"subsystem", inputs:[], outputs:["bus"], parameters:{}, initial_state:{},
+        graph:{instances:{mux:instance("mux")}, connections:[]},
+        bindings:{inputs:{}, outputs:{bus:endpoint("mux","y")}},
+      };
+      definitions.scalar = { ...starters.constant, outputs:["bus[1]"] };
+      definitions.scope = scopeDefinition(2);
+      root.instances = {pack:instance("pack"), scalar:instance("scalar"), scope:instance("scope")};
+      const bus = endpoint("pack","bus"), scalar = endpoint("scalar","bus[1]");
+      const outgoing = [connection(bus,endpoint("scope","in1")), connection(scalar,endpoint("scope","in2"))];
+      if (scalarFirst) outgoing.reverse();
+      const enclosing = enclosingOnly ? {bindings:{inputs:{}, outputs:Object.fromEntries(
+        outgoing.map(({source},index)=>[`out${index + 1}`,source]))}} : null;
+      if (!enclosingOnly) root.connections = outgoing;
+      group(model,root,enclosing,new Set(["pack","scalar"]),"outer");
+      const output = definitions.outer.bindings.outputs;
+      const wrapper = Object.entries(output);
+      const [vectorName] = wrapper.find(([,source])=>source.instance==="pack");
+      const [scalarName] = wrapper.find(([,source])=>source.instance==="scalar");
+      assert.notEqual(`${vectorName}[1]`,scalarName);
+      assert.deepEqual(output[vectorName],bus);
+      assert.deepEqual(output[scalarName],scalar);
+      const expected = (scalarFirst ? [scalarName,vectorName] : [vectorName,scalarName])
+        .map(name=>endpoint("outer",name));
+      if (enclosingOnly) {
+        assert.deepEqual(enclosing.bindings.outputs,{out1:expected[0],out2:expected[1]});
+      } else {
+        assert.deepEqual(root.connections.map(({source})=>source),expected);
+      }
+    }
+  }
+});
 
 test("PID starter persists its gains, filter constant, and named initial state overrides", () => {
   assert.deepEqual(starters.pid, {

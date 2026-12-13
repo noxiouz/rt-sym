@@ -82,10 +82,12 @@ function attach(runId, token, channels = null, generation = null) {
   };
   active = session;
   if (channels) {
-    for (const { channel, source } of channels) {
-      const before = previous?.signalInfo.get(channel);
-      const checked = before?.source === keyOf(source) ? previous.selected.has(channel) : true;
-      addSeries(session, channel, `Channel ${identifierLabel(channel)} · ${labelOf(source)}`, source, checked);
+    for (const { channel, lane, source } of channels) {
+      const key = JSON.stringify([channel, lane ?? null]);
+      const before = previous?.signalInfo.get(key);
+      const checked = before?.source === keyOf(source) ? previous.selected.has(key) : true;
+      const label = identifierLabel(channel) + (lane === undefined ? "" : ` lane ${lane}`);
+      addSeries(session, key, `Channel ${label} · ${labelOf(source)}`, source, checked);
     }
   }
   setConnection("Connecting…");

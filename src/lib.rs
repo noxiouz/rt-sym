@@ -41,7 +41,7 @@ pub struct Graph {
     pub connections: Vec<Connection>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Definition {
     pub inputs: BTreeSet<String>,
     pub outputs: BTreeSet<String>,
@@ -49,6 +49,53 @@ pub struct Definition {
     pub initial_state: BTreeMap<String, f64>,
     #[serde(flatten)]
     pub kind: DefinitionKind,
+}
+
+impl<'de> Deserialize<'de> for Definition {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct RawDefinition {
+            inputs: Vec<String>,
+            outputs: Vec<String>,
+            parameters: BTreeMap<String, f64>,
+            initial_state: BTreeMap<String, f64>,
+            #[serde(flatten)]
+            kind: DefinitionKind,
+        }
+
+        let raw = RawDefinition::deserialize(deserializer)?;
+        let routing = match &raw.kind {
+            DefinitionKind::BuiltIn { operation }
+                if matches!(operation.as_str(), "mux" | "demux") =>
+            {
+                Some(operation.as_str())
+            }
+            _ => None,
+        };
+        let collect = |names: Vec<String>, side| {
+            if let Some(operation) = routing {
+                let mut ports = BTreeSet::new();
+                for name in names {
+                    if ports.contains(&name) {
+                        return Err(serde::de::Error::custom(format!(
+                            "{operation} repeats {side} port {name:?}"
+                        )));
+                    }
+                    ports.insert(name);
+                }
+                Ok(ports)
+            } else {
+                Ok(names.into_iter().collect())
+            }
+        };
+        Ok(Self {
+            inputs: collect(raw.inputs, "input")?,
+            outputs: collect(raw.outputs, "output")?,
+            parameters: raw.parameters,
+            initial_state: raw.initial_state,
+            kind: raw.kind,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

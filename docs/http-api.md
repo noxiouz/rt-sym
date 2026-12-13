@@ -35,6 +35,8 @@ The `unit_delay` block returns the preceding accepted input and supports any val
 
 The `transfer_function` block's `aN` and `bN` coefficients are fixed for the run. A paused controller request to change one through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
 
+A Mux or Demux derives its width from its numbered port declarations. A connection between concrete vector ports requires matching widths, and a width-one vector still has vector shape. Creating a run rejects incompatible ports, conflicting bindings and output lane name collisions. Vector output lanes use the existing scalar records and selectors, with members such as `y[2]` or an exposed `bus[2]` on the qualified instance path.
+
 The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.
 
 ```sh

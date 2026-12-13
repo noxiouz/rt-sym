@@ -32,6 +32,10 @@ Choose **PID** in the Block library. Wire an error signal, such as setpoint minu
 
 Pause before tuning the PID gains or `tau` in the inspector. Gain edits use the current integral and filter states and leave accepted Scope samples intact. Setting `ki` or `kd` to zero holds that state until its branch is re-enabled. Restart restores the configured initial states and uses the run's effective gains and filter constant.
 
+Set **Mux and Demux width** before selecting either starter. Mux collects the numbered scalar inputs `u1`, `u2`, and so on onto the vector output `y`. Demux takes that vector on `u` and sends each lane to the numbered scalar output with the same index. The editor uses square vector ports, a width label, and a thicker wire for the entire vector. The same pointer and keyboard gestures work for both types of wire. A vector connects to a vector of equal width, even for width one. Place another starter with a new width to use a different definition.
+
+Wire a vector directly to a Scope to see each lane, or wire individual scalar Demux outputs to Scope ports. Live inspection shows the vector lanes in numerical order. Grouping, copying and saving keep a vector connection as one wire, including through subsystem ports. An exposed input can fan out to concrete targets of the same shape. Scope and exposed inputs without bound targets can accept a scalar or a vector.
+
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
 ```sh

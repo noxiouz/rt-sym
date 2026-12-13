@@ -10,6 +10,15 @@ export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
 export const layoutMargin = { x: 30, y: 28 };
 export const maxLayoutCoordinate = 1_000_000;
+
+export function keyboardPlacementY(scrollTop, cards) {
+  let y = scrollTop + 35;
+  for (const card of cards) {
+    y = Math.max(y, card.y + Math.max(130, card.height + 20));
+  }
+  return y;
+}
+
 export function rectangleBetween(a, b) {
   return {
     left: Math.min(a.x, b.x), right: Math.max(a.x, b.x),
@@ -80,7 +89,82 @@ export function scopeDefinition(count) {
   return { ...builtin("scope", Array.from({ length: count }, (_, index) => `in${index + 1}`), {}), outputs: [] };
 }
 
-export function wire(graph, source, destination, enclosing) {
+export function routingDefinition(operation, width) {
+  if (!Number.isSafeInteger(width) || width < 1 || width > 1000) {
+    throw new Error("Enter a vector width from 1 to 1000.");
+  }
+  const mux = operation === "mux";
+  const lanes = Array.from({ length: width }, (_, index) => (mux ? "u" : "y") + (index + 1));
+  return { ...builtin(operation, mux ? lanes : ["u"], {}), outputs: mux ? ["y"] : lanes };
+}
+
+export function routingWidth(definition) {
+  if (definition?.kind !== "built_in") return 0;
+  if (definition.operation === "mux") return definition.inputs.length;
+  if (definition.operation === "demux") return definition.outputs.length;
+  return 0;
+}
+
+export const laneNames = (port, width) => Array.from({ length: width }, (_, index) => `${port}[${index + 1}]`);
+
+export function portNames(definition, side) {
+  const unique = [...new Set(definition[side])];
+  return routingWidth(definition) ? unique.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))) : unique;
+}
+
+export function portShapes(definitions) {
+  const cache = new Map();
+  return (definitionId, side, port) => {
+    const key = JSON.stringify([definitionId, side, port]);
+    if (cache.has(key)) return cache.get(key);
+    const remaining = [[definitionId, port]];
+    const visited = new Set();
+    let shape = null;
+    while (remaining.length) {
+      const [id, name] = remaining.pop();
+      const visit = JSON.stringify([id, name]);
+      if (visited.has(visit)) continue;
+      visited.add(visit);
+      const definition = definitions[id];
+      if (definition.kind === "subsystem") {
+        const bindings = definition.bindings[side];
+        const targets = owns(bindings, name) ? (side === "inputs" ? bindings[name] : [bindings[name]]) : [];
+        for (const target of targets) {
+          if (target) remaining.push([definition.graph.instances[target.instance].definition, target.port]);
+        }
+      } else {
+        const operation = definition.kind === "built_in" ? definition.operation : "";
+        if (operation === "scope") continue;
+        const vector = (operation === "mux" && side === "outputs") || (operation === "demux" && side === "inputs");
+        const target = vector ? routingWidth(definition) : "scalar";
+        if (shape !== null && shape !== target) {
+          shape = "conflict";
+          break;
+        }
+        shape = target;
+      }
+    }
+    cache.set(key, shape);
+    return shape;
+  };
+}
+
+export const shapeLabel = (shape) => typeof shape === "number" ? `vector width ${shape}`
+  : shape === "conflict" ? "conflicting binding shapes" : shape ?? "any shape";
+
+function checkWireShape(shapes, source, sourceId, destination, destinationId) {
+  const actual = shapes(sourceId, "outputs", source.port);
+  const expected = shapes(destinationId, "inputs", destination.port);
+  if (actual !== "conflict" && expected !== "conflict" && (expected === null || actual === expected)) return;
+  const label = (end) => `${identifierLabel(end.instance)} / ${identifierLabel(end.port)}`;
+  throw new Error(`Cannot connect output ${label(source)} (${shapeLabel(actual)}) to input ${label(destination)} (${shapeLabel(expected)}).`);
+}
+
+export function wire(graph, source, destination, enclosing, definitions) {
+  if (definitions) {
+    checkWireShape(portShapes(definitions), source, graph.instances[source.instance].definition,
+      destination, graph.instances[destination.instance].definition);
+  }
   const destinationKey = endpointKey(destination);
   const previous = graph.connections.findIndex((existing) =>
     endpointKey(existing.destination) === destinationKey);
@@ -181,10 +265,14 @@ export function preparePaste(definitions, graph, enclosingId, clipboard, visible
     }
     return endpoint(block.id, port);
   }
-  const connections = clipboard.connections.map(({ source, destination }) => ({
-    source: remap(source, "outputs", "output"),
-    destination: remap(destination, "inputs", "input"),
-  }));
+  const shapes = portShapes(definitions);
+  const connections = clipboard.connections.map(({ source, destination }) => {
+    const from = remap(source, "outputs", "output");
+    const to = remap(destination, "inputs", "input");
+    checkWireShape(shapes, source, inserted.get(source.instance).instance.definition,
+      destination, inserted.get(destination.instance).instance.definition);
+    return { source: from, destination: to };
+  });
 
   const maxX = maxLayoutCoordinate - width;
   const maxY = maxLayoutCoordinate - height;
@@ -215,6 +303,8 @@ export function group(document, graph, enclosing, selected, definitionId) {
   const inner = emptyGraph();
   const inputs = {};
   const outputs = {};
+  const observed = new Set();
+  const shapes = portShapes(document.definitions);
   const incoming = new Map();
   const outgoing = new Map();
   const internal = (target) => selected.has(target.instance);
@@ -227,7 +317,13 @@ export function group(document, graph, enclosing, selected, definitionId) {
   const exposeOutput = (source) => {
     const key = endpointKey(source);
     if (!outgoing.has(key)) {
-      const port = availableName(outputs, source.port);
+      const shape = shapes(graph.instances[source.instance].definition, "outputs", source.port);
+      const members = (port) => typeof shape === "number" ? laneNames(port, shape) : [port];
+      let port = source.port;
+      for (let index = 2; owns(outputs, port) || members(port).some((member) => observed.has(member)); index += 1) {
+        port = `${source.port}_${index}`;
+      }
+      for (const member of members(port)) observed.add(member);
       setEntry(outputs, port, source);
       outgoing.set(key, port);
     }
@@ -299,6 +395,27 @@ export function readDocument(text) {
     if ((definition.kind === "built_in" && typeof definition.operation !== "string") ||
         (definition.kind === "equation" && typeof definition.source !== "string")) {
       throw new Error(`Invalid source for definition ${JSON.stringify(id)}.`);
+    }
+    if (definition.kind === "built_in" && ["mux", "demux"].includes(definition.operation)) {
+      for (const [field, side] of [["inputs", "input"], ["outputs", "output"]]) {
+        const seen = new Set();
+        for (const port of definition[field]) {
+          if (seen.has(port)) {
+            throw new Error(`Definition ${identifierLabel(id)} repeats ${side} port ${identifierLabel(port)}.`);
+          }
+          seen.add(port);
+        }
+      }
+      const mux = definition.operation === "mux";
+      const lanes = mux ? definition.inputs : definition.outputs;
+      const single = mux ? definition.outputs : definition.inputs;
+      const declared = new Set(lanes);
+      if (single.length !== 1 || single[0] !== (mux ? "y" : "u") ||
+          !lanes.length || Object.keys(definition.parameters).length ||
+          Object.keys(definition.initial_state).length ||
+          lanes.some((_, index) => !declared.has((mux ? "u" : "y") + (index + 1)))) {
+        throw new Error(`Invalid routing definition ${identifierLabel(id)}. Use contiguous one-based lane names.`);
+      }
     }
     if (isTransferFunction(definition)) {
       const where = `Transfer Function ${identifierLabel(id)}`;

@@ -230,6 +230,9 @@ impl Plan {
                         kd: parameter_slots["kd"],
                         tau: parameter_slots["tau"],
                     })),
+                    Operation::Mux | Operation::Demux => NumericOp::Read(Value::Signal(
+                        output.inputs[output.routing.as_ref().expect("routing input")],
+                    )),
                     Operation::Scope => unreachable!("scope has no scheduled output"),
                 },
                 Executable::Equation(block) => plan.bind_expression(

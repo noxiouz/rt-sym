@@ -108,6 +108,49 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn native_scalar_reads_match_nested_vector_routes_and_both_solvers() {
+    let root = Scratch::new();
+    let document = Document::from_json(include_str!("fixtures/vector_feedback.json")).unwrap();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let samples = rows(&run_moved_artifact(
+        &root.0,
+        &library,
+        "tests/fixtures/native_vector_wires.c",
+        &[],
+    ));
+    assert_eq!(samples.len(), 10);
+    let expected = [
+        [0.0, 3.0, -2.0],
+        [0.25, 2.5, 3.0],
+        [0.5, 3.25, 2.5],
+        [0.75, 3.875, 3.25],
+        [1.0, 4.6875, 3.875],
+    ];
+    let first = named(&["link"], "bus[1]");
+    let second = named(&["link"], "bus[2]");
+    for (index, stepper) in [&ForwardEuler as &dyn Stepper, &RungeKutta4]
+        .into_iter()
+        .enumerate()
+    {
+        let mut diagram = CompiledDiagram::compile(&document).unwrap();
+        let mut state = diagram.initial_state().to_vec();
+        let mut time = 0.0;
+        let mut snapshot = diagram.restart(time, &state).unwrap();
+        for (boundary, oracle) in expected.iter().enumerate() {
+            assert_eq!(samples[index * 5 + boundary], *oracle);
+            assert_eq!(
+                samples[index * 5 + boundary],
+                [time, snapshot.signals[&first], snapshot.signals[&second]]
+            );
+            if boundary < 4 {
+                let next = advance(&mut diagram, stepper, time, &state, 0.25).unwrap();
+                (time, state, snapshot) = (next.time, next.state, next.snapshot);
+            }
+        }
+    }
+}
+
+#[test]
 fn native_pid_matches_both_solver_boundaries_and_rolls_back_filter_overflow() {
     let path = ["axis", "pid"];
     let source = include_str!("fixtures/pid_controller.json");

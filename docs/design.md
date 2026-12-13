@@ -40,7 +40,7 @@ A group of connected blocks can become a named, reusable subsystem with exposed 
 
 ### Starter block declarations
 
-An executable version-1 built-in definition names one of the operations below. Each operation defines its required declarations. Signal-producing starter operations each declare one output named `y`. Scope is a sink. Definition values supply defaults, and instances can override them by name.
+An executable version-1 built-in definition names one of the operations below. Each operation defines its required declarations. Most signal-producing starters have one output named `y`. Scope is a sink. Definition values supply defaults, and instances can override them by name.
 
 | Operation | Inputs | Parameters | Continuous states | Output |
 | --- | --- | --- | --- | --- |
@@ -56,6 +56,8 @@ An executable version-1 built-in definition names one of the operations below. E
 | `unit_delay` | `u` | `initial` | None | Input at the previous accepted step, or `initial` at startup |
 | `transfer_function` | `u` | Indexed denominator `a` and numerator `b` coefficients | `x0` through `x(n-1)` for denominator degree `n` | Continuous scalar response to `B(s)/A(s)` |
 | `pid` | `u` | `kp`, `ki`, `kd`, `tau` | `integral`, `filter` | Sum of proportional, integral and filtered-derivative terms |
+| `mux` | Scalar `u1` through `uN` | None | None | Vector `y` with lanes in numerical input order |
+| `demux` | Vector `u` | None | None | Scalar `y1` through `yN` in numerical lane order |
 | `scope` | One or more named inputs, each of which can be left unwired | None | None | None |
 
 The signed sum, gain, saturation, dead zone, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
@@ -85,6 +87,12 @@ Compilation realizes the effective coefficients as first-order state equations, 
 PID takes the error at `u` and returns the command at `y`. It sums `kp*u`, `ki*z`, and `kd*((u-f)/tau)`, where `z` is the integrated error and `f` is the filtered error. An active integral branch uses `z' = u`. An active derivative branch uses `f' = (u-f)/tau`. Each branch holds its state and contributes zero when its gain is zero. The starter is a proportional controller with `kp = 1`, `ki = kd = 0`, `tau = 0.1 s`, and zero initial states. [PID controller block](../tasks/0033-pid-controller-block.md)
 
 Tune finite gains and a positive finite filter time constant while paused. Edits use the retained integral and filter states immediately and leave accepted samples intact. Restart restores the configured states with the effective parameters. With active filtering, use a step small relative to `tau` and the other time constants in the loop, and check convergence with a smaller step.
+
+### Mux and Demux
+
+Mux combines ordered scalar signals onto one vector wire. Demux takes a vector of the same width and returns its scalars in lane order. Choose the width before placing each starter. Width is fixed by the numbered ports in the version-1 definition. A width-one vector still uses a vector port. A wire can fan out to multiple compatible inputs. Subsystem bindings carry the shapes of their bound ports, and an exposed input can drive multiple targets whose concrete shapes agree. Scope and unused exposed inputs accept either shape, including through nested bindings. [Mux and Demux task](../tasks/0034-mux-demux-vector-wires.md)
+
+Compilation pairs each Mux input and Demux output with the corresponding vector lane and schedules those dependencies individually. Each lane is evaluated as a scalar at the same model time. Vector output lanes use scalar observation members such as `y[2]` on the existing qualified instance path. Conflicting output names on that path are rejected. The inspector shows individual lane values, and a wired Scope can plot the lanes from a vector wire or scalar outputs from Demux. Python, Observer and standalone hosts use the existing scalar signal reads.
 
 ### Differentiator
 
@@ -159,7 +167,3 @@ At a supplied time and state snapshot, the compiled diagram computes outputs in 
 ## Standalone execution
 
 The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The existing constructor selects forward Euler, and a host can explicitly select either fixed-step method when creating a model handle. The library contains the compiled model and runs without the simulation server or its clients. WebAssembly remains a future target.
-
-## Open design questions
-
-- Does a pilot installation need vector signals and a multiplexer? The reference experiment uses sums for forces and overlays separate traces for comparison.

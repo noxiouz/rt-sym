@@ -6,7 +6,7 @@ use crate::blocks::{
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
 use crate::equations::{CompiledEquation, EquationInstance};
-use crate::{Definition, DefinitionKind, Document, Graph, Instance, SubsystemBindings};
+use crate::{Definition, DefinitionKind, Document, Endpoint, Graph, Instance, SubsystemBindings};
 use std::collections::{btree_map, BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -159,18 +159,63 @@ struct Output {
     name: Arc<QualifiedName>,
     leaf: usize,
     inputs: BTreeMap<String, usize>,
+    routing: Option<String>,
 }
 
 #[derive(Default)]
 struct Ports {
-    inputs: BTreeMap<String, Vec<LeafInput>>,
-    outputs: BTreeMap<String, usize>,
+    inputs: BTreeMap<String, InputPort>,
+    outputs: BTreeMap<String, OutputPort>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Scalar,
+    Vector(usize),
+}
+
+impl fmt::Display for Shape {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scalar => f.write_str("scalar"),
+            Self::Vector(width) => write!(f, "vector width {width}"),
+        }
+    }
+}
+
+#[derive(Default)]
+struct InputPort {
+    shape: Option<Shape>,
+    targets: Vec<LeafInput>,
+}
+
+#[derive(Clone)]
+enum OutputPort {
+    Scalar(usize),
+    Vector(Vec<usize>),
+}
+
+impl OutputPort {
+    fn shape(&self) -> Shape {
+        match self {
+            Self::Scalar(_) => Shape::Scalar,
+            Self::Vector(slots) => Shape::Vector(slots.len()),
+        }
+    }
+
+    fn slots(&self) -> &[usize] {
+        match self {
+            Self::Scalar(slot) => std::slice::from_ref(slot),
+            Self::Vector(slots) => slots,
+        }
+    }
 }
 
 #[derive(Clone)]
 struct LeafInput {
     leaf: usize,
     name: String,
+    lane: usize,
 }
 
 struct Compiler<'a> {
@@ -444,10 +489,20 @@ impl Compiler<'_> {
     fn lower(mut self) -> Result<CompiledDiagram, BlockError> {
         for output in &mut self.outputs {
             let leaf = &self.leaves[output.leaf];
-            for input in leaf.block.evaluator().output_inputs(&output.name.member)? {
+            let mut bind = |input: &String| -> Result<(), BlockError> {
                 output
                     .inputs
                     .insert(input.clone(), leaf.require_input(input)?);
+                Ok(())
+            };
+            if let Some(input) = &output.routing {
+                bind(input)?;
+            } else {
+                leaf.block
+                    .evaluator()
+                    .output_inputs(&output.name.member)?
+                    .iter()
+                    .try_for_each(bind)?;
             }
         }
         let mut parameters = Vec::new();
@@ -538,9 +593,9 @@ impl Compiler<'_> {
                 }
             } else {
                 let frame = pending.pop().expect("current graph frame");
-                self.connect_graph(frame.graph, &frame.instances);
+                self.connect_graph(frame.graph, &frame.instances, &path)?;
                 if let Some((id, definition, bindings)) = frame.definition {
-                    let ports = self.expose_ports(definition, bindings, &frame.instances, &path);
+                    let ports = self.expose_ports(definition, bindings, &frame.instances, &path)?;
                     let instance = path.pop().expect("subsystem instance path");
                     let parent = pending.last_mut().expect("parent graph frame");
                     parent.instances.insert(instance, ports);
@@ -551,17 +606,33 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn connect_graph(&mut self, graph: &Graph, instances: &BTreeMap<String, Ports>) {
+    fn connect_graph(
+        &mut self,
+        graph: &Graph,
+        instances: &BTreeMap<String, Ports>,
+        path: &[String],
+    ) -> Result<(), BlockError> {
         for connection in &graph.connections {
-            let source = instances[&connection.source.instance].outputs[&connection.source.port];
-            let targets =
+            let source = &instances[&connection.source.instance].outputs[&connection.source.port];
+            let input =
                 &instances[&connection.destination.instance].inputs[&connection.destination.port];
-            for target in targets {
+            if let Some(expected) = input.shape {
+                if source.shape() != expected {
+                    return Err(BlockError::new(format!(
+                        "cannot connect output {} ({}) to input {} ({expected})",
+                        child_port(path, &connection.source),
+                        source.shape(),
+                        child_port(path, &connection.destination),
+                    )));
+                }
+            }
+            for target in &input.targets {
                 self.leaves[target.leaf]
                     .inputs
-                    .insert(target.name.clone(), source);
+                    .insert(target.name.clone(), source.slots()[target.lane]);
             }
         }
+        Ok(())
     }
 
     fn expose_ports(
@@ -570,27 +641,45 @@ impl Compiler<'_> {
         bindings: &SubsystemBindings,
         children: &BTreeMap<String, Ports>,
         path: &[String],
-    ) -> Ports {
+    ) -> Result<Ports, BlockError> {
         let mut ports = Ports::default();
-        for input in &definition.inputs {
-            let targets = bindings
-                .inputs
-                .get(input)
-                .into_iter()
-                .flatten()
-                .flat_map(|target| &children[&target.instance].inputs[&target.port])
-                .cloned()
-                .collect();
-            ports.inputs.insert(input.clone(), targets);
+        for name in &definition.inputs {
+            let mut port = InputPort::default();
+            let mut established = None;
+            for endpoint in bindings.inputs.get(name).into_iter().flatten() {
+                let target = &children[&endpoint.instance].inputs[&endpoint.port];
+                if let Some(shape) = target.shape {
+                    if let Some((expected, first)) = established {
+                        if expected != shape {
+                            return Err(BlockError::new(format!(
+                                "exposed input {} has conflicting binding targets {} ({expected}) and {} ({shape})",
+                                qualify(path, name), child_port(path, first), child_port(path, endpoint)
+                            )));
+                        }
+                    } else {
+                        established = Some((shape, endpoint));
+                    }
+                }
+                port.targets.extend(target.targets.iter().cloned());
+            }
+            port.shape = established.map(|(shape, _)| shape);
+            ports.inputs.insert(name.clone(), port);
         }
         for (name, alias) in &bindings.outputs {
-            let slot = children[&alias.instance].outputs[&alias.port];
-            ports.outputs.insert(name.clone(), slot);
-            self.names
-                .signals
-                .insert(Arc::new(qualify(path, name)), slot);
+            let port = &children[&alias.instance].outputs[&alias.port];
+            match port {
+                OutputPort::Scalar(slot) => {
+                    self.register_signal(qualify(path, name), *slot)?;
+                }
+                OutputPort::Vector(slots) => {
+                    for (index, &slot) in slots.iter().enumerate() {
+                        self.register_signal(qualify(path, &lane_name(name, index)), slot)?;
+                    }
+                }
+            }
+            ports.outputs.insert(name.clone(), port.clone());
         }
-        ports
+        Ok(ports)
     }
 
     fn expand_leaf(
@@ -625,6 +714,10 @@ impl Compiler<'_> {
             }
         };
         let leaf = self.leaves.len();
+        let operation = match &block {
+            Executable::BuiltIn(block) => Some(block.resolved_operation().0),
+            Executable::Equation(_) => None,
+        };
         let mut states = BTreeMap::new();
         let initial_state = block.initial_state();
         let add_state = |name: &String| {
@@ -647,26 +740,78 @@ impl Compiler<'_> {
         });
         let mut ports = Ports::default();
         for name in &definition.outputs {
-            let qualified = Arc::new(qualify(path, name));
-            let slot = self.outputs.len();
-            self.names.signals.insert(qualified.clone(), slot);
-            self.outputs.push(Output {
-                name: qualified,
-                leaf,
-                inputs: BTreeMap::new(),
-            });
-            ports.outputs.insert(name.clone(), slot);
+            let port = if matches!(operation, Some(Operation::Mux)) {
+                let slots = (0..definition.inputs.len())
+                    .map(|index| {
+                        self.add_output(
+                            leaf,
+                            qualify(path, &lane_name(name, index)),
+                            Some(format!("u{}", index + 1)),
+                        )
+                    })
+                    .collect::<Result<_, _>>()?;
+                OutputPort::Vector(slots)
+            } else {
+                let route = matches!(operation, Some(Operation::Demux))
+                    .then(|| format!("u[{}]", &name[1..]));
+                OutputPort::Scalar(self.add_output(leaf, qualify(path, name), route)?)
+            };
+            ports.outputs.insert(name.clone(), port);
         }
         for name in &definition.inputs {
-            ports.inputs.insert(
-                name.clone(),
-                vec![LeafInput {
-                    leaf,
-                    name: name.clone(),
-                }],
-            );
+            let port = match operation {
+                Some(Operation::Scope) => InputPort::default(),
+                Some(Operation::Demux) => InputPort {
+                    shape: Some(Shape::Vector(definition.outputs.len())),
+                    targets: (0..definition.outputs.len())
+                        .map(|lane| LeafInput {
+                            leaf,
+                            name: lane_name(name, lane),
+                            lane,
+                        })
+                        .collect(),
+                },
+                _ => InputPort {
+                    shape: Some(Shape::Scalar),
+                    targets: vec![LeafInput {
+                        leaf,
+                        name: name.clone(),
+                        lane: 0,
+                    }],
+                },
+            };
+            ports.inputs.insert(name.clone(), port);
         }
         Ok(ports)
+    }
+
+    fn add_output(
+        &mut self,
+        leaf: usize,
+        name: QualifiedName,
+        routing: Option<String>,
+    ) -> Result<usize, BlockError> {
+        let slot = self.outputs.len();
+        let name = self.register_signal(name, slot)?;
+        self.outputs.push(Output {
+            name,
+            leaf,
+            inputs: BTreeMap::new(),
+            routing,
+        });
+        Ok(slot)
+    }
+
+    fn register_signal(
+        &mut self,
+        name: QualifiedName,
+        slot: usize,
+    ) -> Result<Arc<QualifiedName>, BlockError> {
+        let name = Arc::new(name);
+        if self.names.signals.insert(Arc::clone(&name), slot).is_some() {
+            return Err(BlockError::new(format!("output name collision at {name}")));
+        }
+        Ok(name)
     }
 }
 
@@ -730,6 +875,19 @@ fn qualify(path: &[String], name: &str) -> QualifiedName {
         instance: path.to_vec(),
         member: name.into(),
     }
+}
+
+fn child_port(path: &[String], endpoint: &Endpoint) -> QualifiedName {
+    let mut instance = path.to_vec();
+    instance.push(endpoint.instance.clone());
+    QualifiedName {
+        instance,
+        member: endpoint.port.clone(),
+    }
+}
+
+fn lane_name(port: &str, index: usize) -> String {
+    format!("{port}[{}]", index + 1)
 }
 
 fn at(context: impl fmt::Display, error: BlockError) -> BlockError {

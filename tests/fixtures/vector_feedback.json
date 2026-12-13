@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "definitions": {
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 3}
+    },
+    "unit_delay": {
+      "kind": "built_in", "operation": "unit_delay", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"initial": -2}, "initial_state": {}
+    },
+    "mux": {
+      "kind": "built_in", "operation": "mux", "inputs": ["u2", "u1"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {}
+    },
+    "demux": {
+      "kind": "built_in", "operation": "demux", "inputs": ["u"], "outputs": ["y2", "y1"],
+      "parameters": {}, "initial_state": {}
+    },
+    "pack": {
+      "kind": "subsystem", "inputs": ["p", "q"], "outputs": ["bus"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"join": {"definition": "mux", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {
+          "p": [{"instance": "join", "port": "u1"}],
+          "q": [{"instance": "join", "port": "u2"}]
+        },
+        "outputs": {"bus": {"instance": "join", "port": "y"}}
+      }
+    },
+    "link": {
+      "kind": "subsystem", "inputs": ["p", "q"], "outputs": ["bus"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"pack": {"definition": "pack", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {
+          "p": [{"instance": "pack", "port": "p"}],
+          "q": [{"instance": "pack", "port": "q"}]
+        },
+        "outputs": {"bus": {"instance": "pack", "port": "bus"}}
+      }
+    },
+    "split": {
+      "kind": "subsystem", "inputs": ["bus"], "outputs": ["first", "second"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"lanes": {"definition": "demux", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"bus": [{"instance": "lanes", "port": "u"}]},
+        "outputs": {
+          "first": {"instance": "lanes", "port": "y1"},
+          "second": {"instance": "lanes", "port": "y2"}
+        }
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "integral": {"definition": "integrator", "parameters": {}, "initial_state": {}},
+      "previous": {"definition": "unit_delay", "parameters": {}, "initial_state": {}},
+      "link": {"definition": "link", "parameters": {}, "initial_state": {}},
+      "left": {"definition": "split", "parameters": {}, "initial_state": {}},
+      "right": {"definition": "split", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "right", "port": "second"}, "destination": {"instance": "integral", "port": "u"}},
+      {"source": {"instance": "link", "port": "bus"}, "destination": {"instance": "right", "port": "bus"}},
+      {"source": {"instance": "previous", "port": "y"}, "destination": {"instance": "link", "port": "q"}},
+      {"source": {"instance": "integral", "port": "y"}, "destination": {"instance": "link", "port": "p"}},
+      {"source": {"instance": "link", "port": "bus"}, "destination": {"instance": "left", "port": "bus"}},
+      {"source": {"instance": "left", "port": "first"}, "destination": {"instance": "previous", "port": "u"}}
+    ]
+  }
+}

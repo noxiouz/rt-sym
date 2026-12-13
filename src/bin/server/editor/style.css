@@ -64,6 +64,10 @@ label { font-size: .84rem; font-weight: 600; }
 .port.out { flex-direction: row-reverse; text-align: right; }
 .port i { flex: none; display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #156f64; background: white; }
 .port.out i { background: #156f64; }
+.port.vector i { border-radius: 2px; border-color: #435c8c; }
+.port.vector.out i { background: #435c8c; }
+.port-width { flex: none; color: #435c8c; font-size: .68rem; }
+.wire.vector-wire { stroke: #435c8c; stroke-width: 3; }
 .port.pending { background: #d4eeea; }
 .port:disabled { cursor: default; opacity: 1; }
 #graph-instructions { padding: 8px 13px; color: var(--muted); font-size: .8rem; }
@@ -100,8 +104,8 @@ label { font-size: .84rem; font-weight: 600; }
 .library-buttons button span { min-width: 0; overflow-wrap: anywhere; }
 .library-buttons button[aria-pressed="true"] { background: #d4eeea; border-color: #0e766a; box-shadow: inset 0 0 0 1px #0e766a; }
 
-.scope-count { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; color: var(--muted); }
-#scope-count { width: 64px; }
+.scope-count { display: inline-flex; align-items: center; gap: 6px; margin: 9px 12px 0 0; color: var(--muted); }
+#scope-count, #vector-width { width: 64px; }
 .scope-block .block-type { cursor: pointer; }
 
 .library-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }

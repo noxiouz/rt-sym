@@ -25,6 +25,27 @@ def _endpoint(endpoint: Endpoint) -> dict:
     return {"instance": instance, "port": port}
 
 
+def _lane_ports(prefix: str, width: int) -> list[str]:
+    if not isinstance(width, int) or isinstance(width, bool) or not 1 <= width <= 1000:
+        raise ValueError("width must be an integer from 1 to 1000")
+    return [f"{prefix}{lane}" for lane in range(1, width + 1)]
+
+
+def _validate_routing_ports(name: str, definition: dict) -> None:
+    if (not isinstance(definition, dict) or definition.get("kind") != "built_in"
+            or definition.get("operation") not in ("mux", "demux")):
+        return
+    for field, side in (("inputs", "input"), ("outputs", "output")):
+        ports = definition.get(field)
+        if not isinstance(ports, list) or any(not isinstance(port, str) for port in ports):
+            raise ValueError(f"definition {name!r} requires a list of {side} port names")
+        seen = set()
+        for port in ports:
+            if port in seen:
+                raise ValueError(f"definition {name!r} repeats {side} port {port!r}")
+            seen.add(port)
+
+
 def _finite_decimal(value: str) -> float:
     number = float(value)
     if not math.isfinite(number):
@@ -108,6 +129,14 @@ class Diagram:
             initial_state,
             {"kind": "built_in", "operation": operation},
         )
+
+    def add_mux(self, name: str, *, width: int = 2) -> None:
+        """Combine numbered scalar inputs into the vector output y."""
+        self.add_builtin(name, "mux", inputs=_lane_ports("u", width))
+
+    def add_demux(self, name: str, *, width: int = 2) -> None:
+        """Split the vector input u into numbered scalar outputs."""
+        self.add_builtin(name, "demux", inputs=["u"], outputs=_lane_ports("y", width))
 
     def add_equation(
         self,
@@ -209,17 +238,15 @@ class Diagram:
     def _add_definition(
         self, name, inputs, outputs, parameters, initial_state, kind
     ) -> None:
-        _insert(
-            self._data["definitions"],
-            name,
-            {
-                "inputs": list(inputs),
-                "outputs": list(outputs),
-                "parameters": dict(parameters or {}),
-                "initial_state": dict(initial_state or {}),
-                **kind,
-            },
-        )
+        definition = {
+            "inputs": list(inputs),
+            "outputs": list(outputs),
+            "parameters": dict(parameters or {}),
+            "initial_state": dict(initial_state or {}),
+            **kind,
+        }
+        _validate_routing_ports(name, definition)
+        _insert(self._data["definitions"], name, definition)
 
     def to_dict(self) -> dict:
         """Return a detached version-1 object suitable for interchange."""
@@ -240,6 +267,8 @@ class Diagram:
             or not isinstance(graph.get("connections"), list)
         ):
             raise ValueError("model requires definitions and a root graph")
+        for name, definition in data["definitions"].items():
+            _validate_routing_ports(name, definition)
         diagram = cls()
         diagram._data = copy.deepcopy(data)
         diagram.root = Graph._view(diagram._data["root"])

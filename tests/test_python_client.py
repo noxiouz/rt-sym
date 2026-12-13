@@ -104,6 +104,87 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_vector_feedback_uses_nested_lane_aliases_and_existing_scalar_reads(self):
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "vector_feedback.json")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "vector.json"
+            model.save(path)
+            self.assertEqual(Diagram.load(path).to_dict(), model.to_dict())
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            first = [("link", "bus[1]"), (("link", "pack"), "bus[1]"),
+                     (("link", "pack", "join"), "y[1]"), (("left", "lanes"), "y1"), (("right", "lanes"), "y1")]
+            second = [("link", "bus[2]"), (("link", "pack"), "bus[2]"),
+                      (("link", "pack", "join"), "y[2]"), (("left", "lanes"), "y2"), (("right", "lanes"), "y2")]
+            expected = [(3, -2), (2.5, 3), (3.25, 2.5), (3.875, 3.25), (4.6875, 3.875)]
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    run = client.create_run(model, 0.25, solver=solver)
+                    finished = run.advance(4)
+                    self.assertEqual(finished.state("integral", "x"), expected[-1][0])
+                    rows = run.observer().samples(signals=first + second).samples
+                    self.assertEqual([row.time for row in rows], [0, .25, .5, .75, 1])
+                    for row, (x, d) in zip(rows, expected):
+                        self.assertEqual([row.signal(path, port) for path, port in first], [x] * len(first))
+                        self.assertEqual([row.signal(path, port) for path, port in second], [d] * len(second))
+                    reset = run.restart()
+                    self.assertEqual((reset.signal("link", "bus[1]"), reset.signal("link", "bus[2]")), expected[0])
+                    self.assertEqual(run.advance(1).signal("link", "bus[2]"), 3)
+
+    def test_vector_factories_preserve_twelve_numeric_lanes_shuffled_on_disk(self):
+        model = Diagram()
+        model.add_mux("mux", width=12)
+        model.add_demux("demux", width=12)
+        model.root.add_instance("mux", "mux")
+        model.root.add_instance("demux", "demux")
+        model.root.connect(("mux", "y"), ("demux", "u"))
+        expected = [1, 2, 3, 4, 5, 2, 7, 8, 9, 10, 11, 12]
+        for index, number in enumerate(expected, 1):
+            source = f"source{number}"
+            if index != 6:
+                model.add_builtin(source, "constant", parameters={"value": number})
+                model.root.add_instance(source, source)
+            model.root.connect((source, "y"), ("mux", f"u{index}"))
+        data = model.to_dict()
+        data["definitions"]["mux"]["inputs"].reverse()
+        data["definitions"]["demux"]["outputs"].reverse()
+        data["root"]["connections"].reverse()
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(Diagram.from_dict(data), 0.25, solver="rk4")
+            run.advance(2)
+            observer = run.observer()
+            full = observer.samples().samples
+            selected = observer.samples(signals=[("mux", f"y[{i}]") for i in (2, 10, 12)]).samples
+            self.assertEqual(len(full), len(selected))
+            for values, projection in zip(full, selected):
+                self.assertEqual(values.time, projection.time)
+                for index, expected_value in enumerate(expected, 1):
+                    self.assertEqual(values.signal("mux", f"y[{index}]"), expected_value)
+                    self.assertEqual(values.signal("demux", f"y{index}"), expected_value)
+                self.assertEqual(len(projection.signals), 3)
+                self.assertEqual([projection.signal("mux", f"y[{i}]") for i in (2, 10, 12)], [2, 10, 12])
+
+    def test_vector_constructor_bounds_and_duplicate_import_keep_legacy_scalar_shapes(self):
+        for width in (True, 0, 1001, 2.5, "2"):
+            for factory in (Diagram().add_mux, Diagram().add_demux):
+                with self.assertRaisesRegex(ValueError, "width must be an integer"):
+                    factory("vector", width=width)
+        model = Diagram()
+        model.add_mux("mux")
+        model.add_demux("demux")
+        for block, field, port in [
+            ("mux", "inputs", "u1"), ("mux", "outputs", "y"),
+            ("demux", "inputs", "u"), ("demux", "outputs", "y2"),
+        ]:
+            malformed = model.to_dict()
+            malformed["definitions"][block][field].append(port)
+            with self.assertRaisesRegex(ValueError, rf"{block}.*repeats.*{port}"):
+                Diagram.from_dict(malformed)
+        with self.assertRaisesRegex(ValueError, "repeats input port"):
+            model.add_builtin("bad", "mux", inputs=["u1", "u1"])
+        model.add_builtin("legacy", "gain", inputs=["u","u"], outputs=["y","y"], parameters={"gain":1})
+        self.assertEqual(Diagram.from_dict(model.to_dict()).to_dict(), model.to_dict())
+
     def test_pid_named_states_and_paused_tuning_match_both_solvers(self):
         diagram = Diagram()
         diagram.add_builtin("source", "step", parameters={"before": 1, "after": 1, "time": 0.5})

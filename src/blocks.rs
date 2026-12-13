@@ -66,6 +66,8 @@ pub(crate) enum Operation {
     UnitDelay,
     TransferFunction,
     Pid,
+    Mux,
+    Demux,
     Integrator,
     Differentiator,
     Scope,
@@ -103,6 +105,8 @@ impl BuiltIn {
             "unit_delay" => Operation::UnitDelay,
             "transfer_function" => Operation::TransferFunction,
             "pid" => Operation::Pid,
+            "mux" => Operation::Mux,
+            "demux" => Operation::Demux,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
             "scope" => Operation::Scope,
@@ -327,6 +331,11 @@ impl Sample {
 
 impl BlockEvaluator for BuiltIn {
     fn output_inputs(&self, output: &str) -> Result<&BTreeSet<String>, BlockError> {
+        if matches!(self.operation, Operation::Mux | Operation::Demux) {
+            return Err(error(
+                "Mux and Demux are evaluated through a compiled diagram",
+            ));
+        }
         if output != "y" || matches!(self.operation, Operation::Scope) {
             return Err(error(format_args!("unknown output {output:?}")));
         }
@@ -336,6 +345,9 @@ impl BlockEvaluator for BuiltIn {
     fn output(&self, output: &str, values: &Evaluation<'_>) -> Result<f64, BlockError> {
         self.output_inputs(output)?;
         let result = match self.operation {
+            Operation::Mux | Operation::Demux => {
+                unreachable!("routing requires a compiled diagram")
+            }
             Operation::Scope => return Err(error("scope has no outputs")),
             Operation::Constant => self.parameters["value"],
             Operation::Step => {
@@ -426,7 +438,42 @@ impl Operation {
     }
 
     fn validate_declarations(self, name: &str, definition: &Definition) -> Result<(), BlockError> {
+        if matches!(self, Self::Mux | Self::Demux) {
+            let (lanes, prefix, side) = match self {
+                Self::Mux => {
+                    check_names(name, "outputs", definition.outputs.iter(), &["y"])?;
+                    (&definition.inputs, 'u', "inputs")
+                }
+                _ => {
+                    check_names(name, "inputs", definition.inputs.iter(), &["u"])?;
+                    (&definition.outputs, 'y', "outputs")
+                }
+            };
+            check_names(name, "parameters", definition.parameters.keys(), &[])?;
+            check_names(
+                name,
+                "continuous states",
+                definition.initial_state.keys(),
+                &[],
+            )?;
+            if lanes.is_empty() {
+                return Err(error(format_args!(
+                    "{name} requires at least one lane in its {side}"
+                )));
+            }
+            for lane in 1..=lanes.len() {
+                let expected = format!("{prefix}{lane}");
+                if !lanes.contains(&expected) {
+                    return Err(error(format_args!(
+                        "{name} requires contiguous {side} {prefix}1 through {prefix}{}; missing {expected:?}",
+                        lanes.len()
+                    )));
+                }
+            }
+            return Ok(());
+        }
         let (inputs, parameters, states): (&[&str], &[&str], &[&str]) = match self {
+            Self::Mux | Self::Demux => unreachable!("routing declarations were checked"),
             Self::Constant => (&[], &["value"], &[]),
             Self::Step => (&[], &["after", "before", "time"], &[]),
             Self::SignedSum => (&[], &[], &[]),

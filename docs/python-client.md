@@ -79,6 +79,8 @@ Add a Transfer Function definition with `diagram.add_transfer_function("filter",
 
 Add a filtered PID with `diagram.add_builtin("controller", "pid", inputs=["u"], parameters={"kp": 2, "ki": 1, "kd": 0.5, "tau": 0.5}, initial_state={"integral": 0, "filter": 0})`. Wire the error input to `u` and read the command at `y`. The gains may be signed finite values. The filter time constant `tau` is positive and measured in model seconds. With active filtering, use a step small relative to `tau` and the plant time constants, and compare with a smaller step. Read `integral` and `filter` through `Snapshot.state` and set instance initial values with the usual overrides.
 
+Use `diagram.add_mux("pack", width=2)` and `diagram.add_demux("unpack", width=2)` to define vector ports. The helpers accept widths from 1 to 1,000 and save ordered lane names as ordinary declarations. Connect the Mux output `y` to the Demux input `u` with one ordinary graph connection. The scalar ports are `u1`, `u2` on the Mux and `y1`, `y2` on the Demux. Bind the vector ports through subsystems with ordinary endpoints. A width-one vector still requires a compatible vector input or a flexible sink such as Scope.
+
 ## Control and observe a run
 
 ```python
@@ -140,6 +142,8 @@ matching = observer.sample_at_time(0.1, tolerance=1e-9, signals=selection)
 ```
 
 A cursor carries the trace position and generation. Pass the desired selection on each call. To load earlier history for a changed selection, start again with `observer.samples(signals=selection)`. Selected values belong to accepted samples, including when a paused parameter edit changes the live snapshot at the same time.
+
+Read an individual vector output lane with the existing scalar signal methods. For example, `sample.signal("pack", "y[2]")` reads the second lane, and `observer.samples(signals=[("pack", "y[2]")])` projects it. Exposed subsystem outputs use the same suffix at their own path, such as `("assembly", "bus[2]")`. A Demux output such as `y2` keeps its declared scalar name.
 
 HTTP command rejections raise `ServerError` with a `status` field. Connection failures raise `TransportError`. Invalid server responses raise `ProtocolError`. [Simulation HTTP API](http-api.md) documents the endpoint behavior.
 
