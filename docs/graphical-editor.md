@@ -220,6 +220,10 @@ Cancel, Escape, and invalid or unchanged forms preserve Undo, Redo, the retained
 
 ## Run from a draft
 
+Choose **Check diagram** to validate and compile the draft. If a required input is unwired or the diagram has an instantaneous loop, use the links in the result to select the reported ports. For vector ports, a link names the physical port and its lane. **Back** restores the previous diagram view. Checking keeps the current selection, Undo, Redo, signal pin, and retained Scope available. The result clears when the draft changes or you try to create a run.
+
+A successful check confirms that the draft compiles. **Create run** also checks the requested step and evaluates the initial state, where a numerical failure can still occur.
+
 Choose a step size and **Solver**, then select **Create run**. **Forward Euler** is selected initially. Choose **Runge–Kutta 4** to use the classical four-stage fixed-step solver. The server accepts the draft at time zero and reports the solver in the active run and trace panel. The choice stays with that run across continuation and restart. Saving the diagram saves its model configuration. Use **Start / continue** to request a step batch. The schematic remains visible. The block library is available when you return to the draft. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.
 
 The trace panel uses the read-only observer for accepted samples. Select signals and copy the zero-based sample index to compare values with Python. Pause before editing a runtime parameter on the selected block. The change applies to that qualified instance for this run and preserves the accepted trace. If the edit response is lost, the field is unconfirmed. Enter the desired value while paused to confirm it. **Restart** starts a new generation at time zero with the run's effective parameters and configured initial state.

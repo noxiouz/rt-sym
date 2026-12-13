@@ -2,13 +2,14 @@
 
 use crate::blocks::{
     validate_ordered_limits, validate_pid_tau, validate_sign, validate_sine_frequency, BlockError,
-    BlockEvaluator, BuiltIn, Operation, Values,
+    BlockEvaluator, BuiltIn, DiagnosticPort, DiagramDiagnostic, Operation, PortSide, Values,
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
 use crate::equations::{CompiledEquation, EquationInstance};
 use crate::{Definition, DefinitionKind, Document, Endpoint, Graph, Instance, SubsystemBindings};
 use std::collections::{btree_map, BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 mod plan;
@@ -146,13 +147,36 @@ impl Executable {
 
 impl Leaf {
     fn require_input(&self, input: &str) -> Result<usize, BlockError> {
+        self.require_declared_input(input, input, None)
+    }
+
+    fn require_declared_input(
+        &self,
+        input: &str,
+        port: &str,
+        lane: Option<NonZeroUsize>,
+    ) -> Result<usize, BlockError> {
         self.inputs.get(input).copied().ok_or_else(|| {
             BlockError::new(format!(
                 "unconnected required input {}",
                 qualify(&self.path, input)
             ))
+            .with_diagnostic(DiagramDiagnostic::MissingInput {
+                target: DiagnosticPort {
+                    path: self.path.clone(),
+                    side: PortSide::Inputs,
+                    port: port.to_owned(),
+                    lane,
+                },
+            })
         })
     }
+}
+
+#[derive(Debug)]
+struct RoutedDependency {
+    input: String,
+    vector_lane: Option<NonZeroUsize>,
 }
 
 #[derive(Debug)]
@@ -160,7 +184,8 @@ struct Output {
     name: Arc<QualifiedName>,
     leaf: usize,
     inputs: BTreeMap<String, usize>,
-    routing: Option<String>,
+    routing: Option<RoutedDependency>,
+    vector_lane: Option<NonZeroUsize>,
 }
 
 #[derive(Default)]
@@ -495,14 +520,21 @@ impl Compiler<'_> {
     fn lower(mut self) -> Result<CompiledDiagram, BlockError> {
         for output in &mut self.outputs {
             let leaf = &self.leaves[output.leaf];
-            let mut bind = |input: &String| -> Result<(), BlockError> {
+            let bind = |input: &String| -> Result<(), BlockError> {
                 output
                     .inputs
                     .insert(input.clone(), leaf.require_input(input)?);
                 Ok(())
             };
-            if let Some(input) = &output.routing {
-                bind(input)?;
+            if let Some(route) = &output.routing {
+                let declared = if route.vector_lane.is_some() {
+                    "u"
+                } else {
+                    &route.input
+                };
+                let slot =
+                    leaf.require_declared_input(&route.input, declared, route.vector_lane)?;
+                output.inputs.insert(route.input.clone(), slot);
             } else {
                 leaf.block
                     .evaluator()
@@ -747,6 +779,11 @@ impl Compiler<'_> {
             states,
         });
         let mut ports = Ports::default();
+        let demux_lanes = matches!(operation, Some(Operation::Demux)).then(|| {
+            (1..=definition.outputs.len())
+                .map(|lane| (format!("y{lane}"), NonZeroUsize::new(lane).unwrap()))
+                .collect::<BTreeMap<_, _>>()
+        });
         for name in &definition.outputs {
             let port = if matches!(operation, Some(Operation::Mux)) {
                 let slots = (0..definition.inputs.len())
@@ -754,15 +791,24 @@ impl Compiler<'_> {
                         self.add_output(
                             leaf,
                             qualify(path, &lane_name(name, index)),
-                            Some(format!("u{}", index + 1)),
+                            Some(RoutedDependency {
+                                input: format!("u{}", index + 1),
+                                vector_lane: None,
+                            }),
+                            NonZeroUsize::new(index + 1),
                         )
                     })
                     .collect::<Result<_, _>>()?;
                 OutputPort::Vector(slots)
             } else {
-                let route = matches!(operation, Some(Operation::Demux))
-                    .then(|| format!("u[{}]", &name[1..]));
-                OutputPort::Scalar(self.add_output(leaf, qualify(path, name), route)?)
+                let route = demux_lanes.as_ref().map(|lanes| {
+                    let lane = lanes[name];
+                    RoutedDependency {
+                        input: format!("u[{lane}]"),
+                        vector_lane: Some(lane),
+                    }
+                });
+                OutputPort::Scalar(self.add_output(leaf, qualify(path, name), route, None)?)
             };
             ports.outputs.insert(name.clone(), port);
         }
@@ -797,7 +843,8 @@ impl Compiler<'_> {
         &mut self,
         leaf: usize,
         name: QualifiedName,
-        routing: Option<String>,
+        routing: Option<RoutedDependency>,
+        vector_lane: Option<NonZeroUsize>,
     ) -> Result<usize, BlockError> {
         let slot = self.outputs.len();
         let name = self.register_signal(name, slot)?;
@@ -806,6 +853,7 @@ impl Compiler<'_> {
             leaf,
             inputs: BTreeMap::new(),
             routing,
+            vector_lane,
         });
         Ok(slot)
     }
@@ -875,7 +923,25 @@ fn cycle_error(outputs: &[Output], indegree: &[usize], mut slot: usize) -> Block
         .map(|&member| outputs[member].name.to_string())
         .collect::<Vec<_>>()
         .join(" -> ");
+    let targets = cycle
+        .iter()
+        .rev()
+        .map(|&member| {
+            let output = &outputs[member];
+            DiagnosticPort {
+                path: output.name.instance.clone(),
+                side: PortSide::Outputs,
+                port: if output.vector_lane.is_some() {
+                    "y".to_owned()
+                } else {
+                    output.name.member.clone()
+                },
+                lane: output.vector_lane,
+            }
+        })
+        .collect();
     BlockError::new(format!("instantaneous output cycle: {path}"))
+        .with_diagnostic(DiagramDiagnostic::InstantaneousCycle { targets })
 }
 
 fn qualify(path: &[String], name: &str) -> QualifiedName {
@@ -899,5 +965,5 @@ fn lane_name(port: &str, index: usize) -> String {
 }
 
 fn at(context: impl fmt::Display, error: BlockError) -> BlockError {
-    BlockError::new(format!("{context}: {error}"))
+    error.in_context(context)
 }

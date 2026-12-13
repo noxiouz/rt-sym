@@ -22,6 +22,7 @@
           <button type="button" id="undo" disabled>Undo</button>
           <button type="button" id="redo" disabled>Redo</button>
         </div>
+        <button type="button" id="check-diagram" aria-controls="diagram-check">Check diagram</button>
       </div>
       <form id="create-run" class="actions" method="post">
         <label for="step-size">Step (s)</label>
@@ -34,6 +35,10 @@
         <button type="submit" class="primary">Create run</button>
       </form>
     </div>
+    <section id="diagram-check" class="panel" aria-label="Diagram check" hidden>
+      <p id="diagram-check-status" role="status"></p>
+      <ul id="diagram-check-targets" aria-label="Diagnostic targets"></ul>
+    </section>
     <section id="run-tools" class="toolbar panel" aria-label="Run controls" hidden>
       <div class="actions">
         <strong id="run-title"></strong><span id="run-summary"></span>

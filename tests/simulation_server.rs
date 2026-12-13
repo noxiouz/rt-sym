@@ -58,6 +58,21 @@ impl Server {
         credential: Option<&str>,
         body: Option<Value>,
     ) -> (u16, Value) {
+        self.request_json_text(
+            method,
+            path,
+            credential,
+            body.map(|value| value.to_string()).as_deref(),
+        )
+    }
+
+    fn request_json_text(
+        &self,
+        method: &str,
+        path: &str,
+        credential: Option<&str>,
+        body: Option<&str>,
+    ) -> (u16, Value) {
         match &self.endpoint {
             Endpoint::Tcp(address) => {
                 let stream = TcpStream::connect_timeout(address, TIMEOUT).unwrap();
@@ -175,7 +190,7 @@ fn request(
     method: &str,
     path: &str,
     credential: Option<&str>,
-    body: Option<Value>,
+    body: Option<&str>,
 ) -> (u16, Value) {
     write!(
         stream,
@@ -185,8 +200,7 @@ fn request(
     if let Some(credential) = credential {
         write!(stream, "Authorization: Bearer {credential}\r\n").unwrap();
     }
-    let body = body.map(|value| value.to_string());
-    if let Some(body) = &body {
+    if let Some(body) = body {
         write!(
             stream,
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -195,7 +209,7 @@ fn request(
         .unwrap();
     }
     stream.write_all(b"\r\n").unwrap();
-    if let Some(body) = &body {
+    if let Some(body) = body {
         stream.write_all(body.as_bytes()).unwrap();
     }
     let mut response = String::new();
@@ -276,6 +290,107 @@ fn uploaded_layout_round_trips_without_affecting_accepted_samples() {
     assert_eq!(
         server.read(&with_layout, "samples"),
         server.read(&without_layout, "samples")
+    );
+}
+
+#[test]
+fn check_diagram_compiles_without_startup_or_allocating_a_run() {
+    let server = Server::launch();
+    let path = "/v1/diagrams/check";
+    let check = |model: &Value| server.request("POST", path, None, Some(json!({"model": model})));
+    let mut pilot: Value =
+        serde_json::from_str(include_str!("fixtures/native_pilot.json")).unwrap();
+    pilot["definitions"]["scope"] = json!({
+        "kind":"built_in","operation":"scope","inputs":["in1"],"outputs":[],"parameters":{},"initial_state":{}
+    });
+    pilot["root"]["instances"]["unwired scope"] =
+        json!({"definition":"scope","parameters":{},"initial_state":{}});
+    assert_eq!(check(&pilot), (200, json!({"valid": true})));
+    let mut overflow = integrator_model();
+    overflow["definitions"]["source"]["parameters"]["value"] = json!(1e308);
+    overflow["definitions"]["integrator"] = json!({
+        "kind":"built_in","operation":"gain","inputs":["u"],"outputs":["y"],
+        "parameters":{"gain":2},"initial_state":{}
+    });
+    assert_eq!(check(&overflow), (200, json!({"valid": true})));
+    let startup = server.request(
+        "POST",
+        "/v1/runs",
+        None,
+        Some(json!({"model":overflow,"step_size":0.001})),
+    );
+    assert_eq!(startup.0, 422);
+    assert!(startup.1["error"].as_str().unwrap().contains("non-finite"));
+    let first = server.create(pilot.clone(), 0.001);
+    assert_eq!(first.path, "/v1/runs/1");
+    let before = server.read(&first, "samples");
+    assert_eq!(check(&pilot), (200, json!({"valid": true})));
+    assert_eq!(server.read(&first, "samples"), before);
+    let second = server.create(pilot, 0.001);
+    assert_eq!(second.path, "/v1/runs/2");
+}
+
+#[test]
+fn check_diagram_returns_existing_error_text_and_optional_port_diagnostic() {
+    let server = Server::launch();
+    let path = "/v1/diagrams/check";
+    let check = |model: &Value| server.request("POST", path, None, Some(json!({"model": model})));
+    let create_error = |model: &Value| {
+        let (status, body) = server.request(
+            "POST",
+            "/v1/runs",
+            None,
+            Some(json!({"model":model,"step_size":0.001})),
+        );
+        assert_eq!(status, 422);
+        body
+    };
+    let mut model = integrator_model();
+    model["definitions"]["integrator"] = json!({
+        "kind":"built_in","operation":"signed_sum","inputs":["u[1]"],"outputs":["y"],
+        "parameters":{"u[1]":1},"initial_state":{}
+    });
+    model["root"]["connections"] = json!([]);
+    let (status, body) = check(&model);
+    assert_eq!(status, 422);
+    let message = r#"unconnected required input ["integral"]."u[1]""#;
+    assert_eq!(
+        body,
+        json!({
+            "error":message,"diagnostic":{"kind":"missing_input",
+                "target":{"path":["integral"],"side":"inputs","port":"u[1]"}}
+        })
+    );
+    assert_eq!(create_error(&model), json!({"error":message}));
+    model["root"]["connections"] = json!([{
+        "source":{"instance":"integral","port":"y"},
+        "destination":{"instance":"integral","port":"u[1]"}
+    }]);
+    let (status, body) = check(&model);
+    assert_eq!(status, 422);
+    assert_eq!(
+        body["diagnostic"],
+        json!({"kind":"instantaneous_cycle",
+        "targets":[{"path":["integral"],"side":"outputs","port":"y"}]})
+    );
+    assert_eq!(create_error(&model), json!({"error":body["error"]}));
+    model["root"]["connections"][0]["destination"]["port"] = json!("unknown");
+    let invalid = check(&model);
+    assert_eq!(invalid, (422, create_error(&model)));
+    for request in [
+        json!([model]),
+        json!({"draft": model}),
+        json!({"model": model, "step_size":1}),
+    ] {
+        assert_eq!(server.request("POST", path, None, Some(request)).0, 422);
+    }
+    assert_eq!(server.request("POST", path, None, None).0, 415);
+    assert_eq!(server.request("GET", path, None, None).0, 405);
+    assert_eq!(
+        server
+            .request_json_text("POST", path, None, Some(r#"{"model":"#))
+            .0,
+        400
     );
 }
 

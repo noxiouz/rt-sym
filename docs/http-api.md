@@ -89,6 +89,24 @@ jq -n --slurpfile model /tmp/rt-sym-integrator.json \
   -H 'Content-Type: application/json' -d @-
 ```
 
+## Check a diagram
+
+Send `POST /v1/diagrams/check` with `Content-Type: application/json` and a JSON object containing the version-1 `model`. The route needs no run credential. It validates and compiles the draft and returns HTTP 200 with `{"valid":true}`. It performs no startup evaluation, step-size checks, run registration, or sample acceptance.
+
+```sh
+jq -n --slurpfile model examples/dc_motor.json '{model: $model[0]}' |
+  curl -fsS "$base/v1/diagrams/check" -H 'Content-Type: application/json' -d @-
+```
+
+The first model or compiler error returns HTTP 422 with the same `error` text as run creation at the corresponding stage. An optional `diagnostic` object supplies a `kind` and port details.
+
+| Kind | Detail |
+| --- | --- |
+| `missing_input` | `target` points to the required input |
+| `instantaneous_cycle` | `targets` lists the outputs in one cycle in order |
+
+Each target contains a `path` array of exact instance IDs, a `side` of `inputs` or `outputs`, and the declared `port`. A lowered vector port also includes its one-based `lane`. For example, the first missing lane of a Demux reports `"port":"u","lane":1`. A scalar input literally named `u[1]` reports `"port":"u[1]"` alone. Malformed requests use the normal JSON request error statuses.
+
 ## Validate an equation definition
 
 Send `POST /v1/equations/validate` with `Content-Type: application/json`. The body contains the proposed version-1 draft as `model` and the exact definition ID as the string `definition`. This request needs no run credential.

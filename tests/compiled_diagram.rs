@@ -1,3 +1,4 @@
+use rt_sym::blocks::{DiagnosticPort, DiagramDiagnostic, PortSide};
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
 use rt_sym::run::Run;
 use rt_sym::solver::ForwardEuler;
@@ -332,13 +333,49 @@ fn report_real_instantaneous_cycle_without_downstream_dependents() {
             wire(("gain", "y"), ("a_downstream", "u")),
         ],
     );
-    let error = CompiledDiagram::compile(&load(definitions, root))
-        .unwrap_err()
-        .to_string();
+    let diagnostic = CompiledDiagram::compile(&load(definitions, root)).unwrap_err();
+    let error = diagnostic.to_string();
     assert!(error.contains("instantaneous output cycle"), "{error}");
     assert!(error.contains("[\"sum.dot\"].\"y\""), "{error}");
     assert!(error.contains("[\"gain\"].\"y\""), "{error}");
     assert!(!error.contains("a_downstream"), "{error}");
+    let Some(DiagramDiagnostic::InstantaneousCycle { targets }) = diagnostic.diagnostic() else {
+        panic!("expected cycle detail");
+    };
+    assert_eq!(targets.len(), 2);
+    for (target, name) in targets.iter().zip(["sum.dot", "gain"]) {
+        assert_eq!(target.path, [name]);
+        assert_eq!(target.side, PortSide::Outputs);
+        assert_eq!(target.port, "y");
+        assert_eq!(target.lane, None);
+    }
+}
+
+#[test]
+fn diagram_check_preserves_derivative_cycle_and_sample_capture_error_order() {
+    let definitions = json!({
+        "gain": builtin("gain", &["u"], json!({"gain": 1}), json!({})),
+        "delay": builtin("unit_delay", &["u"], json!({"initial": 0}), json!({})),
+        "integrator": builtin("integrator", &["u"], json!({}), json!({"x": 0})),
+    });
+    let mut instances = json!({"gain": instance("gain"), "unwired delay": instance("delay")});
+    let loop_wire = wire(("gain", "y"), ("gain", "u"));
+    let check = |instances| {
+        CompiledDiagram::compile(&load(
+            definitions.clone(),
+            graph(instances, vec![loop_wire.clone()]),
+        ))
+        .unwrap_err()
+    };
+    assert!(matches!(
+        check(instances.clone()).diagnostic(),
+        Some(DiagramDiagnostic::InstantaneousCycle { .. })
+    ));
+    instances["unwired derivative"] = instance("integrator");
+    assert_eq!(
+        check(instances).to_string(),
+        r#"unconnected required input ["unwired derivative"]."u""#
+    );
 }
 
 #[test]
@@ -364,26 +401,46 @@ fn report_recursive_subsystem_paths_separately_from_signal_cycles() {
 
 #[test]
 fn reject_missing_required_operands_and_malformed_executable_blocks() {
-    for (block, expected) in [
+    for (block, expected, port) in [
         (
             builtin("integrator", &["u"], json!({}), json!({"x": 0})),
             "unconnected required input [\"outer\", \"leaf\"].\"u\"",
+            Some("u"),
         ),
         (
             equation(&["in"], &["y"], json!({}), json!({"x": 0}), "x'=in\ny=x"),
             "unconnected required input [\"outer\", \"leaf\"].\"in\"",
+            Some("in"),
         ),
         (
             builtin("gain", &["u"], json!({"gain": 1}), json!({})),
             "unconnected required input [\"outer\", \"leaf\"].\"u\"",
+            Some("u"),
+        ),
+        (
+            builtin("unit_delay", &["u"], json!({"initial": 0}), json!({})),
+            "unconnected required input [\"outer\", \"leaf\"].\"u\"",
+            Some("u"),
+        ),
+        (
+            builtin(
+                "transport_delay",
+                &["u"],
+                json!({"delay": 1, "initial": 0}),
+                json!({}),
+            ),
+            "unconnected required input [\"outer\", \"leaf\"].\"u\"",
+            Some("u"),
         ),
         (
             builtin("opaque", &[], json!({}), json!({})),
             "unsupported built-in operation",
+            None,
         ),
         (
             builtin("gain", &["u"], json!({}), json!({})),
             "requires parameters",
+            None,
         ),
     ] {
         let outer = subsystem(
@@ -396,7 +453,20 @@ fn reject_missing_required_operands_and_malformed_executable_blocks() {
             json!({"outer": outer, "leaf": block}),
             graph(json!({"outer": instance("outer")}), vec![]),
         );
-        let error = CompiledDiagram::compile(&document).unwrap_err().to_string();
+        let error = CompiledDiagram::compile(&document).unwrap_err();
+        assert_eq!(
+            error.diagnostic(),
+            port.map(|port| DiagramDiagnostic::MissingInput {
+                target: DiagnosticPort {
+                    path: vec!["outer".into(), "leaf".into()],
+                    port: port.to_owned(),
+                    side: PortSide::Inputs,
+                    lane: None,
+                },
+            })
+            .as_ref()
+        );
+        let error = error.to_string();
         assert!(
             error.contains(expected) && error.contains("[\"outer\", \"leaf\"]"),
             "{error}"

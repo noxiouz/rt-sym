@@ -17,7 +17,7 @@ import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "./layout.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
-import { commitSubsystemFork, findTargets, occurrenceLabel as namePath, prepareSubsystemFork,
+import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel as namePath, prepareSubsystemFork,
   resolveTarget, revalidateView, sharedOccurrences, subsystemForkTarget } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 
@@ -34,6 +34,10 @@ const inspector = byId("inspector");
 const inspectorPanel = inspector.closest("aside");
 const workspace = inspectorPanel.parentElement;
 const monitor = byId("monitor");
+const checkDiagramButton = byId("check-diagram");
+const diagramCheckPanel = byId("diagram-check");
+const diagramCheckStatus = byId("diagram-check-status");
+const diagramCheckTargets = byId("diagram-check-targets");
 const scopeCount = byId("scope-count");
 const vectorWidth = byId("vector-width");
 const countFields = new Map([["channels", scopeCount], ["width", vectorWidth]]);
@@ -78,6 +82,7 @@ const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || i
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
 let draftRevision = 0;
+let diagramCheck = null;
 let openRequest = 0;
 let layouts = restoreLayouts(draft);
 let presentation = "full";
@@ -3392,6 +3397,7 @@ function invalidateScope(child) {
 
 function draftChanged(modelChanged, topologyChanged) {
   draftRevision += 1;
+  clearDiagramCheck();
   if (topologyChanged) clearPin();
   if (!modelChanged) return;
   pruneNavigation();
@@ -3727,7 +3733,12 @@ function renderInspector() {
   }
 }
 
-class RequestRejected extends Error {}
+class RequestRejected extends Error {
+  constructor(message, diagnostic) {
+    super(message);
+    this.diagnostic = diagnostic;
+  }
+}
 
 async function request(path, method = "GET", data, credential, signal) {
   const headers = { Accept: "application/json" };
@@ -3741,12 +3752,63 @@ async function request(path, method = "GET", data, credential, signal) {
   });
   if (response.status >= 400 && response.status < 500) {
     const body = await response.json().catch(() => ({}));
-    throw new RequestRejected(body.error || `HTTP ${response.status}`);
+    throw new RequestRejected(body.error || `HTTP ${response.status}`, body.diagnostic);
   }
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
   return body;
 }
+
+function clearDiagramCheck() {
+  if (!diagramCheck) return;
+  diagramCheck.controller.abort();
+  diagramCheck = null;
+  diagramCheckPanel.hidden = true;
+  diagramCheckStatus.textContent = "";
+  diagramCheckTargets.replaceChildren();
+}
+
+function currentDiagramCheck(check) {
+  return diagramCheck === check && draft === check.model && draftRevision === check.revision && canEdit();
+}
+
+function reportDiagramCheck(text, error = false) {
+  diagramCheckStatus.textContent = text;
+  diagramCheckStatus.toggleAttribute("data-error", error);
+}
+
+checkDiagramButton.addEventListener("click", async () => {
+  if (!canEdit() || editorDialogOpen()) return;
+  clearDiagramCheck();
+  const check = { model: draft, revision: draftRevision, controller: new AbortController() };
+  diagramCheck = check;
+  diagramCheckPanel.hidden = false;
+  reportDiagramCheck("Checking diagram…");
+  try {
+    const result = await request("/v1/diagrams/check", "POST", { model: check.model }, undefined, check.controller.signal);
+    if (!currentDiagramCheck(check)) return;
+    if (result?.valid !== true) throw new Error("The server did not confirm the diagram check.");
+    reportDiagramCheck("Diagram passed compilation.");
+  } catch (error) {
+    if (!currentDiagramCheck(check)) return;
+    reportDiagramCheck(error.message, true);
+    for (const target of diagramDiagnosticTargets(draft, error.diagnostic)) {
+      const item = element("li");
+      const control = button(`Go to ${signalLabel(target)}`, () => {
+        if (!currentDiagramCheck(check)) return;
+        if (!resolveTarget(draft, target)) {
+          clearDiagramCheck();
+          message("That diagnostic target is no longer available. Check the diagram again.", true);
+        } else if (!jumpTo(target)) message("Finish the current diagram action before jumping.", true);
+      });
+      if (target.lane !== undefined) {
+        control.append(" · ", element("span", `lane ${target.lane}`, "diagram-check-lane"));
+      }
+      item.append(control);
+      diagramCheckTargets.append(item);
+    }
+  }
+});
 
 function runRequest(current, action, method = "GET", data) {
   return request(`/v1/runs/${current.id}/${action}`, method, data, current.controller);
@@ -3782,6 +3844,7 @@ function updateRunControls() {
   byId("restart-run").disabled = busy;
   byId("return-draft").disabled = busy;
   byId("create-run").querySelector("button").disabled = busy;
+  checkDiagramButton.disabled = !canEdit();
   inspector.querySelectorAll(".runtime-parameter").forEach((field) => {
     field.disabled = busy || mode !== "paused";
   });
@@ -3847,9 +3910,11 @@ async function pollRun(current) {
   if (current === run) current.timer = setTimeout(() => pollRun(current), 240);
 }
 
+byId("create-run").addEventListener("invalid", clearDiagramCheck, true);
 byId("create-run").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!canEdit() || editorDialogOpen()) return;
+  clearDiagramCheck();
   cancelInsertion();
   cancelBlockDrag();
   cancelMarquee();

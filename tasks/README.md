@@ -4,10 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-### Subsystems and checking
-
-- [0055 · Check a diagram before creating a run](0055-check-diagram.md)
-
 ### Standalone models
 
 - [0056 · Export a standalone WebAssembly model](0056-webassembly-export.md)
@@ -76,6 +72,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0052 · Import a reusable block from a saved diagram](0052-import-saved-block.md)
 - [0053 · Make one subsystem placement independent](0053-independent-subsystem.md)
 - [0054 · Edit exposed subsystem ports and bindings](0054-subsystem-ports.md)
+- [0055 · Check a diagram before creating a run](0055-check-diagram.md)
 
 ## Writing a task
 

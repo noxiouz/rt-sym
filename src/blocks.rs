@@ -6,8 +6,10 @@ use crate::sampled_signal::{self, Table};
 use crate::sine;
 use crate::transfer::{evaluate_terms, TransferFunction};
 use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 pub type Values = BTreeMap<String, f64>;
@@ -28,18 +30,64 @@ pub trait BlockEvaluator {
     fn derivative(&self, state: &str, values: &Evaluation<'_>) -> Result<f64, BlockError>;
 }
 
+/// The block port identified by a diagram compilation failure.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct DiagnosticPort {
+    pub path: Vec<String>,
+    pub side: PortSide,
+    pub port: String,
+    /// The physical vector port's one-based lane, if applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortSide {
+    Inputs,
+    Outputs,
+}
+
+/// Diagram compiler detail with exact paths and declared ports.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DiagramDiagnostic {
+    MissingInput { target: DiagnosticPort },
+    InstantaneousCycle { targets: Vec<DiagnosticPort> },
+}
+
 #[derive(Debug)]
-pub struct BlockError(String);
+pub struct BlockError {
+    message: Box<str>,
+    diagnostic: Option<Box<DiagramDiagnostic>>,
+}
 
 impl BlockError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self {
+            message: message.into().into_boxed_str(),
+            diagnostic: None,
+        }
+    }
+
+    pub fn diagnostic(&self) -> Option<&DiagramDiagnostic> {
+        self.diagnostic.as_deref()
+    }
+
+    pub(crate) fn with_diagnostic(mut self, diagnostic: DiagramDiagnostic) -> Self {
+        self.diagnostic = Some(Box::new(diagnostic));
+        self
+    }
+
+    pub(crate) fn in_context(mut self, context: impl fmt::Display) -> Self {
+        self.message = format!("{context}: {}", self.message).into_boxed_str();
+        self
     }
 }
 
 impl fmt::Display for BlockError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 

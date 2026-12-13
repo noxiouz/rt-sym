@@ -5,7 +5,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use rt_sym::blocks::{validate_transfer_function, BlockError};
+use rt_sym::blocks::{validate_transfer_function, BlockError, DiagramDiagnostic};
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, SlotNames};
 use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
@@ -45,6 +45,7 @@ fn router() -> Router {
         .merge(editor::routes())
         .route("/v1/equations/validate", post(validate_equation))
         .route("/v1/transfer-functions/validate", post(validate_transfer))
+        .route("/v1/diagrams/check", post(check_diagram))
         .route("/v1/runs", post(create))
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
@@ -164,6 +165,37 @@ struct DefinitionValidation {
 #[derive(Serialize)]
 struct ValidationResult {
     valid: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiagramCheck {
+    model: Box<RawValue>,
+}
+
+async fn check_diagram(
+    request: Result<Json<JsonObject<DiagramCheck>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    #[derive(Serialize)]
+    struct CheckError<'a> {
+        error: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        diagnostic: Option<&'a DiagramDiagnostic>,
+    }
+
+    let Json(JsonObject(request)) = request.map_err(ApiError::json)?;
+    let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
+    Ok(match CompiledDiagram::compile(&document) {
+        Ok(_) => Json(ValidationResult { valid: true }).into_response(),
+        Err(error) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(CheckError {
+                error: error.to_string(),
+                diagnostic: error.diagnostic(),
+            }),
+        )
+            .into_response(),
+    })
 }
 
 async fn validate_equation(

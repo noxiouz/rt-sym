@@ -19,7 +19,7 @@ import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
-import { commitSubsystemFork, findTargets, occurrenceLabel, prepareSubsystemFork, resolveTarget,
+import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel, prepareSubsystemFork, resolveTarget,
   revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 
@@ -29,6 +29,31 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+test("diagram check targets use actual declared ports and exact paths independently of lanes", () => {
+  const model = emptyDocument();
+  const inner = { kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: { instances: { "split.with.dot": instance("demux"), "literal [A]": instance("literal") }, connections: [] },
+    bindings: { inputs: {}, outputs: {} } };
+  model.definitions = { branch: inner, demux: routingDefinition("demux", 2),
+    literal: { ...starters.signed_sum, inputs: ["u[1]"] } };
+  model.root.instances["Device / 1"] = instance("branch");
+  const routed = { path: ["Device / 1", "split.with.dot"], side: "inputs", port: "u", lane: 1 };
+  const literal = { path: ["Device / 1", "literal [A]"], side: "inputs", port: "u[1]" };
+  assert.deepEqual(diagramDiagnosticTargets(model, { kind: "missing_input", target: routed }), [routed]);
+  assert.deepEqual(diagramDiagnosticTargets(model, { kind: "missing_input", target: literal }), [{ ...literal, lane: undefined }]);
+  const physical = { ...routed, side: "outputs", port: "y2", lane: undefined };
+  const invalid = [
+    null, { ...routed, port: "u[1]" }, { ...routed, lane: 0 }, { ...routed, side: "outputs" },
+    { ...routed, path: ["Device / 1 / split.with.dot"] },
+    { ...routed, path: ["Device / 1"], kind: "graph" },
+  ];
+  for (const target of invalid) assert.deepEqual(diagramDiagnosticTargets(model, { kind: "missing_input", target }), []);
+  assert.deepEqual(diagramDiagnosticTargets(model, { kind: "instantaneous_cycle", targets: [physical, literal] }),
+    [physical]);
+  delete inner.graph.instances["split.with.dot"];
+  assert.deepEqual(diagramDiagnosticTargets(model, { kind: "missing_input", target: routed }), []);
+});
 
 const subsystem = (instances, inputs, outputs, connections = []) => ({
   kind: "subsystem", inputs: Object.keys(inputs), outputs: Object.keys(outputs), parameters: {}, initial_state: {},

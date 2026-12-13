@@ -31,6 +31,14 @@ label { font-size: .84rem; font-weight: 600; }
 :focus-visible, .file-button:focus-within { outline: 3px solid #ad5b24; outline-offset: 2px; }
 #message { min-height: 31px; padding-top: 5px; font-size: .83rem; color: var(--muted); overflow-wrap: anywhere; }
 #message[data-error] { color: #a73727; }
+#diagram-check { margin-top: 8px; padding: 9px 13px; overflow-wrap: anywhere; }
+#diagram-check-status { font-size: .85rem; color: var(--muted); max-height: 8rem; overflow: auto; }
+#diagram-check-status[data-error] { color: #a73727; }
+#diagram-check-targets { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 3px -3px -3px; padding: 3px; max-height: 8rem; overflow: auto; }
+#diagram-check-targets:empty { display: none; }
+#diagram-check-targets li { min-width: 0; max-width: 100%; }
+#diagram-check-targets button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.diagram-check-lane { white-space: nowrap; }
 .workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: 13px; align-items: start; }
 .workspace.inspecting { grid-template-columns: minmax(0,1fr) minmax(255px, 320px); }
 .drawing { overflow: hidden; }

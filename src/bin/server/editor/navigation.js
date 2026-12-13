@@ -32,6 +32,19 @@ export function resolveTarget(document, { path, kind, side, port }) {
   return kind === "graph" ? { graph, definition, definitionId, ancestors } : null;
 }
 
+export function diagramDiagnosticTargets(document, diagnostic) {
+  const missing = diagnostic?.kind === "missing_input";
+  const candidates = missing ? [diagnostic.target] : diagnostic?.kind === "instantaneous_cycle" ? diagnostic.targets : [];
+  if (!Array.isArray(candidates)) return [];
+  const side = missing ? "inputs" : "outputs";
+  return candidates.flatMap(target => {
+    if (!target || target.side !== side || typeof target.port !== "string"
+        || (target.lane !== undefined && (!Number.isSafeInteger(target.lane) || target.lane < 1))) return [];
+    const { path, port, lane } = target;
+    return resolveTarget(document, { path, side, port }) ? [{ path: [...path], side, port, lane }] : [];
+  });
+}
+
 export function revalidateView(document, view) {
   if (!resolveTarget(document, { kind: "graph", path: view.path })) return null;
   const selected = view.selected.filter((id) => resolveTarget(document, { path: [...view.path, id] }));

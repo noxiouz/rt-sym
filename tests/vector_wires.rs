@@ -1,3 +1,4 @@
+use rt_sym::blocks::{DiagramDiagnostic, PortSide};
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
 use rt_sym::run::Run;
 use rt_sym::solver::{ForwardEuler, RungeKutta4, Stepper};
@@ -190,6 +191,52 @@ fn scheduler_reports_only_the_lanes_in_actual_instantaneous_cycles() {
     assert!(
         !error.contains("gain") && !error.contains("y[1]"),
         "{error}"
+    );
+}
+
+#[test]
+fn diagram_diagnostics_identify_physical_vector_ports_without_parsing_error_labels() {
+    let mut model = stateless_feedback();
+    model["root"]["connections"][2]["source"]["port"] = json!("y2");
+    model["definitions"]["inner"] = json!({
+        "kind":"subsystem","inputs":[],"outputs":[],"parameters":{},"initial_state":{},
+        "graph":model["root"],"bindings":{"inputs":{},"outputs":{}}
+    });
+    let outer = "axis / A.17";
+    model["root"] = json!({"instances":{outer:instance("inner")},"connections":[]});
+    let error =
+        CompiledDiagram::compile(&Document::from_json(&model.to_string()).unwrap()).unwrap_err();
+    let Some(DiagramDiagnostic::InstantaneousCycle { targets }) = error.diagnostic() else {
+        panic!("expected loop ports");
+    };
+    assert_eq!(targets.len(), 3);
+    for (instance, port, lane) in [
+        ("pack", "y", Some(2)),
+        ("split", "y2", None),
+        ("gain", "y", None),
+    ] {
+        let target = targets
+            .iter()
+            .find(|target| target.path == [outer, instance])
+            .unwrap();
+        assert_eq!(target.port, port);
+        assert_eq!(target.side, PortSide::Outputs);
+        assert_eq!(target.lane.map(|lane| lane.get()), lane);
+    }
+    model["definitions"]["inner"]["graph"] =
+        json!({"instances":{"split [A]":instance("demux")},"connections":[]});
+    let error =
+        CompiledDiagram::compile(&Document::from_json(&model.to_string()).unwrap()).unwrap_err();
+    let Some(DiagramDiagnostic::MissingInput { target }) = error.diagnostic() else {
+        panic!("expected a missing physical input");
+    };
+    assert_eq!(target.path, [outer, "split [A]"]);
+    assert_eq!(target.port, "u");
+    assert_eq!(target.side, PortSide::Inputs);
+    assert_eq!(target.lane.unwrap().get(), 1);
+    assert_eq!(
+        error.to_string(),
+        r#"unconnected required input ["axis / A.17", "split [A]"]."u[1]""#
     );
 }
 

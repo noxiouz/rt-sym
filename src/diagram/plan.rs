@@ -249,7 +249,7 @@ impl Plan {
                         tau: parameter_slots["tau"],
                     })),
                     Operation::Mux | Operation::Demux => NumericOp::Read(Value::Signal(
-                        output.inputs[output.routing.as_ref().expect("routing input")],
+                        output.inputs[&output.routing.as_ref().expect("routing input").input],
                     )),
                     Operation::Scope => unreachable!("scope has no scheduled output"),
                 },
