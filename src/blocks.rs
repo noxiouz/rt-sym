@@ -1,6 +1,6 @@
 //! Scalar block evaluation for the pilot.
 
-use crate::delay::DelayHistory;
+use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -60,16 +60,10 @@ pub(crate) enum Operation {
     Saturation,
     DeadZone,
     TransportDelay,
+    UnitDelay,
     Integrator,
     Differentiator,
     Scope,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Sample {
-    time: f64,
-    input: f64,
-    pub(crate) output: f64,
 }
 
 impl BuiltIn {
@@ -97,6 +91,7 @@ impl BuiltIn {
             "saturation" => Operation::Saturation,
             "dead_zone" => Operation::DeadZone,
             "transport_delay" => Operation::TransportDelay,
+            "unit_delay" => Operation::UnitDelay,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
             "scope" => Operation::Scope,
@@ -226,12 +221,34 @@ impl BuiltIn {
         values: &Evaluation<'_>,
         restart: bool,
     ) -> Result<Option<Sample>, BlockError> {
-        if !matches!(self.operation, Operation::Differentiator) {
-            return Ok(None);
-        }
-        let time = finite_time(values.time)?;
         let previous = if restart { None } else { self.last_sample };
-        Sample::differentiate(time, previous, || value(values.inputs, "input", "u")).map(Some)
+        match self.operation {
+            Operation::Differentiator => {
+                let time = finite_time(values.time)?;
+                Sample::differentiate(time, previous, || value(values.inputs, "input", "u"))
+                    .map(Some)
+            }
+            Operation::UnitDelay => {
+                let time = finite_time(values.time)?;
+                if let Some(sample) = previous.filter(|sample| time == sample.time) {
+                    return Ok(Some(sample));
+                }
+                let output = self.unit_delay_output(time, previous)?;
+                let input = value(values.inputs, "input", "u")?;
+                Ok(Some(Sample::capture(previous, time, input, output)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn unit_delay_output(&self, time: f64, previous: Option<Sample>) -> Result<f64, BlockError> {
+        Sample::unit_delay_output(
+            previous,
+            time,
+            self.parameters["initial"],
+            SamplePhase::Endpoint,
+        )
+        .map_err(error)
     }
 }
 
@@ -305,6 +322,9 @@ impl BlockEvaluator for BuiltIn {
                 input - input.clamp(self.parameters["lower"], self.parameters["upper"])
             }
             Operation::TransportDelay => self.delay_output(finite_time(values.time)?)?,
+            Operation::UnitDelay => {
+                self.unit_delay_output(finite_time(values.time)?, self.last_sample)?
+            }
             Operation::Integrator => value(values.state, "state", "x")?,
             Operation::Differentiator => {
                 self.stage_sample(values, false)?
@@ -340,6 +360,7 @@ impl Operation {
             Self::Gain => (&["u"], &["gain"], &[]),
             Self::Saturation | Self::DeadZone => (&["u"], &["lower", "upper"], &[]),
             Self::TransportDelay => (&["u"], &["delay", "initial"], &[]),
+            Self::UnitDelay => (&["u"], &["initial"], &[]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
             Self::Scope => (&[], &[], &[]),

@@ -31,6 +31,8 @@ The optional `solver` string selects `euler` for forward Euler or `rk4` for clas
 
 If the model uses `transport_delay`, `step_size` must be at most the shortest effective `delay` in the expanded diagram. A larger step returns HTTP 422 with the qualified instance. The `delay` and `initial` parameters are fixed for the run. A paused controller request to change either through `POST /v1/runs/{run_id}/parameter` returns HTTP 422. Upstream edits enter delay history at the next accepted step. Restart replaces that history with a fresh time-zero sample.
 
+The `unit_delay` block returns the preceding accepted input and supports any valid step size. Its `initial` parameter is fixed for the run. A paused controller request to change it through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
+
 The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.
 
 ```sh

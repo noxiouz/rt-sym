@@ -1,10 +1,9 @@
 //! Compilation and evaluation of connected blocks and subsystem instances.
 
 use crate::blocks::{
-    validate_ordered_limits, validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation, Sample,
-    Values,
+    validate_ordered_limits, validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation, Values,
 };
-use crate::delay::{histories, DelayHistory};
+use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
 use crate::equations::{CompiledEquation, EquationInstance};
 use crate::{Definition, DefinitionKind, Document, Graph, Instance, SubsystemBindings};
 use std::collections::{btree_map, BTreeMap, BTreeSet};
@@ -74,7 +73,7 @@ struct ParameterGroup {
 enum ParameterRule {
     Finite,
     Signs,
-    FixedDelay,
+    Fixed(&'static str),
     OrderedLimits {
         operation: &'static str,
         lower: usize,
@@ -230,9 +229,9 @@ impl CompiledDiagram {
             match group.rule {
                 ParameterRule::Finite => {}
                 ParameterRule::Signs => validate_sign(&parameter.member, value)?,
-                ParameterRule::FixedDelay => return Err(BlockError::new(
-                    "transport_delay parameters are fixed for this run. Return to the draft and create a new run.",
-                )),
+                ParameterRule::Fixed(operation) => return Err(BlockError::new(format!(
+                    "{operation} parameters are fixed for this run. Return to the draft and create a new run."
+                ))),
                 ParameterRule::OrderedLimits {
                     operation,
                     lower,
@@ -253,7 +252,7 @@ impl CompiledDiagram {
         .map_err(|error| at(format_args!("parameter {parameter}"), error))?;
         let previous = std::mem::replace(&mut self.parameters[slot], value);
         let result = self
-            .evaluate_numeric(time, state, false)
+            .evaluate_numeric(time, state, false, SamplePhase::Endpoint)
             .map(|(snapshot, _)| snapshot);
         if result.is_err() {
             self.parameters[slot] = previous;
@@ -261,9 +260,10 @@ impl CompiledDiagram {
         result.map_err(|error| at(format_args!("parameter {parameter}"), error))
     }
 
-    /// Evaluate without changing any sampled history.
+    /// Preview the output at the supplied timestamp without changing sampled history.
+    /// A later timestamp previews the next Unit Delay output.
     pub fn evaluate(&self, time: f64, state: &[f64]) -> Result<Snapshot, BlockError> {
-        let (snapshot, _) = self.evaluate_numeric(time, state, false)?;
+        let (snapshot, _) = self.evaluate_numeric(time, state, false, SamplePhase::Endpoint)?;
         Ok(self.named_snapshot(snapshot))
     }
 
@@ -293,34 +293,49 @@ impl CompiledDiagram {
     }
 
     pub(crate) fn derivatives(&self, time: f64, state: &[f64]) -> Result<Vec<f64>, BlockError> {
-        let (snapshot, _) = self.evaluate_numeric(time, state, false)?;
+        let (snapshot, _) = self.evaluate_numeric(time, state, false, SamplePhase::Trial)?;
         Ok(snapshot.derivatives)
     }
 
-    pub(crate) fn check_delay_step(
-        &self,
-        requested: f64,
-        start: Option<f64>,
-    ) -> Result<(), BlockError> {
+    pub(crate) fn check_delay_step(&self, requested: f64) -> Result<(), BlockError> {
         if let Some((delay, name)) = &self.delay_limit {
             if requested > *delay {
                 return Err(BlockError::new(format!(
                     "output {name}: transport_delay delay {delay} is smaller than the requested step {requested}"
                 )));
             }
-            if let Some(time) = start {
-                match self.delay_history.first().and_then(DelayHistory::latest_time) {
-                    Some(accepted) if accepted == time => {}
-                    Some(accepted) => return Err(BlockError::new(format!(
-                        "output {name}: step start {time} must equal the last accepted delay time {accepted}"
-                    ))),
-                    None => return Err(BlockError::new(format!(
-                        "output {name}: initialize transport delay with restart or sample acceptance before advancing"
-                    ))),
-                }
-            }
         }
         Ok(())
+    }
+
+    pub(crate) fn check_sample_start(&self, time: f64) -> Result<(), BlockError> {
+        // Both delay histories advance at the same accepted boundary.
+        let (name, accepted, operation) = if let Some((_, name)) = &self.delay_limit {
+            (
+                name,
+                self.delay_history
+                    .first()
+                    .and_then(DelayHistory::latest_time),
+                "transport delay",
+            )
+        } else if let Some(capture) = self.plan.units.first() {
+            (
+                &capture.name,
+                self.history[capture.history].map(|sample| sample.time),
+                "unit delay",
+            )
+        } else {
+            return Ok(());
+        };
+        match accepted {
+            Some(accepted) if accepted == time => Ok(()),
+            Some(accepted) => Err(BlockError::new(format!(
+                "output {name}: step start {time} must equal the last accepted delay time {accepted}"
+            ))),
+            None => Err(BlockError::new(format!(
+                "output {name}: initialize {operation} with restart or sample acceptance before advancing"
+            ))),
+        }
     }
 
     pub(crate) fn commit(
@@ -329,7 +344,8 @@ impl CompiledDiagram {
         state: &[f64],
         restart: bool,
     ) -> Result<NumericSnapshot, BlockError> {
-        let (snapshot, history) = self.evaluate_numeric(time, state, restart)?;
+        let (snapshot, history) =
+            self.evaluate_numeric(time, state, restart, SamplePhase::Endpoint)?;
         if !self.plan.delays.is_empty() {
             if restart || self.delay_history.is_empty() {
                 let mut fresh = histories(self.plan.delays.len())
@@ -355,6 +371,7 @@ impl CompiledDiagram {
         time: f64,
         state: &[f64],
         restart: bool,
+        phase: SamplePhase,
     ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
         if !time.is_finite() {
             return Err(BlockError::new("non-finite diagram evaluation time"));
@@ -383,6 +400,7 @@ impl CompiledDiagram {
             &self.parameters,
             (!restart).then_some(self.history.as_slice()),
             if restart { &[] } else { &self.delay_history },
+            phase,
         )
     }
 }
@@ -437,7 +455,8 @@ impl Compiler<'_> {
             let rule = match &leaf.block {
                 Executable::BuiltIn(block) => match block.resolved_operation().0 {
                     Operation::SignedSum => ParameterRule::Signs,
-                    Operation::TransportDelay => ParameterRule::FixedDelay,
+                    Operation::TransportDelay => ParameterRule::Fixed("transport_delay"),
+                    Operation::UnitDelay => ParameterRule::Fixed("unit_delay"),
                     operation => match operation.ordered_limits_name() {
                         Some(operation) => ParameterRule::OrderedLimits {
                             operation,

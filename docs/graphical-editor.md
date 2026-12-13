@@ -20,6 +20,8 @@ Use **Dead Zone** to ignore a band of input values and return the excursion beyo
 
 Choose **Transport Delay** in the Block library and place it on the schematic. Wire the signal to `u` and connect `y` to the next block or a Scope. The starter uses a `delay` of 1 model second and an `initial` output of 0. Set effective values in the draft inspector. Choose a run step no greater than the shortest delay in the diagram. The output stays at `initial` until the delay first reaches the run start. It then follows the accepted input history, with linear interpolation between samples. Both fields are read-only during the run. Use **Return to draft** to change them. **Restart** starts a fresh history with the same settings and samples the current input at time zero.
 
+Choose **Unit Delay** (`z⁻¹`) to pass the input from the preceding accepted step. Wire the signal to `u` and use `y` in a feedback loop or a Scope. The starter outputs `initial = 0` at startup and restart. To change that value, set a definition default or an instance override in the draft inspector. The field is read-only during the run. When you edit an upstream parameter while paused, the value already captured at that timestamp still feeds the next output.
+
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
 ```sh

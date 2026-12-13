@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "definitions": {
+    "unit_delay": {
+      "kind": "built_in", "operation": "unit_delay", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"initial": 0}, "initial_state": {}
+    },
+    "gain": {
+      "kind": "built_in", "operation": "gain", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"gain": 2}, "initial_state": {}
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 0}
+    },
+    "memory": {
+      "kind": "subsystem", "inputs": ["u"], "outputs": ["y"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"lag": {"definition": "unit_delay", "parameters": {"initial": 1}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"u": [{"instance": "lag", "port": "u"}]},
+        "outputs": {"y": {"instance": "lag", "port": "y"}}
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "gain": {"definition": "gain", "parameters": {}, "initial_state": {}},
+      "memory": {"definition": "memory", "parameters": {}, "initial_state": {}},
+      "plant": {"definition": "integrator", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "gain", "port": "y"}, "destination": {"instance": "memory", "port": "u"}},
+      {"source": {"instance": "memory", "port": "y"}, "destination": {"instance": "gain", "port": "u"}},
+      {"source": {"instance": "memory", "port": "y"}, "destination": {"instance": "plant", "port": "u"}}
+    ]
+  }
+}

@@ -40,6 +40,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0028 · Add the Saturation block](0028-saturation-block.md)
 - [0029 · Add the Dead Zone block](0029-dead-zone-block.md)
 - [0030 · Add the Transport Delay block](0030-transport-delay-block.md)
+- [0031 · Add the Unit Delay block](0031-unit-delay-block.md)
 
 ## Writing a task
 

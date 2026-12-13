@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "fixtures/unit_delay_models.rs"]
+mod unit_delay_models;
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -102,6 +105,102 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
                 .collect()
         })
         .collect()
+}
+
+#[test]
+fn native_unit_delay_preserves_held_trials_captures_and_retries_across_step_sizes() {
+    for (mode, document, steps) in [
+        (
+            "feedback",
+            Document::from_json(unit_delay_models::FEEDBACK).unwrap(),
+            vec![0.25, 0.125, 0.5],
+        ),
+        (
+            "guarded",
+            unit_delay_models::guarded_feedback(),
+            vec![0.25, 0.125, 0.5],
+        ),
+        (
+            "decay",
+            Document::from_json(unit_delay_models::DECAY).unwrap(),
+            vec![0.5, 0.5],
+        ),
+        (
+            "mixed",
+            unit_delay_models::mixed_feedback(),
+            vec![0.25, 0.125, 0.5, 0.5],
+        ),
+    ] {
+        let root = Scratch::new();
+        let library = export_native(&document, root.0.join("export")).unwrap();
+        let samples = rows(&run_moved_artifact(
+            &root.0,
+            &library,
+            "tests/fixtures/native_unit_delay.c",
+            &[mode],
+        ));
+        let delayed = if mode == "decay" {
+            named(&["lag"], "y")
+        } else {
+            named(&["memory", "lag"], "y")
+        };
+        let solvers: [&dyn Stepper; 2] = [&ForwardEuler, &RungeKutta4];
+        let solvers = if mode == "guarded" {
+            &solvers[1..]
+        } else {
+            &solvers[..]
+        };
+        assert_eq!(samples.len(), solvers.len() * (steps.len() + 1));
+        for (solver, stepper) in solvers.iter().enumerate() {
+            let mut diagram = CompiledDiagram::compile(&document).unwrap();
+            let x = diagram.state_slot(&named(&["plant"], "x")).unwrap();
+            let mut time = 0.0;
+            let mut state = diagram.initial_state().to_vec();
+            let mut accepted = diagram.restart(time, &state).unwrap();
+            for (index, row) in samples[solver * (steps.len() + 1)..]
+                .iter()
+                .take(steps.len() + 1)
+                .enumerate()
+            {
+                assert_eq!(
+                    row[..3],
+                    [time, accepted.signals[&delayed], state[x]],
+                    "{mode}"
+                );
+                match mode {
+                    "decay" => {
+                        let last = if solver == 0 { 0.5 } else { 233.0 / 384.0 };
+                        assert!((row[1] - [0.0, 1.0, last][index]).abs() < 1e-12);
+                    }
+                    "mixed" => {
+                        assert_eq!(
+                            row[3..],
+                            [
+                                accepted.signals[&named(&["transport"], "y")],
+                                accepted.signals[&named(&["rate"], "y")],
+                            ]
+                        );
+                        assert_eq!(row[3], [-2.0, -2.0, -2.0, -2.0, 4.0][index]);
+                    }
+                    _ => {
+                        assert_eq!(
+                            row[..],
+                            [
+                                [0.0, 1.0, 0.0],
+                                [0.25, 2.0, 0.25],
+                                [0.375, 4.0, 0.5],
+                                [0.875, 8.0, 2.5],
+                            ][index]
+                        );
+                    }
+                }
+                if let Some(&step) = steps.get(index) {
+                    let next = advance(&mut diagram, *stepper, time, &state, step).unwrap();
+                    (time, state, accepted) = (next.time, next.state, next.snapshot);
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -863,6 +863,7 @@ const blockMarks = new Map([
   ["saturation", { path: "M2 18H7L17 4H22" }],
   ["dead_zone", { path: "M2 18L8 11H16L22 4", label: "Dead Zone" }],
   ["transport_delay", { path: "M2 10H5V3H11V10H15M8 21H11V14H17V21H22", label: "Transport Delay" }],
+  ["unit_delay", { text: "z⁻¹", label: "Unit Delay" }],
   ["integrator", { text: "∫" }],
   ["differentiator", { text: "d/dt", compact: true }],
 ]);
@@ -1256,7 +1257,8 @@ function renderInspector() {
     inspector.append(element("h3", "Live block values"), live);
     updateSelectedLive();
     if (definition.kind !== "subsystem" && Object.keys(definition.parameters).length) {
-      const fixed = definition.kind === "built_in" && definition.operation === "transport_delay";
+      const fixed = definition.kind === "built_in"
+        && ["transport_delay", "unit_delay"].includes(definition.operation);
       const help = fixed
         ? "Return to the draft and create a new run to change these values."
         : "Pause to edit this instance.";

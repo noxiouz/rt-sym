@@ -173,6 +173,15 @@ fn generate(diagram: &CompiledDiagram) -> String {
         )
         .unwrap();
     }
+    source.push_str("];\nconst UNIT_CAPTURES: &[UnitCapture] = &[\n");
+    for capture in &diagram.plan.units {
+        writeln!(
+            source,
+            "    UnitCapture {{ history: {}, input: {}, output: {} }},",
+            capture.history, capture.input, capture.output
+        )
+        .unwrap();
+    }
     source.push_str("];\n");
     writeln!(
         source,
@@ -185,7 +194,7 @@ fn generate(diagram: &CompiledDiagram) -> String {
 
     source.push_str(
         "#[allow(unused_variables)]\nfn evaluate_model(time: f64, state: &[f64], \
-         history: &[Option<Sample>], delays: &[DelayHistory], endpoint: &mut Endpoint) -> Result<(), i32> {\n",
+         history: &[Option<Sample>], delays: &[DelayHistory], phase: SamplePhase, endpoint: &mut Endpoint) -> Result<(), i32> {\n",
     );
     for output in &diagram.plan.outputs {
         write_assignment(
@@ -292,6 +301,9 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
             initial,
         } => {
             writeln!(source, "    {destination} = match delays.get({history}) {{ Some(history) => history.output(time, PARAMETERS[{delay}], PARAMETERS[{initial}]).map_err(|_| NUMERICAL_ERROR)?, None => PARAMETERS[{initial}] }};").unwrap();
+        }
+        NumericOp::UnitDelay { history, initial } => {
+            writeln!(source, "    {destination} = Sample::unit_delay_output(history[{history}], time, PARAMETERS[{initial}], phase).map_err(|_| NUMERICAL_ERROR)?;").unwrap();
         }
         NumericOp::Expression { instructions, .. } => {
             write_expression(source, instructions, destination)

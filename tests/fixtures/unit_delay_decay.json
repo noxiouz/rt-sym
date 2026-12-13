@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "definitions": {
+    "unit_delay": {
+      "kind": "built_in", "operation": "unit_delay", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"initial": 0}, "initial_state": {}
+    },
+    "decay": {
+      "kind": "equation", "source": "x' = -x\ny = x", "inputs": [], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 1}
+    }
+  },
+  "root": {
+    "instances": {
+      "lag": {"definition": "unit_delay", "parameters": {}, "initial_state": {}},
+      "plant": {"definition": "decay", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "plant", "port": "y"}, "destination": {"instance": "lag", "port": "u"}}
+    ]
+  }
+}

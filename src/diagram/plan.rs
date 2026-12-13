@@ -4,8 +4,8 @@ use super::{
     at, qualify, Executable, Leaf, NumericSnapshot, Output, ParameterGroup, QualifiedName,
     SlotNames,
 };
-use crate::blocks::{finite_result, BlockError, Operation, Sample};
-use crate::delay::DelayHistory;
+use crate::blocks::{finite_result, BlockError, Operation};
+use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,6 +16,7 @@ pub(super) struct Plan {
     pub derivatives: Vec<Assignment>,
     pub history_count: usize,
     pub delays: Vec<DelayCapture>,
+    pub units: Vec<UnitCapture>,
     stack_size: usize,
 }
 
@@ -24,6 +25,14 @@ pub(super) struct DelayCapture {
     pub input: usize,
     pub output: usize,
     pub delay: usize,
+    pub name: Arc<QualifiedName>,
+}
+
+#[derive(Debug)]
+pub(super) struct UnitCapture {
+    pub history: usize,
+    pub input: usize,
+    pub output: usize,
     pub name: Arc<QualifiedName>,
 }
 
@@ -73,6 +82,10 @@ pub(super) enum NumericOp {
         delay: usize,
         initial: usize,
     },
+    UnitDelay {
+        history: usize,
+        initial: usize,
+    },
     Expression {
         definition: Arc<str>,
         line: usize,
@@ -101,6 +114,7 @@ impl Plan {
             derivatives: Vec::with_capacity(names.states.len()),
             history_count: 0,
             delays: Vec::new(),
+            units: Vec::new(),
             stack_size: 0,
         };
         for slot in order {
@@ -158,6 +172,20 @@ impl Plan {
                         NumericOp::TransportDelay {
                             history,
                             delay,
+                            initial: parameter_slots["initial"],
+                        }
+                    }
+                    Operation::UnitDelay => {
+                        let history = plan.history_count;
+                        plan.history_count += 1;
+                        plan.units.push(UnitCapture {
+                            history,
+                            input: leaf.require_input("u")?,
+                            output: slot,
+                            name: Arc::clone(&output.name),
+                        });
+                        NumericOp::UnitDelay {
+                            history,
                             initial: parameter_slots["initial"],
                         }
                     }
@@ -245,6 +273,7 @@ impl Plan {
         parameters: &[f64],
         previous: Option<&[Option<Sample>]>,
         delays: &[DelayHistory],
+        phase: SamplePhase,
     ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
         let mut evaluation = Evaluation {
             time,
@@ -252,6 +281,7 @@ impl Plan {
             parameters,
             previous,
             delays,
+            phase,
             signals: vec![0.0; self.outputs.len()],
             staged: vec![None; self.history_count],
             stack: Vec::with_capacity(self.stack_size),
@@ -263,6 +293,16 @@ impl Plan {
         for derivative in &self.derivatives {
             derivatives[derivative.slot] =
                 derivative.evaluate(&mut evaluation, Target::Derivative)?;
+        }
+        if phase == SamplePhase::Endpoint {
+            for capture in &self.units {
+                evaluation.staged[capture.history] = Some(Sample::capture(
+                    previous.and_then(|samples| samples[capture.history]),
+                    time,
+                    evaluation.signals[capture.input],
+                    evaluation.signals[capture.output],
+                ));
+            }
         }
         Ok((
             NumericSnapshot {
@@ -308,6 +348,7 @@ struct Evaluation<'a> {
     parameters: &'a [f64],
     previous: Option<&'a [Option<Sample>]>,
     delays: &'a [DelayHistory],
+    phase: SamplePhase,
     signals: Vec<f64>,
     staged: Vec<Option<Sample>>,
     stack: Vec<f64>,
@@ -399,6 +440,13 @@ impl Assignment {
                     None => Ok(initial),
                 }
             }
+            NumericOp::UnitDelay { history, initial } => Sample::unit_delay_output(
+                frame.previous.and_then(|samples| samples[*history]),
+                frame.time,
+                parameters[*initial],
+                frame.phase,
+            )
+            .map_err(|error| BlockError::new(error.to_string())),
             NumericOp::Expression {
                 definition,
                 line,

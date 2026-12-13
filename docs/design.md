@@ -53,6 +53,7 @@ An executable version-1 built-in definition names one of the operations below. E
 | `integrator` | `u` | None | `x` | Current state `x`, with state derivative `x' = u` |
 | `differentiator` | `u` | None | None | Backward difference over accepted samples |
 | `transport_delay` | `u` | `delay`, `initial` | None | Interpolate accepted inputs at model time `t - delay` |
+| `unit_delay` | `u` | `initial` | None | Input at the previous accepted step, or `initial` at startup |
 | `scope` | One or more named inputs, each of which can be left unwired | None | None | None |
 
 The signed sum, gain, saturation, dead zone, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
@@ -86,6 +87,10 @@ For example, pause on the accepted sample at 1 s with a constant input of 0, the
 Transport Delay returns the configured `initial` value when the delayed lookup time `t - delay` falls before the run start. Starting at the run start plus `delay`, it reads its accepted input samples at the delayed model time, interpolating linearly between them. The starter uses a delay of 1 s and initial value 0. The delay must be finite, positive, and at least the requested step. This lets Euler and RK4 use the accepted history throughout the step, including in feedback paths. Both parameters are fixed for a run. Return to the draft to change them. [Transport Delay block](../tasks/0030-transport-delay-block.md)
 
 The block records its input after the full graph accepts a sample, and restart seeds a fresh history. Trial evaluations and failed steps leave committed history intact. Retain the samples in the trailing delay interval and an earlier sample when needed to bracket the next query.
+
+### Unit Delay
+
+Unit Delay outputs its configured `initial` value at startup and restart, and then the input from the preceding accepted sample. Its output is held through every solver rate trial of a step, including the RK4 trial at the endpoint. The final accepted endpoint publishes the next output and captures the input for the following step. The starter uses `initial = 0`. The initial value is fixed for the run. [Unit Delay block](../tasks/0031-unit-delay-block.md)
 
 ## Running an experiment
 
@@ -127,7 +132,7 @@ In the pilot, the load's position output reads its current state. At each step t
 
 A cycle of outputs that depend on current inputs creates simultaneous equations. With a sum `e = r - y` and a gain `y = 2*e`, the same-time values at `r = 3` are `e = 1` and `y = 2`. The pilot detects this cycle when compiling the diagram and reports the sum and gain before integration starts.
 
-A sample delay block is future work. An author would insert one explicitly to model an output that takes the previous sample's input and uses a configured initial value at the first sample. Inserting a delay in the sum and gain loop would change its equations and response.
+A Unit Delay can break an instantaneous dependency in a feedback loop by passing the previous accepted input. Inserting it into the sum and gain loop gives a recurrence that advances at each accepted step. Transport Delay describes a lag in model seconds and can also break the instantaneous dependency.
 
 ### Compiled diagrams
 
@@ -135,7 +140,7 @@ Compilation resolves subsystem connections to their internal blocks and preserve
 
 The CPU evaluator compiles built-in operations and equation operands to numeric slots before stepping. It uses qualified names for model validation, parameter edits, diagnostics, and observation. The server records accepted output values by slot and uses the compiled names when serving full or selected trace reads. [Compiled evaluator task](../tasks/0018-compiled-numeric-slots.md)
 
-At a supplied time and state snapshot, the compiled diagram computes outputs in dependency order, then computes all state derivatives from that same snapshot. Candidate evaluation leaves sampled history unchanged. Accepting a sample commits differentiator and transport-delay history after the entire graph succeeds. Restart uses fresh sampled history and commits it after the same checks.
+At a supplied time and state snapshot, the compiled diagram computes outputs in dependency order, then computes all state derivatives from that same snapshot. Candidate evaluation leaves sampled history unchanged. Accepting a sample commits differentiator and delay history after the entire graph succeeds. Restart uses fresh sampled history and commits it after the same checks.
 
 ## Standalone execution
 

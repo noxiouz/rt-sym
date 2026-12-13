@@ -3,6 +3,51 @@
 use std::collections::{TryReserveError, VecDeque};
 use std::fmt;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SamplePhase {
+    Trial,
+    Endpoint,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sample {
+    pub(crate) time: f64,
+    pub(crate) input: f64,
+    pub(crate) output: f64,
+}
+
+impl Sample {
+    pub(crate) fn unit_delay_output(
+        previous: Option<Self>,
+        time: f64,
+        initial: f64,
+        phase: SamplePhase,
+    ) -> Result<f64, DelayError> {
+        match previous {
+            None => Ok(initial),
+            Some(sample) if time < sample.time => Err(DelayError::EarlierTime {
+                time,
+                accepted: sample.time,
+            }),
+            // k4 and the final endpoint can have the same time. Only the
+            // endpoint sees the previous input become the new held output.
+            Some(sample) if time == sample.time || phase == SamplePhase::Trial => Ok(sample.output),
+            Some(sample) => Ok(sample.input),
+        }
+    }
+
+    pub(crate) fn capture(previous: Option<Self>, time: f64, input: f64, output: f64) -> Self {
+        match previous {
+            Some(sample) if time == sample.time => sample,
+            _ => Self {
+                time,
+                input,
+                output,
+            },
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum DelayError {
     EarlierTime { time: f64, accepted: f64 },

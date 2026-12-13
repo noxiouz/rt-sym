@@ -104,6 +104,53 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_unit_delay_paused_feedback_uses_the_accepted_input_and_restarts_fresh(self):
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "unit_delay_feedback.json")
+        delay = ("memory", "lag")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    run = client.create_run(model, 0.25, solver=solver)
+                    first = run.advance(1)
+                    self.assertEqual((first.time, first.signal(delay, "y"), first.state("plant", "x")),
+                                     (0.25, 2, 0.25))
+                    run.pause()
+                    edited = run.edit_parameter("gain", "gain", 3)
+                    self.assertEqual((edited.signal(delay, "y"), edited.signal("gain", "y")), (2, 6))
+                    with self.assertRaisesRegex(ServerError, r'memory.*lag.*fixed for this run.*Return to the draft') as error:
+                        run.edit_parameter(delay, "initial", 3)
+                    self.assertEqual(error.exception.status, 422)
+                    self.assertEqual(run.snapshot(), edited)
+                    for position in [0.75, 1.75]:
+                        self.assertEqual(run.advance(1).state("plant", "x"), position)
+                    selection = [(delay, "y"), ("gain", "y"), ("plant", "y")]
+                    samples = run.observer().samples(signals=selection).samples
+                    self.assertEqual([s.time for s in samples], [0, 0.25, 0.5, 0.75])
+                    self.assertEqual([s.signal(delay, "y") for s in samples], [1, 2, 4, 12])
+                    self.assertEqual([s.signal("gain", "y") for s in samples], [2, 4, 12, 36])
+                    self.assertEqual([s.signal("plant", "y") for s in samples], [0, 0.25, 0.75, 1.75])
+                    restart = run.restart()
+                    self.assertEqual((restart.time, restart.generation, restart.sample_count), (0, 1, 1))
+                    self.assertEqual((restart.signal(delay, "y"), restart.signal("gain", "y")), (1, 3))
+                    run.advance(2)
+                    samples = run.observer().samples(signals=selection).samples
+                    self.assertEqual([s.signal(delay, "y") for s in samples], [1, 3, 9])
+
+    def test_unit_delay_captures_the_accepted_weighted_state(self):
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "unit_delay_decay.json")
+        with server() as endpoint:
+            for solver, last in [("euler", 0.5), ("rk4", 233 / 384)]:
+                with self.subTest(solver=solver):
+                    run = Client(base_url=endpoint).create_run(model, 0.5, solver=solver)
+                    first = run.advance(1)
+                    run.advance(1)
+                    samples = run.observer().samples(signals=[("lag", "y")]).samples
+                    self.assertEqual([s.time for s in samples], [0, 0.5, 1])
+                    self.assertEqual([s.signal("lag", "y") for s in samples[:2]], [0, 1])
+                    self.assertEqual(samples[-1].signal("lag", "y"), first.state("plant", "x"))
+                    self.assertAlmostEqual(samples[-1].signal("lag", "y"), last, delta=1e-12)
+
     def test_transport_delay_ramp_through_a_resolved_subsystem_with_both_solvers(self):
         model = Diagram.load(ROOT / "tests" / "fixtures" / "transport_delay.json")
         lag = ("actuator", "lag")

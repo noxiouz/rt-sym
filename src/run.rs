@@ -79,7 +79,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
     ) -> Result<Self, BlockError> {
         step_endpoint(0.0, step_size)?;
-        diagram.check_delay_step(step_size, None)?;
+        diagram.check_delay_step(step_size)?;
         let state = diagram.initial_state().to_vec();
         let initial = diagram.commit(0.0, &state, true)?;
         let live = record(&diagram, initial);

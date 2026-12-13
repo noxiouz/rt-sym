@@ -3,7 +3,7 @@
 
 use std::mem;
 use std::slice;
-use delay::{histories, DelayHistory};
+use delay::{histories, DelayHistory, Sample, SamplePhase};
 
 const OK: i32 = 0;
 const INVALID_ARGUMENT: i32 = 1;
@@ -44,13 +44,6 @@ impl Bytes {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Sample {
-    time: f64,
-    input: f64,
-    output: f64,
-}
-
 struct Endpoint {
     signals: Vec<f64>,
     rates: Vec<f64>,
@@ -61,6 +54,12 @@ struct DelayCapture {
     input: usize,
     output: usize,
     delay: usize,
+}
+
+struct UnitCapture {
+    history: usize,
+    input: usize,
+    output: usize,
 }
 
 pub struct Model {
@@ -105,13 +104,22 @@ fn evaluate(
     state: &[f64],
     history: &[Option<Sample>],
     delays: &[DelayHistory],
+    phase: SamplePhase,
 ) -> Result<Endpoint, i32> {
     let mut endpoint = Endpoint {
         signals: vec![0.0; SIGNAL_COUNT],
         rates: vec![0.0; INITIAL_STATE.len()],
         history: vec![None; HISTORY_COUNT],
     };
-    evaluate_model(time, state, history, delays, &mut endpoint)?;
+    evaluate_model(time, state, history, delays, phase, &mut endpoint)?;
+    if phase == SamplePhase::Endpoint {
+        for capture in UNIT_CAPTURES {
+            endpoint.history[capture.history] = Some(Sample::capture(
+                history[capture.history], time, endpoint.signals[capture.input],
+                endpoint.signals[capture.output],
+            ));
+        }
+    }
     Ok(endpoint)
 }
 
@@ -150,7 +158,7 @@ pub unsafe extern "C" fn rt_sym_create_with_solver(solver: u32, out: *mut *mut M
     }
     let time = 0.0;
     let state = INITIAL_STATE.to_vec();
-    let endpoint = match evaluate(time, &state, &vec![None; HISTORY_COUNT], &[]) {
+    let endpoint = match evaluate(time, &state, &vec![None; HISTORY_COUNT], &[], SamplePhase::Endpoint) {
         Ok(endpoint) => endpoint,
         Err(status) => return status,
     };
@@ -201,7 +209,7 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
         SOLVER_RK4 => rk4::candidate(
             model.time, time, elapsed, &model.state,
             |trial_time, trial_state| {
-                evaluate(trial_time, trial_state, &model.endpoint.history, &model.delays)
+                evaluate(trial_time, trial_state, &model.endpoint.history, &model.delays, SamplePhase::Trial)
                     .map(|trial| trial.rates)
             },
             |_| NUMERICAL_ERROR,
@@ -212,7 +220,7 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
         Ok(state) => state,
         Err(status) => return status,
     };
-    let endpoint = match evaluate(time, &state, &model.endpoint.history, &model.delays) {
+    let endpoint = match evaluate(time, &state, &model.endpoint.history, &model.delays, SamplePhase::Endpoint) {
         Ok(endpoint) => endpoint,
         Err(status) => return status,
     };

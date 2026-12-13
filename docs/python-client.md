@@ -73,6 +73,8 @@ Add a Dead Zone definition with `diagram.add_builtin("zone", "dead_zone", inputs
 
 Add a Transport Delay definition with `diagram.add_builtin("lag", "transport_delay", inputs=["u"], parameters={"delay": 0.375, "initial": 0})`. Wire the input to `u` and read the output at `y`. The finite positive `delay` is in model seconds. The finite `initial` value is the output until that duration elapses. The first delayed boundary returns the input sampled at startup. Later outputs use accepted input samples, with linear interpolation for a fractional lookback. Set `step_size` at or below every effective delay, for example 0.25 s with the definition above.
 
+Add a Unit Delay definition with `diagram.add_builtin("previous", "unit_delay", inputs=["u"], parameters={"initial": 0})`. Wire `u` and read `y`. The finite `initial` value is the output at startup and restart. Each later accepted sample outputs the input captured at the preceding sample. You can set `initial` on the definition or as an instance override.
+
 ## Control and observe a run
 
 ```python
@@ -101,6 +103,8 @@ Use `pause` to stop at an accepted boundary. An edit changes the live observatio
 When editing a Saturation or Dead Zone limit, the server checks the proposed value against the other effective limit on that instance. For example, to move `[-1, 1]` to `[2, 3]`, edit `upper` to 3 before editing `lower` to 2. If a Dead Zone output overflows, the server rejects the edit or step and preserves the prior observation.
 
 Transport Delay's `delay` and `initial` are fixed at run creation. To change them, edit the diagram and create a new run. If you edit an upstream parameter while paused, the changed input enters the delay history at the next accepted step. Restart clears the history and captures the upstream input at time zero using the current parameter values.
+
+Unit Delay's `initial` is also fixed at creation. A paused upstream edit preserves the input already captured at that timestamp. The next accepted endpoint captures its input using the edited upstream parameters. Restart restores the initial output and captures a fresh input at time zero.
 
 `run.observer()` returns a read-only handle. To attach from another process or transport, share its `run_id` and `credential` and call `other_client.observer(run_id, credential)`. Use `client.controller(run_id, credential)` to reconnect with an existing controller credential. The server enforces the credential's role. `observer.model()` returns the uploaded diagram, including its original configuration.
 
