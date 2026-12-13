@@ -1,6 +1,7 @@
 import {
-  availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries,
-  equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
+  availableName, canBindEquipment, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries,
+  equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
+  indexObservation, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementY, laneNames, numericText,
   layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
@@ -69,6 +70,7 @@ let retainedObserver = null;
 const scopeWindows = new Map();
 const invalidatedScopeWindows = new WeakSet();
 let busy = false;
+let messageRevision = 0;
 let fileName = "diagram.json";
 let portElements = new Map();
 let wirePorts = new Map();
@@ -141,6 +143,7 @@ function button(text, action) {
 function message(text, error = false) {
   byId("message").textContent = text;
   byId("message").toggleAttribute("data-error", error);
+  return ++messageRevision;
 }
 
 function graphAt(path) {
@@ -987,7 +990,7 @@ const focusedIdentity = (target) => {
 function showIdentity(control = identityTarget) {
   identityTarget = control;
   if (!control || !surface.contains(control)
-      || (presentation !== "compact" && !control.closest(".block")?.dataset.equipmentTag)) {
+      || (presentation !== "compact" && !control.closest(".block")?.matches("[data-equipment-tag], [data-equipment-status]"))) {
     identity.hidden = true;
     return;
   }
@@ -1231,12 +1234,15 @@ document.addEventListener("pointercancel", (event) => {
   if (wireDrag?.pointerId === event.pointerId) wireDrag = null;
 });
 
-function describePort(control, tag = control.closest(".block")?.dataset.equipmentTag) {
+const equipmentDescription = ({ equipmentTag: tag, equipmentStatus: status }) =>
+  `${tag ? `, tag ${tag}` : ""}${status ? `, ${status}` : ""}`;
+
+function describePort(control) {
   const { instance, port, shapeDetail } = control.dataset;
-  const detail = shapeDetail ?? "";
-  if (presentation === "full" && !tag) control.title = port + detail;
+  const detail = equipmentDescription(control.closest(".block")?.dataset ?? {});
+  if (presentation === "full" && !detail) control.title = port + shapeDetail;
   else control.removeAttribute("title");
-  control.setAttribute("aria-label", `${instance} ${control.classList.contains("out") ? "output" : "input"} ${port}${detail}${tag ? `, tag ${tag}` : ""}`);
+  control.setAttribute("aria-label", `${instance} ${control.classList.contains("out") ? "output" : "input"} ${port}${shapeDetail}${detail}`);
 }
 
 function setPortShape(control, side, id, definitionId, name) {
@@ -1745,6 +1751,16 @@ const equipmentMarks = {
   gate_valve: { path: "M1 11H4M20 11H23M4 6L20 16V6L4 16ZM12 11V2M8.5 2H15.5" },
 };
 
+const equipmentStateMarks = {
+  Open: "M17 17L19.5 19.5L23.5 14.5",
+  Closed: "M17.5 14.5L22.5 19.5M22.5 14.5L17.5 19.5",
+  "Partly open": "M17 20L23 14",
+  Running: "M17.5 14L23 17.5L17.5 21Z",
+  Stopped: "M17.5 15H22.5V20H17.5Z",
+  Unknown: "M17.5 15C17.5 12.5 22 12.5 22 15C22 16.5 20 16.5 20 17.8M20 20V21",
+  Stale: "M20 13.5V17.5L23 19M16.5 17.5a3.5 3.5 0 1 1 7 0a3.5 3.5 0 1 1-7 0",
+};
+
 function blockIcon(definition, compact = false) {
   const symbol = compact ? equipmentSymbol(definition) : "";
   const mark = equipmentMarks[symbol] || (definition.kind === "built_in" && blockMarks.get(definition.operation))
@@ -1765,6 +1781,10 @@ function blockIcon(definition, compact = false) {
     text.textContent = mark.text;
     icon.append(text);
   }
+  if (symbol) {
+    icon.append(svg("circle", { cx: 20, cy: 17.5, r: 4.8, class: "equipment-state-background" }),
+      svg("path", { class: "equipment-state-mark" }));
+  }
   return icon;
 }
 
@@ -1780,9 +1800,56 @@ function blockType(definition, id) {
   return row;
 }
 
+function bindingAvailable(definitionId, binding) {
+  return canBindEquipment(draft.definitions[definitionId], binding, (member) =>
+    shapeFor(definitionId, "outputs", member));
+}
+
+function equipmentStatus(definitionId, path) {
+  const definition = draft.definitions[definitionId];
+  const symbol = equipmentSymbol(definition);
+  if (!symbol) return "";
+  const binding = equipmentBinding(definition);
+  if (!run || !binding || !bindingAvailable(definitionId, binding)) return "Unknown";
+  if (run.equipmentStale || run.restartPending) return "Stale";
+  return equipmentReading(symbol, run.readings?.[binding.kind].get(observationKey(path, binding.member)));
+}
+
+function showEquipmentState(block, status, appearanceChanged = false) {
+  if (status === (block.dataset.equipmentStatus ?? "") && !appearanceChanged) return;
+  if (status) block.dataset.equipmentStatus = status;
+  else delete block.dataset.equipmentStatus;
+  const name = block.querySelector(".block-name");
+  name.querySelector(".equipment-state-mark")?.setAttribute("d", equipmentStateMarks[status]);
+  const detail = equipmentDescription(block.dataset);
+  if (presentation === "compact" || detail) {
+    name.removeAttribute("title");
+    name.setAttribute("aria-label", block.dataset.instance + detail);
+  } else {
+    name.removeAttribute("aria-label");
+    name.title = block.dataset.instance;
+  }
+  for (const port of block.querySelectorAll(".port")) describePort(port);
+}
+
+function updateEquipmentStates() {
+  const { graph } = currentGraph();
+  for (const block of byId("blocks").children) {
+    if (!block.dataset.equipmentStatus) continue;
+    const id = block.dataset.instance;
+    showEquipmentState(block, equipmentStatus(graph.instances[id].definition, [...scope, id]));
+  }
+  const field = byId("equipment-state");
+  const chosen = singleSelection();
+  if (field && chosen !== null) {
+    const status = equipmentStatus(graph.instances[chosen].definition, [...scope, chosen]);
+    if (field.textContent !== status) field.textContent = status;
+  }
+  if (identityTarget) showIdentity();
+}
+
 function showBlockAppearance(block, id, instance, definition) {
   const tag = equipmentTag(instance);
-  const previous = block.dataset.equipmentTag ?? "";
   if (tag) block.dataset.equipmentTag = tag;
   else delete block.dataset.equipmentTag;
   const name = block.querySelector(".block-name");
@@ -1796,14 +1863,7 @@ function showBlockAppearance(block, id, instance, definition) {
     }
     name.querySelector(".compact-name").textContent = tag || id;
   }
-  if (presentation === "compact" || tag) {
-    name.removeAttribute("title");
-    name.setAttribute("aria-label", tag ? `${id}, tag ${tag}` : id);
-  } else {
-    name.removeAttribute("aria-label");
-    name.title = id;
-  }
-  if (tag !== previous) for (const port of block.querySelectorAll(".port")) describePort(port, tag);
+  showEquipmentState(block, equipmentStatus(instance.definition, [...scope, id]), true);
 }
 
 function blockElement(id, instance, position) {
@@ -2311,9 +2371,8 @@ function updateSelectedLive() {
   const { graph } = currentGraph();
   const definition = draft.definitions[graph.instances[chosen].definition];
   const path = [...scope, chosen];
-  const read = (records, target, member) =>
-    records.find((record) => record.member === member && samePath(record.instance, target))?.value;
-  const snapshot = run.snapshot;
+  const read = (index, target, member) => index?.get(observationKey(target, member));
+  const { output, state } = run.readings ?? {};
   values.replaceChildren();
   function item(label, value) {
     values.append(element("dt", label), element("dd", numericText(value)));
@@ -2322,21 +2381,21 @@ function updateSelectedLive() {
     const source = driver(scope, chosen, port);
     if (typeof source?.shape === "number") {
       laneNames(source.member, source.shape).forEach((member, index) =>
-        item(`Input ${identifierLabel(port)} lane ${index + 1}`, read(snapshot.signals, source.path, member)));
+        item(`Input ${identifierLabel(port)} lane ${index + 1}`, read(output, source.path, member)));
     } else {
-      item(`Input ${port}`, source ? read(snapshot.signals, source.path, source.member) : undefined);
+      item(`Input ${port}`, source ? read(output, source.path, source.member) : undefined);
     }
   }
   for (const port of portNames(definition, "outputs")) {
     const shape = shapeFor(graph.instances[chosen].definition, "outputs", port);
     if (typeof shape === "number") {
       laneNames(port, shape).forEach((member, index) =>
-        item(`Output ${identifierLabel(port)} lane ${index + 1}`, read(snapshot.signals, path, member)));
+        item(`Output ${identifierLabel(port)} lane ${index + 1}`, read(output, path, member)));
     } else {
-      item(`Output ${port}`, read(snapshot.signals, path, port));
+      item(`Output ${port}`, read(output, path, port));
     }
   }
-  for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(snapshot.state, path, name));
+  for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(state, path, name));
 }
 
 function showSampledSignalSummary(instance, definition) {
@@ -2366,11 +2425,19 @@ function showSampledSignalSummary(instance, definition) {
 function appearanceFields(id, instance, definition) {
   const symbol = equipmentSymbol(definition);
   const tag = equipmentTag(instance);
+  const caption = ({ kind, member }) => `${kind === "output" ? "Output" : "State"} ${identifierLabel(member)}`;
   inspector.append(element("h3", "Appearance"));
   if (run) {
-    const values = element("dl", undefined, "live-values");
+    const values = element("dl", undefined, "live-values equipment-values");
     values.append(element("dt", "Equipment symbol"), element("dd", equipmentSymbols.get(symbol) ?? "Default"),
       element("dt", "Equipment tag"), element("dd", tag || "—"));
+    if (symbol) {
+      const binding = equipmentBinding(definition);
+      const status = element("dd", equipmentStatus(instance.definition, [...scope, id]));
+      status.id = "equipment-state";
+      values.append(element("dt", "State source"), element("dd", binding ? caption(binding) : "Unbound"));
+      values.append(element("dt", "Equipment state"), status);
+    }
     inspector.append(values);
     return;
   }
@@ -2381,7 +2448,7 @@ function appearanceFields(id, instance, definition) {
     for (const block of byId("blocks").children) {
       const name = block.dataset.instance;
       const placed = graph.instances[name];
-      if (field === "symbol" ? placed.definition === instance.definition : name === id) {
+      if (owner === definition ? placed.definition === instance.definition : name === id) {
         showBlockAppearance(block, name, placed, definition);
       }
     }
@@ -2405,6 +2472,9 @@ function appearanceFields(id, instance, definition) {
     }
     if (value === previous) return;
     apply(definition, "symbol", value, "change equipment symbol");
+    if (value && !previous) fillBindings();
+    bindingLabel.hidden = statusLabel.hidden = !value;
+    status.textContent = equipmentStatus(instance.definition, [...scope, id]);
     message("Updated the shared equipment symbol.");
   });
   const tagField = element("input");
@@ -2447,6 +2517,56 @@ function appearanceFields(id, instance, definition) {
     label.append(control);
     inspector.append(label);
   }
+  const bindingLabel = element("label", "State source", "inspect-value");
+  const bindingField = element("select");
+  bindingField.id = "equipment-binding";
+  const options = new Map();
+  const valueOf = ({ kind, member }) => JSON.stringify([kind, member]);
+  const addBinding = (binding, missing = false) => {
+    const option = element("option", binding ? `${caption(binding)}${missing ? " (unavailable)" : ""}` : "Unbound");
+    option.value = binding ? valueOf(binding) : "";
+    options.set(option.value, binding);
+    bindingField.append(option);
+  };
+  function fillBindings() {
+    options.clear();
+    bindingField.replaceChildren();
+    addBinding(null);
+    for (const member of portNames(definition, "outputs")) {
+      if (shapeFor(instance.definition, "outputs", member) === "scalar") addBinding({ kind: "output", member });
+    }
+    if (definition.kind !== "subsystem") {
+      for (const member of Object.keys(definition.initial_state).sort()) addBinding({ kind: "state", member });
+    }
+    const binding = equipmentBinding(definition);
+    if (binding && !options.has(valueOf(binding))) addBinding(binding, true);
+    bindingField.value = binding ? valueOf(binding) : "";
+  }
+  if (symbol) fillBindings();
+  bindingField.addEventListener("change", () => {
+    const previous = equipmentBinding(definition);
+    const previousValue = previous ? valueOf(previous) : "";
+    const value = bindingField.value;
+    if (!canEdit() || !equipmentSymbol(definition) || !options.has(value)) {
+      bindingField.value = previousValue;
+      return;
+    }
+    if (value === previousValue) return;
+    const next = options.get(value);
+    if (next && !bindingAvailable(instance.definition, next)) {
+      bindingField.value = previousValue;
+      return;
+    }
+    apply(definition, "binding", next, "change equipment state source");
+    message("Updated the shared equipment state source.");
+  });
+  const statusLabel = element("p", "Equipment state · ");
+  const status = element("span", equipmentStatus(instance.definition, [...scope, id]));
+  status.id = "equipment-state";
+  bindingLabel.hidden = statusLabel.hidden = !symbol;
+  bindingLabel.append(bindingField);
+  statusLabel.append(status);
+  inspector.append(bindingLabel, statusLabel);
 }
 
 function renderInspector() {
@@ -2598,6 +2718,32 @@ function updateRunControls() {
   });
 }
 
+function markEquipmentStale(current) {
+  clearTimeout(current.equipmentTimer);
+  current.equipmentTimer = null;
+  current.equipmentStale = true;
+  updateEquipmentStates();
+}
+
+function confirmEquipment(current, snapshot) {
+  clearTimeout(current.equipmentTimer);
+  current.equipmentTimer = null;
+  current.readings = indexObservation(snapshot);
+  current.equipmentStale = false;
+  current.restartPending = false;
+  if (snapshot.mode === "running") {
+    const deadline = performance.now() + 2000;
+    function checkDeadline() {
+      if (current !== run || current.snapshot !== snapshot) return;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) markEquipmentStale(current);
+      else current.equipmentTimer = setTimeout(checkDeadline, remaining);
+    }
+    current.equipmentTimer = setTimeout(checkDeadline, 2000);
+  }
+  updateEquipmentStates();
+}
+
 function updateSnapshot(snapshot) {
   const restarted = run.snapshot.generation !== snapshot.generation;
   run.snapshot = snapshot;
@@ -2609,8 +2755,11 @@ function updateSnapshot(snapshot) {
     option.value === (snapshot.solver ?? "euler"))?.text ?? snapshot.solver;
   byId("run-summary").textContent =
     `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation} · ${solver}`;
+  if (run.readFailureNotice === messageRevision) message("");
+  run.readFailureNotice = undefined;
   if (snapshot.failure) message(snapshot.failure, true);
   updateRunControls();
+  confirmEquipment(run, snapshot);
   updateSelectedLive();
 }
 
@@ -2621,7 +2770,10 @@ async function pollRun(current) {
     const snapshot = await runRequest(current, "snapshot");
     if (current === run && revision === current.revision && !busy) updateSnapshot(snapshot);
   } catch (error) {
-    if (current === run && revision === current.revision && !busy) message(`${error.message} Retrying…`, true);
+    if (current === run && revision === current.revision && !busy) {
+      markEquipmentStale(current);
+      current.readFailureNotice = message(`${error.message} Retrying…`, true);
+    }
   }
   if (current === run) current.timer = setTimeout(() => pollRun(current), 240);
 }
@@ -2646,6 +2798,7 @@ byId("create-run").addEventListener("submit", async (event) => {
     const current = {
       id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
       snapshot: null, revision: 0, parameters: new Map(), unconfirmed: new Set(), timer: null,
+      readings: null, equipmentTimer: null, equipmentStale: false, restartPending: false,
     };
     current.snapshot = await runRequest(current, "snapshot");
     retainedObserver = null;
@@ -2670,14 +2823,23 @@ async function command(action, data, success, failure) {
   const current = run;
   current.revision += 1;
   busy = true;
+  if (action === "restart") {
+    current.restartPending = true;
+    updateEquipmentStates();
+  }
   updateRunControls();
+  let confirmed = false;
   try {
     const snapshot = await runRequest(current, action, "POST", data);
     updateSnapshot(snapshot);
+    confirmed = true;
     message(action === "parameter" ? "Updated this run's parameter." : "");
     if (success) success(snapshot);
     return true;
   } catch (error) {
+    current.restartPending = false;
+    if (!confirmed && !(error instanceof RequestRejected)) markEquipmentStale(current);
+    else if (action === "restart") updateEquipmentStates();
     message(error.message, true);
     if (failure) failure(error);
     return false;
@@ -2704,6 +2866,7 @@ byId("return-draft").addEventListener("click", () => {
     const previous = run;
     run = null;
     clearTimeout(previous.timer);
+    clearTimeout(previous.equipmentTimer);
     previous.controller = "";
     retainedObserver = {
       id: previous.id, credential: previous.observer, generation: snapshot.generation,

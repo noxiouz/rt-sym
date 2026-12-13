@@ -30,7 +30,7 @@ A signal pin follows an exact output through subsystem aliases and bindings to i
 
 Compact diagrams can show a pump or gate-valve symbol for a shared definition and a short tag for each placement. Full instance IDs remain available on the diagram and through Find. The saved appearance leaves executable fields and observations intact. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md)
 
-Planned live equipment appearance will let a definition bind a valve's opening or a pump's running flag so each instance shows its own state from the current run observation. [Live equipment states](../tasks/0046-live-symbol-states.md)
+A shared equipment definition can bind a scalar output or continuous state. Each placement reads its own value from the editor's current observation, including an exposed scalar output on a subsystem. Compact draws distinct states in the existing icon space. A confirmed pause keeps the last reading. A failed read, an uncertain command outcome, or two seconds without confirmation while running marks the state stale until the next confirmed observation. [Live equipment states](../tasks/0046-live-symbol-states.md)
 
 The editor can undo and redo the last 50 completed changes to the current draft, including model edits and block movements. New and Open start a new history when they replace the draft. The history is local to the editor session. [Draft undo and redo](../tasks/0022-draft-undo-redo.md)
 

@@ -24,6 +24,37 @@ export const equipmentTag = (instance) => equipmentTagValue(instance.appearance?
 export const equipmentSymbol = (definition) =>
   equipmentSymbols.has(definition.appearance?.symbol) ? definition.appearance.symbol : "";
 
+export function equipmentBinding(definition) {
+  const binding = definition.appearance?.binding;
+  return object(binding) && (binding.kind === "output" || binding.kind === "state")
+    && typeof binding.member === "string" ? binding : null;
+}
+
+export function canBindEquipment(definition, binding, outputShape) {
+  return binding.kind === "output"
+    ? definition.outputs.includes(binding.member) && outputShape(binding.member) === "scalar"
+    : definition.kind !== "subsystem" && Object.hasOwn(definition.initial_state, binding.member);
+}
+
+export const observationKey = (path, member) => JSON.stringify([path, member]);
+
+export function indexObservation(snapshot) {
+  function index(records) {
+    const values = new Map();
+    for (const { instance, member, value } of records) {
+      if (Number.isFinite(value)) values.set(observationKey(instance, member), value);
+    }
+    return values;
+  }
+  return { output: index(snapshot.signals), state: index(snapshot.state) };
+}
+
+export function equipmentReading(symbol, value) {
+  if (!Number.isFinite(value) || value < 0 || value > 1) return "Unknown";
+  if (symbol === "gate_valve") return value === 0 ? "Closed" : value === 1 ? "Open" : "Partly open";
+  return value === 0 ? "Stopped" : value === 1 ? "Running" : "Unknown";
+}
+
 export function setAppearance(item, field, value) {
   const appearance = object(item.appearance) ? { ...item.appearance } : {};
   if (value) appearance[field] = value;
@@ -511,6 +542,7 @@ export function readDocument(text) {
       throw new Error(`Invalid source for definition ${JSON.stringify(id)}.`);
     }
     checkAppearance(definition, "symbol", equipmentSymbol);
+    checkAppearance(definition, "binding", equipmentBinding);
     if (definition.kind === "built_in" && ["mux", "demux"].includes(definition.operation)) {
       for (const [field, side] of [["inputs", "input"], ["outputs", "output"]]) {
         const seen = new Set();

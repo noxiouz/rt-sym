@@ -92,6 +92,14 @@ Grouping carries the tags on the moved blocks. Pasted blocks use their existing 
 
 **Save JSON** stores the optional symbol as `appearance.symbol` on the definition (`pump` or `gate_valve`) and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections, and calculations intact.
 
+### Live equipment states
+
+Choose a symbol and use **State source** in the draft inspector to bind it to a scalar output or continuous state on the shared definition. A subsystem can use one of its exposed scalar outputs. Each placement displays its own reading. For example, bind a valve to an opening state between 0 and 1. Its symbol shows **Closed** at 0, **Open** at 1, and **Partly open** between them. A pump shows **Stopped** at 0 and **Running** at 1.
+
+Compact uses different marks and colors for each state. Hover or focus the card or its ports, or select the card and read **Equipment state** in the inspector, even with **Names** off. **Unknown** covers drafts, missing or unbound properties, and readings outside the symbol's range. A confirmed pause keeps its reading. After a failed read, an uncertain command acknowledgement, or two seconds without confirmation while running, the symbol shows **Stale** until the next confirmed observation.
+
+The definition saves this choice as `appearance.binding` with `kind` (`output` or `state`) and the exact `member` name. Bindings survive a Python round trip and ordinary definition edits. Removing a member leaves its binding available to inspect and change. Binding edits can be undone and leave the retained Scope and its baseline available.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.

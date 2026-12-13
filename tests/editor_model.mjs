@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, equipmentSymbol, equipmentTag,
-  equipmentTagValue, group, identifierLabel,
+  canBindEquipment, checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint,
+  equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
+  indexObservation, observationKey,
   keyboardPlacementY, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste, readDocument, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setAppearance, setEntry, starters, transferDefinition, wire,
@@ -18,6 +19,58 @@ import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("equipment readings use exact occurrence paths and separate state and output members", () => {
+  const first = ["axis / one", "leaf"];
+  const second = ["axis", "one / leaf"];
+  const member = "opening \t";
+  const { output, state } = indexObservation({
+    signals: [{ instance: first, member, value: 1 }, { instance: second, member, value: 0 }],
+    state: [{ instance: first, member, value: 0.5 }, { instance: second, member, value: null }],
+  });
+  assert.equal(equipmentReading("gate_valve", output.get(observationKey(first, member))), "Open");
+  assert.equal(equipmentReading("gate_valve", output.get(observationKey(second, member))), "Closed");
+  assert.equal(equipmentReading("gate_valve", state.get(observationKey(first, member))), "Partly open");
+  assert.equal(state.has(observationKey(second, member)), false);
+  assert.equal(equipmentReading("gate_valve", state.get(observationKey(second, member))), "Unknown");
+  assert.deepEqual([0, 1, 0.5, -1, 2, undefined, null, NaN, Infinity].map(value => equipmentReading("pump", value)),
+    ["Stopped", "Running", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown"]);
+  assert.deepEqual([-0.01, 1.01, undefined].map(value => equipmentReading("gate_valve", value)),
+    ["Unknown", "Unknown", "Unknown"]);
+});
+
+test("equipment bindings preserve exact declared names and exclude vector outputs and missing states", () => {
+  const model = emptyDocument();
+  model.definitions.feed = starters.constant;
+  model.definitions.mux = routingDefinition("mux", 1);
+  model.definitions.wrapper = {
+    kind: "subsystem", inputs: [], outputs: ["vector", "opening / actual"], parameters: {}, initial_state: {},
+    graph: { instances: { feed: instance("feed"), mux: instance("mux") },
+      connections: [connection(endpoint("feed", "y"), endpoint("mux", "u1"))] },
+    bindings: { inputs: {}, outputs: { vector: endpoint("mux", "y"), "opening / actual": endpoint("feed", "y") } },
+    appearance: { symbol: "gate_valve", binding: { kind: "output", member: "opening / actual" }, future: true },
+  };
+  model.definitions.valve = {
+    kind: "equation", inputs: [], outputs: ["opening"], parameters: {}, initial_state: { opening: 0 },
+    source: "opening' = 0",
+    appearance: { symbol: "gate_valve", binding: { kind: "state", member: "missing" } },
+  };
+  model.definitions.invalid = {
+    ...starters.constant, appearance: { symbol: "pump", binding: { kind: "input", member: "u" }, future: 12 },
+  };
+  const draft = readDocument(JSON.stringify(model));
+  const wrapper = draft.definitions.wrapper;
+  const shapes = portShapes(draft.definitions);
+  const outputShape = (member) => shapes("wrapper", "outputs", member);
+  assert(canBindEquipment(wrapper, equipmentBinding(wrapper), outputShape));
+  assert(!canBindEquipment(wrapper, { kind: "output", member: "vector" }, outputShape));
+  assert(!canBindEquipment(wrapper, { kind: "output", member: "opening" }, outputShape));
+  const valve = draft.definitions.valve;
+  assert.equal(equipmentBinding(valve).member, "missing");
+  assert(!canBindEquipment(valve, equipmentBinding(valve), outputShape));
+  assert(canBindEquipment(valve, { kind: "state", member: "opening" }, outputShape));
+  assert.deepEqual(draft.definitions.invalid.appearance, { symbol: "pump", future: 12 });
+});
 
 test("equipment appearance normalizes recognized fields and preserves extensions", () => {
   assert.equal(equipmentTagValue("   P-101   "), "P-101");
