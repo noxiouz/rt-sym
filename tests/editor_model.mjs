@@ -475,7 +475,7 @@ test("paste preflights live definitions, required copied ports and indirect recu
   assert.equal(paste().blocks.length, 3);
 });
 
-test("draft history restores independent layouts with their root and nested graph keys", () => {
+test("draft history restores both independent layouts with their root and nested graph keys", () => {
   const model = emptyDocument();
   model.definitions.source = starters.constant;
   model.definitions["shared / PI"] = {
@@ -487,18 +487,29 @@ test("draft history restores independent layouts with their root and nested grap
   const inner = model.definitions["shared / PI"].graph;
   const rootLayout = new Map([["left", {x: 28.5, y: 31}]]);
   const innerLayout = new Map([["__proto__", {x: 58, y: 88}]]);
-  const layouts = new WeakMap([[model.root, rootLayout], [inner, innerLayout]]);
+  const compactRoot = new Map([["right", {x: 40, y: 52}]]);
+  const compactInner = new Map([["__proto__", {x: 20, y: 41.75}]]);
+  const layouts = {
+    full: new WeakMap([[model.root, rootLayout], [inner, innerLayout]]),
+    compact: new WeakMap([[model.root, compactRoot], [inner, compactInner]]),
+  };
   const saved = captureDraft(model, layouts);
   rootLayout.get("left").x = 99;
   innerLayout.delete("__proto__");
+  compactRoot.delete("right");
+  compactInner.get("__proto__").y = 29;
   delete model.root.instances.right;
   const restored = restoreDraft(saved);
   assert.deepEqual(restored.draft.root.instances.right, instance("shared / PI"));
-  assert.equal(restored.layouts.has(model.root), false);
-  assert.equal(restored.layouts.has(inner), false);
-  assert.deepEqual(restored.layouts.get(restored.draft.root).get("left"), {x: 28.5, y: 31});
-  assert.deepEqual(restored.layouts.get(restored.draft.definitions["shared / PI"].graph).get("__proto__"),
-    {x: 58, y: 88});
+  const restoredInner = restored.draft.definitions["shared / PI"].graph;
+  for (const table of Object.values(restored.layouts)) {
+    assert.equal(table.has(model.root), false);
+    assert.equal(table.has(inner), false);
+  }
+  assert.deepEqual(restored.layouts.full.get(restored.draft.root).get("left"), {x: 28.5, y: 31});
+  assert.deepEqual(restored.layouts.full.get(restoredInner).get("__proto__"), {x: 58, y: 88});
+  assert.deepEqual(restored.layouts.compact.get(restored.draft.root).get("right"), {x: 40, y: 52});
+  assert.deepEqual(restored.layouts.compact.get(restoredInner).get("__proto__"), {x: 20, y: 41.75});
 });
 
 test("draft history keeps the latest 50 adjacent states and clears redo after a new edit", () => {
@@ -609,29 +620,55 @@ test("valid saved positions overlay deterministic fallbacks for exact graph-loca
       deleted: { "inside / block": { x: 1, y: 2 } },
       source: { "inside / block": { x: 2, y: 3 } },
     },
+    compact: {
+      root: {
+        ["__proto__"]: { x: 7, y: 1 }, fractional: { x: 90.125, y: 7 },
+        huge: { x: 1_000_001, y: 60 }, removed: { x: 1, y: 2 },
+      },
+      subsystems: {
+        "shared / definition": { "inside / block": { x: 24, y: 75 } },
+        distinct: { "inside / block": ["90", 63] },
+        ["__proto__"]: { ["__proto__"]: { x: 14, y: 20 } },
+        deleted: { "inside / block": { x: 1, y: 2 } },
+      },
+    },
   };
   const layouts = restoreLayouts(model, JSON.parse(JSON.stringify(saved)));
-  const root = layouts.get(model.root);
+  const root = layouts.full.get(model.root);
   assert.deepEqual(root.get("__proto__"), { x: 0, y: 1_000_000 });
   assert.deepEqual(root.get("fractional"), { x: 56.5, y: 10.25 });
   for (const id of ["huge", "negative", "nullPoint", "missing", "stringPoint"]) {
     assert.equal(root.has(id), false);
   }
   assert.equal(root.has("removed"), false);
-  assert.deepEqual(layouts.get(shared.graph).get("inside / block"), { x: 92, y: 26 });
-  assert.deepEqual(layouts.get(distinct.graph).get("inside / block"), { x: 150, y: 170 });
+  assert.deepEqual(layouts.full.get(shared.graph).get("inside / block"), { x: 92, y: 26 });
+  assert.deepEqual(layouts.full.get(distinct.graph).get("inside / block"), { x: 150, y: 170 });
+  assert.deepEqual(layouts.compact.get(shared.graph).get("inside / block"), { x: 24, y: 75 });
+  assert.equal(layouts.compact.has(distinct.graph), false);
   const serialized = saveLayout(model, layouts);
   assert.deepEqual(serialized.subsystems["__proto__"]["__proto__"], { x: 200, y: 210 });
   assert.deepEqual(Object.keys(serialized.subsystems).sort(), ["__proto__", "distinct", "shared / definition"]);
   assert.deepEqual(serialized.root.fractional, { x: 56.5, y: 10.25 });
   assert.equal(Object.hasOwn(serialized.root, "removed"), false);
+  assert.deepEqual(serialized.compact.root, {
+    ["__proto__"]: { x: 7, y: 1 }, fractional: { x: 90.125, y: 7 },
+  });
+  assert.deepEqual(serialized.compact.subsystems["__proto__"]["__proto__"], { x: 14, y: 20 });
+  assert.deepEqual(Object.keys(serialized.compact.subsystems).sort(), ["__proto__", "shared / definition"]);
   const completed = arrangeGraph(model.root, layoutMetrics(model.root, model.definitions), root);
   assert.equal(completed.size, Object.keys(model.root.instances).length);
   for (const [id, point] of root) assert.deepEqual(completed.get(id), point);
   for (const candidate of [undefined, null, [], { root: null, subsystems: [] }]) {
     const empty = restoreLayouts(model, candidate);
-    assert.equal(empty.has(model.root), false);
-    assert.equal(empty.has(shared.graph), false);
+    for (const table of Object.values(empty)) {
+      assert.equal(table.has(model.root), false);
+      assert.equal(table.has(shared.graph), false);
+    }
+  }
+  for (const compact of [undefined, null, "invalid", [], { root: [], subsystems: false }]) {
+    const legacy = restoreLayouts(model, { ...saved, compact });
+    assert.equal(legacy.compact.has(model.root), false);
+    assert.deepEqual(saveLayout(model, legacy), { root: serialized.root, subsystems: serialized.subsystems });
   }
 });
 

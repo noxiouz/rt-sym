@@ -36,6 +36,14 @@ label { font-size: .84rem; font-weight: 600; }
 .drawing { overflow: hidden; }
 .drawing-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px; padding: 11px 13px; }
 #graph-title { overflow-wrap: anywhere; }
+#diagram-mode { display: inline-flex; }
+#diagram-mode button { padding-inline: 7px; }
+#diagram-mode button:first-child { border-radius: 6px 0 0 6px; }
+#diagram-mode button:last-child { margin-left: -1px; border-radius: 0 6px 6px 0; }
+#diagram-mode button[aria-pressed="true"] { background: #e4f3ef; color: var(--accent); }
+#diagram-mode button:focus-visible { z-index: 1; }
+#compact-names-label { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+#compact-names { margin: 0; accent-color: var(--accent); }
 #view-tools { gap: 4px; }
 #view-tools button { padding-inline: 8px; }
 #zoom-out, #zoom-in { min-width: 30px; font-size: 1rem; }
@@ -93,6 +101,17 @@ label { font-size: .84rem; font-weight: 600; }
 .port.traced { color: #0f6559; background: #e4f3ef; font-weight: 700; }
 .port.vector.traced { color: #304f89; background: #e6edf8; }
 .port:disabled { cursor: default; opacity: 1; }
+.compact-diagram .block { width: 96px; min-height: 65px; display: grid; grid-template-columns: 19px minmax(0,1fr) 19px; }
+.compact-diagram .block-head { grid-area: 1 / 2; position: relative; align-self: start; border: 0; background: none; }
+.compact-diagram .block-name { display: grid; grid-template-rows: 32px 16px; justify-items: center; align-items: center; padding: 6px 0 2px; text-align: center; }
+.compact-diagram .block-name .block-icon { width: 34px; height: 31px; }
+.compact-diagram .compact-name { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: .68rem; }
+.compact-diagram.symbols-only .compact-name { visibility: hidden; }
+.compact-diagram .block-head input { position: absolute; right: -15px; top: 3px; margin: 0; }
+.compact-diagram .ports { grid-area: 1 / 1 / 2 / 4; grid-template-columns: 19px 19px; justify-content: space-between; padding: 18px 0 3px; pointer-events: none; }
+.compact-diagram .port { width: 19px; min-height: 22px; padding: 0 2px; pointer-events: auto; }
+.compact-diagram .port span { display: none; }
+#diagram-identity { position: fixed; z-index: 2; max-width: min(285px, calc(100vw - 16px)); padding: 5px 8px; border-radius: 5px; background: var(--ink); color: white; font-size: .79rem; overflow-wrap: anywhere; pointer-events: none; }
 #graph-instructions { padding: 8px 13px; color: var(--muted); font-size: .8rem; }
 .inspector { padding: 13px 14px; overflow-wrap: anywhere; }
 .inspector p { color: var(--muted); font-size: .81rem; margin-top: 6px; }

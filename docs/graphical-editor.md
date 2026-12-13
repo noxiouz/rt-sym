@@ -70,6 +70,10 @@ Focus the canvas, then hold Space and drag from an empty area with the mouse to 
 
 The controls work in both draft and run views. Pan, zoom, fit and focus leave saved positions, Undo and Redo, and Scope samples intact.
 
+Choose **Compact** beside the diagram title to work with smaller block symbols. Use **Names** to show or hide short instance names. Names also hide below 75% diagram zoom. Hover over a symbol or terminal, or focus it with Tab, to read its full name. Inputs stay on the left, and outputs stay on the right. Squares mark vector ports and circles mark scalar ports.
+
+Full and Compact have separate positions. **Auto layout** and block movement apply to the current presentation. Switching presentation leaves Undo, Redo, the active run, and its Scope available. New blocks get positions in the other presentation when you first show it.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.
@@ -97,7 +101,7 @@ A version-1 model file can include a top-level `layout` member alongside its exe
 }
 ```
 
-The keys in `root` are exact root instance IDs. In `subsystems`, each outer key is a definition ID and its inner keys are local instance IDs. All instances of that definition share its internal positions. Each point uses two finite JSON numbers from 0 through 1,000,000 in CSS pixels from the corresponding diagram surface origin. An editor save keeps the positions of existing blocks, including saved layouts for subsystem definitions you have yet to open. Files with missing or unusable points use the editor's automatic arrangement at those blocks.
+The keys in `root` are exact root instance IDs. In `subsystems`, each outer key is a definition ID and its inner keys are local instance IDs. All instances of that definition share its internal positions. Each point uses two finite JSON numbers from 0 through 1,000,000 in CSS pixels from the corresponding diagram surface origin. Compact positions use the same maps under optional `layout.compact`. The editor opens files in Full and restores Compact positions when you select Compact. An editor save keeps existing positions, including saved layouts for subsystem definitions you have yet to open. Missing or unusable points use the editor's automatic arrangement.
 
 The editor rebuilds wire routes from the connections, block positions, rendered ports, and viewport. At the same viewing geometry, the routes reopen in the same shape. Changes in viewport size or port placement can change the bends while wires follow their named endpoints.
 

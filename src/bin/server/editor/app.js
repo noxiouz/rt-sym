@@ -17,6 +17,9 @@ const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
 const diagramExtent = byId("diagram-extent");
 const surface = byId("surface");
+const modeControls = byId("diagram-mode").querySelectorAll("button");
+const namesControl = byId("compact-names");
+const identity = byId("diagram-identity");
 const wires = byId("wires");
 const selectionRectangle = byId("selection-rectangle");
 const inspector = byId("inspector");
@@ -37,7 +40,10 @@ let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
 let draftRevision = 0;
 let openRequest = 0;
-let layouts = new WeakMap();
+let layouts = restoreLayouts(draft);
+let presentation = "full";
+let identityHover = null;
+let identityTarget = null;
 let scope = [];
 let selected = new Set();
 let clipboard = null;
@@ -139,8 +145,16 @@ function currentGraph() {
 }
 
 function positions(graph) {
-  if (!layouts.has(graph)) layouts.set(graph, new Map());
-  return layouts.get(graph);
+  const active = layouts[presentation];
+  if (!active.has(graph)) active.set(graph, new Map());
+  return active.get(graph);
+}
+
+function removePositions(graph, ids) {
+  for (const layout of Object.values(layouts)) {
+    const points = layout.get(graph);
+    if (points) for (const id of ids) points.delete(id);
+  }
 }
 
 function namePath(path) {
@@ -175,6 +189,7 @@ function setDocument({ layout, ...document }, name) {
   fileName = name;
   viewport.classList.remove("dc-motor-example");
   diagramZoom = 1;
+  presentation = "full";
   viewPadding = null;
   surface.style.transform = "none";
   viewport.scrollTo(0, 0);
@@ -631,6 +646,14 @@ function updateViewControls() {
   byId("zoom-reset").disabled = !enabled;
   byId("fit-diagram").disabled = !enabled;
   byId("focus-selection").disabled = !enabled || !selected.size;
+  for (const control of modeControls) {
+    control.setAttribute("aria-pressed", String(control.dataset.mode === presentation));
+    control.disabled = !enabled;
+  }
+  namesControl.disabled = !enabled;
+  byId("compact-names-label").hidden = presentation !== "compact";
+  surface.classList.toggle("symbols-only", presentation === "compact" && (!namesControl.checked || diagramZoom < .75));
+  showIdentity();
 }
 
 function viewCenter() {
@@ -705,6 +728,72 @@ byId("focus-selection").addEventListener("click", () => {
   if (bounds) setView(diagramZoom, boundsCenter(bounds), true);
 });
 
+for (const control of modeControls) {
+  control.addEventListener("click", () => {
+    const next = control.dataset.mode;
+    if (!viewControlsAvailable() || presentation === next) return;
+    presentation = next;
+    viewPadding = null;
+    render();
+    viewport.scrollTo(0, 0);
+    if (selected.size) {
+      const bounds = cardBounds(selected);
+      if (bounds) setView(diagramZoom, boundsCenter(bounds));
+    }
+  });
+}
+
+namesControl.addEventListener("change", updateViewControls);
+
+const identityControl = (target) => target instanceof Element
+  ? target.closest("button.block-name, button.port") : null;
+const focusedIdentity = (target) => {
+  const control = identityControl(target);
+  return control?.matches(":focus-visible") ? control : null;
+};
+
+function showIdentity(control = identityTarget) {
+  identityTarget = control;
+  if (presentation !== "compact" || !control || !surface.contains(control)) {
+    identity.hidden = true;
+    return;
+  }
+  const rect = control.getBoundingClientRect();
+  const canvas = viewport.getBoundingClientRect();
+  const width = document.documentElement.clientWidth;
+  if (rect.right < Math.max(0, canvas.left) || rect.left > Math.min(width, canvas.right)
+      || rect.bottom < Math.max(0, canvas.top) || rect.top > Math.min(innerHeight, canvas.bottom)) {
+    identity.hidden = true;
+    return;
+  }
+  const label = control.getAttribute("aria-label");
+  if (identity.textContent !== label) identity.textContent = label;
+  identity.hidden = false;
+  const { offsetWidth, offsetHeight } = identity;
+  identity.style.left = `${Math.max(8, Math.min(width - offsetWidth - 8, (rect.left + rect.right - offsetWidth) / 2))}px`;
+  identity.style.top = `${rect.bottom + offsetHeight + 14 < innerHeight
+    ? rect.bottom + 6 : Math.max(8, rect.top - offsetHeight - 6)}px`;
+}
+
+surface.addEventListener("pointerover", (event) => {
+  if (presentation !== "compact" || event.pointerType === "touch") return;
+  identityHover = identityControl(event.target);
+  showIdentity(identityHover || focusedIdentity(document.activeElement));
+});
+surface.addEventListener("pointerout", (event) => {
+  if (!identityHover || identityHover.contains(event.relatedTarget)) return;
+  identityHover = null;
+  showIdentity(focusedIdentity(document.activeElement));
+});
+surface.addEventListener("focusin", (event) => showIdentity(focusedIdentity(event.target) || identityHover));
+surface.addEventListener("focusout", (event) => showIdentity(focusedIdentity(event.relatedTarget) || identityHover));
+document.addEventListener("scroll", () => {
+  if (identityTarget) showIdentity();
+}, { capture: true, passive: true });
+window.addEventListener("resize", () => {
+  if (identityTarget) showIdentity();
+});
+
 byId("auto-layout").addEventListener("click", () => {
   if (!canvasActionsAvailable()) return;
   const { graph } = currentGraph();
@@ -718,7 +807,7 @@ byId("auto-layout").addEventListener("click", () => {
       return;
     }
     const before = beforeDraftEdit();
-    layouts.set(graph, next);
+    layouts[presentation].set(graph, next);
     positionCards(blocks, next);
     sizeSurface();
     drawWires();
@@ -822,8 +911,8 @@ byId("group").addEventListener("click", () => {
   }));
   try {
     const wrapper = group(draft, graph, definition, selected, id);
-    layouts.set(draft.definitions[id].graph, inner);
-    for (const name of selected) layout.delete(name);
+    layouts[presentation].set(draft.definitions[id].graph, inner);
+    removePositions(graph, selected);
     layout.set(wrapper, origin);
     pendingWire = null;
     selected = new Set([wrapper]);
@@ -851,11 +940,8 @@ byId("delete-block").addEventListener("click", () => {
   graph.connections = graph.connections.filter(({ source, destination }) =>
     !selected.has(source.instance) && !selected.has(destination.instance));
   const count = selected.size;
-  const layout = positions(graph);
-  for (const id of selected) {
-    delete graph.instances[id];
-    layout.delete(id);
-  }
+  for (const id of selected) delete graph.instances[id];
+  removePositions(graph, selected);
   recordDraftEdit(before, count === 1 ? "delete block" : "delete blocks");
   selected = new Set();
   pendingWire = null;
@@ -916,7 +1002,7 @@ function setPortShape(control, side, id, definitionId, name) {
   const declared = shapeFor(definitionId, side === "out" ? "outputs" : "inputs", name);
   const shape = declared ?? (side === "in" ? (driver(scope, id, name)?.shape ?? null) : null);
   const detail = shape === "scalar" ? "" : `, ${shapeLabel(shape)}`;
-  control.title = name + detail;
+  if (presentation === "full") control.title = name + detail;
   control.setAttribute("aria-label", `${id} ${side === "out" ? "output" : "input"} ${name}${detail}`);
   control.classList.toggle("vector", typeof shape === "number");
   control.querySelector(".port-width")?.remove();
@@ -1232,8 +1318,9 @@ const blockMarks = new Map([
   ["differentiator", { text: "d/dt", compact: true }],
 ]);
 
-function blockIcon(definition) {
-  const mark = definition.kind === "built_in" && blockMarks.get(definition.operation);
+function blockIcon(definition, fallback = false) {
+  const mark = (definition.kind === "built_in" && blockMarks.get(definition.operation))
+    || (fallback ? { path: "M3 5H21V17H3ZM8 11H16" } : null);
   if (!mark) return null;
   const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
   if (mark.fraction) {
@@ -1265,6 +1352,7 @@ function blockType(definition, id) {
 }
 
 function blockElement(id, instance, position) {
+  const compact = presentation === "compact";
   const definition = draft.definitions[instance.definition];
   const block = element("article", undefined, "block");
   block.dataset.instance = id;
@@ -1279,7 +1367,7 @@ function blockElement(id, instance, position) {
     setSelection(new Set([id]));
     if (isScope) openScopeWindow(id, definition);
   }
-  const name = button(id, selectBlock);
+  const name = button(compact ? undefined : id, selectBlock);
   if (isScope) {
     block.classList.add("scope-block");
     block.addEventListener("pointerdown", (event) => {
@@ -1296,7 +1384,10 @@ function blockElement(id, instance, position) {
     });
   }
   name.className = "block-name";
-  name.title = id;
+  if (compact) {
+    name.setAttribute("aria-label", id);
+    name.append(blockIcon(definition, true), element("span", id, "compact-name"));
+  } else name.title = id;
   header.append(name);
   if (run === null) {
     const checkbox = element("input");
@@ -1311,7 +1402,9 @@ function blockElement(id, instance, position) {
   for (const input of portNames(definition, "inputs")) inputs.append(portButton("in", id, instance.definition, input));
   for (const output of portNames(definition, "outputs")) outputs.append(portButton("out", id, instance.definition, output));
   ports.append(inputs, outputs);
-  block.append(header, blockType(definition, instance.definition), ports);
+  block.append(header);
+  if (!compact) block.append(blockType(definition, instance.definition));
+  block.append(ports);
   attachDrag(name, id);
   return block;
 }
@@ -1479,8 +1572,9 @@ function drawWires() {
   }
   if (!moving) wires.replaceChildren(...output);
   if (run) {
-    for (const port of portElements.values()) port.disabled = !wirePorts.has(port);
+    for (const port of portElements.values()) port.disabled = presentation === "full" && !wirePorts.has(port);
   }
+  if (identityTarget) showIdentity();
   traceWire();
 }
 
@@ -1528,13 +1622,16 @@ function render() {
   portElements = new Map();
   hoveredPort = null;
   tracingPort = null;
+  identityHover = null;
+  identityTarget = null;
+  surface.classList.toggle("compact-diagram", presentation === "compact");
   const layout = positions(graph);
   const blocks = entries(graph.instances).map(([id, instance]) => blockElement(id, instance, layout.get(id)));
   byId("blocks").replaceChildren(...blocks);
   syncInspector();
   if (blocks.some((block) => !layout.has(block.dataset.instance))) {
     const complete = arrangeGraph(graph, layoutGeometry(blocks), layout);
-    layouts.set(graph, complete);
+    layouts[presentation].set(graph, complete);
     positionCards(blocks, complete);
   }
   sizeSurface();

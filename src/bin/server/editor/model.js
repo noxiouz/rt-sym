@@ -592,7 +592,7 @@ export function validPosition(point) {
     Number.isFinite(value) && value >= 0 && value <= maxLayoutCoordinate);
 }
 
-export function restoreLayouts(document, saved) {
+function readLayout(document, saved) {
   const layouts = new WeakMap();
   if (!object(saved)) return layouts;
 
@@ -619,7 +619,14 @@ export function restoreLayouts(document, saved) {
   return layouts;
 }
 
-export function saveLayout(document, layouts) {
+export function restoreLayouts(document, saved) {
+  return {
+    full: readLayout(document, saved),
+    compact: readLayout(document, object(saved) ? saved.compact : null),
+  };
+}
+
+function writeLayout(document, layouts) {
   function livePositions(graph) {
     const result = {};
     const positions = layouts.get(graph);
@@ -637,4 +644,13 @@ export function saveLayout(document, layouts) {
     }
   }
   return { root: livePositions(document.root), subsystems };
+}
+
+export function saveLayout(document, layouts) {
+  const full = writeLayout(document, layouts.full);
+  const compact = writeLayout(document, layouts.compact);
+  if (Object.keys(compact.root).length || Object.keys(compact.subsystems).length) {
+    full.compact = compact;
+  }
+  return full;
 }

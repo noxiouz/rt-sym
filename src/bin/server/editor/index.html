@@ -72,6 +72,11 @@
           <div class="actions">
             <button id="up" type="button" hidden>Up</button>
             <h2 id="graph-title">Root diagram</h2>
+            <div id="diagram-mode" role="group" aria-label="Diagram presentation">
+              <button type="button" data-mode="full" aria-pressed="true">Full</button>
+              <button type="button" data-mode="compact" aria-pressed="false">Compact</button>
+            </div>
+            <label id="compact-names-label" hidden><input id="compact-names" type="checkbox" checked> Names</label>
           </div>
           <div id="view-tools" class="actions" role="group" aria-label="Diagram view">
             <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
@@ -108,6 +113,7 @@
         <div id="inspector"></div>
       </aside>
     </section>
+    <p id="diagram-identity" role="tooltip" hidden></p>
 
     <section id="monitor-section" class="panel monitor" aria-labelledby="monitor-title" hidden>
       <h2 id="monitor-title">Run traces</h2>

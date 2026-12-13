@@ -1,19 +1,20 @@
 const limit = 50;
 
-// Clone the document and layout table together so every table key still
+// Clone the document and both layout tables together so every table key still
 // refers to its graph in the restored document.
 export function captureDraft(draft, layouts) {
   const graphs = [draft.root];
   for (const definition of Object.values(draft.definitions)) {
     if (definition.kind === "subsystem") graphs.push(definition.graph);
   }
-  const positions = graphs.filter((graph) => layouts.has(graph))
-    .map((graph) => [graph, layouts.get(graph)]);
+  const positions = Object.fromEntries(Object.entries(layouts).map(([mode, table]) =>
+    [mode, graphs.filter((graph) => table.has(graph)).map((graph) => [graph, table.get(graph)])]));
   return structuredClone({ draft, positions });
 }
 
 export function restoreDraft({ draft, positions }) {
-  return { draft, layouts: new WeakMap(positions) };
+  return { draft, layouts: Object.fromEntries(Object.entries(positions).map(([mode, table]) =>
+    [mode, new WeakMap(table)])) };
 }
 
 export class DraftHistory {
