@@ -1142,7 +1142,7 @@ function openScopeWindow(id, definition) {
     const source = driver(scope, id, name);
     if (source) {
       channels.push({
-        channel: `Channel ${identifierLabel(name)}`,
+        channel: name,
         source: { instance: source.path, member: source.member },
       });
     } else {

@@ -133,6 +133,14 @@ diagram.save("/tmp/pilot-with-scope.json")
 PYTHON
 ```
 
+### Compare the pilot with a pinned run
+
+Use Forward Euler with a step of 0.001 s. After 1,000 steps, open the Scope and wait for all 1,001 accepted samples to load. Leave both channels selected, enter `Kp = 2` in **Baseline description**, and choose **Pin baseline**. In the editor, select `controller / proportional` in the live run and change its paused gain to 3. Choose **Restart**, advance 1,000 steps, and return to the same Scope. The solid curves show the current generation and the dashed curves show the pinned generation. At index 1,000, the reference is 1 and the position is about 0.593689424 m in the current run and 0.448272831 m in the baseline.
+
+Compare by model time when the runs use different step sizes. The slider inspects the current accepted sample, and the baseline table shows the nearest recorded baseline sample with its own index and time. It uses the earlier sample when two are equally near. Outside the captured time range the table reports that there is no matching sample. Selecting current channels leaves the pinned channels available.
+
+The baseline stays in that Scope tab through Restart, Return to draft, layout moves, and a new run of the same executable draft. Changes to the executable draft and reloading the Scope clear it. Use **Remove baseline** to pin another trace. Each baseline can store up to 250,000 numbers across recorded times and the unique sources of the selected channels. Select fewer sources or pin a shorter run if the trace exceeds the limit.
+
 ## Check the pilot round trip
 
 Save a full PI model with a nonzero disturbance from Python.
@@ -165,5 +173,5 @@ With a zero-disturbance pilot, compare editor and Python traces at the same acce
 Run the editor's model and routing regression tests with Node.js 24.
 
 ```sh
-node --test tests/editor_model.mjs
+node --test tests/editor_model.mjs tests/scope_baseline.mjs
 ```

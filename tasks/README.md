@@ -34,6 +34,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0022 · Undo and redo draft edits](0022-draft-undo-redo.md)
 - [0023 · Select and edit multiple blocks](0023-multiple-block-selection.md)
 - [0024 · Copy and paste diagram blocks](0024-copy-paste-blocks.md)
+- [0025 · Compare runs in Scope](0025-compare-scope-runs.md)
 
 ## Writing a task
 

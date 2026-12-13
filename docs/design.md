@@ -22,6 +22,8 @@ The editor can copy a selection and paste it into the same draft, including betw
 
 The [Scope block](../tasks/0016-oscilloscope.md) opens a separate browser tab for the accepted history of its wired inputs. The tab overlays the connected channels on one model-time axis. A Scope can live inside a subsystem, where its channels follow the selected subsystem instance. It has no outputs or simulation state. The editor keeps its schematic and run controls in the original tab.
 
+A Scope can pin one set of accepted channel curves as a baseline. The tab overlays the baseline and the current trace by their recorded model times, with each run, generation, and capture extent identified. The baseline survives Restart and a new run of the same executable draft. It stays in the open Scope tab and clears when the draft's executable model changes or the tab reloads. [Scope run comparison](../tasks/0025-compare-scope-runs.md)
+
 ## Authoring a model
 
 A block declares named inputs and outputs. Depending on the block, it may also declare parameters and continuous states with default initial values. An instance can override each state's initial value by name. A connection carries a signal from an output to an input. The same output can feed a feedback path and a plot. The pilot starter library contains a constant source, a step source, a signed sum, a gain, an integrator, and a differentiator.

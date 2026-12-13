@@ -94,3 +94,23 @@ td { font-variant-numeric: tabular-nums; }
 .scope-window .attachment:has(#connection[hidden]) { display: none; }
 .scope-window .attachment { display: block; padding: 8px 12px; }
 .scope-window #scope-name { overflow-wrap: anywhere; }
+#trace-comparison { margin: 10px 0; border-block: 1px solid var(--edge); padding: 9px 0; }
+.trace-identity { display: flex; align-items: baseline; gap: 8px; font-size: .84rem; font-weight: 650; overflow-wrap: anywhere; }
+.trace-identity::before { content: ""; flex: 0 0 22px; border-top: 2px solid currentColor; align-self: center; }
+#baseline-identity::before { border-top-style: dashed; }
+.comparison-note { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.comparison-note:empty { display: none; }
+#pin-status { margin-top: 4px; }
+#pin-controls, #baseline-details { display: flex; align-items: end; gap: 8px 12px; flex-wrap: wrap; margin-top: 8px; }
+#baseline-details { justify-content: space-between; align-items: center; }
+#baseline-details > div { min-width: 0; }
+#baseline-description { display: block; width: min(100%, 18rem); margin-top: 3px; border: 1px solid #81959e; border-radius: 6px; padding: 6px 9px; font: inherit; }
+#pin-controls label { flex: 1 1 13rem; }
+#pin-controls label span { color: var(--muted); font-weight: 400; }
+#trace-comparison button { min-height: 34px; padding: 5px 11px; font-size: .82rem; }
+#trace-comparison button:disabled { cursor: default; opacity: .55; }
+#remove-baseline { color: var(--accent); background: white; }
+#baseline-inspection { margin-top: 12px; }
+#baseline-inspection h3 { margin: 0 0 4px; font-size: .88rem; }
+#baseline-inspection th:first-child { width: 66%; }
+#baseline-values .swatch { margin: 0 6px 2px 0; }

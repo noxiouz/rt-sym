@@ -28,7 +28,7 @@
     </section>
 
     <section id="observation" aria-label="Run observation" hidden>
-      <dl class="metrics panel">
+      <dl id="run-metrics" class="metrics panel">
         <div><dt>Run mode</dt><dd id="mode"></dd></div>
         <div><dt>Live model time</dt><dd><span id="model-time"></span> <span class="unit">s</span></dd></div>
         <div><dt>Trace generation</dt><dd id="generation"></dd></div>
@@ -50,20 +50,49 @@
 
         <section class="panel plot-panel" aria-labelledby="trace-title">
           <div class="plot-heading"><h2 id="trace-title">Accepted trace</h2><span id="sample-count"></span></div>
+          <div id="trace-comparison" hidden>
+            <p id="current-identity" class="trace-identity"></p>
+            <div id="pin-controls">
+              <label for="baseline-description">Baseline description <span>(optional)</span>
+                <input id="baseline-description" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Kp = 2">
+              </label>
+              <button id="pin-baseline" type="button" disabled>Pin baseline</button>
+            </div>
+            <p id="pin-status" class="comparison-note" role="status"></p>
+            <div id="baseline-details" hidden>
+              <div>
+                <p id="baseline-identity" class="trace-identity"></p>
+                <p id="baseline-summary" class="comparison-note"></p>
+              </div>
+              <button id="remove-baseline" type="button">Remove baseline</button>
+            </div>
+          </div>
           <div id="accepted-plot" class="chart">
             <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
             <p id="plot-empty">Select a signal to plot its accepted samples.</p>
           </div>
-          <div class="sample-label">
-            <label for="sample-index">Inspect accepted sample</label>
-            <output class="sample-selection" for="sample-index"><span id="sample-number"></span><span id="sample-time"></span></output>
+          <div id="current-inspection">
+            <div class="sample-label">
+              <label for="sample-index">Inspect accepted sample</label>
+              <output class="sample-selection" for="sample-index"><span id="sample-number"></span><span id="sample-time"></span></output>
+            </div>
+            <input id="sample-index" type="range" min="0" max="0" value="0" disabled>
+            <div id="accepted-values" class="table-wrap">
+              <table>
+                <caption class="visually-hidden">Live values and values at the inspected accepted sample</caption>
+                <thead><tr><th scope="col">Signal</th><th scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>
+                <tbody id="values"></tbody>
+              </table>
+            </div>
           </div>
-          <input id="sample-index" type="range" min="0" max="0" value="0" disabled>
-          <div id="accepted-values" class="table-wrap">
+          <div id="baseline-inspection" aria-labelledby="baseline-values-title" hidden>
+            <div class="sample-label">
+              <h3 id="baseline-values-title">Baseline values</h3>
+              <p id="baseline-sample" class="comparison-note"></p>
+            </div>
             <table>
-              <caption class="visually-hidden">Live values and values at the inspected accepted sample</caption>
-              <thead><tr><th scope="col">Signal</th><th scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>
-              <tbody id="values"></tbody>
+              <thead><tr><th scope="col">Pinned channel</th><th scope="col">Accepted value</th></tr></thead>
+              <tbody id="baseline-values"></tbody>
             </table>
           </div>
         </section>
