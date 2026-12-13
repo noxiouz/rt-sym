@@ -67,6 +67,8 @@ diagram = Diagram.load("model.json")
 
 Loading and saving a browser-authored diagram preserves its optional [layout metadata](graphical-editor.md#saved-layout), including when you edit parameters or save under a new filename.
 
+Add a Saturation definition with `diagram.add_builtin("limit", "saturation", inputs=["u"], parameters={"lower": -1, "upper": 1})`. Add an instance with `diagram.root.add_instance("actuator_limit", "limit")`, wire the input to `("actuator_limit", "u")`, and read its output at `("actuator_limit", "y")`. Each instance can override both limits. The defaults and effective limits must be finite and ordered. Equal limits are valid.
+
 ## Control and observe a run
 
 ```python
@@ -91,6 +93,8 @@ To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram,
 `start(steps)` schedules work and returns a `Batch` with an ID, its issuing run's scope, and the observation at scheduling time. Pass that acknowledgement to `wait`, or call `advance` to start and wait. A reattached controller can wait for the same batch over either listener of the issuing server. A successful wait returns the snapshot captured when that batch completed. One deadline covers polling, reading, and decoding responses. The wait raises `TimeoutError` when its deadline passes, `RunFailed` when that batch's step fails, and `BatchInterrupted` when the run is paused before it completes. Starting a newer batch or successfully restarting the run supersedes the previous receipt, so waiting for it raises `BatchSuperseded`.
 
 Use `pause` to stop at an accepted boundary. An edit changes the live observation at that time and preserves recorded samples and the completed batch's endpoint. A restart starts a new trace at time zero with the edited parameters.
+
+When editing a Saturation limit, the server checks the proposed value against the other effective limit on that instance. For example, to move `[-1, 1]` to `[2, 3]`, edit `upper` to 3 before editing `lower` to 2.
 
 `run.observer()` returns a read-only handle. To attach from another process or transport, share its `run_id` and `credential` and call `other_client.observer(run_id, credential)`. Use `client.controller(run_id, credential)` to reconnect with an existing controller credential. The server enforces the credential's role. `observer.model()` returns the uploaded diagram, including its original configuration.
 

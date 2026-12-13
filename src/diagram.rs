@@ -1,7 +1,8 @@
 //! Compilation and evaluation of connected blocks and subsystem instances.
 
 use crate::blocks::{
-    validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation, Sample, Values,
+    validate_saturation_limits, validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation,
+    Sample, Values,
 };
 use crate::equations::{CompiledEquation, EquationInstance};
 use crate::{Definition, DefinitionKind, Document, Graph, Instance, SubsystemBindings};
@@ -63,7 +64,14 @@ pub struct CompiledDiagram {
 #[derive(Debug)]
 struct ParameterGroup {
     slots: BTreeMap<String, usize>,
-    signed_sum: bool,
+    rule: ParameterRule,
+}
+
+#[derive(Debug)]
+enum ParameterRule {
+    Finite,
+    Signs,
+    Saturation { lower: usize, upper: usize },
 }
 
 #[derive(Debug)]
@@ -211,8 +219,19 @@ impl CompiledDiagram {
             let slot = group.slots.get(&parameter.member).copied().ok_or_else(|| {
                 BlockError::new(format!("undeclared parameter {:?}", parameter.member))
             })?;
-            if group.signed_sum {
-                validate_sign(&parameter.member, value)?;
+            match group.rule {
+                ParameterRule::Finite => {}
+                ParameterRule::Signs => validate_sign(&parameter.member, value)?,
+                ParameterRule::Saturation { lower, upper } => {
+                    let proposed = |limit| {
+                        if slot == limit {
+                            value
+                        } else {
+                            self.parameters[limit]
+                        }
+                    };
+                    validate_saturation_limits(proposed(lower), proposed(upper))?;
+                }
             }
             Ok(slot)
         })()
@@ -347,7 +366,7 @@ impl Compiler<'_> {
             for state in leaf.states.keys() {
                 leaf.block.validate_derivative_inputs(leaf, state)?;
             }
-            let slots = leaf
+            let slots: BTreeMap<_, _> = leaf
                 .block
                 .parameters()
                 .iter()
@@ -357,9 +376,18 @@ impl Compiler<'_> {
                     (name.clone(), slot)
                 })
                 .collect();
-            let signed_sum = matches!(&leaf.block,
-                Executable::BuiltIn(block) if matches!(block.resolved_operation().0, Operation::SignedSum));
-            groups.insert(leaf.path.clone(), ParameterGroup { slots, signed_sum });
+            let rule = match &leaf.block {
+                Executable::BuiltIn(block) => match block.resolved_operation().0 {
+                    Operation::SignedSum => ParameterRule::Signs,
+                    Operation::Saturation => ParameterRule::Saturation {
+                        lower: slots["lower"],
+                        upper: slots["upper"],
+                    },
+                    _ => ParameterRule::Finite,
+                },
+                Executable::Equation(_) => ParameterRule::Finite,
+            };
+            groups.insert(leaf.path.clone(), ParameterGroup { slots, rule });
         }
         let order = output_order(&self.outputs)?;
         let plan = Plan::lower(&self.leaves, &self.outputs, order, &self.names, &groups)?;

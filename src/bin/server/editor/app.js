@@ -859,6 +859,7 @@ const blockMarks = new Map([
   ["step", { path: "M3 18V4 M3 18H21 M5 14H11V7H20" }],
   ["signed_sum", { text: "Σ" }],
   ["gain", { path: "M4 4L20 11 4 18Z" }],
+  ["saturation", { path: "M2 18H7L17 4H22" }],
   ["integrator", { text: "∫" }],
   ["differentiator", { text: "d/dt", compact: true }],
 ]);

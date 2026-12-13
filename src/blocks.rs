@@ -55,6 +55,7 @@ pub(crate) enum Operation {
     Step,
     SignedSum,
     Gain,
+    Saturation,
     Integrator,
     Differentiator,
     Scope,
@@ -89,6 +90,7 @@ impl BuiltIn {
             "step" => Operation::Step,
             "signed_sum" => Operation::SignedSum,
             "gain" => Operation::Gain,
+            "saturation" => Operation::Saturation,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
             "scope" => Operation::Scope,
@@ -112,14 +114,27 @@ impl BuiltIn {
             &definition.initial_state,
             &instance.initial_state,
         )?;
-        if let Operation::SignedSum = kind {
-            validate_signs(&definition.parameters)?;
-            validate_signs(&parameters)?;
+        match kind {
+            Operation::SignedSum => {
+                validate_signs(&definition.parameters)?;
+                validate_signs(&parameters)?;
+            }
+            Operation::Saturation => {
+                validate_saturation_limits(
+                    definition.parameters["lower"],
+                    definition.parameters["upper"],
+                )
+                .map_err(|error| error_with_limits_context("default", error))?;
+                validate_saturation_limits(parameters["lower"], parameters["upper"])
+                    .map_err(|error| error_with_limits_context("effective", error))?;
+            }
+            _ => {}
         }
         let output_inputs = match kind {
-            Operation::SignedSum | Operation::Gain | Operation::Differentiator => {
-                definition.inputs.clone()
-            }
+            Operation::SignedSum
+            | Operation::Gain
+            | Operation::Saturation
+            | Operation::Differentiator => definition.inputs.clone(),
             _ => BTreeSet::new(),
         };
         Ok(Self {
@@ -239,6 +254,8 @@ impl BlockEvaluator for BuiltIn {
                 sum
             }
             Operation::Gain => self.parameters["gain"] * value(values.inputs, "input", "u")?,
+            Operation::Saturation => value(values.inputs, "input", "u")?
+                .clamp(self.parameters["lower"], self.parameters["upper"]),
             Operation::Integrator => value(values.state, "state", "x")?,
             Operation::Differentiator => {
                 self.stage_sample(values, false)?
@@ -264,6 +281,7 @@ impl Operation {
             Self::Step => (&[], &["after", "before", "time"], &[]),
             Self::SignedSum => (&[], &[], &[]),
             Self::Gain => (&["u"], &["gain"], &[]),
+            Self::Saturation => (&["u"], &["lower", "upper"], &[]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
             Self::Scope => (&[], &[], &[]),
@@ -343,6 +361,19 @@ pub(crate) fn validate_sign(input: &str, sign: f64) -> Result<(), BlockError> {
         )));
     }
     Ok(())
+}
+
+pub(crate) fn validate_saturation_limits(lower: f64, upper: f64) -> Result<(), BlockError> {
+    if lower > upper {
+        return Err(error(format_args!(
+            "saturation requires lower <= upper, received lower={lower} and upper={upper}"
+        )));
+    }
+    Ok(())
+}
+
+fn error_with_limits_context(kind: &str, error: BlockError) -> BlockError {
+    BlockError::new(format!("invalid {kind} limits: {error}"))
 }
 
 pub(crate) fn value(values: &Values, kind: &str, name: &str) -> Result<f64, BlockError> {

@@ -14,6 +14,8 @@ Choose an output and then an input to connect them. You can also drag from an ou
 
 For the small integration check, place a constant and an integrator, wire `constant / y` to `integrator / u`, set the source value to 2 and the integrator initial value to 0, and choose **Save JSON**. The downloaded file is a complete version-1 model. **Open JSON** accepts models saved by [Python](python-client.md), including equation source and shared subsystem definitions.
 
+Use **Saturation** to limit a signal to a fixed interval. Wire the signal to `u` and use `y` for the limited output. The starter uses `lower = -1` and `upper = 1`. Set new limits in the inspector's definition defaults or instance overrides. **Create run** identifies the instance if its limits are inverted. Equal limits are valid. In a paused run, each limit edit must keep the interval ordered. To move an interval upward beyond its old limits, raise the upper limit first.
+
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
 ```sh

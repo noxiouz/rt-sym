@@ -227,6 +227,17 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
             )
             .unwrap();
         }
+        NumericOp::Saturation {
+            input,
+            lower,
+            upper,
+        } => {
+            writeln!(
+                source,
+                "    {destination} = endpoint.signals[{input}].clamp(PARAMETERS[{lower}], PARAMETERS[{upper}]);"
+            )
+            .unwrap();
+        }
         NumericOp::Sum(terms) => {
             source.push_str("    let mut sum = 0.0_f64;\n");
             for (parameter, input) in terms {

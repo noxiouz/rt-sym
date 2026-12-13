@@ -104,6 +104,83 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_saturation_round_trip_and_selected_ramp_with_each_solver(self):
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "saturation_ramp.json")
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "saturation.json"
+            model.save(path)
+            round_trip = Diagram.load(path)
+        self.assertEqual(round_trip.to_dict(), model.to_dict())
+        limit = ("actuator", "limit")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    run = client.create_run(round_trip, 1, solver=solver)
+                    finished = run.advance(6)
+                    self.assertEqual(finished.state("ramp", "x"), 3.0)
+                    samples = run.observer().samples(signals=[(limit, "y")]).samples
+                    self.assertEqual([sample.time for sample in samples], list(range(7)))
+                    self.assertEqual([sample.signal(limit, "y") for sample in samples],
+                                     [-1, -1, -1, 0, 1, 1, 1])
+                    self.assertTrue(all(len(sample.signals) == 1 for sample in samples))
+
+    def test_saturation_edits_validate_effective_limits_and_restore_failed_candidates(self):
+        model = Diagram()
+        model.add_builtin("source", "constant", parameters={"value": 4})
+        model.add_builtin("limit", "saturation", inputs=["u"], parameters={"lower": -1, "upper": 1})
+        model.add_builtin("rate", "differentiator", inputs=["u"], parameters={})
+        model.add_builtin("integrator", "integrator", inputs=["u"], initial_state={"x": 0})
+        model.add_equation("reciprocal", "y = 1/u", inputs=["u"], outputs=["y"])
+        for side, overrides in (("primary", {}), ("reserve", {"lower": 2, "upper": 4})):
+            graph = Graph()
+            graph.add_instance("limit", "limit", parameters=overrides)
+            model.add_subsystem(side, graph, inputs={"command": [("limit", "u")]},
+                                outputs={"limited": ("limit", "y")})
+            model.root.add_instance(side, side)
+        for name, definition in (("source", "source"), ("rate", "rate"),
+                                 ("guard", "reciprocal"), ("tracked", "integrator")):
+            model.root.add_instance(name, definition)
+        for side in ("primary", "reserve"):
+            model.root.connect(("source", "y"), (side, "command"))
+        for destination in ("rate", "guard", "tracked"):
+            model.root.connect(("primary", "limited"), (destination, "u"))
+
+        primary, reserve = ("primary", "limit"), ("reserve", "limit")
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(model, 0.5)
+            run.advance(1)
+            paused = run.pause()
+            self.assertEqual(paused.time, 0.5)
+            self.assertEqual(paused.state("tracked", "x"), 0.5)
+            accepted = run.sample(1)
+            self.assertEqual(accepted.signal(primary, "y"), 1)
+            self.assertEqual(accepted.signal(reserve, "y"), 4)
+            run.edit_parameter(primary, "upper", 3)
+            both_edited = run.edit_parameter(primary, "lower", 2)
+            self.assertEqual(both_edited.signal(primary, "y"), 3)
+            self.assertEqual(both_edited.signal("rate", "y"), 0)
+            with self.assertRaisesRegex(ServerError, "lower.*upper"):
+                run.edit_parameter(primary, "upper", 1)
+            self.assertEqual(run.snapshot(), both_edited)
+            self.assertEqual(run.sample(1), accepted)
+            before_failure = run.edit_parameter(primary, "lower", -1)
+            with self.assertRaisesRegex(ServerError, "guard.*equation.*division by zero"):
+                run.edit_parameter(primary, "upper", 0)
+            self.assertEqual(run.snapshot(), before_failure)
+            self.assertEqual(run.sample(1), accepted)
+            continued = run.advance(1)
+            self.assertEqual(continued.time, 1.0)
+            self.assertEqual(continued.state("tracked", "x"), 2.0)
+            self.assertEqual(continued.signal(primary, "y"), 3)
+            self.assertEqual(continued.signal(reserve, "y"), 4)
+            self.assertEqual(continued.signal("rate", "y"), 4)
+            reset = run.restart()
+            self.assertEqual((reset.time, reset.generation, reset.sample_count), (0, 1, 1))
+            self.assertEqual(reset.signal(primary, "y"), 3)
+            self.assertEqual(reset.signal(reserve, "y"), 4)
+            self.assertEqual(reset.signal("rate", "y"), 0)
+
     def test_layout_survives_a_model_file_round_trip_and_parameter_edit(self):
         model = controllers().to_dict()
         model["layout"] = {

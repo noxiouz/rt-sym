@@ -37,6 +37,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0025 · Compare runs in Scope](0025-compare-scope-runs.md)
 - [0026 · Zoom the Scope plot](0026-zoom-scope-plot.md)
 - [0027 · Measure accepted samples in Scope](0027-scope-measurement-cursors.md)
+- [0028 · Add the Saturation block](0028-saturation-block.md)
 
 ## Writing a task
 

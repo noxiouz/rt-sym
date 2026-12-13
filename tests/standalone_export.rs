@@ -2,7 +2,7 @@
 
 use rt_sym::diagram::standalone::export_native;
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
-use rt_sym::solver::{advance, ForwardEuler, RungeKutta4};
+use rt_sym::solver::{advance, ForwardEuler, RungeKutta4, Stepper};
 use rt_sym::Document;
 use serde_json::{json, Value};
 use std::fs;
@@ -205,6 +205,51 @@ fn native_rk4_pilot_matches_rust_at_each_reported_boundary() {
                     current.signals[&force]
                 ]
             );
+        }
+    }
+}
+
+#[test]
+fn native_saturation_matches_accepted_boundaries_with_defaults_and_instance_limits() {
+    let model = include_str!("fixtures/saturation_ramp.json");
+    for (overrides, expected) in [
+        (json!({}), [-1.0, -1.0, -1.0, 0.0, 1.0, 1.0, 1.0]),
+        (
+            json!({"lower": 2, "upper": 3}),
+            [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 3.0],
+        ),
+    ] {
+        let root = Scratch::new();
+        let mut model: Value = serde_json::from_str(model).unwrap();
+        model["definitions"]["actuator"]["graph"]["instances"]["limit"]["parameters"] = overrides;
+        let document = Document::from_json(&model.to_string()).unwrap();
+        let library = export_native(&document, root.0.join("export")).unwrap();
+        let samples = rows(&run_moved_artifact(
+            &root.0,
+            &library,
+            "tests/fixtures/native_saturation.c",
+            &[],
+        ));
+        assert_eq!(samples.len(), 14);
+        let signal = named(&["actuator", "limit"], "y");
+        for (series, stepper) in [&ForwardEuler as &dyn Stepper, &RungeKutta4]
+            .into_iter()
+            .enumerate()
+        {
+            let mut diagram = CompiledDiagram::compile(&document).unwrap();
+            let mut state = diagram.initial_state().to_vec();
+            let mut time = 0.0;
+            let mut snapshot = diagram.restart(time, &state).unwrap();
+            for (index, limited) in expected.into_iter().enumerate() {
+                assert_eq!(snapshot.signals[&signal], limited);
+                assert_eq!(samples[7 * series + index], [time, limited, state[0]]);
+                if index < 6 {
+                    let next = advance(&mut diagram, stepper, time, &state, 1.0).unwrap();
+                    time = next.time;
+                    state = next.state;
+                    snapshot = next.snapshot;
+                }
+            }
         }
     }
 }

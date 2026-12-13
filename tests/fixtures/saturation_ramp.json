@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "definitions": {
+    "constant": {
+      "kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"],
+      "parameters": {"value": 1}, "initial_state": {}
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": -3}
+    },
+    "limit": {
+      "kind": "built_in", "operation": "saturation", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"lower": -1, "upper": 1}, "initial_state": {}
+    },
+    "actuator": {
+      "kind": "subsystem", "inputs": ["command"], "outputs": ["limited"],
+      "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"limit": {"definition": "limit", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"command": [{"instance": "limit", "port": "u"}]},
+        "outputs": {"limited": {"instance": "limit", "port": "y"}}
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "source": {"definition": "constant", "parameters": {}, "initial_state": {}},
+      "ramp": {"definition": "integrator", "parameters": {}, "initial_state": {}},
+      "actuator": {"definition": "actuator", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "source", "port": "y"}, "destination": {"instance": "ramp", "port": "u"}},
+      {"source": {"instance": "ramp", "port": "y"}, "destination": {"instance": "actuator", "port": "command"}}
+    ]
+  }
+}

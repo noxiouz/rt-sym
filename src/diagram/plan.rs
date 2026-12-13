@@ -43,6 +43,11 @@ pub(super) enum NumericOp {
         factor: usize,
         input: usize,
     },
+    Saturation {
+        input: usize,
+        lower: usize,
+        upper: usize,
+    },
     Sum(Box<[(usize, usize)]>),
     Differentiator {
         input: usize,
@@ -100,6 +105,11 @@ impl Plan {
                     Operation::Gain => NumericOp::Gain {
                         factor: parameter_slots["gain"],
                         input: output.inputs["u"],
+                    },
+                    Operation::Saturation => NumericOp::Saturation {
+                        input: output.inputs["u"],
+                        lower: parameter_slots["lower"],
+                        upper: parameter_slots["upper"],
                     },
                     Operation::Integrator => NumericOp::Read(Value::State(leaf.states["x"])),
                     Operation::Differentiator => {
@@ -275,6 +285,11 @@ impl Assignment {
             NumericOp::Gain { factor, input } => {
                 finite_result(parameters[*factor] * frame.signals[*input])
             }
+            NumericOp::Saturation {
+                input,
+                lower,
+                upper,
+            } => Ok(frame.signals[*input].clamp(parameters[*lower], parameters[*upper])),
             NumericOp::Sum(terms) => {
                 let mut sum = 0.0;
                 for &(parameter, input) in terms {
