@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel,
+  checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, equipmentSymbol, equipmentTag,
+  equipmentTagValue, group, identifierLabel,
   keyboardPlacementY, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste, readDocument, routingDefinition,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire,
+  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setAppearance, setEntry, starters, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
 import { arrangeGraph } from "../src/bin/server/editor/layout.js";
@@ -17,6 +18,68 @@ import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("equipment appearance normalizes recognized fields and preserves extensions", () => {
+  assert.equal(equipmentTagValue("   P-101   "), "P-101");
+  assert.equal(equipmentTagValue("🛠".repeat(24)), "🛠".repeat(24));
+  for (const invalid of [null, 123, "A\nB", "A\u2028B", "🛠".repeat(25)]) {
+    assert.equal(equipmentTagValue(invalid), null);
+  }
+  const model = emptyDocument();
+  model.definitions = {
+    valid: { ...starters.constant, appearance: { symbol: "pump", future: { a: 1 } } },
+    invalid: { ...starters.constant, appearance: { symbol: ["pump"], future: true } },
+  };
+  model.root.instances = {
+    good: { ...instance("valid"), appearance: { tag: "  P-101 ", future: true } },
+    blank: { ...instance("valid"), appearance: { tag: "\t ", future: true } },
+    bad: { ...instance("invalid"), appearance: { tag: "line\nline" } },
+    malformed: { ...instance("invalid"), appearance: ["XV-12"] },
+  };
+  const draft = readDocument(JSON.stringify(model));
+  assert.equal(equipmentSymbol(draft.definitions.valid), "pump");
+  assert.deepEqual(draft.definitions.invalid.appearance, { future: true });
+  assert.equal(equipmentTag(draft.root.instances.good), "P-101");
+  assert.deepEqual(draft.root.instances.blank.appearance, { future: true });
+  assert.equal(draft.root.instances.bad.appearance, undefined);
+  assert.equal(draft.root.instances.malformed.appearance, undefined);
+  setAppearance(draft.definitions.valid, "symbol", "");
+  setAppearance(draft.root.instances.good, "tag", "");
+  assert.deepEqual(draft.definitions.valid.appearance, { future: { a: 1 } });
+  assert.deepEqual(draft.root.instances.good.appearance, { future: true });
+});
+
+test("equipment tags find exact placed occurrences, survive grouping, and clear only on the pasted placement", () => {
+  const model = emptyDocument();
+  model.definitions.valve = { ...starters.gain, appearance: { symbol: "gate_valve" } };
+  model.definitions.shared = {
+    kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: { instances: { child: { ...instance("valve"), appearance: { tag: "  XV-12 " } } }, connections: [] },
+    bindings: { inputs: {}, outputs: {} },
+  };
+  model.root.instances = {
+    "line / A": { ...instance("shared"), appearance: { tag: "Shell A", future: "placement" } },
+    "line B": instance("shared"),
+  };
+  const draft = readDocument(JSON.stringify(model));
+  const results = () => findTargets(draft, "xv-12").found;
+  assert.deepEqual(results().map(({ target, tag }) => [target, tag]), [
+    [{ path: ["line / A", "child"] }, "XV-12"], [{ path: ["line B", "child"] }, "XV-12"],
+  ]);
+  const copied = copyBlocks(draft.definitions, draft.root,
+    new Map([["line / A", { x: 30, y: 40 }]]), new Set(["line / A"]));
+  const [{ id, instance: pasted }] = preparePaste(draft.definitions, draft.root, undefined, copied, { x: 0, y: 0 }).blocks;
+  assert.deepEqual(pasted.appearance, { future: "placement" });
+  assert.equal(pasted.definition, "shared");
+  setEntry(draft.root.instances, id, pasted);
+  assert.equal(results().length, 3);
+  group(draft, draft.root, null, new Set(["line / A"]), "assembly");
+  assert.equal(equipmentTag(draft.root.instances.assembly), "");
+  assert.equal(equipmentTag(draft.definitions.assembly.graph.instances["line / A"]), "Shell A");
+  assert.equal(equipmentTag(draft.definitions.shared.graph.instances.child), "XV-12");
+  assert.equal(equipmentSymbol(draft.definitions.valve), "gate_valve");
+  assert.deepEqual(results()[0].target.path, ["assembly", "line / A", "child"]);
+});
 
 const signalTerminal = (path, side, port) => ({ path, side, port });
 

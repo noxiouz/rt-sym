@@ -1,9 +1,10 @@
 import {
-  availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel,
+  availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries,
+  equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   isSampledSignal, isTransferFunction, keyboardPlacementY, laneNames, numericText,
   layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
-  setEntry, starters, wire, wouldRecurse,
+  setAppearance, setEntry, starters, wire, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
@@ -391,6 +392,7 @@ function applyDefinition(id, definition, origin) {
   }
   const fromInspector = inspector.contains(origin);
   const before = beforeDraftEdit();
+  if (previous) definition = { ...previous, ...definition };
   setEntry(draft.definitions, id, definition);
   placement = null;
   pendingWire = null;
@@ -885,7 +887,7 @@ function showFindResults() {
   byId("find-status").textContent = !findQuery.value.trim() ? "Enter a name to search." : truncated
     ? `${found.length} shown. Narrow the search to see more specific matches.`
     : `${found.length} ${found.length === 1 ? "match" : "matches"}.`;
-  findResults.replaceChildren(...found.map(({ target, label }) => {
+  findResults.replaceChildren(...found.map(({ target, label, tag }) => {
     const row = element("li");
     const control = button(label, () => {
       if (!findDialog.open || !control.isConnected) return;
@@ -893,6 +895,7 @@ function showFindResults() {
       if (!jumpTo(target)) message("That instance or port is no longer available.", true);
     });
     if (target.side) control.append(element("small", `${target.side.slice(0, -1)} ${identifierLabel(target.port)}`));
+    else if (tag) control.append(element("small", `Tag ${tag}`));
     row.append(control);
     return row;
   }));
@@ -983,7 +986,8 @@ const focusedIdentity = (target) => {
 
 function showIdentity(control = identityTarget) {
   identityTarget = control;
-  if (presentation !== "compact" || !control || !surface.contains(control)) {
+  if (!control || !surface.contains(control)
+      || (presentation !== "compact" && !control.closest(".block")?.dataset.equipmentTag)) {
     identity.hidden = true;
     return;
   }
@@ -1005,7 +1009,7 @@ function showIdentity(control = identityTarget) {
 }
 
 surface.addEventListener("pointerover", (event) => {
-  if (presentation !== "compact" || event.pointerType === "touch") return;
+  if (event.pointerType === "touch") return;
   identityHover = identityControl(event.target);
   showIdentity(identityHover || focusedIdentity(document.activeElement));
 });
@@ -1227,12 +1231,19 @@ document.addEventListener("pointercancel", (event) => {
   if (wireDrag?.pointerId === event.pointerId) wireDrag = null;
 });
 
+function describePort(control, tag = control.closest(".block")?.dataset.equipmentTag) {
+  const { instance, port, shapeDetail } = control.dataset;
+  const detail = shapeDetail ?? "";
+  if (presentation === "full" && !tag) control.title = port + detail;
+  else control.removeAttribute("title");
+  control.setAttribute("aria-label", `${instance} ${control.classList.contains("out") ? "output" : "input"} ${port}${detail}${tag ? `, tag ${tag}` : ""}`);
+}
+
 function setPortShape(control, side, id, definitionId, name) {
   const declared = shapeFor(definitionId, side === "out" ? "outputs" : "inputs", name);
   const shape = declared ?? (side === "in" ? (driver(scope, id, name)?.shape ?? null) : null);
-  const detail = shape === "scalar" ? "" : `, ${shapeLabel(shape)}`;
-  if (presentation === "full") control.title = name + detail;
-  control.setAttribute("aria-label", `${id} ${side === "out" ? "output" : "input"} ${name}${detail}`);
+  control.dataset.shapeDetail = shape === "scalar" ? "" : `, ${shapeLabel(shape)}`;
+  describePort(control);
   control.classList.toggle("vector", typeof shape === "number");
   control.querySelector(".port-width")?.remove();
   if (typeof shape === "number") {
@@ -1729,11 +1740,18 @@ const blockMarks = new Map([
   ["differentiator", { text: "d/dt", compact: true }],
 ]);
 
-function blockIcon(definition, fallback = false) {
-  const mark = (definition.kind === "built_in" && blockMarks.get(definition.operation))
-    || (fallback ? { path: "M3 5H21V17H3ZM8 11H16" } : null);
+const equipmentMarks = {
+  pump: { path: "M1 12H3.5M10.5 5H19V2H23M10.5 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14ZM8 9L14 12L8 15Z" },
+  gate_valve: { path: "M1 11H4M20 11H23M4 6L20 16V6L4 16ZM12 11V2M8.5 2H15.5" },
+};
+
+function blockIcon(definition, compact = false) {
+  const symbol = compact ? equipmentSymbol(definition) : "";
+  const mark = equipmentMarks[symbol] || (definition.kind === "built_in" && blockMarks.get(definition.operation))
+    || (compact ? { path: "M3 5H21V17H3ZM8 11H16" } : null);
   if (!mark) return null;
   const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
+  if (symbol) icon.dataset.equipmentSymbol = symbol;
   if (mark.fraction) {
     icon.append(svg("path", { d: "M5 11H19" }));
     for (const [letter, y] of [["N", 8], ["D", 21]]) {
@@ -1760,6 +1778,32 @@ function blockType(definition, id) {
   if (icon) row.append(icon);
   row.append(element("span", label));
   return row;
+}
+
+function showBlockAppearance(block, id, instance, definition) {
+  const tag = equipmentTag(instance);
+  const previous = block.dataset.equipmentTag ?? "";
+  if (tag) block.dataset.equipmentTag = tag;
+  else delete block.dataset.equipmentTag;
+  const name = block.querySelector(".block-name");
+  if (presentation === "compact") {
+    const symbol = equipmentSymbol(definition);
+    const icon = name.querySelector(".block-icon");
+    if (!icon || (icon.dataset.equipmentSymbol ?? "") !== symbol) {
+      const replacement = blockIcon(definition, true);
+      if (icon) icon.replaceWith(replacement);
+      else name.prepend(replacement);
+    }
+    name.querySelector(".compact-name").textContent = tag || id;
+  }
+  if (presentation === "compact" || tag) {
+    name.removeAttribute("title");
+    name.setAttribute("aria-label", tag ? `${id}, tag ${tag}` : id);
+  } else {
+    name.removeAttribute("aria-label");
+    name.title = id;
+  }
+  if (tag !== previous) for (const port of block.querySelectorAll(".port")) describePort(port, tag);
 }
 
 function blockElement(id, instance, position) {
@@ -1795,10 +1839,7 @@ function blockElement(id, instance, position) {
     });
   }
   name.className = "block-name";
-  if (compact) {
-    name.setAttribute("aria-label", id);
-    name.append(blockIcon(definition, true), element("span", id, "compact-name"));
-  } else name.title = id;
+  if (compact) name.append(element("span", id, "compact-name"));
   header.append(name);
   if (run === null) {
     const checkbox = element("input");
@@ -1816,6 +1857,7 @@ function blockElement(id, instance, position) {
   block.append(header);
   if (!compact) block.append(blockType(definition, instance.definition));
   block.append(ports);
+  showBlockAppearance(block, id, instance, definition);
   attachDrag(name, id);
   return block;
 }
@@ -2321,6 +2363,92 @@ function showSampledSignalSummary(instance, definition) {
   else inspector.append(editDefinitionButton(instance.definition, definition));
 }
 
+function appearanceFields(id, instance, definition) {
+  const symbol = equipmentSymbol(definition);
+  const tag = equipmentTag(instance);
+  inspector.append(element("h3", "Appearance"));
+  if (run) {
+    const values = element("dl", undefined, "live-values");
+    values.append(element("dt", "Equipment symbol"), element("dd", equipmentSymbols.get(symbol) ?? "Default"),
+      element("dt", "Equipment tag"), element("dd", tag || "—"));
+    inspector.append(values);
+    return;
+  }
+  function apply(owner, field, value, label) {
+    const before = beforeDraftEdit();
+    setAppearance(owner, field, value);
+    const { graph } = currentGraph();
+    for (const block of byId("blocks").children) {
+      const name = block.dataset.instance;
+      const placed = graph.instances[name];
+      if (field === "symbol" ? placed.definition === instance.definition : name === id) {
+        showBlockAppearance(block, name, placed, definition);
+      }
+    }
+    recordDraftEdit(before, label, { modelChanged: false });
+    showIdentity();
+  }
+  const symbolField = element("select");
+  symbolField.id = "equipment-symbol";
+  for (const [value, text] of [["", "Default"], ...equipmentSymbols]) {
+    const option = element("option", text);
+    option.value = value;
+    symbolField.append(option);
+  }
+  symbolField.value = symbol;
+  symbolField.addEventListener("change", () => {
+    const value = symbolField.value;
+    const previous = equipmentSymbol(definition);
+    if (!canEdit() || (value && !equipmentSymbols.has(value))) {
+      symbolField.value = previous;
+      return;
+    }
+    if (value === previous) return;
+    apply(definition, "symbol", value, "change equipment symbol");
+    message("Updated the shared equipment symbol.");
+  });
+  const tagField = element("input");
+  tagField.type = "text";
+  tagField.id = "equipment-tag";
+  tagField.value = tag;
+  tagField.setAttribute("aria-description", "One line, up to 24 characters.");
+  const tagError = "Enter an equipment tag on one line using up to 24 characters.";
+  function commitTag() {
+    const previous = equipmentTag(instance);
+    const value = equipmentTagValue(tagField.value);
+    if (value === null || !canEdit()) {
+      tagField.value = previous;
+      if (value === null) message(tagError, true);
+      return;
+    }
+    tagField.value = value;
+    if (value === previous) return;
+    apply(instance, "tag", value, "change equipment tag");
+    message("Updated the equipment tag.");
+  }
+  tagField.addEventListener("change", commitTag);
+  tagField.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      commitTag();
+    }
+  });
+  tagField.addEventListener("paste", (event) => {
+    const pasted = event.clipboardData?.getData("text/plain");
+    if (pasted === undefined) return;
+    const { value, selectionStart, selectionEnd } = tagField;
+    if (equipmentTagValue(value.slice(0, selectionStart) + pasted + value.slice(selectionEnd)) === null) {
+      event.preventDefault();
+      message(tagError, true);
+    }
+  });
+  for (const [caption, control] of [["Equipment symbol", symbolField], ["Equipment tag", tagField]]) {
+    const label = element("label", caption, "inspect-value");
+    label.append(control);
+    inspector.append(label);
+  }
+}
+
 function renderInspector() {
   inspector.replaceChildren();
   const chosen = singleSelection();
@@ -2340,6 +2468,7 @@ function renderInspector() {
   if (definition.kind === "subsystem") {
     inspector.append(button("Open subsystem", () => jumpTo({ kind: "graph", path })));
   }
+  appearanceFields(chosen, instance, definition);
   if (run) {
     const live = element("dl", undefined, "live-values");
     live.id = "selected-live";

@@ -10,6 +10,27 @@ export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
 export const layoutMargin = { x: 30, y: 28 };
 export const maxLayoutCoordinate = 1_000_000;
+export const equipmentSymbols = new Map([["pump", "Pump"], ["gate_valve", "Gate valve"]]);
+
+export function equipmentTagValue(value) {
+  if (typeof value !== "string" || /[\r\n\v\f\u0085\u2028\u2029]/u.test(value)) return null;
+  const trimmed = value.trim();
+  let length = 0;
+  for (const _ of trimmed) if (++length > 24) return null;
+  return trimmed;
+}
+
+export const equipmentTag = (instance) => equipmentTagValue(instance.appearance?.tag) ?? "";
+export const equipmentSymbol = (definition) =>
+  equipmentSymbols.has(definition.appearance?.symbol) ? definition.appearance.symbol : "";
+
+export function setAppearance(item, field, value) {
+  const appearance = object(item.appearance) ? { ...item.appearance } : {};
+  if (value) appearance[field] = value;
+  else delete appearance[field];
+  if (Object.keys(appearance).length) item.appearance = appearance;
+  else delete item.appearance;
+}
 
 export function keyboardPlacementY(scrollTop, cards) {
   let y = scrollTop + 35;
@@ -339,7 +360,9 @@ export function preparePaste(definitions, graph, enclosingId, clipboard, visible
     }
     const fresh = availableName(reserved, `${id} copy`);
     setEntry(reserved, fresh, true);
-    inserted.set(id, { id: fresh, instance: structuredClone(instance), definition, x, y });
+    const placement = structuredClone(instance);
+    if (object(placement.appearance) && owns(placement.appearance, "tag")) setAppearance(placement, "tag", "");
+    inserted.set(id, { id: fresh, instance: placement, definition, x, y });
     width = Math.max(width, x);
     height = Math.max(height, y);
   }
@@ -464,6 +487,11 @@ export function group(document, graph, enclosing, selected, definitionId) {
 }
 
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function checkAppearance(item, field, read) {
+  if (!object(item.appearance)) delete item.appearance;
+  else if (owns(item.appearance, field)) setAppearance(item, field, read(item));
+}
 const names = (value) => Array.isArray(value) && value.every((name) => typeof name === "string");
 const numbers = (value) => object(value) && Object.values(value).every(Number.isFinite);
 
@@ -482,6 +510,7 @@ export function readDocument(text) {
         (definition.kind === "equation" && typeof definition.source !== "string")) {
       throw new Error(`Invalid source for definition ${JSON.stringify(id)}.`);
     }
+    checkAppearance(definition, "symbol", equipmentSymbol);
     if (definition.kind === "built_in" && ["mux", "demux"].includes(definition.operation)) {
       for (const [field, side] of [["inputs", "input"], ["outputs", "output"]]) {
         const seen = new Set();
@@ -548,6 +577,7 @@ export function readDocument(text) {
           !numbers(instance.parameters) || !numbers(instance.initial_state)) {
         throw new Error(`Invalid block ${JSON.stringify(id)} in ${label}.`);
       }
+      checkAppearance(instance, "tag", equipmentTag);
     }
     const checkEndpoint = (entry, side) => {
       const instance = object(entry) && typeof entry.instance === "string" &&

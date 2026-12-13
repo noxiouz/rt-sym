@@ -1,4 +1,4 @@
-import { identifierLabel, portNames } from "./model.js";
+import { equipmentTag, identifierLabel, portNames } from "./model.js";
 
 const limits = { instances: 20000, ports: 64000, results: 120 };
 const branches = ["inputs", "outputs"];
@@ -63,10 +63,10 @@ export function findTargets(document, query, root = [], budget = limits) {
     const text = label.toLowerCase();
     return terms.every((term) => text.includes(term));
   };
-  function add(target, label, raw, detail = "") {
+  function add(target, label, raw, detail = "", tag = "") {
     if (!matches(`${raw} ${label} ${detail}`)) return true;
     if (found.length >= budget.results) return false;
-    found.push({ target, label });
+    found.push(tag ? { target, label, tag } : { target, label });
     return true;
   }
   while (stack.length) {
@@ -87,7 +87,8 @@ export function findTargets(document, query, root = [], budget = limits) {
     const occurrence = [...path, id];
     const label = occurrenceLabel(occurrence);
     const raw = occurrence.join(" / ");
-    if (!add({ path: occurrence }, label, raw)) return { found, truncated: true };
+    const tag = equipmentTag(placed);
+    if (!add({ path: occurrence }, label, raw, tag, tag)) return { found, truncated: true };
     if (!terminals.has(definition)) {
       terminals.set(definition, branches.map((side) => portNames(definition, side)));
     }

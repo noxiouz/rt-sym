@@ -82,6 +82,16 @@ Right-click an output or a driven input and choose **Pin signal**. From the keyb
 
 The pin follows the whole vector on a vector wire and stops at each receiving block. A bound terminal can be highlighted even when the current diagram has no local wire. Pinning a signal leaves the run and Scope baseline in place. Model topology changes clear the pin.
 
+## Equipment symbols and tags
+
+Select a block in draft view. In its inspector, choose **Default**, **Pump**, or **Gate valve** under **Equipment symbol**. This applies to every placement of the same definition. Enter an optional **Equipment tag**, such as `P-101` or `XV-12`, for that placement. Tags have one line and up to 24 characters after trimming. A tag on a block inside a shared subsystem appears in each use of that subsystem.
+
+Compact shows the equipment symbol and uses the tag in place of the short instance name when **Names** is on and zoom is at least 75%. Hover or focus the card or one of its ports to see the full identity and tag. **Find** accepts tags without matching case and lists a separate path for each matching placement. During a run, the inspector shows the saved symbol and tag.
+
+Grouping carries the tags on the moved blocks. Pasted blocks use their existing shared definitions and start without a tag on the new placement. Tags on blocks inside a referenced subsystem still appear. Changing a symbol or tag takes one Undo step and preserves retained Scopes and pinned signals.
+
+**Save JSON** stores the optional symbol as `appearance.symbol` on the definition (`pump` or `gate_valve`) and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections, and calculations intact.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.

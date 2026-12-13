@@ -28,7 +28,9 @@ Full and Compact show the same graph with independent block positions. Compact u
 
 A signal pin follows an exact output through subsystem aliases and bindings to its receiving inputs. It stays highlighted through navigation, including at bound terminals without a local wire. A vector is one signal, and traversal ends at each receiving block. Topology edits clear the pin. Layout, view, and parameter changes preserve it. [Pinned signal path](../tasks/0044-pin-signal-path.md)
 
-Planned equipment appearance will let users give a shared definition a pump or gate-valve symbol and tag each placed instance. A definition will be able to bind a valve's opening or a pump's running flag so each instance shows its own state from the current run observation. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md), [live equipment states](../tasks/0046-live-symbol-states.md)
+Compact diagrams can show a pump or gate-valve symbol for a shared definition and a short tag for each placement. Full instance IDs remain available on the diagram and through Find. The saved appearance leaves executable fields and observations intact. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md)
+
+Planned live equipment appearance will let a definition bind a valve's opening or a pump's running flag so each instance shows its own state from the current run observation. [Live equipment states](../tasks/0046-live-symbol-states.md)
 
 The editor can undo and redo the last 50 completed changes to the current draft, including model edits and block movements. New and Open start a new history when they replace the draft. The history is local to the editor session. [Draft undo and redo](../tasks/0022-draft-undo-redo.md)
 
