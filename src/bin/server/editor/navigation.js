@@ -41,15 +41,8 @@ export function revalidateView(document, view) {
   return { ...view, selected, focus };
 }
 
-export function findTargets(document, query, root = [], budget = limits) {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const found = [];
-  if (!terms.length) return { found, truncated: false };
-  const start = resolveTarget(document, { kind: "graph", path: root });
-  if (!start) return { found, truncated: false };
-
+function* walkOccurrences(document, start, root) {
   const keys = new Map();
-  const terminals = new Map();
   function frame(graph, owner) {
     if (!keys.has(graph)) keys.set(graph, Object.keys(graph.instances).sort());
     return { graph, owner, keys: keys.get(graph), index: 0 };
@@ -57,6 +50,50 @@ export function findTargets(document, query, root = [], budget = limits) {
   const { ancestors } = start;
   const path = [...root];
   const stack = [frame(start.graph, null)];
+  while (stack.length) {
+    const current = stack.at(-1);
+    const id = current.keys[current.index++];
+    if (id === undefined) {
+      stack.pop();
+      if (current.owner) {
+        ancestors.delete(current.owner);
+        path.pop();
+      }
+      continue;
+    }
+    const placed = current.graph.instances[id];
+    const definition = has(document.definitions, placed.definition) ? document.definitions[placed.definition] : null;
+    yield { occurrence: [...path, id], placed, definition };
+    if (definition?.kind === "subsystem" && !ancestors.has(definition)) {
+      ancestors.add(definition);
+      path.push(id);
+      stack.push(frame(definition.graph, definition));
+    }
+  }
+}
+
+export function sharedOccurrences(document, definitionId, budget = { instances: limits.instances, results: 512 }) {
+  const found = [];
+  let remaining = budget.instances;
+  const start = resolveTarget(document, { kind: "graph", path: [] });
+  if (!start) return { found, truncated: false };
+  for (const { occurrence, placed } of walkOccurrences(document, start, [])) {
+    if (remaining-- <= 0) return { found, truncated: true };
+    if (placed.definition !== definitionId) continue;
+    if (found.length >= budget.results) return { found, truncated: true };
+    found.push(occurrence);
+  }
+  return { found, truncated: false };
+}
+
+export function findTargets(document, query, root = [], budget = limits) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = [];
+  if (!terms.length) return { found, truncated: false };
+  const start = resolveTarget(document, { kind: "graph", path: root });
+  if (!start) return { found, truncated: false };
+
+  const terminals = new Map();
   let instancesLeft = budget.instances;
   let portsLeft = budget.ports;
   const matches = (label) => {
@@ -69,22 +106,9 @@ export function findTargets(document, query, root = [], budget = limits) {
     found.push(tag ? { target, label, tag } : { target, label });
     return true;
   }
-  while (stack.length) {
-    const current = stack.at(-1);
-    const id = current.keys[current.index++];
-    if (id === undefined) {
-      stack.pop();
-      if (current.owner) {
-        ancestors.delete(current.owner);
-        path.pop();
-      }
-      continue;
-    }
+  for (const { occurrence, placed, definition } of walkOccurrences(document, start, root)) {
     if (instancesLeft-- <= 0) return { found, truncated: true };
-    const placed = current.graph.instances[id];
-    if (!has(document.definitions, placed.definition)) continue;
-    const definition = document.definitions[placed.definition];
-    const occurrence = [...path, id];
+    if (!definition) continue;
     const label = occurrenceLabel(occurrence);
     const raw = occurrence.join(" / ");
     const tag = equipmentTag(placed);
@@ -98,11 +122,6 @@ export function findTargets(document, query, root = [], budget = limits) {
         const detail = `${side.slice(0, -1)} ${port} ${identifierLabel(port)}`;
         if (!add({ path: occurrence, side, port }, label, raw, detail)) return { found, truncated: true };
       }
-    }
-    if (definition.kind === "subsystem" && !ancestors.has(definition)) {
-      ancestors.add(definition);
-      path.push(id);
-      stack.push(frame(definition.graph, definition));
     }
   }
   return { found, truncated: false };

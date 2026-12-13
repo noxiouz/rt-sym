@@ -343,34 +343,78 @@ function checkWireShape(shapes, source, sourceId, destination, destinationId) {
   throw new Error(`Cannot connect output ${label(source)} (${shapeLabel(actual)}) to input ${label(destination)} (${shapeLabel(expected)}).`);
 }
 
-export function wire(graph, source, destination, enclosing, definitions) {
-  if (definitions) {
-    checkWireShape(portShapes(definitions), source, graph.instances[source.instance].definition,
-      destination, graph.instances[destination.instance].definition);
+const sameEndpoint = (a, b) => a.instance === b.instance && a.port === b.port;
+const endpointLabel = ({ instance, port }) => `${identifierLabel(instance)} / ${identifierLabel(port)}`;
+
+export function inputDriver(graph, destination, enclosing) {
+  let driver = null;
+  const found = (match) => {
+    if (driver) throw new Error(`Input ${endpointLabel(destination)} has more than one driver.`);
+    driver = match;
+  };
+  for (const [index, connection] of graph.connections.entries()) {
+    if (sameEndpoint(connection.destination, destination)) {
+      found({ kind: "connection", index, source: endpoint(connection.source.instance, connection.source.port) });
+    }
   }
-  const destinationKey = endpointKey(destination);
-  const previous = graph.connections.findIndex((existing) =>
-    endpointKey(existing.destination) === destinationKey);
-  if (previous >= 0 && endpointKey(graph.connections[previous].source) === endpointKey(source)) {
-    return "unchanged";
-  }
-  let replacedBinding = false;
   if (enclosing) {
-    for (const [name, targets] of entries(enclosing.bindings.inputs)) {
-      const remaining = targets.filter((target) => endpointKey(target) !== destinationKey);
-      if (remaining.length !== targets.length) {
-        setEntry(enclosing.bindings.inputs, name, remaining);
-        replacedBinding = true;
+    for (const [inlet, targets] of Object.entries(enclosing.bindings.inputs)) {
+      for (const [index, target] of targets.entries()) {
+        if (sameEndpoint(target, destination)) found({ kind: "binding", index, inlet });
       }
     }
   }
-  const connection = { source, destination };
-  if (previous < 0) {
-    graph.connections.push(connection);
-    return replacedBinding ? "replaced" : "connected";
+  return driver;
+}
+
+export function sameInputDriver(first, second) {
+  if (first === null || second === null) return first === second;
+  return first.kind === second.kind && first.index === second.index && (first.kind === "binding"
+    ? first.inlet === second.inlet : sameEndpoint(first.source, second.source));
+}
+
+export function prepareInputEdit(graph, source, destination, enclosing, definitions, shapes) {
+  const driver = inputDriver(graph, destination, enclosing);
+  if (definitions) {
+    const portDefinition = (end, side) => {
+      const placed = owns(graph.instances, end.instance) && graph.instances[end.instance];
+      const definition = placed && owns(definitions, placed.definition) && definitions[placed.definition];
+      if (!definition || !definition[side].includes(end.port)) {
+        throw new Error(`Unknown ${side.slice(0, -1)} ${endpointLabel(end)}.`);
+      }
+      return placed.definition;
+    };
+    const destinationId = portDefinition(destination, "inputs");
+    if (driver?.kind === "connection") portDefinition(driver.source, "outputs");
+    if (driver?.kind === "binding" && !enclosing.inputs.includes(driver.inlet)) {
+      throw new Error(`Unknown inlet ${identifierLabel(driver.inlet)}.`);
+    }
+    if (source) checkWireShape(shapes ?? portShapes(definitions), source,
+      portDefinition(source, "outputs"), destination, destinationId);
   }
-  graph.connections.splice(previous, 1, connection);
-  return "replaced";
+  const unchanged = source ? driver?.kind === "connection" && sameEndpoint(driver.source, source) : !driver;
+  const result = unchanged ? "unchanged" : !source ? "disconnected" : driver ? "replaced" : "connected";
+  return { source, destination, driver, result };
+}
+
+export function commitInputEdit(graph, enclosing, edit) {
+  const { source, destination, driver, result } = edit;
+  if (!sameInputDriver(driver, inputDriver(graph, destination, enclosing))) {
+    throw new Error(`The driver of ${endpointLabel(destination)} changed. Start the edit again.`);
+  }
+  if (result === "unchanged") return result;
+  const replacement = source ? [{ source, destination }] : [];
+  if (driver?.kind === "connection") {
+    graph.connections.splice(driver.index, 1, ...replacement);
+  } else {
+    if (driver?.kind === "binding") enclosing.bindings.inputs[driver.inlet].splice(driver.index, 1);
+    graph.connections.push(...replacement);
+  }
+  return result;
+}
+
+export function wire(graph, source, destination, enclosing, definitions) {
+  return commitInputEdit(graph, enclosing, prepareInputEdit(graph, source, destination, enclosing, definitions));
 }
 
 export function wouldRecurse(definitions, candidate, enclosingId) {

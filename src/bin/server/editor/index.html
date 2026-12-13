@@ -160,9 +160,29 @@
     </section>
   </main>
   <div id="port-actions" role="group" aria-label="Port actions" tabindex="-1" hidden>
-    <button id="pin-signal" type="button">Pin signal</button>
+    <p id="port-driver"></p>
+    <div class="actions">
+      <button id="pin-signal" type="button">Pin signal</button>
+      <button id="disconnect-input" type="button" hidden>Disconnect input</button>
+    </div>
     <p id="port-action-status" role="status"></p>
   </div>
+  <dialog id="branch-dialog" aria-labelledby="branch-title" aria-describedby="branch-change branch-current">
+    <form id="branch-form" method="dialog">
+      <h2 id="branch-title">Change shared input</h2>
+      <p id="branch-change"></p>
+      <p id="branch-current"></p>
+      <label for="branch-query">Filter affected occurrences</label>
+      <input id="branch-query" type="search" autocomplete="off">
+      <p id="branch-status" role="status"></p>
+      <ul id="branch-occurrences" aria-label="Affected occurrences"></ul>
+      <button id="branch-more" type="button" hidden>Show more</button>
+      <div class="actions">
+        <button id="branch-cancel" type="button" autofocus>Cancel</button>
+        <button id="branch-confirm" type="submit" class="primary">Apply to all occurrences</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="find-dialog" aria-labelledby="find-title">
     <div class="find-heading">
       <h2 id="find-title">Find instances and ports</h2>

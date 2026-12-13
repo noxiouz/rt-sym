@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  canBindEquipment, checkSampledSignalEdit, coefficientEntries, copyBlocks, defaultLibrarySections, documentLibrarySection,
+  canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, defaultLibrarySections, documentLibrarySection,
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
-  indexObservation, observationKey,
-  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste,
+  indexObservation, inputDriver, observationKey,
+  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, prepareInputEdit, preparePaste,
   readDocument, readLibrarySections, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setAppearance, setEntry, starters, transferDefinition, wire,
@@ -16,11 +16,84 @@ import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
-import { findTargets, occurrenceLabel, resolveTarget, revalidateView } from "../src/bin/server/editor/navigation.js";
+import { findTargets, occurrenceLabel, resolveTarget, revalidateView, sharedOccurrences } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("branch edits isolate one immediate driver and preserve its enclosing inlet and other wires", () => {
+  const model = emptyDocument();
+  const from = endpoint("source / local", "y");
+  const first = endpoint("target / one", "u");
+  const second = endpoint("other", "u");
+  const third = endpoint("scope", "in1");
+  const graph = { instances: { "source / local": instance("constant"), "target / one": instance("gain"),
+    other: instance("gain"), scope: instance("scope") }, connections: [connection(from, third)] };
+  const enclosing = { kind: "subsystem", inputs: ["inlet / A"], outputs: [], graph, parameters: {}, initial_state: {},
+    bindings: { inputs: { "inlet / A": [first, second] }, outputs: {} } };
+  model.definitions = { constant: starters.constant, gain: starters.gain, scope: scopeDefinition(1), enclosing };
+  model.root.instances = { source: instance("constant"), left: instance("enclosing"), right: instance("enclosing") };
+  model.root.connections = ["left", "right"].map(id => connection(endpoint("source", "y"), endpoint(id, "inlet / A")));
+  const before = structuredClone(model);
+  const replace = prepareInputEdit(graph, from, first, enclosing, model.definitions);
+  assert.deepEqual(model, before);
+  assert.deepEqual(replace.driver, { kind: "binding", index: 0, inlet: "inlet / A" });
+  assert.equal(commitInputEdit(graph, enclosing, replace), "replaced");
+  assert.deepEqual(graph.connections, [connection(from, third), connection(from, first)]);
+  assert.deepEqual(enclosing.bindings.inputs["inlet / A"], [second]);
+  const disconnect = prepareInputEdit(graph, null, second, enclosing, model.definitions);
+  assert.equal(commitInputEdit(graph, enclosing, disconnect), "disconnected");
+  assert.deepEqual(enclosing.bindings.inputs, { "inlet / A": [] });
+  assert.deepEqual(enclosing.inputs, ["inlet / A"]);
+  assert.deepEqual(model.root.connections, before.root.connections);
+  assert.deepEqual(graph.connections, [connection(from, third), connection(from, first)]);
+  assert.deepEqual(sharedOccurrences(model, "enclosing"), { found: [["left"], ["right"]], truncated: false });
+});
+
+test("branch preflight rejects malformed drivers before no-op and commit fences stale source or index", () => {
+  const model = emptyDocument();
+  const a = endpoint("a", "y");
+  const b = endpoint("b", "y");
+  const g = endpoint("g", "u");
+  const h = endpoint("h", "u");
+  model.definitions = { gain: starters.gain, constant: starters.constant, vector: routingDefinition("mux", 2) };
+  model.root.instances = { a: instance("constant"), b: instance("constant"), g: instance("gain"), h: instance("gain"),
+    vector: instance("vector") };
+  const graph = model.root;
+  graph.connections = [connection(a, g), connection(a, h)];
+  const p = (source, destination = g, enclosing = null) => prepareInputEdit(graph, source, destination, enclosing, model.definitions);
+  assert.equal(p(a).result, "unchanged");
+  assert.throws(() => p(endpoint("g","u")), /Unknown output g \/ u/);
+  assert.throws(() => p(a, endpoint("missing", "u")), /Unknown input missing/);
+  assert.throws(() => p(endpoint("vector","y")), /vector width 2.*scalar/);
+  const stale = p(null);
+  graph.connections[0].source = b;
+  assert.throws(() => commitInputEdit(graph, null, stale), /driver .* changed/);
+  graph.connections.push(connection(a, g));
+  assert.throws(() => p(b), /more than one driver/);
+  graph.connections.pop();
+  const enclosing = { inputs: ["u"], bindings: { inputs: { u: [g, g] } } };
+  assert.throws(() => p(b, g, enclosing), /more than one driver/);
+  assert.deepEqual(inputDriver(graph, h, enclosing), { kind: "connection", index: 1, source: a });
+  assert.deepEqual(graph.connections, [connection(b, g), connection(a, h)]);
+  assert.deepEqual(enclosing.bindings.inputs.u, [g, g]);
+});
+
+test("shared branch occurrence preview keeps current and neighboring exact paths within bounded work", () => {
+  const model = emptyDocument();
+  model.definitions.shared = { kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: emptyGraph(), bindings: { inputs: {}, outputs: {} } };
+  for (let i = 0; i < 256; i++) model.root.instances[`pi${i}`] = instance("shared");
+  const exact = sharedOccurrences(model, "shared");
+  assert.equal(exact.found.length, 256);
+  assert(exact.found.some(path => path[0] === "pi127"));
+  assert(exact.found.some(path => path[0] === "pi128"));
+  assert(!exact.truncated);
+  assert.deepEqual(sharedOccurrences(model, "shared", { instances: 256, results: 3 }),
+    { found: [["pi0"], ["pi1"], ["pi10"]], truncated: true });
+  assert.equal(sharedOccurrences(model, "inexistent", { instances: 1, results: 100 }).truncated, true);
+});
 
 test("keyboard placement uses the scrolled diagram origin, clears measured cards, and checks layout caps", () => {
   assert.deepEqual(keyboardPlacementPoint({ x: 86.25, y: 940.5 }, []), { x: 118.25, y: 975.5 });

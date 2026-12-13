@@ -1,12 +1,12 @@
 import {
-  availableName, canBindEquipment, coefficientEntries, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
+  availableName, canBindEquipment, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
-  indexObservation, observationKey,
+  indexObservation, inputDriver, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
-  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, preparePaste,
+  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, prepareInputEdit, preparePaste,
   readDocument, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
-  setAppearance, setEntry, starters, wire, wouldRecurse,
+  sameInputDriver, setAppearance, setEntry, starters, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
@@ -15,7 +15,7 @@ import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph } from "./layout.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
-import { findTargets, occurrenceLabel as namePath, resolveTarget, revalidateView } from "./navigation.js";
+import { findTargets, occurrenceLabel as namePath, resolveTarget, revalidateView, sharedOccurrences } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 
 const byId = (id) => document.getElementById(id);
@@ -47,11 +47,14 @@ const findResults = byId("find-results");
 const findSubtree = byId("find-subtree");
 const portActions = byId("port-actions");
 const pinAction = byId("pin-signal");
+const disconnectInput = byId("disconnect-input");
+const branchDialog = byId("branch-dialog");
+const branchQuery = byId("branch-query");
 const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
-const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || findDialog.open;
+const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || findDialog.open || branchDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -96,6 +99,7 @@ let pin = null;
 let librarySections;
 let savedLibrary = [];
 let sectionEdit = null;
+let branchEdit = null;
 
 const equations = equationEditor({
   canEdit,
@@ -1369,37 +1373,176 @@ byId("delete-block").addEventListener("click", () => {
   message(`Deleted ${count} ${count === 1 ? "block" : "blocks"} and their connections.`);
 });
 
-function pickPort(side, pointer) {
-  if (!canEdit()) return;
+const localPortLabel = ({ instance, port }) => `${identifierLabel(instance)} / ${identifierLabel(port)}`;
+const targetEndpoint = ({ path, port }) => endpoint(path.at(-1), port);
+const repeatsActivation = (event) => event.repeat && (event.key === "Enter" || event.key === " ");
+
+function branchFocus(target) {
+  focusControl(target).focus({ preventScroll: true });
+}
+
+function consumeWireAction() {
+  pendingWire = null;
+  wireDrag = null;
+  if (placementPress) suppressBlankClick = true;
+  placementPress = null;
+  placement = null;
+  closePortActions();
+  updateTools();
+}
+
+function applyInputEdit(action) {
+  try {
+    const { target, plan } = action;
+    const { graph, definition, definitionId } = currentGraph() ?? {};
+    if (!canEdit() || action.draft !== draft || action.revision !== draftRevision
+        || action.graph !== graph || action.definitionId !== definitionId
+        || !samePath(action.scope, scope) || !resolveTarget(draft, target)) {
+      throw new Error("This input edit is out of date. Start the edit again.");
+    }
+    const current = prepareInputEdit(graph, plan.source, plan.destination, definition, draft.definitions);
+    if (!sameInputDriver(current.driver, plan.driver) || current.result !== plan.result) {
+      throw new Error("This input's driver changed. Start the edit again.");
+    }
+    const before = beforeDraftEdit();
+    const result = commitInputEdit(graph, definition, current);
+    const [label, notice] = {
+      connected: ["connect blocks", "Connected the ports."],
+      replaced: ["replace connection", "Replaced the input's previous connection."],
+      disconnected: ["disconnect input", "Disconnected the input."],
+    }[result];
+    recordDraftEdit(before, label);
+    shapeFor = portShapes(draft.definitions);
+    const control = focusControl(target);
+    if (control !== viewport) setPortShape(control, "in", plan.destination.instance,
+      graph.instances[plan.destination.instance].definition, plan.destination.port);
+    drawWires();
+    message(notice);
+  } catch (error) {
+    message(error.message, true);
+  }
+  branchFocus(action.target);
+}
+
+function requestInputEdit(source, target, expected) {
+  if (!canEdit() || editorDialogOpen()) return;
+  const { graph, definition, definitionId } = currentGraph();
+  consumeWireAction();
+  try {
+    if (!samePath(target.path.slice(0, -1), scope)) throw new Error("This input is no longer in the current diagram.");
+    const plan = prepareInputEdit(graph, source, targetEndpoint(target), definition, draft.definitions);
+    if (expected !== undefined && !sameInputDriver(plan.driver, expected)) {
+      throw new Error("This input's driver changed. Start the edit again.");
+    }
+    if (plan.result === "unchanged") {
+      message(source ? "These ports are already connected." : "This input is already disconnected.");
+      branchFocus(target);
+      return;
+    }
+    const action = { target, plan, graph, definitionId, draft, revision: draftRevision, scope: [...scope] };
+    if (definition) openBranchDialog(action);
+    else applyInputEdit(action);
+  } catch (error) {
+    message(error.message, true);
+    branchFocus(target);
+  }
+}
+
+const branchPage = 24;
+
+function showBranchOccurrences() {
+  const action = branchEdit;
+  if (!action) return;
+  const query = branchQuery.value.trim().toLowerCase();
+  const matches = action.occurrences.filter(({ label, raw }) =>
+    label.toLowerCase().includes(query) || raw.toLowerCase().includes(query));
+  const shown = matches.slice(0, action.limit);
+  byId("branch-occurrences").replaceChildren(...shown.map(({ path, label }) =>
+    element("li", samePath(path, action.scope) ? `${label} (current)` : label)));
+  byId("branch-more").hidden = matches.length <= action.limit;
+  const count = matches.length ? `Showing ${shown.length} of ${matches.length} ${query ? "matching occurrences" : "occurrences"}.`
+    : "No matching occurrences in the preview.";
+  byId("branch-status").textContent = action.truncated ? `${count} Preview limited. The change applies to all occurrences.` : count;
+}
+
+function openBranchDialog(action) {
+  const { found, truncated } = sharedOccurrences(draft, action.definitionId);
+  branchEdit = { ...action, truncated, limit: branchPage, occurrences: found.map((path) =>
+    ({ path, label: namePath(path), raw: path.join(" / ") })) };
+  const { driver, source, destination } = action.plan;
+  const old = driver?.kind === "binding" ? `Detach from inlet ${identifierLabel(driver.inlet)}.`
+    : driver ? `Remove driver ${localPortLabel(driver.source)}.` : "";
+  const next = source ? `Connect from ${localPortLabel(source)}.` : "";
+  byId("branch-change").textContent = `Input ${localPortLabel(destination)} in definition ${identifierLabel(action.definitionId)}. ${old} ${next}`.trim();
+  const onlyOne = !truncated && found.length === 1;
+  const impact = truncated ? "This change applies to every occurrence."
+    : onlyOne ? "This change applies to this occurrence." : `This change applies to all ${found.length} occurrences.`;
+  byId("branch-current").textContent = `Current occurrence ${namePath(action.scope)}. ${impact}`;
+  byId("branch-confirm").textContent = onlyOne ? "Apply change" : "Apply to all occurrences";
+  branchQuery.value = "";
+  showBranchOccurrences();
+  branchDialog.showModal();
+  updateTools();
+}
+
+function finishBranchDialog(apply) {
+  const action = branchEdit;
+  if (!action || !branchDialog.open) return;
+  branchEdit = null;
+  branchDialog.close();
+  updateTools();
+  if (apply) applyInputEdit(action);
+  else branchFocus(action.target);
+}
+
+byId("branch-cancel").addEventListener("click", () => finishBranchDialog(false));
+branchDialog.addEventListener("keydown", (event) => {
+  if (event.isComposing) return;
+  if (repeatsActivation(event)) event.preventDefault();
+  else if (event.key === "Escape") {
+    event.preventDefault();
+    finishBranchDialog(false);
+  }
+});
+branchDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  finishBranchDialog(false);
+});
+byId("branch-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (event.submitter === byId("branch-confirm")) finishBranchDialog(true);
+});
+branchQuery.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+});
+branchQuery.addEventListener("input", () => {
+  if (!branchEdit) return;
+  branchEdit.limit = branchPage;
+  showBranchOccurrences();
+});
+byId("branch-more").addEventListener("click", () => {
+  if (!branchEdit) return;
+  branchEdit.limit += branchPage;
+  showBranchOccurrences();
+});
+
+function pickPort(side, pointer, control) {
+  if (editorDialogOpen()) return;
   if (side === "out") {
+    if (!canEdit()) return;
     pendingWire = pointer;
     placement = null;
     updateTools();
     message(`Selected output ${pointer.instance} / ${pointer.port}. Select the destination input.`);
-  } else if (pendingWire) {
-    const { graph, definition } = currentGraph();
-    try {
-      const before = beforeDraftEdit();
-      const result = wire(graph, pendingWire, pointer, definition, draft.definitions);
-      pendingWire = null;
-      updateTools();
-      if (result === "unchanged") {
-        message("These ports are already connected.");
-        return;
-      }
-      recordDraftEdit(before, result === "replaced" ? "replace connection" : "connect blocks");
-      shapeFor = portShapes(draft.definitions);
-      setPortShape(portElements.get(`in:${endpointKey(pointer)}`), "in", pointer.instance,
-        graph.instances[pointer.instance].definition, pointer.port);
-      drawWires();
-      message(result === "replaced" ? "Replaced the input's previous connection." : "Connected the ports.");
-    } catch (error) {
-      message(error.message, true);
-    }
+  } else {
+    const target = { path: [...scope, pointer.instance], side: "inputs", port: pointer.port };
+    if (pendingWire && canEdit()) requestInputEdit(pendingWire, target);
+    else if (control && viewControlsAvailable()) openPortActions(control, target, true);
   }
 }
 
 let wireDrag = null;
+let completedWireTarget = null;
 document.addEventListener("pointerup", (event) => {
   const source = wireDrag;
   if (!source || source.pointerId !== event.pointerId) return;
@@ -1409,6 +1552,7 @@ document.addEventListener("pointerup", (event) => {
   if (!source.button.contains(hit)) suppressBlankClick = true;
   const target = hit?.closest("button.port.in");
   if (target && target !== source.button) {
+    completedWireTarget = target;
     pendingWire = source.pointer;
     pickPort("in", endpoint(target.dataset.instance, target.dataset.port));
   }
@@ -1442,7 +1586,10 @@ function setPortShape(control, side, id, definitionId, name) {
 
 function portButton(side, id, definitionId, name) {
   const pointer = endpoint(id, name);
-  const control = button(undefined, () => pickPort(side, pointer));
+  const control = button(undefined, (event) => {
+    if (event.detail && completedWireTarget === control) return;
+    pickPort(side, pointer, control);
+  });
   control.className = `port ${side}`;
   control.dataset.instance = id;
   control.dataset.port = name;
@@ -1473,7 +1620,8 @@ function portButton(side, id, definitionId, name) {
   };
   control.addEventListener("contextmenu", actions);
   control.addEventListener("keydown", (event) => {
-    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) actions(event);
+    if (repeatsActivation(event)) event.preventDefault();
+    else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) actions(event);
   });
   if (side === "out") {
     control.addEventListener("pointerdown", (event) => {
@@ -1496,21 +1644,40 @@ function closePortActions(restoreFocus = false) {
 
 function placePortActions(control) {
   const box = control.getBoundingClientRect();
+  const below = Math.max(0, innerHeight - box.bottom - 12);
+  const above = Math.max(0, box.top - 12);
+  portActions.style.maxHeight = "none";
+  const placeAbove = portActions.offsetHeight > below && above > below;
+  portActions.style.maxHeight = `${placeAbove ? above : below}px`;
+  const top = placeAbove ? box.top - portActions.offsetHeight - 4 : box.bottom + 4;
   portActions.style.left = `${Math.max(8, Math.min(box.left, innerWidth - portActions.offsetWidth - 8))}px`;
-  portActions.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - portActions.offsetHeight - 8))}px`;
+  portActions.style.top = `${Math.max(8, Math.min(top, innerHeight - portActions.offsetHeight - 8))}px`;
 }
 
-function openPortActions(control, target) {
+function openPortActions(control, target, drivenOnly = false) {
   closePortActions();
-  const action = { control, iterator: signalTrace(draft, target), origin: null };
+  const input = target.side === "inputs";
+  let immediate = null;
+  let malformed = "";
+  if (input) {
+    const { graph, definition } = currentGraph();
+    try { immediate = inputDriver(graph, targetEndpoint(target), definition); }
+    catch (error) { malformed = error.message; }
+  }
+  if (drivenOnly && !immediate && !malformed) return;
+  const action = { control, target, immediate, revision: draftRevision, iterator: signalTrace(draft, target), origin: null };
   portAction = action;
   portActions.hidden = false;
   const status = byId("port-action-status");
-  const input = target.side === "inputs";
+  const summary = byId("port-driver");
+  summary.textContent = malformed || (immediate?.kind === "binding"
+    ? `Driver is inlet ${identifierLabel(immediate.inlet)}.`
+    : immediate ? `Driver is ${localPortLabel(immediate.source)}.` : "");
+  disconnectInput.hidden = !canEdit() || !immediate;
   pinAction.disabled = input;
   status.textContent = input ? "Finding the driver…" : "";
   placePortActions(control);
-  (input ? portActions : pinAction).focus({ preventScroll: true });
+  (drivenOnly && !disconnectInput.hidden ? disconnectInput : input ? portActions : pinAction).focus({ preventScroll: true });
   if (!input) return;
   function checkDriver() {
     if (action !== portAction) return;
@@ -1521,7 +1688,8 @@ function openPortActions(control, target) {
     }
     action.origin = events[0] ?? { incomplete: true };
     pinAction.disabled = !action.origin.source && !action.origin.incomplete;
-    status.textContent = pinAction.disabled ? "This input has no driver." : "";
+    status.textContent = pinAction.disabled
+      ? (immediate ? "This inlet has no originating output." : "This input has no driver.") : "";
     placePortActions(control);
     if (!pinAction.disabled && document.activeElement === portActions) pinAction.focus({ preventScroll: true });
   }
@@ -1529,10 +1697,25 @@ function openPortActions(control, target) {
 }
 
 document.addEventListener("pointerdown", (event) => {
+  completedWireTarget = null;
   if (portAction && !portActions.contains(event.target)) closePortActions();
 }, true);
 portActions.addEventListener("focusout", (event) => {
   if (!portActions.contains(event.relatedTarget)) closePortActions();
+});
+
+disconnectInput.addEventListener("keydown", (event) => {
+  if (repeatsActivation(event)) event.preventDefault();
+});
+disconnectInput.addEventListener("click", () => {
+  const action = portAction;
+  if (!action || disconnectInput.hidden || !action.control.isConnected) return;
+  if (action.revision !== draftRevision) {
+    closePortActions(true);
+    message("This input edit is out of date. Start the edit again.", true);
+    return;
+  }
+  requestInputEdit(null, action.target, action.immediate);
 });
 
 const pinPageSize = 24;

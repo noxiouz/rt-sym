@@ -26,6 +26,12 @@ Choose **Auto layout** above the diagram to arrange the current draft from left 
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Connecting to an already driven input replaces its previous driver. Wires use right-angle turns and an arrow into each input. A dot marks where a signal branches. A small gap at a crossing identifies separate signals. Hover over any connected port or focus it with Tab to highlight that signal's output and all of its inputs. Tracing also works during a run.
 
+To remove one branch, activate its driven input with no output selected. The port actions show its immediate driver. Choose **Disconnect input**. The signal's other receivers keep their wires. Activating a Scope input for branch editing leaves its plot closed.
+
+When an edit changes a shared subsystem, the confirmation shows the exact input and any inlet it will detach. Filter the affected occurrences or choose **Show more** to inspect them. **Apply to all occurrences** updates the shared definition. A detached inlet keeps its other targets and outer wires. The inlet remains in the interface when its final target is removed.
+
+One Undo reverses a successful branch edit. Escape, **Cancel**, and an unchanged connection preserve Undo, Redo, any pinned signal, and any retained Scope. Input edits are available in draft view.
+
 Starter block symbols appear next to their type names. Select a block header to inspect and edit its numeric parameters or initial state. The inspector shows definition defaults separately from instance overrides. Clear an override to use its definition's value.
 
 Choose **Sine** in the Block library for a periodic reference or disturbance. Wire `y` to another block or a Scope. The starter uses amplitude 1, frequency 1 Hz, phase 0 radians, and offset 0. The effective frequency must be nonnegative. Amplitude and offset can have either sign. Frequency zero gives a constant determined by the phase, and amplitude zero gives the offset. The waveform uses model time. Choose a step substantially smaller than its period to see the curve clearly in Scope. Paused edits change the live output at the current time and preserve recorded samples. Restart evaluates the effective parameters at time zero.

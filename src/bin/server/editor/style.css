@@ -129,7 +129,9 @@ label { font-size: .84rem; font-weight: 600; }
 .compact-diagram .port { width: 19px; min-height: 22px; padding: 0 2px; pointer-events: auto; }
 .compact-diagram .port span { display: none; }
 #diagram-identity { position: fixed; z-index: 2; max-width: min(285px, calc(100vw - 16px)); padding: 5px 8px; border-radius: 5px; background: var(--ink); color: white; font-size: .79rem; overflow-wrap: anywhere; pointer-events: none; }
-#port-actions { position: fixed; z-index: 3; max-width: calc(100% - 16px); padding: 6px; border: 1px solid var(--edge); border-radius: 7px; background: white; box-shadow: 0 3px 12px #18273538; }
+#port-actions { position: fixed; z-index: 3; max-width: calc(100% - 16px); overflow: auto; padding: 6px; border: 1px solid var(--edge); border-radius: 7px; background: white; box-shadow: 0 3px 12px #18273538; }
+#port-driver { max-width: 34ch; overflow-wrap: anywhere; font-size: .83rem; }
+#port-driver:not(:empty) { padding: 4px 4px 7px; }
 #port-action-status, #pin-status { color: var(--muted); font-size: .79rem; }
 #port-action-status:not(:empty) { padding: 4px; }
 #signal-pin { padding: 8px 13px; border-top: 1px solid var(--edge); background: #f2f8f7; }
@@ -152,6 +154,15 @@ label { font-size: .84rem; font-weight: 600; }
 #find-results:empty { display: none; }
 #find-results button { width: 100%; text-align: left; overflow-wrap: anywhere; }
 #find-results small { display: block; color: var(--muted); }
+#branch-dialog { width: min(550px, calc(100% - 24px)); max-height: 90dvh; border: 1px solid var(--edge); border-radius: 12px; }
+#branch-dialog::backdrop { background: #14292e75; }
+#branch-form { display: grid; gap: 8px; overflow-wrap: anywhere; }
+#branch-query { width: 100%; }
+#branch-current, #branch-status { color: var(--muted); font-size: .85rem; }
+#branch-occurrences { max-height: min(220px, 30dvh); overflow: auto; padding-inline-start: 22px; margin: 0; }
+#branch-occurrences li { padding-block: 2px; }
+#branch-more { justify-self: start; }
+#branch-form .actions { justify-content: end; }
 #graph-instructions { padding: 8px 13px; color: var(--muted); font-size: .8rem; }
 .inspector { padding: 13px 14px; overflow-wrap: anywhere; }
 .inspector p { color: var(--muted); font-size: .81rem; margin-top: 6px; }

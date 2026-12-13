@@ -6,7 +6,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ### Wire edits
 
-- [0049 · Disconnect or rewire one input branch](0049-edit-input-branch.md)
 - [0050 · Insert a block on one input branch](0050-insert-on-branch.md)
 
 ### Python and imports
@@ -82,6 +81,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0046 · Show live states on equipment symbols](0046-live-symbol-states.md)
 - [0047 · Organize and search the block library](0047-library-sections.md)
 - [0048 · Place several instances of a reusable block](0048-repeat-placement.md)
+- [0049 · Disconnect or rewire one input branch](0049-edit-input-branch.md)
 
 ## Writing a task
 
