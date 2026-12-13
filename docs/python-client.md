@@ -77,6 +77,8 @@ Add a Unit Delay definition with `diagram.add_builtin("previous", "unit_delay", 
 
 Add a Transfer Function definition with `diagram.add_transfer_function("filter", numerator=[1], denominator=[1, 1])`. The lists are in descending powers of `s` and keep leading numerator zeros. Wire `u` and read `y`. The denominator starts with a nonzero coefficient, and the effective numerator degree must be at most the denominator degree. The saved parameters use the exponent in their names. In this example, `b0 = 1`, `a1 = 1`, and `a0 = 1`. You can use those names in instance coefficient overrides. The denominator degree determines the number of companion states. To supply a nonzero definition default, pass `initial_state={"x0": 2}`. At run creation the server checks that both the default and effective coefficients can be represented in the companion realization.
 
+Add a filtered PID with `diagram.add_builtin("controller", "pid", inputs=["u"], parameters={"kp": 2, "ki": 1, "kd": 0.5, "tau": 0.5}, initial_state={"integral": 0, "filter": 0})`. Wire the error input to `u` and read the command at `y`. The gains may be signed finite values. The filter time constant `tau` is positive and measured in model seconds. With active filtering, use a step small relative to `tau` and the plant time constants, and compare with a smaller step. Read `integral` and `filter` through `Snapshot.state` and set instance initial values with the usual overrides.
+
 ## Control and observe a run
 
 ```python
@@ -111,6 +113,8 @@ Unit Delay's `initial` is also fixed at creation. A paused upstream edit preserv
 Transfer Function coefficients stay fixed for the run. To change them, edit the diagram and create another run. Paused upstream edits still use the ordinary runtime parameter workflow.
 
 The realization accepts exact cancellation and rejects a nonzero normalized or output coefficient that rounds to zero.
+
+Tune PID gains or `tau` with `run.edit_parameter` while paused. The command can update immediately using the current continuous states. A zero `ki` or `kd` holds its state, and re-enabling the branch uses that retained value. Restart uses the effective parameters and configured initial states.
 
 `run.observer()` returns a read-only handle. To attach from another process or transport, share its `run_id` and `credential` and call `other_client.observer(run_id, credential)`. Use `client.controller(run_id, credential)` to reconnect with an existing controller credential. The server enforces the credential's role. `observer.model()` returns the uploaded diagram, including its original configuration.
 

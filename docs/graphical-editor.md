@@ -28,6 +28,10 @@ Use **Edit definition** in the library or inspector to reopen the list editor. T
 
 **Open JSON** checks that a Transfer Function declares `u` and `y`, contiguous coefficient exponents, and the states for its denominator order. A file with malformed declarations leaves the open draft in place. A file with correct declarations and an invalid coefficient value, such as a zero leading denominator coefficient, can still be opened and corrected in the list editor.
 
+Choose **PID** in the Block library. Wire an error signal, such as setpoint minus measurement from a Signed Sum, to `u`. Use `y` as the command. The starter has `kp = 1`, `ki = kd = 0`, `tau = 0.1` s, and two zero initial states named `integral` and `filter`. Set definition defaults or instance overrides in the draft inspector. Setting the initial filter state to the initial error makes the startup derivative term zero. When the derivative is active, choose a step small relative to `tau` and the plant time constants. Compare with a smaller step to check accuracy.
+
+Pause before tuning the PID gains or `tau` in the inspector. Gain edits use the current integral and filter states and leave accepted Scope samples intact. Setting `ki` or `kd` to zero holds that state until its branch is re-enabled. Restart restores the configured initial states and uses the run's effective gains and filter constant.
+
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
 ```sh

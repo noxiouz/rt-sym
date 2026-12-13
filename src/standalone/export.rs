@@ -1,6 +1,6 @@
 //! Generate a native library from the same resolved graph used by the solver.
 
-use super::plan::{NumericInstruction, NumericOp, Value};
+use super::plan::{NumericInstruction, NumericOp, PidOutput, Value};
 use super::{CompiledDiagram, QualifiedName};
 use crate::equations::Binary;
 use crate::Document;
@@ -137,6 +137,9 @@ fn generate(diagram: &CompiledDiagram) -> String {
     source.push_str("}\n");
     source.push_str("\n#[allow(dead_code)]\nmod delay {\n");
     source.push_str(include_str!("../delay.rs"));
+    source.push_str("}\n");
+    source.push_str("\n#[allow(dead_code)]\nmod pid {\n");
+    source.push_str(include_str!("../pid.rs"));
     source.push_str("}\n");
     for (name, values) in [
         ("INITIAL_STATE", diagram.initial_state.as_slice()),
@@ -304,6 +307,32 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
                 .unwrap();
             }
             writeln!(source, "    {destination} = finite(sum)?;").unwrap();
+        }
+        NumericOp::PidOutput(slots) => {
+            let PidOutput {
+                input,
+                integral,
+                filter,
+                kp,
+                ki,
+                kd,
+                tau,
+            } = **slots;
+            writeln!(
+                source,
+                "    {destination} = finite(pid::Gains {{ kp: PARAMETERS[{kp}], ki: PARAMETERS[{ki}], kd: PARAMETERS[{kd}], tau: PARAMETERS[{tau}] }}.output(endpoint.signals[{input}], || Ok::<_, i32>(state[{integral}]), || Ok(state[{filter}]))?)?;"
+            ).unwrap();
+        }
+        NumericOp::PidIntegral { input, ki } => {
+            writeln!(source, "    {destination} = pid::integral_rate(endpoint.signals[{input}], PARAMETERS[{ki}]);").unwrap();
+        }
+        NumericOp::PidFilter {
+            input,
+            filter,
+            kd,
+            tau,
+        } => {
+            writeln!(source, "    {destination} = finite(pid::filter_rate(endpoint.signals[{input}], PARAMETERS[{kd}], PARAMETERS[{tau}], || Ok::<_, i32>(state[{filter}]))?)?;").unwrap();
         }
         NumericOp::Differentiator { input, history } => {
             writeln!(source, "    let sample = sample_at(time, endpoint.signals[{input}], history[{history}])?;\n    {destination} = sample.output;\n    endpoint.history[{history}] = Some(sample);").unwrap();

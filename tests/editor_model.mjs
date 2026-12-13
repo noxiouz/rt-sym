@@ -12,6 +12,20 @@ import { coefficientList } from "../src/bin/server/editor/transfer.js";
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
 
+test("PID starter persists its gains, filter constant, and named initial state overrides", () => {
+  assert.deepEqual(starters.pid, {
+    kind: "built_in", operation: "pid", inputs: ["u"], outputs: ["y"],
+    parameters: { kp: 1, ki: 0, kd: 0, tau: 0.1 },
+    initial_state: { integral: 0, filter: 0 },
+  });
+  const model = emptyDocument();
+  model.definitions.pid = starters.pid;
+  model.root.instances.controller = {
+    ...instance("pid"), parameters: { kd: -0.5, tau: 0.5 }, initial_state: { filter: 1 },
+  };
+  assert.deepEqual(readDocument(JSON.stringify(model)), model);
+});
+
 test("Transfer Function forms preserve numeric exponents, leading zeros and retained state defaults", () => {
   const a = [1, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1];
   const b = [0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 2];

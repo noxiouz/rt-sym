@@ -108,6 +108,66 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn native_pid_matches_both_solver_boundaries_and_rolls_back_filter_overflow() {
+    let path = ["axis", "pid"];
+    let source = include_str!("fixtures/pid_controller.json");
+    let host = "tests/fixtures/native_pid.c";
+    for mode in ["active", "initialized", "overflow"] {
+        let root = Scratch::new();
+        let mut data: Value = serde_json::from_str(source).unwrap();
+        if mode == "overflow" {
+            data["definitions"]["source"]["parameters"] = json!({"before":0,"after":4,"time":0.5});
+            data["definitions"]["controller"]["parameters"]["tau"] = json!(f64::MIN_POSITIVE);
+        }
+        if mode == "initialized" {
+            data["definitions"]["axis"]["graph"]["instances"]["pid"]["initial_state"] =
+                json!({"filter":1});
+        }
+        let document = Document::from_json(&data.to_string()).unwrap();
+        let library = export_native(&document, root.0.join("export")).unwrap();
+        let args: &[&str] = if mode == "overflow" { &[mode] } else { &[] };
+        let samples = rows(&run_moved_artifact(&root.0, &library, host, args));
+        assert_eq!(samples.len(), 4);
+        for (index, stepper) in [&ForwardEuler as &dyn Stepper, &RungeKutta4]
+            .into_iter()
+            .enumerate()
+        {
+            let mut diagram = CompiledDiagram::compile(&document).unwrap();
+            let initial = diagram.initial_state().to_vec();
+            let integral = diagram.state_slot(&named(&path, "integral")).unwrap();
+            let filter = diagram.state_slot(&named(&path, "filter")).unwrap();
+            let y = named(&path, "y");
+            let start = diagram.restart(0.0, &initial).unwrap();
+            assert_eq!(
+                samples[2 * index],
+                [0.0, initial[integral], initial[filter], start.signals[&y]]
+            );
+            let step = advance(&mut diagram, stepper, 0.0, &initial, 0.25).unwrap();
+            let row = &samples[2 * index + 1];
+            assert_eq!(
+                *row,
+                [
+                    step.time,
+                    step.state[integral],
+                    step.state[filter],
+                    step.snapshot.signals[&y]
+                ]
+            );
+            let (initial_y, expected) = match mode {
+                "overflow" => (0.0, [0.25, 0.0, 0.0, 0.0]),
+                "initialized" => (2.0, [0.25, 0.25, 1.0, 2.25]),
+                _ if index == 0 => (3.0, [0.25, 0.25, 0.5, 11.0 / 4.0]),
+                _ => (3.0, [0.25, 0.25, 151.0 / 384.0, 1097.0 / 384.0]),
+            };
+            assert_eq!(samples[2 * index][3], initial_y);
+            for (&actual, wanted) in row.iter().zip(expected) {
+                assert!((actual - wanted).abs() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
 fn native_transfer_function_matches_qualified_rust_states_and_outputs() {
     let root = Scratch::new();
     let document = Document::from_json(include_str!("fixtures/transfer_function.json")).unwrap();

@@ -104,6 +104,67 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_pid_named_states_and_paused_tuning_match_both_solvers(self):
+        diagram = Diagram()
+        diagram.add_builtin("source", "step", parameters={"before": 1, "after": 1, "time": 0.5})
+        diagram.add_builtin(
+            "controller", "pid", inputs=["u"],
+            parameters={"kp": 2, "ki": 1, "kd": 0.5, "tau": 0.5},
+            initial_state={"integral": 0, "filter": 0},
+        )
+        inner = Graph()
+        inner.add_instance("pid", "controller")
+        diagram.add_subsystem("axis", inner, inputs={"u": [("pid", "u")]}, outputs={"y": ("pid", "y")})
+        diagram.root.add_instance("source", "source")
+        diagram.root.add_instance("axis", "axis")
+        diagram.root.connect(("source", "y"), ("axis", "u"))
+        reference = Diagram.load(ROOT / "tests" / "fixtures" / "pid_controller.json")
+        self.assertEqual(diagram.to_dict(), reference.to_dict())
+        controller = ("axis", "pid")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver, f1, y1, y2 in [
+                ("euler", 0.5, 11 / 4, 15 / 4),
+                ("rk4", 151 / 384, 1097 / 384, 570385 / 147456),
+            ]:
+                with self.subTest(solver=solver):
+                    run = client.create_run(diagram, 0.25, solver=solver)
+                    self.assertEqual(run.snapshot().signal(controller, "y"), 3.0)
+                    first = run.advance(1)
+                    self.assertEqual((first.time, first.state(controller, "integral")), (0.25, 0.25))
+                    self.assertAlmostEqual(first.state(controller, "filter"), f1, delta=1e-12)
+                    self.assertAlmostEqual(first.signal(controller, "y"), y1, delta=1e-12)
+                    run.pause()
+                    signals = [(controller, "y"), ("axis", "y")]
+                    accepted = run.observer().samples(signals=signals).samples
+                    self.assertEqual([sample.time for sample in accepted], [0, 0.25])
+                    self.assertEqual(accepted[1].signal(controller, "y"), accepted[1].signal("axis", "y"))
+                    edit = run.edit_parameter(controller, "ki", 3)
+                    self.assertAlmostEqual(edit.signal(controller, "y"), y1 + 0.5, delta=1e-12)
+                    self.assertEqual(edit.states, first.states)
+                    for tau, diagnostic in [(0, "positive finite tau"), (float.fromhex("0x0.0000000000001p-1022"), "non-finite")]:
+                        with self.assertRaisesRegex(ServerError, rf"axis.*pid.*tau.*{diagnostic}") as error:
+                            run.edit_parameter(controller, "tau", tau)
+                        self.assertEqual(error.exception.status, 422)
+                    self.assertEqual(run.snapshot(), edit)
+                    self.assertEqual(run.observer().samples(signals=signals).samples, accepted)
+                    second = run.advance(1)
+                    self.assertEqual(second.time, 0.5)
+                    self.assertAlmostEqual(second.signal(controller, "y"), y2, delta=1e-12)
+                    run.pause()
+                    run.edit_parameter(controller, "kd", 0)
+                    held = run.advance(1)
+                    self.assertEqual(held.state(controller, "filter"), second.state(controller, "filter"))
+                    self.assertEqual(held.signal(controller, "y"), 2 + 3 * held.state(controller, "integral"))
+                    run.pause()
+                    reset = run.edit_parameter(controller, "kd", 0.5)
+                    self.assertAlmostEqual(reset.signal(controller, "y"),
+                                           held.signal(controller, "y") + 1 - held.state(controller, "filter"))
+                    restart = run.restart()
+                    self.assertEqual((restart.time, restart.generation, restart.signal(controller, "y")), (0, 1, 3))
+                    self.assertEqual((restart.state(controller, "integral"), restart.state(controller, "filter")), (0, 0))
+                    self.assertAlmostEqual(run.advance(1).signal(controller, "y"), y1 + 0.5, delta=1e-12)
+
     def test_transfer_function_authoring_and_companion_response_with_both_solvers(self):
         authored = Diagram()
         authored.add_builtin("source", "constant", parameters={"value": 1})

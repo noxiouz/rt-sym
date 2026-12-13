@@ -1,7 +1,8 @@
 //! Compilation and evaluation of connected blocks and subsystem instances.
 
 use crate::blocks::{
-    validate_ordered_limits, validate_sign, BlockError, BlockEvaluator, BuiltIn, Operation, Values,
+    validate_ordered_limits, validate_pid_tau, validate_sign, BlockError, BlockEvaluator, BuiltIn,
+    Operation, Values,
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
 use crate::equations::{CompiledEquation, EquationInstance};
@@ -73,6 +74,7 @@ struct ParameterGroup {
 enum ParameterRule {
     Finite,
     Signs,
+    Pid,
     Fixed(&'static str),
     OrderedLimits {
         operation: &'static str,
@@ -236,6 +238,11 @@ impl CompiledDiagram {
             match group.rule {
                 ParameterRule::Finite => {}
                 ParameterRule::Signs => validate_sign(&parameter.member, value)?,
+                ParameterRule::Pid => {
+                    if parameter.member == "tau" {
+                        validate_pid_tau(value)?;
+                    }
+                }
                 ParameterRule::Fixed(operation) => return Err(BlockError::new(format!(
                     "{operation} parameters are fixed for this run. Return to the draft and create a new run."
                 ))),
@@ -465,6 +472,7 @@ impl Compiler<'_> {
                     Operation::TransportDelay => ParameterRule::Fixed("transport_delay"),
                     Operation::UnitDelay => ParameterRule::Fixed("unit_delay"),
                     Operation::TransferFunction => ParameterRule::Fixed("transfer_function"),
+                    Operation::Pid => ParameterRule::Pid,
                     operation => match operation.ordered_limits_name() {
                         Some(operation) => ParameterRule::OrderedLimits {
                             operation,

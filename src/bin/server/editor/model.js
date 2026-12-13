@@ -69,6 +69,7 @@ export const starters = {
   gain: builtin("gain", ["u"], { gain: 1 }),
   saturation: builtin("saturation", ["u"], { lower: -1, upper: 1 }),
   dead_zone: builtin("dead_zone", ["u"], { lower: -1, upper: 1 }),
+  pid: builtin("pid", ["u"], { kp: 1, ki: 0, kd: 0, tau: 0.1 }, { integral: 0, filter: 0 }),
   transport_delay: builtin("transport_delay", ["u"], { delay: 1, initial: 0 }),
   unit_delay: builtin("unit_delay", ["u"], { initial: 0 }),
   integrator: builtin("integrator", ["u"], {}, { x: 0 }),

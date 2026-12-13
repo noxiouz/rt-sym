@@ -7,6 +7,7 @@ use super::{
 use crate::blocks::{finite_result, BlockError, Operation};
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
+use crate::pid;
 use crate::transfer::{LinearOperand, Term};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -52,6 +53,17 @@ pub(super) enum Value {
 }
 
 #[derive(Debug)]
+pub(super) struct PidOutput {
+    pub input: usize,
+    pub integral: usize,
+    pub filter: usize,
+    pub kp: usize,
+    pub ki: usize,
+    pub kd: usize,
+    pub tau: usize,
+}
+
+#[derive(Debug)]
 pub(super) enum NumericOp {
     Read(Value),
     Step {
@@ -75,6 +87,17 @@ pub(super) enum NumericOp {
     },
     Sum(Box<[(usize, usize)]>),
     Linear(Box<[(f64, Value)]>),
+    PidOutput(Box<PidOutput>),
+    PidIntegral {
+        input: usize,
+        ki: usize,
+    },
+    PidFilter {
+        input: usize,
+        filter: usize,
+        kd: usize,
+        tau: usize,
+    },
     Differentiator {
         input: usize,
         history: usize,
@@ -198,6 +221,15 @@ impl Plan {
                             .expect("resolved transfer function")
                             .output_terms(),
                     ),
+                    Operation::Pid => NumericOp::PidOutput(Box::new(PidOutput {
+                        input: output.inputs["u"],
+                        integral: leaf.states["integral"],
+                        filter: leaf.states["filter"],
+                        kp: parameter_slots["kp"],
+                        ki: parameter_slots["ki"],
+                        kd: parameter_slots["kd"],
+                        tau: parameter_slots["tau"],
+                    })),
                     Operation::Scope => unreachable!("scope has no scheduled output"),
                 },
                 Executable::Equation(block) => plan.bind_expression(
@@ -218,9 +250,25 @@ impl Plan {
             let parameters = &parameters[&leaf.path].slots;
             for (state, &slot) in &leaf.states {
                 let operation = match &leaf.block {
-                    Executable::BuiltIn(block) => match block.transfer_function() {
-                        Some(transfer) => bind_linear(leaf, transfer.derivative_terms(state)?),
-                        None => NumericOp::Read(Value::Signal(leaf.inputs["u"])),
+                    Executable::BuiltIn(block) => match block.resolved_operation().0 {
+                        Operation::TransferFunction => bind_linear(
+                            leaf,
+                            block
+                                .transfer_function()
+                                .expect("resolved transfer function")
+                                .derivative_terms(state)?,
+                        ),
+                        Operation::Pid if state == "integral" => NumericOp::PidIntegral {
+                            input: leaf.inputs["u"],
+                            ki: parameters["ki"],
+                        },
+                        Operation::Pid => NumericOp::PidFilter {
+                            input: leaf.inputs["u"],
+                            filter: slot,
+                            kd: parameters["kd"],
+                            tau: parameters["tau"],
+                        },
+                        _ => NumericOp::Read(Value::Signal(leaf.inputs["u"])),
                     },
                     Executable::Equation(block) => {
                         plan.bind_expression(block, leaf, parameters, Target::Derivative, state)?
@@ -453,6 +501,33 @@ impl Assignment {
                 }
                 finite_result(sum)
             }
+            NumericOp::PidOutput(slots) => pid::Gains {
+                kp: parameters[slots.kp],
+                ki: parameters[slots.ki],
+                kd: parameters[slots.kd],
+                tau: parameters[slots.tau],
+            }
+            .output(
+                frame.signals[slots.input],
+                || Ok(frame.state[slots.integral]),
+                || Ok(frame.state[slots.filter]),
+            )
+            .and_then(finite_result),
+            NumericOp::PidIntegral { input, ki } => {
+                Ok(pid::integral_rate(frame.signals[*input], parameters[*ki]))
+            }
+            NumericOp::PidFilter {
+                input,
+                filter,
+                kd,
+                tau,
+            } => pid::filter_rate(
+                frame.signals[*input],
+                parameters[*kd],
+                parameters[*tau],
+                || Ok(frame.state[*filter]),
+            )
+            .and_then(finite_result),
             NumericOp::Differentiator { input, history } => Sample::differentiate(
                 frame.time,
                 frame.previous.and_then(|row| row[*history]),

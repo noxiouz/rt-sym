@@ -135,6 +135,8 @@ Each step accepts one endpoint using the elapsed interval represented by its flo
 
 The server advances the batch independently of further requests and releases the run lock at accepted boundaries. It pauses when the budget runs out or a step fails. Failures retain the last accepted boundary and report the error in `failure`. A successful start or restart clears that field. The core run preserves its mode on restart. The HTTP restart accepts the new initial sample, cancels the outstanding batch, and pauses the run as one operation. A failed restart preserves the previous run and batch. A successful parameter edit can refresh live values at the paused timestamp. Recorded samples keep their original values.
 
+For a PID, a paused controller can edit `kp`, `ki`, `kd`, or `tau` on the qualified instance. The response uses the current `integral` and `filter` states with the proposed parameter. A nonpositive `tau` or a resulting non-finite evaluation returns HTTP 422 and preserves the previous parameter, observation, and trace.
+
 ```sh
 curl -fsS "$base/v1/runs/$run_id/start" \
   -H "Authorization: Bearer $controller" -H 'Content-Type: application/json' \

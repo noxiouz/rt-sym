@@ -4,6 +4,7 @@ pub mod blocks;
 mod delay;
 pub mod diagram;
 pub mod equations;
+mod pid;
 pub mod run;
 pub mod solver;
 mod transfer;

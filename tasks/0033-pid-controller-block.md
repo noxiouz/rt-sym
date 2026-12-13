@@ -1,0 +1,41 @@
+# 0033 · Add the PID controller block
+
+**Status** Done
+
+**Dependencies** [0003](0003-starter-blocks.md), [0007](0007-run-lifecycle.md), [0009](0009-python-client.md), [0011](0011-pilot-experiment.md), [0013](0013-standalone-export.md), [0016](0016-oscilloscope.md), [0018](0018-compiled-numeric-slots.md), and [0019](0019-fixed-step-rk4.md).
+
+## Description
+
+The pilot assembles PI control from separate blocks. A reusable controller would let a user configure and tune position, speed or current feedback loops with the same block interface.
+
+## Goal
+
+Provide a continuous-time parallel PID controller with a filtered derivative in Rust, the browser, Python and standalone export. [PID controller design](../docs/design.md#pid-controller)
+
+## Proposed approach
+
+Add the version-1 `pid` operation with error input `u`, command output `y`, finite signed `kp`, `ki`, `kd`, positive finite filter time constant `tau` in seconds, and two continuous states named `integral` and `filter`. Denote these states by `z` and `f`. Use `y = (kp*u + ki*z) + kd*((u-f)/tau)` with the output terms evaluated in that order. When enabled, the integral obeys `z' = u` and the filter obeys `f' = (u-f)/tau`. A zero `ki` holds `z` and bypasses its output term. A zero `kd` holds `f` and bypasses the subtraction and division. This gives P and PI controllers with the same declaration and no hidden filter dynamics. Validate `tau` even when the derivative is disabled so the run has a valid configuration when the branch is enabled.
+
+Use the continuously filtered error for the derivative. An ideal derivative has an unbounded response to an error step. Reusing the accepted-sample Differentiator would make the derivative depend on accepted sample spacing and freeze its value at a paused timestamp. A transfer function can express the filtered response for fixed gains. Dedicated integral and filter states give straightforward initialization and gain tuning, with the same raw integral coordinate as the pilot. Error formation and command limits use the existing Signed Sum and Saturation blocks.
+
+Use default `kp = 1`, `ki = kd = 0`, `tau = 0.1`, and zero initial states. Resolve initial-state defaults and per-instance overrides normally. An enabled derivative evaluates from the configured `f` immediately, including at time zero. Choosing `f` equal to the initial error makes that initial derivative term zero. Declare a current-input dependency for every PID configuration, including when the active terms happen to cancel or omit the direct input. This preserves the schedule while gains can change. Feedback through a stateful plant compiles, and an instantaneous loop through the PID receives the existing cycle diagnostic.
+
+Use the existing slot-based output and derivative paths and the same ordered arithmetic for named Rust evaluation, the compiled CPU plan and native export. Read solver trial time and state through the ordinary continuous evaluator. PID has no sampled history. Check non-finite rates and output terms through the existing qualified diagnostics and transactional failure paths. Its model uses the existing finite-step rules. With active filtering, document a step small relative to `tau` and the plant time constants, and compare with a smaller step to check accuracy.
+
+Allow existing paused per-instance edits of `kp`, `ki`, `kd` and `tau`. Validate a new `tau` and the resulting live evaluation before committing. Use the retained `z` and `f` with the proposed gains. An integral gain edit rescales the accumulated error's contribution, and derivative gain or time-constant edits can change the command immediately. A zeroed branch holds its state, and re-enabling it uses that retained value. Earlier accepted samples are immutable. Restart uses effective parameters and configured initial states, including independent initial overrides on reused instances. Failed edits, steps or restarts preserve the accepted state. Export applies the configured values with the existing C ABI.
+
+Add **PID** to the top Block library with a distinct labeled symbol and use ordinary placement, wiring, inspection and Save/Open. Python uses `Diagram.add_builtin("controller", "pid", inputs=["u"], parameters={"kp": 2, "ki": 1, "kd": 0.5, "tau": 0.5}, initial_state={"integral": 0, "filter": 0})`.
+
+## Acceptance criteria
+
+- [x] Validate exact declarations, connected input, finite default and instance gains and initial states, and positive effective `tau`. Check a signed gain and an invalid instance override. Set `ki = kd = 0` with nonzero initial states and a very small positive `tau` and verify exactly P output with both states held. Set `kd = 0` and verify PI output while the filter stays fixed. Confirm instantaneous loop diagnostics even with the direct gains zero and executable feedback through a stateful plant. Replace the pilot PI subsystem with `kp = 2`, `ki = 1`, `kd = 0` and compare the 1,001 accepted reference and plant positions with its original PI model using both solvers.
+- [x] Use error 1 from startup, zero states, `kp = 2`, `ki = 1`, `kd = 0.5`, `tau = 0.5 s`, and step 0.25 s. The startup command is 3. At the first accepted step `z = 1/4` and `(f, y)` is `(1/2, 11/4)` with Euler and `(151/384, 1097/384)` with RK4. Compare accepted times, qualified states and commands in named and compiled Rust, Python and a real C host. Verify a filter initial override of 1 eliminates the derivative kick for this input. Check two instances sharing one definition, including a cascade with the outer output wired as an inner reference through a Signed Sum.
+- [x] Pause the active PID fixture at 0.25 s and tune `ki` to 3. The live command rises by 0.5 without changing the accepted row or states. At 0.5 s the command is `15/4` with Euler and `570385/147456` with RK4. Restart starts at command 3 with the effective gain and configured initial states. On a separate continuation, disable `kd`, verify the filter state holds, then re-enable it or change `tau` and check the command against the retained state. Reject zero `tau` and an otherwise legal edit that would make the live filter rate non-finite. The prior parameter values, live snapshot and accepted samples remain available. With a Step from 0 to 4 at 0.5 s and active filtering at `tau = 2^-1022 s`, verify that a failing 0.5 s step rolls back and a 0.25 s retry succeeds in Rust and native C. Check that a paused edit addresses only its qualified instance.
+- [x] In Chrome find the labeled PID starter at desktop and narrow widths, place it with mouse and keyboard, and wire its command into a Scope. Inspect the input, command and both continuous states. Edit a paused controller and compare the accepted and live readings against Python. Verify draft initial overrides and restart, and save and reopen a diagram through the editor and public Python with operation, parameters, state names, overrides and layout preserved. Run locked Rust, standalone C, Python and editor tests. Document [editor authoring](../docs/graphical-editor.md#build-and-save-a-diagram), [Python authoring](../docs/python-client.md#author-a-model), [paused edits](../docs/http-api.md#read-and-control-a-run), and the filter step-size guidance.
+
+## Verification
+
+- Euler and RK4 matched the original PI pilot bit for bit at all 1,001 accepted boundaries. Review covered declaration and loop diagnostics, held states in disabled branches, and 5,400 named versus compiled comparisons across finite and rejected evaluations.
+- Rust, Python and the native C host matched the active PID reference and separate instance states. Paused tuning raised the live command by 0.5 with the accepted row intact. Invalid edits and failed steps and restarts preserved accepted state, and the shorter Rust and C retries succeeded.
+- Chrome at desktop and 390 CSS pixels verified the PID library entry and pointer and keyboard placement. The desktop Scope and inspector matched Python before and after tuning. The browser-authored diagram round-tripped through Python with its model, initial overrides and layout intact.
+- The locked build, formatting and link checks passed, along with 122 Rust tests including 13 native C host tests and two doctests, 31 Python client tests, 29 editor and Scope tests, and three benchmark validation tests.

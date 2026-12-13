@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "definitions": {
+    "source": {
+      "kind": "built_in", "operation": "step", "inputs": [], "outputs": ["y"],
+      "parameters": {"before": 1, "after": 1, "time": 0.5}, "initial_state": {}
+    },
+    "controller": {
+      "kind": "built_in", "operation": "pid", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"kp": 2, "ki": 1, "kd": 0.5, "tau": 0.5},
+      "initial_state": {"integral": 0, "filter": 0}
+    },
+    "axis": {
+      "kind": "subsystem", "inputs": ["u"], "outputs": ["y"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"pid": {"definition": "controller", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"u": [{"instance": "pid", "port": "u"}]},
+        "outputs": {"y": {"instance": "pid", "port": "y"}}
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "source": {"definition": "source", "parameters": {}, "initial_state": {}},
+      "axis": {"definition": "axis", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "source", "port": "y"}, "destination": {"instance": "axis", "port": "u"}}
+    ]
+  }
+}

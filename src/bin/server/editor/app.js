@@ -880,6 +880,7 @@ const blockMarks = new Map([
   ["gain", { path: "M4 4L20 11 4 18Z" }],
   ["saturation", { path: "M2 18H7L17 4H22" }],
   ["dead_zone", { path: "M2 18L8 11H16L22 4", label: "Dead Zone" }],
+  ["pid", { path: "M2 19H22M2 19V3M5 16H7C9 16 9 5 12 5C14 5 14 14 17 13C18 12 19 11 22 11", label: "PID" }],
   ["transport_delay", { path: "M2 10H5V3H11V10H15M8 21H11V14H17V21H22", label: "Transport Delay" }],
   ["unit_delay", { text: "z⁻¹", label: "Unit Delay" }],
   ["transfer_function", { fraction: true, label: "Transfer Function" }],

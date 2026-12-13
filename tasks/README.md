@@ -42,6 +42,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0030 · Add the Transport Delay block](0030-transport-delay-block.md)
 - [0031 · Add the Unit Delay block](0031-unit-delay-block.md)
 - [0032 · Add the Transfer Function block](0032-transfer-function-block.md)
+- [0033 · Add the PID controller block](0033-pid-controller-block.md)
 
 ## Writing a task
 

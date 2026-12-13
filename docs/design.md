@@ -55,6 +55,7 @@ An executable version-1 built-in definition names one of the operations below. E
 | `transport_delay` | `u` | `delay`, `initial` | None | Interpolate accepted inputs at model time `t - delay` |
 | `unit_delay` | `u` | `initial` | None | Input at the previous accepted step, or `initial` at startup |
 | `transfer_function` | `u` | Indexed denominator `a` and numerator `b` coefficients | `x0` through `x(n-1)` for denominator degree `n` | Continuous scalar response to `B(s)/A(s)` |
+| `pid` | `u` | `kp`, `ki`, `kd`, `tau` | `integral`, `filter` | Sum of proportional, integral and filtered-derivative terms |
 | `scope` | One or more named inputs, each of which can be left unwired | None | None | None |
 
 The signed sum, gain, saturation, dead zone, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
@@ -78,6 +79,12 @@ Compilation resolves names and records the current inputs used by each output. I
 Enter real numerator and denominator coefficients in descending powers of `s`, for example numerator `[1]` and denominator `[1, 1]` for `1/(s + 1)`. The denominator must have a nonzero leading coefficient. The numerator can be zero or have degree up to the denominator's degree. The version-1 definition stores the entered coefficients as scalar parameters indexed by exponent, such as `a1 = 1`, `a0 = 1` and `b0 = 1` in this example. [Transfer Function block](../tasks/0032-transfer-function-block.md)
 
 Compilation realizes the effective coefficients as first-order state equations, with `n` states for denominator degree `n` and zero initial values by default. Each instance can override declared coefficients and initial values in the draft. A strictly proper output reads only state, and an effective equal-degree numerator contributes a direct input term. Coefficients are fixed for a run.
+
+### PID controller
+
+PID takes the error at `u` and returns the command at `y`. It sums `kp*u`, `ki*z`, and `kd*((u-f)/tau)`, where `z` is the integrated error and `f` is the filtered error. An active integral branch uses `z' = u`. An active derivative branch uses `f' = (u-f)/tau`. Each branch holds its state and contributes zero when its gain is zero. The starter is a proportional controller with `kp = 1`, `ki = kd = 0`, `tau = 0.1 s`, and zero initial states. [PID controller block](../tasks/0033-pid-controller-block.md)
+
+Tune finite gains and a positive finite filter time constant while paused. Edits use the retained integral and filter states immediately and leave accepted samples intact. Restart restores the configured states with the effective parameters. With active filtering, use a step small relative to `tau` and the other time constants in the loop, and check convergence with a smaller step.
 
 ### Differentiator
 

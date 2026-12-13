@@ -1,6 +1,7 @@
 //! Scalar block evaluation for the pilot.
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
+use crate::pid;
 use crate::transfer::{evaluate_terms, TransferFunction};
 use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +65,7 @@ pub(crate) enum Operation {
     TransportDelay,
     UnitDelay,
     TransferFunction,
+    Pid,
     Integrator,
     Differentiator,
     Scope,
@@ -100,6 +102,7 @@ impl BuiltIn {
             "transport_delay" => Operation::TransportDelay,
             "unit_delay" => Operation::UnitDelay,
             "transfer_function" => Operation::TransferFunction,
+            "pid" => Operation::Pid,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
             "scope" => Operation::Scope,
@@ -156,6 +159,7 @@ impl BuiltIn {
             Operation::TransportDelay if parameters["delay"] <= 0.0 => {
                 return Err(error("transport_delay requires a positive effective delay"));
             }
+            Operation::Pid => validate_pid_tau(parameters["tau"])?,
             _ => {}
         }
         let output_inputs = match kind {
@@ -163,6 +167,7 @@ impl BuiltIn {
             | Operation::Gain
             | Operation::Saturation
             | Operation::DeadZone
+            | Operation::Pid
             | Operation::Differentiator => definition.inputs.clone(),
             Operation::TransferFunction
                 if transfer.as_ref().is_some_and(|block| block.direct != 0.0) =>
@@ -234,7 +239,7 @@ impl BuiltIn {
     pub(crate) fn derivative_input(&self) -> Option<&'static str> {
         matches!(
             self.operation,
-            Operation::Integrator | Operation::TransferFunction
+            Operation::Integrator | Operation::TransferFunction | Operation::Pid
         )
         .then_some("u")
     }
@@ -365,6 +370,17 @@ impl BlockEvaluator for BuiltIn {
                     .output_terms(),
                 values,
             )?,
+            Operation::Pid => pid::Gains {
+                kp: self.parameters["kp"],
+                ki: self.parameters["ki"],
+                kd: self.parameters["kd"],
+                tau: self.parameters["tau"],
+            }
+            .output(
+                value(values.inputs, "input", "u")?,
+                || value(values.state, "state", "integral"),
+                || value(values.state, "state", "filter"),
+            )?,
             Operation::Integrator => value(values.state, "state", "x")?,
             Operation::Differentiator => {
                 self.stage_sample(values, false)?
@@ -385,6 +401,16 @@ impl BlockEvaluator for BuiltIn {
                     .derivative_terms(state)?,
                 values,
             ),
+            Operation::Pid if state == "integral" => Ok(pid::integral_rate(
+                value(values.inputs, "input", "u")?,
+                self.parameters["ki"],
+            )),
+            Operation::Pid if state == "filter" => finite_result(pid::filter_rate(
+                value(values.inputs, "input", "u")?,
+                self.parameters["kd"],
+                self.parameters["tau"],
+                || value(values.state, "state", "filter"),
+            )?),
             _ => Err(error(format_args!("unknown continuous state {state:?}"))),
         }
     }
@@ -409,6 +435,7 @@ impl Operation {
             Self::TransportDelay => (&["u"], &["delay", "initial"], &[]),
             Self::UnitDelay => (&["u"], &["initial"], &[]),
             Self::TransferFunction => (&["u"], &[], &[]),
+            Self::Pid => (&["u"], &["kd", "ki", "kp", "tau"], &["filter", "integral"]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
             Self::Scope => (&[], &[], &[]),
@@ -538,6 +565,14 @@ pub(crate) fn validate_sign(input: &str, sign: f64) -> Result<(), BlockError> {
         )));
     }
     Ok(())
+}
+
+pub(crate) fn validate_pid_tau(tau: f64) -> Result<(), BlockError> {
+    if tau <= 0.0 || !tau.is_finite() {
+        Err(error("pid requires a positive finite tau"))
+    } else {
+        Ok(())
+    }
 }
 
 pub(crate) fn validate_ordered_limits(
