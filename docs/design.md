@@ -86,9 +86,11 @@ Here `m` is the mass, `b` is the damping coefficient, `k` is the spring stiffnes
 
 For a later extension that requires solving a small, dense, nonsingular linear system, LU factorization with partial pivoting is a candidate. The factors can be reused for different right-hand sides while the coefficient matrix stays constant. [LAPACK factorization](https://netlib.org/lapack/explore-html/db/d04/group__getrf_gaea332d65e208d833716b405ea2a1ab69.html) and [solve](https://netlib.org/lapack/explore-html/df/d36/group__getrs_gaacd7a8465c8cc0e4e8b88ba4b453630c.html)
 
-The pilot uses fixed-step forward Euler. It evaluates every derivative from the same current time and continuous state, then updates each state by adding the elapsed time times that derivative. The caller chooses the stepper independently of the diagram and supplies the current time, state, and requested step size. The requested size sets the floating-point endpoint, and each algorithm receives the elapsed time from the current time to that endpoint. A step must advance the clock to a finite timestamp. Other algorithms can evaluate derivatives at trial points without committing sampled history.
+Fixed-step forward Euler is the default. It evaluates derivatives at the current time and continuous state before updating the state. A run can select classical fixed-step Runge–Kutta 4 at creation. Its four rate evaluations use the current time, two midpoint trials, and the floating-point endpoint. Both methods use the elapsed time represented by that endpoint and accept one final state per step. The solver is run configuration independent of the saved diagram. [Solver selection and verification](../tasks/0019-fixed-step-rk4.md)
 
 The caller initializes sampled history by restarting the compiled diagram at its chosen initial time and state. On each successful step, the caller receives the accepted time, continuous state, and diagram snapshot. The solver commits sampled history only after the endpoint evaluates successfully. A failed step leaves the prior accepted time, state, and history available for retry.
+
+Each Runge–Kutta trial reads the same accepted differentiator history. A Step reads its configured after value at and after the switch time, including when a trial falls exactly on the switch. The fixed interval and accepted sample times follow the run's requested step size.
 
 The performance priority after the pilot is one run of a large control diagram. For the measured 256-axis coupled chain on Apple M6, use CPU execution. The matched compact CPU run delivered the same accepted trace faster than the Metal prototype, including setup and result delivery. GPU execution remains open for workloads with different opportunities for parallelism. [Large-model benchmark and results](large-model-performance.md)
 
@@ -110,7 +112,7 @@ At a supplied time and state snapshot, the compiled diagram computes outputs in 
 
 ## Standalone execution
 
-The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The library contains the compiled model and runs without the simulation server or its clients. WebAssembly remains a future target.
+The [first standalone target](../tasks/0013-standalone-export.md) is a native shared library with a versioned C ABI. A host initializes and advances independent model instances and reads time, qualified signals, and continuous states through the library. The existing constructor selects forward Euler, and a host can explicitly select either fixed-step method when creating a model handle. The library contains the compiled model and runs without the simulation server or its clients. WebAssembly remains a future target.
 
 ## Open design questions
 

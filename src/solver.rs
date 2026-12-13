@@ -3,6 +3,8 @@
 use crate::blocks::BlockError;
 use crate::diagram::{CompiledDiagram, NumericSnapshot, Snapshot};
 
+mod rk4;
+
 /// A read-only evaluator for derivatives at a trial time and continuous state.
 pub type DerivativeEvaluator<'a> = dyn Fn(f64, &[f64]) -> Result<Vec<f64>, BlockError> + 'a;
 
@@ -15,6 +17,18 @@ pub trait Stepper {
         state: &[f64],
         elapsed: f64,
     ) -> Result<Vec<f64>, BlockError>;
+
+    /// Propose a step with the exact endpoint selected by the caller.
+    fn step_to(
+        &self,
+        derivatives: &DerivativeEvaluator<'_>,
+        time: f64,
+        state: &[f64],
+        elapsed: f64,
+        _endpoint: f64,
+    ) -> Result<Vec<f64>, BlockError> {
+        self.step(derivatives, time, state, elapsed)
+    }
 }
 
 /// Fixed-step forward Euler.
@@ -42,6 +56,47 @@ impl Stepper for ForwardEuler {
             .zip(rates)
             .map(|(&value, rate)| value + elapsed * rate)
             .collect())
+    }
+}
+
+/// Classical fixed-step Runge–Kutta with four rate evaluations.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RungeKutta4;
+
+impl Stepper for RungeKutta4 {
+    fn step(
+        &self,
+        derivatives: &DerivativeEvaluator<'_>,
+        time: f64,
+        state: &[f64],
+        elapsed: f64,
+    ) -> Result<Vec<f64>, BlockError> {
+        let (endpoint, elapsed) = step_endpoint(time, elapsed)?;
+        self.step_to(derivatives, time, state, elapsed, endpoint)
+    }
+
+    fn step_to(
+        &self,
+        derivatives: &DerivativeEvaluator<'_>,
+        time: f64,
+        state: &[f64],
+        elapsed: f64,
+        endpoint: f64,
+    ) -> Result<Vec<f64>, BlockError> {
+        if !time.is_finite()
+            || !endpoint.is_finite()
+            || !elapsed.is_finite()
+            || elapsed <= 0.0
+            || endpoint - time != elapsed
+        {
+            return Err(BlockError::new(
+                "RK4 requires finite endpoints and their positive elapsed interval",
+            ));
+        }
+        validate_state("current", state, state.len())?;
+        rk4::candidate(time, endpoint, elapsed, state, derivatives, |error| {
+            BlockError::new(error.to_string())
+        })
     }
 }
 
@@ -84,11 +139,12 @@ pub(crate) fn advance_numeric(
     let (end_time, elapsed) = step_endpoint(time, step_size)?;
     let state_len = diagram.initial_state().len();
     validate_state("current", state, state_len)?;
-    let candidate = stepper.step(
+    let candidate = stepper.step_to(
         &|trial_time, trial_state| diagram.derivatives(trial_time, trial_state),
         time,
         state,
         elapsed,
+        end_time,
     )?;
     validate_state("candidate", &candidate, state_len)?;
     let snapshot = diagram.commit(end_time, &candidate, false)?;

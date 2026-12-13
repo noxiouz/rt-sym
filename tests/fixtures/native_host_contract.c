@@ -103,6 +103,22 @@ int main(int argc, char **argv) {
     assert(api.step(first, 0.125) == RT_SYM_OK);
     print_sample(&api, first, channels);
 
+    assert(api.create_with_solver);
+    rt_sym_model *rk4 = first;
+    assert(api.create_with_solver(UINT32_MAX, &rk4) == RT_SYM_INVALID_ARGUMENT);
+    assert(rk4 == first);
+    assert(api.create_with_solver(RT_SYM_SOLVER_RK4, NULL) == RT_SYM_INVALID_ARGUMENT);
+    assert(api.create_with_solver(RT_SYM_SOLVER_RK4, &rk4) == RT_SYM_OK);
+    print_sample(&api, rk4, channels);
+    // k2 evaluates the changed input, then k3 reaches the guard singularity.
+    assert(api.step(rk4, 1.0) == RT_SYM_NUMERICAL_ERROR);
+    print_sample(&api, rk4, channels);
+    assert(api.step(rk4, 0.5) == RT_SYM_OK);
+    assert(read_value(&api, rk4, RT_SYM_SIGNAL, channels.differentiator) == 2.0);
+    assert(fabs(read_value(&api, rk4, RT_SYM_STATE, channels.guard) - 1.0 / 9.0) < 1e-12);
+    print_sample(&api, rk4, channels);
+    api.destroy(rk4);
+
     api.destroy(first);
     api.destroy(second);
     close_library(api.library);

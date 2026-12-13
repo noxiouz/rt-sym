@@ -29,9 +29,15 @@ enum rt_sym_name_kind {
     RT_SYM_STATE = 1
 };
 
+enum rt_sym_solver {
+    RT_SYM_SOLVER_EULER = 0,
+    RT_SYM_SOLVER_RK4 = 1
+};
+
 /* A successful create returns an independent model at time zero. */
 uint32_t rt_sym_abi_version(void);
 int32_t rt_sym_create(rt_sym_model **out);
+int32_t rt_sym_create_with_solver(uint32_t solver, rt_sym_model **out);
 void rt_sym_destroy(rt_sym_model *model);
 int32_t rt_sym_step(rt_sym_model *model, double step);
 int32_t rt_sym_time(const rt_sym_model *model, double *out);

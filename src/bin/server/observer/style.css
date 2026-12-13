@@ -30,7 +30,7 @@ button { background: var(--accent); color: #fff; border: 1px solid var(--accent)
 :focus-visible { outline: 3px solid #ab561b; outline-offset: 2px; }
 #connection { grid-column: 1 / -1; color: var(--muted); font-size: .875rem; }
 #connection[data-error], .failure { color: #9e302a; }
-.metrics { margin: 20px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+.metrics { margin: 20px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
 .metrics > div { padding: 12px 18px; }
 .metrics > div + div { border-left: 1px solid var(--edge); }
 dt { font-size: .82rem; color: var(--muted); }
@@ -73,6 +73,9 @@ td { font-variant-numeric: tabular-nums; }
   .attachment, .workspace { grid-template-columns: 1fr; }
   .page-title { align-items: start; flex-direction: column; }
   .metrics > div { padding: 10px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .metrics > div:nth-child(odd) { border-left: 0; }
+  .metrics > div:nth-child(n + 3) { border-top: 1px solid var(--edge); }
   #signal-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
 }
 @media (max-width: 430px) {

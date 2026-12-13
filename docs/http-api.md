@@ -25,6 +25,8 @@ This pilot service uses HTTP/1 and JSON. Runs, uploaded models, and samples live
 
 Send `POST /v1/runs` with `Content-Type: application/json`. The body has a complete version-1 `model` object and a positive finite `step_size` in simulation seconds. The server checks the model, compiles it, and accepts the configured initial state at time zero. The run starts paused with one recorded sample and trace generation zero.
 
+The optional `solver` string selects `euler` for forward Euler or `rk4` for classical fixed-step Runge–Kutta 4. Omitting the field selects Euler. An explicit null, another JSON type, or an unknown name returns HTTP 422. To choose RK4, add `"solver":"rk4"` beside `step_size` in the run request. The solver stays with the run through batches, paused edits, and restarts.
+
 The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.
 
 ```sh
@@ -93,7 +95,9 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 
 Each path segment inside `instance` is one exact instance identifier. A name such as `"axis.left"` stays in one segment. Parameter edits target a leaf instance.
 
-The observation has `time`, `mode` (`running` or `paused`), `generation`, `sample_count` including time zero, `remaining_steps`, `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits.
+The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including time zero, `remaining_steps`, `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its run's solver.
+
+Each step accepts one endpoint using the elapsed interval represented by its floating-point start and end times. RK4 evaluates trial rates at the start, twice at the midpoint, and at the endpoint. Trials leave sampled history untouched. A Step block supplies its after value for any trial at or after the switch time. The solver takes no extra steps at discontinuities.
 
 The server advances the batch independently of further requests and releases the run lock at accepted boundaries. It pauses when the budget runs out or a step fails. Failures retain the last accepted boundary and report the error in `failure`. A successful start or restart clears that field. The core run preserves its mode on restart. The HTTP restart accepts the new initial sample, cancels the outstanding batch, and pauses the run as one operation. A failed restart preserves the previous run and batch. A successful parameter edit can refresh live values at the paused timestamp. Recorded samples keep their original values.
 

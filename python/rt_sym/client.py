@@ -70,6 +70,7 @@ class Snapshot:
     failure: Optional[str]
     states: Mapping[QualifiedName, float]
     signals: Mapping[QualifiedName, float]
+    solver: str = "euler"
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -88,6 +89,7 @@ class Snapshot:
             failure=payload["failure"],
             states=_named_values(payload["state"]),
             signals=_named_values(payload["signals"]),
+            solver=payload.get("solver", "euler"),
         )
 
 
@@ -160,10 +162,14 @@ class Client:
     ) -> None:
         self._transport = _Transport(base_url, socket_path, timeout)
 
-    def create_run(self, diagram: Diagram, step_size: float) -> Controller:
-        result = self._transport.request(
-            "POST", "/v1/runs", data={"model": diagram.to_dict(), "step_size": step_size}
-        )
+    def create_run(
+        self, diagram: Diagram, step_size: float, *, solver: Optional[str] = None
+    ) -> Controller:
+        """Create a run with the server default or a named fixed-step solver."""
+        data = {"model": diagram.to_dict(), "step_size": step_size}
+        if solver is not None:
+            data["solver"] = solver
+        result = self._transport.request("POST", "/v1/runs", data=data)
         return _decode(
             lambda data: Controller(
                 self._transport, data["run_id"], data["controller"], data["observer"]

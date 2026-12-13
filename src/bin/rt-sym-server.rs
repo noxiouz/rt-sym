@@ -5,9 +5,10 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use rt_sym::blocks::BlockError;
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, SlotNames};
 use rt_sym::run::{CompactRun, RunMode};
-use rt_sym::solver::ForwardEuler;
+use rt_sym::solver::{DerivativeEvaluator, ForwardEuler, RungeKutta4, Stepper};
 use rt_sym::Document;
 use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -79,7 +80,7 @@ struct HostedRun {
 }
 
 struct Execution {
-    run: CompactRun<ForwardEuler>,
+    run: CompactRun<Solver>,
     batch: Option<Batch>,
     last_batch_id: u64,
 }
@@ -98,6 +99,7 @@ enum BatchStatus {
 
 struct BatchEndpoint {
     time: f64,
+    solver: Solver,
     generation: u64,
     sample_count: usize,
     state: Vec<f64>,
@@ -154,6 +156,59 @@ impl Server {
 struct Create {
     model: Box<RawValue>,
     step_size: f64,
+    #[serde(default)]
+    solver: Solver,
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Solver {
+    #[default]
+    Euler,
+    Rk4,
+}
+
+impl<'de> Deserialize<'de> for Solver {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "euler" => Ok(Self::Euler),
+            "rk4" => Ok(Self::Rk4),
+            name => Err(serde::de::Error::unknown_variant(name, &["euler", "rk4"])),
+        }
+    }
+}
+
+impl Solver {
+    fn algorithm(self) -> &'static dyn Stepper {
+        match self {
+            Self::Euler => &ForwardEuler,
+            Self::Rk4 => &RungeKutta4,
+        }
+    }
+}
+
+impl Stepper for Solver {
+    fn step(
+        &self,
+        derivatives: &DerivativeEvaluator<'_>,
+        time: f64,
+        state: &[f64],
+        elapsed: f64,
+    ) -> Result<Vec<f64>, BlockError> {
+        self.algorithm().step(derivatives, time, state, elapsed)
+    }
+
+    fn step_to(
+        &self,
+        derivatives: &DerivativeEvaluator<'_>,
+        time: f64,
+        state: &[f64],
+        elapsed: f64,
+        endpoint: f64,
+    ) -> Result<Vec<f64>, BlockError> {
+        self.algorithm()
+            .step_to(derivatives, time, state, elapsed, endpoint)
+    }
 }
 
 #[derive(Serialize)]
@@ -170,7 +225,7 @@ async fn create(
     let Json(request) = request.map_err(ApiError::json)?;
     let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
     let diagram = CompiledDiagram::compile(&document).map_err(ApiError::invalid)?;
-    let mut run = CompactRun::new_compact(diagram, ForwardEuler, request.step_size)
+    let mut run = CompactRun::new_compact(diagram, request.solver, request.step_size)
         .map_err(ApiError::invalid)?;
     run.pause();
 
@@ -640,6 +695,7 @@ fn named_value(name: &QualifiedName, value: f64) -> NamedValue<'_> {
 #[derive(Serialize)]
 struct Observation<'a> {
     time: f64,
+    solver: Solver,
     mode: &'static str,
     generation: u64,
     sample_count: usize,
@@ -650,13 +706,14 @@ struct Observation<'a> {
 }
 
 impl BatchEndpoint {
-    fn capture(run: &CompactRun<ForwardEuler>) -> Self {
+    fn capture(run: &CompactRun<Solver>) -> Self {
         let sample = run
             .trace()
             .last()
             .expect("completed batch has an accepted sample");
         Self {
             time: sample.time,
+            solver: *run.stepper(),
             generation: run.trace_generation(),
             sample_count: run.trace().len(),
             state: run.state().to_vec(),
@@ -667,6 +724,7 @@ impl BatchEndpoint {
     fn observation<'a>(&self, names: &'a SlotNames) -> Observation<'a> {
         Observation {
             time: self.time,
+            solver: self.solver,
             mode: "paused",
             generation: self.generation,
             sample_count: self.sample_count,
@@ -706,6 +764,7 @@ impl Execution {
         };
         Observation {
             time: self.run.time(),
+            solver: *self.run.stepper(),
             mode,
             generation: self.run.trace_generation(),
             sample_count: self.run.trace().len(),

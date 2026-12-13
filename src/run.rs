@@ -112,6 +112,11 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         &self.state
     }
 
+    /// The stepping algorithm chosen when this run was created.
+    pub fn stepper(&self) -> &S {
+        &self.stepper
+    }
+
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
         self.diagram.state_slot(name)
     }

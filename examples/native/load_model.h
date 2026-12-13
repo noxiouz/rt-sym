@@ -33,6 +33,7 @@ typedef void *native_library;
 
 typedef struct {
     native_library library;
+    int32_t (*create_with_solver)(uint32_t, rt_sym_model **);
 #define DECLARE(name, result, arguments) result (*name) arguments;
     RT_SYM_SYMBOLS(DECLARE)
 #undef DECLARE
@@ -58,6 +59,8 @@ static inline int load_model_library(model_api *api, const char *path) {
         close_library(api->library);
         return 0;
     }
+    api->create_with_solver = (int32_t (*)(uint32_t, rt_sym_model **))
+        find_symbol(api->library, "rt_sym_create_with_solver");
     return 1;
 }
 

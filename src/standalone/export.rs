@@ -132,6 +132,9 @@ impl Drop for StagingDirectory {
 
 fn generate(diagram: &CompiledDiagram) -> String {
     let mut source = include_str!("runtime.rs").to_owned();
+    source.push_str("\nmod rk4 {\n");
+    source.push_str(include_str!("../solver/rk4.rs"));
+    source.push_str("}\n");
     for (name, values) in [
         ("INITIAL_STATE", diagram.initial_state.as_slice()),
         ("PARAMETERS", diagram.parameters.as_slice()),

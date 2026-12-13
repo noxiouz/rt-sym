@@ -869,8 +869,10 @@ function updateSnapshot(snapshot) {
     monitorSession();
     sendScopeWindows();
   }
+  const solver = [...byId("solver").options].find((option) =>
+    option.value === (snapshot.solver ?? "euler"))?.text ?? snapshot.solver;
   byId("run-summary").textContent =
-    `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation}`;
+    `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation} · ${solver}`;
   if (snapshot.failure) message(snapshot.failure, true);
   updateRunControls();
   updateSelectedLive();
@@ -898,7 +900,9 @@ byId("create-run").addEventListener("submit", async (event) => {
   const stepSize = byId("step-size").valueAsNumber;
   try {
     if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
-    const credentials = await request("/v1/runs", "POST", { model: draft, step_size: stepSize });
+    const credentials = await request("/v1/runs", "POST", {
+      model: draft, step_size: stepSize, solver: byId("solver").value,
+    });
     const current = {
       id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
       snapshot: null, revision: 0, parameters: new Map(), unconfirmed: new Set(), timer: null,

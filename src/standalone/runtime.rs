@@ -9,6 +9,9 @@ const INVALID_ARGUMENT: i32 = 1;
 const NOT_FOUND: i32 = 2;
 const NUMERICAL_ERROR: i32 = 3;
 
+const SOLVER_EULER: u32 = 0;
+const SOLVER_RK4: u32 = 1;
+
 struct Name {
     path: &'static [&'static str],
     member: &'static str,
@@ -54,6 +57,7 @@ struct Endpoint {
 }
 
 pub struct Model {
+    solver: u32,
     time: f64,
     state: Vec<f64>,
     endpoint: Endpoint,
@@ -113,7 +117,12 @@ pub extern "C" fn rt_sym_abi_version() -> u32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn rt_sym_create(out: *mut *mut Model) -> i32 {
-    if out.is_null() {
+    rt_sym_create_with_solver(SOLVER_EULER, out)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rt_sym_create_with_solver(solver: u32, out: *mut *mut Model) -> i32 {
+    if out.is_null() || !matches!(solver, SOLVER_EULER | SOLVER_RK4) {
         return INVALID_ARGUMENT;
     }
     let time = 0.0;
@@ -123,6 +132,7 @@ pub unsafe extern "C" fn rt_sym_create(out: *mut *mut Model) -> i32 {
         Err(status) => return status,
     };
     out.write(Box::into_raw(Box::new(Model {
+        solver,
         time,
         state,
         endpoint,
@@ -150,12 +160,22 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
     if !time.is_finite() || !elapsed.is_finite() || elapsed <= 0.0 {
         return NUMERICAL_ERROR;
     }
-    let state: Result<Vec<_>, _> = model
-        .state
-        .iter()
-        .zip(&model.endpoint.rates)
-        .map(|(state, rate)| finite(state + elapsed * rate))
-        .collect();
+    let state = match model.solver {
+        SOLVER_EULER => model
+            .state
+            .iter()
+            .zip(&model.endpoint.rates)
+            .map(|(state, rate)| finite(state + elapsed * rate))
+            .collect(),
+        SOLVER_RK4 => rk4::candidate(
+            model.time, time, elapsed, &model.state,
+            |trial_time, trial_state| {
+                evaluate(trial_time, trial_state, &model.endpoint.history).map(|trial| trial.rates)
+            },
+            |_| NUMERICAL_ERROR,
+        ),
+        _ => unreachable!("native solver was validated at creation"),
+    };
     let state = match state {
         Ok(state) => state,
         Err(status) => return status,
@@ -165,6 +185,7 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
         Err(status) => return status,
     };
     *model = Model {
+        solver: model.solver,
         time,
         state,
         endpoint,

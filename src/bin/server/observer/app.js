@@ -250,6 +250,7 @@ function showSnapshot(session, snapshot) {
   session.live = valuesOf(snapshot.signals);
   session.available = snapshot.sample_count;
   byId("mode").textContent = snapshot.mode === "running" ? "Running" : "Paused";
+  byId("solver").textContent = snapshot.solver === "rk4" ? "Runge–Kutta 4" : "Forward Euler";
   byId("model-time").textContent = displayNumber(snapshot.time);
   const failure = byId("run-failure");
   failure.hidden = !snapshot.failure;

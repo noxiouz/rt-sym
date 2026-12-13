@@ -84,6 +84,8 @@ integral_state = later.state(("left.axis", "integral"), "x")
 
 A string instance name is one path segment, so `"left.axis"` keeps the dot. A tuple or list specifies multiple segments. Each snapshot includes model time, mode, trace generation, recorded sample count, remaining step budget, any stepping failure, and named states and signals.
 
+To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram, step_size=0.001, solver="rk4")`. Omitting `solver` uses forward Euler. `Snapshot.solver` reports `"euler"` or `"rk4"` on controller and observer reads, including completed batch endpoints. Older server observations without a solver field decode as Euler. The choice stays with the run across continuation and restart. Saved diagrams use the same format for either solver.
+
 `start(steps)` schedules work and returns a `Batch` with an ID, its issuing run's scope, and the observation at scheduling time. Pass that acknowledgement to `wait`, or call `advance` to start and wait. A reattached controller can wait for the same batch over either listener of the issuing server. A successful wait returns the snapshot captured when that batch completed. One deadline covers polling, reading, and decoding responses. The wait raises `TimeoutError` when its deadline passes, `RunFailed` when that batch's step fails, and `BatchInterrupted` when the run is paused before it completes. Starting a newer batch or successfully restarting the run supersedes the previous receipt, so waiting for it raises `BatchSuperseded`.
 
 Use `pause` to stop at an accepted boundary. An edit changes the live observation at that time and preserves recorded samples and the completed batch's endpoint. A restart starts a new trace at time zero with the edited parameters.

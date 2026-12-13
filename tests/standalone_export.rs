@@ -2,7 +2,7 @@
 
 use rt_sym::diagram::standalone::export_native;
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, Snapshot};
-use rt_sym::solver::{advance, ForwardEuler};
+use rt_sym::solver::{advance, ForwardEuler, RungeKutta4};
 use rt_sym::Document;
 use serde_json::{json, Value};
 use std::fs;
@@ -47,7 +47,7 @@ fn checked(command: &mut Command) -> Output {
     output
 }
 
-fn run_moved_artifact(root: &Path, library: &Path, host_source: &str) -> String {
+fn run_moved_artifact(root: &Path, library: &Path, host_source: &str, args: &[&str]) -> String {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
     let host = root.join("host");
     let header = library.parent().unwrap();
@@ -80,6 +80,7 @@ fn run_moved_artifact(root: &Path, library: &Path, host_source: &str) -> String 
     let output = checked(
         Command::new(moved_host)
             .arg(moved_library)
+            .args(args)
             .current_dir(isolated)
             .env_clear(),
     );
@@ -127,7 +128,7 @@ fn export_instrumented_pilot_and_compare_moved_library_with_uninstrumented_engin
     let library = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
     fs::remove_file(model_path).unwrap();
 
-    let report = run_moved_artifact(&root.0, &library, "examples/native/pilot_host.c");
+    let report = run_moved_artifact(&root.0, &library, "examples/native/pilot_host.c", &[]);
     let (header, samples) = report.split_once('\n').unwrap();
     assert_eq!(header, "time_s position_m integral force_N");
     let samples = rows(samples);
@@ -164,6 +165,44 @@ fn export_instrumented_pilot_and_compare_moved_library_with_uninstrumented_engin
     }
     assert!((samples[4][1] - (1.0 - 1.5 / 1.0_f64.exp())).abs() < 0.001);
     assert_eq!(samples[0], [0.0, 0.0, 0.0, 2.0]);
+}
+
+#[test]
+fn native_rk4_pilot_matches_rust_at_each_reported_boundary() {
+    let root = Scratch::new();
+    let document = Document::from_json(include_str!("fixtures/native_pilot.json")).unwrap();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let report = run_moved_artifact(&root.0, &library, "examples/native/pilot_host.c", &["rk4"]);
+    let (_, samples) = report.split_once('\n').unwrap();
+    let samples = rows(samples);
+    let mut diagram = CompiledDiagram::compile(&document).unwrap();
+    let position = named(&["plant"], "q");
+    let force = named(&["force"], "y");
+    let integral = diagram
+        .state_slot(&named(&["controller", "integral"], "x"))
+        .unwrap();
+    let mut state = diagram.initial_state().to_vec();
+    let mut time = 0.;
+    let mut current = diagram.restart(time, &state).unwrap();
+    for index in 0..=1000 {
+        if index > 0 {
+            let accepted = advance(&mut diagram, &RungeKutta4, time, &state, 0.001).unwrap();
+            time = accepted.time;
+            state = accepted.state;
+            current = accepted.snapshot;
+        }
+        if index % 250 == 0 {
+            assert_eq!(
+                samples[index / 250],
+                [
+                    time,
+                    current.signals[&position],
+                    state[integral],
+                    current.signals[&force]
+                ]
+            );
+        }
+    }
 }
 
 #[test]
@@ -329,6 +368,7 @@ fn native_host_checks_qualified_names_independent_handles_and_failed_history() {
         &root.0,
         &library,
         "tests/fixtures/native_host_contract.c",
+        &[],
     ));
 
     let mut first = CompiledDiagram::compile(&document).unwrap();
@@ -369,6 +409,13 @@ fn native_host_checks_qualified_names_independent_handles_and_failed_history() {
         &continued.state,
         &continued.snapshot,
     );
+    let mut rk4 = CompiledDiagram::compile(&document).unwrap();
+    let initial_snapshot = rk4.restart(0.0, &initial).unwrap();
+    let rk4_before = engine_measurement(&rk4, 0., &initial, &initial_snapshot);
+    assert!(advance(&mut rk4, &RungeKutta4, 0., &initial, 1.).is_err());
+    let rk4_failed = engine_measurement(&rk4, 0., &initial, &rk4.evaluate(0., &initial).unwrap());
+    let retry = advance(&mut rk4, &RungeKutta4, 0., &initial, 0.5).unwrap();
+    let rk4_recovered = engine_measurement(&rk4, retry.time, &retry.state, &retry.snapshot);
     assert_eq!(
         samples,
         [
@@ -377,7 +424,10 @@ fn native_host_checks_qualified_names_independent_handles_and_failed_history() {
             first_later,
             second_before,
             second_later,
-            first_continued
+            first_continued,
+            rk4_before,
+            rk4_failed,
+            rk4_recovered,
         ]
     );
 }

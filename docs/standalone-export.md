@@ -38,12 +38,15 @@ The host prints time, position, the controller's integral state, and force at ac
 
 On macOS, a host that calls the ABI symbols directly can link with `-L "$work_dir/export" -lrt_sym_model -Wl,-rpath,@loader_path`. The library uses an `@rpath` install name, so the linked executable and library can move together to a new directory.
 
+For the sample host, append `rk4` after the library path to run the pilot with Runge–Kutta 4.
+
 ## C ABI version 1
 
 The [C header](../src/standalone/rt_sym_model.h) defines the function signatures and status values. Resolve the symbols by name and compare `rt_sym_abi_version()` with `RT_SYM_ABI_VERSION` before use. The [sample host](../examples/native/pilot_host.c) and its [loader](../examples/native/load_model.h) show the complete sequence.
 
-- `rt_sym_create` returns an opaque instance at time zero, with the configured initial state and all accepted initial outputs. A second call creates independent state and history. Pass each handle to `rt_sym_destroy` once, before unloading the library. Destroying a null pointer is a no-op.
-- `rt_sym_step` requests one forward Euler step. It requires a finite positive interval and an endpoint strictly later than the current time. The library uses the representable elapsed time from that endpoint for Euler. On success it accepts the complete new endpoint and advances differentiator history. On failure it preserves the previous time, states, signals, and history.
+- `rt_sym_create` returns an opaque forward Euler instance at time zero, with the configured initial state and all accepted initial outputs. Call `rt_sym_create_with_solver(RT_SYM_SOLVER_RK4, &model)` for Runge–Kutta 4 or pass `RT_SYM_SOLVER_EULER` to select Euler explicitly. The solver stays with that handle. The added symbol is available in newly exported libraries under ABI version 1. A dynamic host can check for it when selecting RK4 and use `rt_sym_create` for Euler with older libraries.
+- Each successful create has independent state and history. Pass each handle to `rt_sym_destroy` once, before unloading the library. Destroying a null pointer is a no-op.
+- `rt_sym_step` requests one step with the handle's chosen solver. It requires a finite positive interval and an endpoint strictly later than the current time. The solver uses the representable elapsed time from that endpoint. On success it accepts the complete new endpoint and advances differentiator history. On a failed trial or endpoint evaluation it preserves the previous time, states, signals, and history.
 - `rt_sym_time` returns the current accepted model time. `rt_sym_value` returns one accepted state or output, by kind and index.
 - `rt_sym_name_count`, `rt_sym_name`, and `rt_sym_name_segment` enumerate the available names. Signals include exposed aliases as well as leaf outputs. States include states with no exposed output. Indices are scoped by kind and stable within a particular artifact.
 - `rt_sym_lookup` resolves a kind, an ordered array of instance segments, and a member name to its index. For example, the pilot integral state uses segments `controller` and `integral` and member `x`. A single segment containing punctuation is passed as one element. All names are length-tagged UTF-8 bytes. Treat returned bytes as immutable borrowed memory valid until the library unloads.

@@ -104,6 +104,60 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_select_fixed_step_solver_and_restart_with_effective_parameters(self):
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            model = Diagram()
+            model.add_equation(
+                "decay", "x' = -a*x\ny = a*x",
+                outputs=["y"], parameters={"a": 1}, initial_state={"x": 1},
+            )
+            model.root.add_instance("decay", "decay")
+            with patch.object(client._transport, "request", wraps=client._transport.request) as request:
+                default = client.create_run(model, 1 / 16)
+                self.assertNotIn("solver", request.call_args.kwargs["data"])
+            explicit = client.create_run(model, 1 / 16, solver="euler")
+            self.assertEqual(default.advance(16), explicit.advance(16))
+            self.assertEqual(default.samples(), explicit.samples())
+            self.assertEqual(explicit.snapshot().solver, "euler")
+            legacy_payload = explicit._request("GET", "snapshot")
+            del legacy_payload["solver"]
+            self.assertEqual(Snapshot._parse(legacy_payload).solver, "euler")
+            with self.assertRaises(ServerError) as invalid:
+                client.create_run(model, 1 / 16, solver="unknown")
+            self.assertEqual(invalid.exception.status, 422)
+
+            run = client.create_run(model, 1 / 16, solver="rk4")
+            observer = run.observer()
+            self.assertEqual(run.snapshot().solver, "rk4")
+            self.assertEqual(observer.snapshot().solver, "rk4")
+            batch = run.start(16)
+            self.assertEqual(batch.snapshot.solver, "rk4")
+            completed = run.wait(batch)
+            self.assertEqual(completed.solver, "rk4")
+            chosen = [("decay", "y")]
+            first = observer.sample(16, generation=0, signals=chosen)
+            self.assertEqual(first.time, 1)
+            self.assertAlmostEqual(first.signal("decay", "y"), 0.36787949045257085, delta=1e-12)
+            self.assertEqual(run.pause().solver, "rk4")
+            edited = run.edit_parameter("decay", "a", 2)
+            self.assertEqual(edited.solver, "rk4")
+            self.assertEqual(edited.signal("decay", "y"), 2 * first.signal("decay", "y"))
+            self.assertEqual(observer.sample(16, signals=chosen), first)
+            self.assertEqual(run.wait(batch), completed)
+            continued = run.advance(2)
+            self.assertEqual((continued.solver, continued.generation, continued.sample_count), ("rk4", 0, 19))
+            self.assertEqual(observer.sample(16, signals=chosen), first)
+            self.assertEqual(run.restart().solver, "rk4")
+            restarted = run.advance(16)
+            model.root.set_parameter("decay", "a", 2)
+            fresh = client.create_run(model, 1 / 16, solver="rk4")
+            expected = fresh.advance(16)
+            self.assertEqual(restarted.signals, expected.signals)
+            self.assertEqual(restarted.states, expected.states)
+            self.assertEqual([sample.signals for sample in observer.samples(signals=chosen).samples],
+                             [sample.signals for sample in fresh.samples(signals=chosen).samples])
+
     def test_terminal_example_builds_saves_reopens_and_runs_over_tcp(self):
         with TemporaryDirectory() as temporary, server() as endpoint:
             model_file = Path(temporary) / "integrator.json"

@@ -76,12 +76,11 @@ impl Server {
     }
 
     fn create(&self, model: Value, step_size: f64) -> Credentials {
-        let (status, body) = self.request(
-            "POST",
-            "/v1/runs",
-            None,
-            Some(json!({"model": model, "step_size": step_size})),
-        );
+        self.create_request(json!({"model": model, "step_size": step_size}))
+    }
+
+    fn create_request(&self, request: Value) -> Credentials {
+        let (status, body) = self.request("POST", "/v1/runs", None, Some(request));
         assert_eq!(status, 201);
         let controller = body["controller"].as_str().unwrap().to_owned();
         let observer = body["observer"].as_str().unwrap().to_owned();
@@ -248,6 +247,147 @@ fn signal(snapshot: &Value, instance: &str) -> f64 {
         .unwrap()["value"]
         .as_f64()
         .unwrap()
+}
+
+#[test]
+fn create_with_a_fixed_solver_and_report_it_in_observations() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["source"]["operation"] = json!("step");
+    model["definitions"]["source"]["parameters"] = json!({"before": 0, "after": 1, "time": 0.5});
+    for invalid in [
+        json!(null),
+        json!(0),
+        json!(true),
+        json!("RK4"),
+        json!("other"),
+        json!([]),
+        json!({}),
+        json!({"rk4": null}),
+        json!({"euler": null}),
+    ] {
+        let (status, response) = server.request(
+            "POST",
+            "/v1/runs",
+            None,
+            Some(json!({
+                "model": model, "step_size": 0.5, "solver": invalid
+            })),
+        );
+        assert_eq!(status, 422, "{invalid}: {response}");
+        assert!(response["error"].is_string());
+    }
+
+    let legacy = server.create(model.clone(), 0.5);
+    let euler = server.create_request(json!({"model": model, "step_size": 0.5, "solver": "euler"}));
+    let rk4 = server.create_request(json!({"model": model, "step_size": 0.5, "solver": "rk4"}));
+    assert_eq!(server.read(&rk4, "model"), model);
+    for (credentials, solver, expected) in [
+        (&legacy, "euler", 0.),
+        (&euler, "euler", 0.),
+        (&rk4, "rk4", 1. / 12.),
+    ] {
+        let started = server.control(credentials, "start", Some(json!({"steps": 1})), 202);
+        assert_eq!(started["solver"], solver);
+        let finished = server.wait_snapshot(credentials, |snapshot| snapshot["mode"] == "paused");
+        assert_eq!(finished["solver"], solver);
+        assert_eq!(finished["sample_count"], 2);
+        assert_eq!(finished["time"], 0.5);
+        assert_eq!(signal(&finished, "source.with.dot"), 1.);
+        let receipt = server.read(
+            credentials,
+            &format!(
+                "batches/{}?run_scope={}",
+                started["batch_id"],
+                started["run_scope"].as_str().unwrap()
+            ),
+        );
+        assert_eq!(receipt["status"], "completed");
+        assert_eq!(receipt["endpoint"], finished);
+        let (status, page) = server.request(
+            "POST",
+            &format!("{}/samples/query", credentials.path),
+            Some(&credentials.observer),
+            Some(json!({
+                "signals": [{"instance": ["integral"], "member": "y"}],
+            })),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(page["samples"][0]["time"], 0.);
+        assert_eq!(page["samples"][1]["time"], 0.5);
+        assert!((signal(&page["samples"][1], "integral") - expected).abs() < 1e-12);
+    }
+    assert_eq!(
+        server.read(&legacy, "samples"),
+        server.read(&euler, "samples")
+    );
+    assert_eq!(server.control(&rk4, "restart", None, 200)["solver"], "rk4");
+}
+
+#[test]
+fn rk4_batch_failure_preserves_the_accepted_sample_until_retry() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["source"]["operation"] = json!("step");
+    model["definitions"]["source"]["parameters"] = json!({"before": 0, "after": 6, "time": 1});
+    model["definitions"]["integrator"] = json!({
+        "kind": "equation", "source": "x'=u\ny=1/(x-1)", "inputs": ["u"], "outputs": ["y"],
+        "parameters": {}, "initial_state": {"x": 0}
+    });
+    model["definitions"]["rate"] = json!({
+        "kind": "built_in", "operation": "differentiator", "inputs": ["u"],
+        "outputs": ["y"], "parameters": {}, "initial_state": {}
+    });
+    model["root"]["instances"]["a_rate"] =
+        json!({"definition": "rate", "parameters": {}, "initial_state": {}});
+    model["root"]["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "source": {"instance": "source.with.dot", "port": "y"},
+            "destination": {"instance": "a_rate", "port": "u"}
+        }));
+    let run = server.create_request(json!({"model": model, "step_size": 1, "solver": "rk4"}));
+    let initial = server.read(&run, "snapshot");
+    let original_page = server.read(&run, "samples");
+    let started = server.control(&run, "start", Some(json!({"steps": 1})), 202);
+    let receipt = format!(
+        "batches/{}?run_scope={}",
+        started["batch_id"],
+        started["run_scope"].as_str().unwrap()
+    );
+    let mut rejected = server.wait_snapshot(&run, |snapshot| snapshot["mode"] == "paused");
+    assert!(rejected["failure"]
+        .as_str()
+        .unwrap()
+        .contains("division by zero"));
+    let failed_receipt = server.read(&run, &receipt);
+    assert_eq!(failed_receipt["status"], "failed");
+    assert_eq!(failed_receipt["failure"], rejected["failure"]);
+    assert!(failed_receipt["endpoint"].is_null());
+    rejected["failure"] = Value::Null;
+    assert_eq!(rejected, initial);
+    assert_eq!(server.read(&run, "samples"), original_page);
+
+    server.control(
+        &run,
+        "parameter",
+        Some(json!({
+            "instance": ["source.with.dot"], "member": "after", "value": 3
+        })),
+        200,
+    );
+    server.control(&run, "start", Some(json!({"steps": 1})), 202);
+    let recovered = server.wait_snapshot(&run, |snapshot| snapshot["mode"] == "paused");
+    assert!(recovered["failure"].is_null());
+    assert_eq!(recovered["solver"], "rk4");
+    assert_eq!(recovered["generation"], 0);
+    assert_eq!(recovered["time"], 1.);
+    assert_eq!(signal(&recovered, "a_rate"), 3.);
+    assert_eq!(signal(&recovered, "integral"), -2.);
+    let page = server.read(&run, "samples");
+    assert_eq!(page["samples"][0], original_page["samples"][0]);
+    assert_eq!(page["samples"][1]["time"], 1.);
 }
 
 #[test]

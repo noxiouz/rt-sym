@@ -11,14 +11,23 @@ static void check(int32_t status, const char *operation) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fprintf(stderr, "usage: pilot_host PATH_TO_EXPORTED_LIBRARY\n");
+    if (argc != 2 && (argc != 3 || strcmp(argv[2], "rk4") != 0)) {
+        fprintf(stderr, "usage: pilot_host PATH_TO_EXPORTED_LIBRARY [rk4]\n");
         return 2;
     }
     model_api api;
     if (!load_model_library(&api, argv[1])) return 1;
     rt_sym_model *model = NULL;
-    check(api.create(&model), "create");
+    if (argc == 3) {
+        if (!api.create_with_solver) {
+            fprintf(stderr, "The library does not export rt_sym_create_with_solver\n");
+            close_library(api.library);
+            return 1;
+        }
+        check(api.create_with_solver(RT_SYM_SOLVER_RK4, &model), "create with RK4");
+    } else {
+        check(api.create(&model), "create");
+    }
 
     const rt_sym_bytes plant[] = {model_bytes("plant")};
     const rt_sym_bytes force[] = {model_bytes("force")};

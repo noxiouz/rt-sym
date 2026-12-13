@@ -22,6 +22,11 @@
       <form id="create-run" class="actions" method="post">
         <label for="step-size">Step (s)</label>
         <input id="step-size" type="number" min="0" step="any" value="0.001" required>
+        <label for="solver">Solver</label>
+        <select id="solver" name="solver">
+          <option value="euler">Forward Euler</option>
+          <option value="rk4">Runge–Kutta 4</option>
+        </select>
         <button type="submit" class="primary">Create run</button>
       </form>
     </div>
