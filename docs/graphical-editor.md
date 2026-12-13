@@ -74,6 +74,10 @@ Choose **Compact** beside the diagram title to work with smaller block symbols. 
 
 Full and Compact have separate positions. **Auto layout** and block movement apply to the current presentation. Switching presentation leaves Undo, Redo, the active run, and its Scope available. New blocks get positions in the other presentation when you first show it.
 
+Choose **Find** and type an instance name, qualified path, or port. Results show the occurrence and, for ports, the input or output name. Use Down Arrow to move into the results, then Enter to jump. Within a subsystem, turn on **Current subtree** to narrow the search. The dialog tells you when the result limit is reached.
+
+Choose an ancestor above the canvas to move up, or use the diagram's **Back** to restore the previous selection, focus, presentation, zoom and scroll position. Finding a Scope selects its card. Activate that card to open its plot. Find and Back are available during a run and leave the accepted samples and draft history intact.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.

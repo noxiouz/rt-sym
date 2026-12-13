@@ -24,7 +24,9 @@ The editor can pan, zoom, fit the current graph, and center selected blocks in d
 
 Full and Compact show the same graph with independent block positions. Compact uses block symbols and fixed spaces for names, which can be hidden and disappear below 75% zoom. Hover or focus a block or terminal to read its full name. Shared subsystem definitions have one layout per presentation, and version-1 files can carry both layouts. [Compact diagram](../tasks/0042-compact-diagram.md)
 
-Planned large-diagram tools will add Find by exact instance or port. A user will be able to pin a signal, jump to its source and every receiver across subsystem boundaries, and go Back to the previous view with the signal still highlighted. [Instance and port navigation](../tasks/0043-find-diagram-instances.md), [pinned signal path](../tasks/0044-pin-signal-path.md)
+**Find** searches placed occurrences and their terminals. Results carry the exact instance path, port name and direction, so shared definitions and punctuation in IDs remain distinct. A jump opens the containing graph. Diagram **Back** restores its previous selection, focus, presentation and viewport. Navigation works in draft and run views. [Instance and port navigation](../tasks/0043-find-diagram-instances.md)
+
+A planned signal pin will follow the source and every receiver across subsystem boundaries and keep the signal highlighted through navigation. [Pinned signal path](../tasks/0044-pin-signal-path.md)
 
 Planned equipment appearance will let users give a shared definition a pump or gate-valve symbol and tag each placed instance. A definition will be able to bind a valve's opening or a pump's running flag so each instance shows its own state from the current run observation. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md), [live equipment states](../tasks/0046-live-symbol-states.md)
 

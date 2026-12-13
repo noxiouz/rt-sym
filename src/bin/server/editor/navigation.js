@@ -1,0 +1,108 @@
+import { identifierLabel, portNames } from "./model.js";
+
+const limits = { instances: 20000, ports: 64000, results: 120 };
+const branches = ["inputs", "outputs"];
+const has = (object, key) => object != null && Object.hasOwn(object, key);
+
+export const occurrenceLabel = (path) => path.map(identifierLabel).join(" / ");
+
+// Paths contain original IDs. A terminal adds its own side and name.
+export function resolveTarget(document, { path, kind, side, port }) {
+  if (!Array.isArray(path)) return null;
+  let graph = document.root;
+  let definition = null;
+  let definitionId = null;
+  const ancestors = new Set();
+  for (const [index, id] of path.entries()) {
+    if (typeof id !== "string" || !has(graph?.instances, id)) return null;
+    const instance = graph.instances[id];
+    if (!has(document.definitions, instance.definition)) return null;
+    const placed = document.definitions[instance.definition];
+    if (kind !== "graph" && index === path.length - 1) {
+      if ((side !== undefined || port !== undefined)
+          && (!branches.includes(side) || !placed[side].includes(port))) return null;
+      return { graph, id, instance, definition: placed, scope: path.slice(0, -1) };
+    }
+    if (placed.kind !== "subsystem" || ancestors.has(placed)) return null;
+    ancestors.add(placed);
+    definition = placed;
+    definitionId = instance.definition;
+    graph = placed.graph;
+  }
+  return kind === "graph" ? { graph, definition, definitionId, ancestors } : null;
+}
+
+export function revalidateView(document, view) {
+  if (!resolveTarget(document, { kind: "graph", path: view.path })) return null;
+  const selected = view.selected.filter((id) => resolveTarget(document, { path: [...view.path, id] }));
+  const focus = view.focus && (view.focus.kind === "viewport" || resolveTarget(document, view.focus))
+    ? view.focus : null;
+  if ((view.selected.length || view.focus?.path) && !selected.length && !focus?.path) return null;
+  return { ...view, selected, focus };
+}
+
+export function findTargets(document, query, root = [], budget = limits) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = [];
+  if (!terms.length) return { found, truncated: false };
+  const start = resolveTarget(document, { kind: "graph", path: root });
+  if (!start) return { found, truncated: false };
+
+  const keys = new Map();
+  const terminals = new Map();
+  function frame(graph, owner) {
+    if (!keys.has(graph)) keys.set(graph, Object.keys(graph.instances).sort());
+    return { graph, owner, keys: keys.get(graph), index: 0 };
+  }
+  const { ancestors } = start;
+  const path = [...root];
+  const stack = [frame(start.graph, null)];
+  let instancesLeft = budget.instances;
+  let portsLeft = budget.ports;
+  const matches = (label) => {
+    const text = label.toLowerCase();
+    return terms.every((term) => text.includes(term));
+  };
+  function add(target, label, raw, detail = "") {
+    if (!matches(`${raw} ${label} ${detail}`)) return true;
+    if (found.length >= budget.results) return false;
+    found.push({ target, label });
+    return true;
+  }
+  while (stack.length) {
+    const current = stack.at(-1);
+    const id = current.keys[current.index++];
+    if (id === undefined) {
+      stack.pop();
+      if (current.owner) {
+        ancestors.delete(current.owner);
+        path.pop();
+      }
+      continue;
+    }
+    if (instancesLeft-- <= 0) return { found, truncated: true };
+    const placed = current.graph.instances[id];
+    if (!has(document.definitions, placed.definition)) continue;
+    const definition = document.definitions[placed.definition];
+    const occurrence = [...path, id];
+    const label = occurrenceLabel(occurrence);
+    const raw = occurrence.join(" / ");
+    if (!add({ path: occurrence }, label, raw)) return { found, truncated: true };
+    if (!terminals.has(definition)) {
+      terminals.set(definition, branches.map((side) => portNames(definition, side)));
+    }
+    for (const [index, side] of branches.entries()) {
+      for (const port of terminals.get(definition)[index]) {
+        if (portsLeft-- <= 0) return { found, truncated: true };
+        const detail = `${side.slice(0, -1)} ${port} ${identifierLabel(port)}`;
+        if (!add({ path: occurrence, side, port }, label, raw, detail)) return { found, truncated: true };
+      }
+    }
+    if (definition.kind === "subsystem" && !ancestors.has(definition)) {
+      ancestors.add(definition);
+      path.push(id);
+      stack.push(frame(definition.graph, definition));
+    }
+  }
+  return { found, truncated: false };
+}

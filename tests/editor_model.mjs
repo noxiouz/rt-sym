@@ -12,9 +12,79 @@ import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
+import { findTargets, occurrenceLabel, resolveTarget, revalidateView } from "../src/bin/server/editor/navigation.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("Find keeps occurrence segments and terminal sides distinct through shared definitions", () => {
+  const model = emptyDocument();
+  model.definitions.leaf = { ...starters.gain, inputs: ["same.name"], outputs: ["same.name"] };
+  model.definitions.shared = {
+    kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: { instances: { ["inner.name"]: instance("leaf"), ["__proto__"]: instance("leaf") }, connections: [] },
+    bindings: { inputs: {}, outputs: {} },
+  };
+  model.root.instances = {
+    "axis / A": instance("shared"), "axis B": instance("shared"), "axis B / inner.name": instance("leaf"),
+  };
+  const query = findTargets(model, "axis B / inner.name");
+  const leaf = query.found.filter(({ target }) => !target.side);
+  assert.deepEqual(leaf.map(({ target }) => target.path), [["axis B", "inner.name"], ["axis B / inner.name"]]);
+  assert.notEqual(...leaf.map(({ label }) => label));
+  assert.equal(leaf[0].label, occurrenceLabel(["axis B", "inner.name"]));
+  const ports = findTargets(model, "same.name", ["axis / A"]).found;
+  assert.deepEqual(ports.map(({ target }) => [target.path.at(-1), target.side]), [
+    ["__proto__", "inputs"], ["__proto__", "outputs"], ["inner.name", "inputs"], ["inner.name", "outputs"],
+  ]);
+  assert.deepEqual(resolveTarget(model, {
+    path: ["axis B", "inner.name"], side: "outputs", port: "same.name",
+  }).scope, ["axis B"]);
+  assert.equal(resolveTarget(model, { path: ["axis B", "inner.name"], side: "outputs", port: "other" }), null);
+  assert.equal(resolveTarget(model, { path: ["constructor"] }), null);
+  assert.equal(resolveTarget(model, { kind: "graph", path: ["axis B / inner.name"] }), null);
+});
+
+test("Find bounds repeated occurrence work, terminals and results without following recursive definitions", () => {
+  const model = emptyDocument();
+  model.definitions.leaf = starters.gain;
+  for (let depth = 0; depth < 18; depth++) {
+    const child = depth ? String(depth - 1) : "leaf";
+    model.definitions[depth] = {
+      kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+      graph: { instances: { a: instance(child), b: instance(child) }, connections: [] },
+      bindings: { inputs: {}, outputs: {} },
+    };
+  }
+  model.root.instances = { plant: instance("17") };
+  const budget = { instances: 300, ports: 400, results: 6 };
+  const first = findTargets(model, "output y", [], budget);
+  assert.equal(first.truncated, true);
+  assert.equal(first.found.length, 6);
+  assert.deepEqual(findTargets(model, "output y", [], budget), first);
+  assert.equal(findTargets(model, "missing", [], { ...budget, ports: 1 }).truncated, true);
+  assert.equal(findTargets(model, "missing", [], { ...budget, instances: 5 }).truncated, true);
+  model.definitions[17].graph.instances.a = instance("17");
+  delete model.definitions[17].graph.instances.b;
+  assert.deepEqual(findTargets(model, "missing"), { found: [], truncated: false });
+  assert.equal(resolveTarget(model, { kind: "graph", path: ["plant", "a"] }), null);
+});
+
+test("Back view validation strips vanished terminals and skips deleted occurrences before their IDs can be reused", () => {
+  const model = emptyDocument();
+  model.definitions.gain = starters.gain;
+  model.root.instances = { a: instance("gain"), b: instance("gain") };
+  const view = { path: [], selected: ["a", "b"], focus: { path: ["a"], side: "inputs", port: "u" },
+    zoom: 1.5, scroll: [78, 91], presentation: "compact" };
+  assert.deepEqual(revalidateView(model, view), view);
+  const stale = { ...view, selected: ["a"] };
+  delete model.root.instances.a;
+  assert.equal(revalidateView(model, stale), null);
+  const kept = revalidateView(model, view);
+  model.root.instances.a = instance("gain");
+  assert.deepEqual(kept, { ...view, selected: ["b"], focus: null });
+  assert.deepEqual(revalidateView(model, kept), kept);
+});
 
 test("diagram zoom converts scrolled client coordinates and keeps the viewport center", () => {
   const scale = { x: 1.5, y: 1.5 };

@@ -70,8 +70,15 @@
       <div class="panel drawing">
         <div class="drawing-bar">
           <div class="actions">
-            <button id="up" type="button" hidden>Up</button>
-            <h2 id="graph-title">Root diagram</h2>
+            <nav id="diagram-path" class="graph-path" aria-label="Diagram path">
+              <span id="ancestor-path"></span>
+              <button id="up" type="button" hidden>Up</button>
+              <h2 id="graph-title" aria-current="location">Root diagram</h2>
+            </nav>
+            <div class="actions graph-navigation" role="group" aria-label="Diagram navigation">
+              <button id="diagram-back" type="button" disabled>Back</button>
+              <button id="find-diagram" type="button" aria-haspopup="dialog">Find</button>
+            </div>
             <div id="diagram-mode" role="group" aria-label="Diagram presentation">
               <button type="button" data-mode="full" aria-pressed="true">Full</button>
               <button type="button" data-mode="compact" aria-pressed="false">Compact</button>
@@ -120,6 +127,17 @@
       <iframe id="monitor" src="/editor/monitor" title="Read-only plots and named states for this editor run"></iframe>
     </section>
   </main>
+  <dialog id="find-dialog" aria-labelledby="find-title">
+    <div class="find-heading">
+      <h2 id="find-title">Find instances and ports</h2>
+      <button id="close-find" type="button">Close</button>
+    </div>
+    <label for="find-query">Instance or port name</label>
+    <input id="find-query" type="search" autocomplete="off" autofocus>
+    <label id="find-subtree-label" hidden><input id="find-subtree" type="checkbox"> Current subtree</label>
+    <p id="find-status" role="status"></p>
+    <ul id="find-results" aria-label="Matching instances and ports"></ul>
+  </dialog>
   <dialog id="equation-dialog" aria-labelledby="equation-title">
     <form id="equation-form" method="dialog" novalidate>
       <header class="equation-header">

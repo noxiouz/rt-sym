@@ -12,6 +12,7 @@ import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph } from "./layout.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
+import { findTargets, occurrenceLabel as namePath, resolveTarget, revalidateView } from "./navigation.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -31,10 +32,16 @@ const vectorWidth = byId("vector-width");
 const library = byId("block-library");
 const svgNamespace = "http://www.w3.org/2000/svg";
 const history = new DraftHistory();
+const backStack = [];
+const findDialog = byId("find-dialog");
+const findQuery = byId("find-query");
+const findResults = byId("find-results");
+const findSubtree = byId("find-subtree");
 const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
+const editorDialogOpen = () => definitionDialogOpen() || findDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -45,6 +52,7 @@ let presentation = "full";
 let identityHover = null;
 let identityTarget = null;
 let scope = [];
+let lastCanvasFocus = null;
 let selected = new Set();
 let clipboard = null;
 const canvasPointers = new Set();
@@ -129,15 +137,7 @@ function message(text, error = false) {
 }
 
 function graphAt(path) {
-  let graph = draft.root;
-  let definition = null;
-  let definitionId = null;
-  for (const id of path) {
-    definitionId = graph.instances[id].definition;
-    definition = draft.definitions[definitionId];
-    graph = definition.graph;
-  }
-  return { graph, definition, definitionId };
+  return resolveTarget(draft, { kind: "graph", path });
 }
 
 function currentGraph() {
@@ -157,19 +157,22 @@ function removePositions(graph, ids) {
   }
 }
 
-function namePath(path) {
-  return path.map(identifierLabel).join(" / ");
-}
-
-function setScope(path) {
+function setScope(path, view) {
   cancelBlockDrag();
   cancelMarquee();
   cancelPan();
   const sameGraph = samePath(scope, path);
-  const scroll = sameGraph ? [viewport.scrollLeft, viewport.scrollTop] : [0, 0];
+  const scroll = view?.scroll ?? (sameGraph ? [viewport.scrollLeft, viewport.scrollTop] : [0, 0]);
   if (!sameGraph) viewPadding = null;
+  if (view) {
+    presentation = view.presentation;
+    namesControl.checked = view.names;
+    applyZoom(view.zoom);
+    viewPadding = view.padding;
+  }
   scope = path;
-  selected = new Set();
+  selected = new Set(view?.selected);
+  lastCanvasFocus = null;
   canvasPointers.clear();
   pendingWire = null;
   wireDrag = null;
@@ -184,6 +187,10 @@ function setDocument({ layout, ...document }, name) {
   cancelMarquee();
   draftChanged();
   history.clear();
+  backStack.length = 0;
+  findQuery.value = "";
+  findResults.replaceChildren();
+  if (findDialog.open) findDialog.close();
   clipboard = null;
   draft = document;
   fileName = name;
@@ -215,7 +222,7 @@ function recordDraftEdit(state, label, modelChanged = true, path = scope) {
 }
 
 function draftControlsAvailable() {
-  return canEdit() && !definitionDialogOpen() && blockDrag === null && marquee === null && panDrag === null;
+  return canEdit() && !editorDialogOpen() && blockDrag === null && marquee === null && panDrag === null;
 }
 
 function updateHistoryControls() {
@@ -293,8 +300,6 @@ byId("save-document").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 500);
   message(`Saved ${fileName}.`);
 });
-
-byId("up").addEventListener("click", () => setScope(scope.slice(0, -1)));
 
 function validCount(field, label) {
   const count = field.valueAsNumber;
@@ -440,7 +445,7 @@ function placeAt(position) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (definitionDialogOpen() || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (editorDialogOpen() || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
   const target = event.target;
   const textControl = target instanceof HTMLElement && (target.isContentEditable ||
     target.matches("textarea, select, input:not([type=checkbox]):not([type=radio])"));
@@ -633,7 +638,7 @@ function updateCanvasControls() {
 }
 
 function viewControlsAvailable() {
-  return !definitionDialogOpen() && !canvasGestureActive();
+  return !editorDialogOpen() && !canvasGestureActive();
 }
 
 function updateViewControls() {
@@ -646,6 +651,9 @@ function updateViewControls() {
   byId("zoom-reset").disabled = !enabled;
   byId("fit-diagram").disabled = !enabled;
   byId("focus-selection").disabled = !enabled || !selected.size;
+  byId("find-diagram").disabled = !enabled;
+  byId("diagram-back").disabled = !enabled || !backStack.length;
+  for (const crumb of byId("diagram-path").querySelectorAll("button")) crumb.disabled = !enabled;
   for (const control of modeControls) {
     control.setAttribute("aria-pressed", String(control.dataset.mode === presentation));
     control.disabled = !enabled;
@@ -671,9 +679,13 @@ function viewOrigin() {
   };
 }
 
-function setView(scale, center = viewCenter(), pad = true) {
+function applyZoom(scale) {
   diagramZoom = scale;
   surface.style.transform = scale === 1 ? "none" : `scale(${scale})`;
+}
+
+function setView(scale, center = viewCenter(), pad = true) {
+  applyZoom(scale);
   const { width, height } = sizeSurface();
   const offset = centeredScroll(center, scale, viewport.clientWidth, viewport.clientHeight);
   viewPadding = pad ? focusPadding(offset, viewport.clientWidth, viewport.clientHeight, width, height) : null;
@@ -701,6 +713,209 @@ function cardBounds(ids) {
   }
   return bounds;
 }
+
+function canvasTarget(control) {
+  if (control === viewport) return { kind: "viewport" };
+  const id = control?.closest(".block")?.dataset.instance;
+  if (id === undefined) return null;
+  const path = [...scope, id];
+  if (control.classList.contains("port")) {
+    return { path, side: control.classList.contains("out") ? "outputs" : "inputs", port: control.dataset.port };
+  }
+  return control.matches("input[type=checkbox]") ? { kind: "checkbox", path } : { path };
+}
+
+viewport.addEventListener("focusin", (event) => {
+  lastCanvasFocus = canvasTarget(event.target);
+});
+
+function focusControl(target) {
+  if (!target || target.kind === "viewport") return viewport;
+  const resolved = resolveTarget(draft, target);
+  if (!resolved || !samePath(scope, resolved.scope)) return viewport;
+  const { id } = resolved;
+  const card = [...byId("blocks").children].find((block) => block.dataset.instance === id);
+  if (!card) return viewport;
+  if (target.side) {
+    const direction = target.side === "inputs" ? "in" : "out";
+    const port = portElements.get(`${direction}:${endpointKey(endpoint(id, target.port))}`);
+    if (port && !port.disabled) return port;
+  } else if (target.kind === "checkbox") {
+    const checkbox = card.querySelector(".block-head input");
+    if (checkbox && !checkbox.disabled) return checkbox;
+  }
+  return card.querySelector(".block-name");
+}
+
+function captureView() {
+  return {
+    path: [...scope], selected: [...selected], focus: lastCanvasFocus,
+    presentation, names: namesControl.checked, zoom: diagramZoom, padding: viewPadding,
+    scroll: [viewport.scrollLeft, viewport.scrollTop],
+  };
+}
+
+function pruneNavigation() {
+  for (let i = backStack.length - 1; i >= 0; i -= 1) {
+    const valid = revalidateView(draft, backStack[i]);
+    if (valid) backStack[i] = valid;
+    else backStack.splice(i, 1);
+  }
+  if (lastCanvasFocus?.path && !resolveTarget(draft, lastCanvasFocus)) lastCanvasFocus = null;
+}
+
+function sameTarget(a, b) {
+  return a?.path && b?.path && a.kind === b.kind && a.side === b.side && a.port === b.port
+    && samePath(a.path, b.path);
+}
+
+function navigationStatus(target) {
+  const label = target.path.length ? namePath(target.path) : "Root diagram";
+  message(target.side ? `${label} · ${target.side.slice(0, -1)} ${identifierLabel(target.port)}` : label);
+}
+
+function revealInWindow(control) {
+  if (control === viewport) return;
+  const box = control.getBoundingClientRect();
+  const canvas = viewport.getBoundingClientRect();
+  // Keep Back's restored canvas offsets even if the original control had been scrolled out of view.
+  if (box.left < canvas.left - 1 || box.right > canvas.right + 1
+      || box.top < canvas.top - 1 || box.bottom > canvas.bottom + 1) return;
+  const top = (window.visualViewport?.offsetTop ?? 0) + 6;
+  const bottom = top + (window.visualViewport?.height ?? innerHeight) - 12;
+  if (box.top < top) window.scrollBy(0, box.top - top);
+  else if (box.bottom > bottom) window.scrollBy(0, box.bottom - bottom);
+}
+
+function jumpTo(target) {
+  if (!viewControlsAvailable()) return false;
+  const resolved = resolveTarget(draft, target);
+  if (!resolved) return false;
+  const graphJump = target.kind === "graph";
+  const path = graphJump ? target.path : resolved.scope;
+  const sameGraph = samePath(path, scope);
+  if (sameGraph) {
+    if (graphJump) return true;
+    if (singleSelection() === resolved.id && sameTarget(target, lastCanvasFocus)) {
+      const control = focusControl(target);
+      const box = control.getBoundingClientRect();
+      const view = viewport.getBoundingClientRect();
+      if (box.left >= view.left && box.right <= view.right && box.top >= Math.max(0, view.top)
+          && box.bottom <= Math.min(innerHeight, view.bottom)) {
+        control.focus({ preventScroll: true });
+        navigationStatus(target);
+        revealInWindow(control);
+        return true;
+      }
+    }
+  }
+  const previous = captureView();
+  backStack.push(previous);
+  if (backStack.length > 40) backStack.shift();
+  if (graphJump) {
+    setScope(path);
+    viewport.focus({ preventScroll: true });
+    navigationStatus(target);
+    return true;
+  }
+  if (sameGraph) setSelection(new Set([resolved.id]));
+  else setScope(path, { ...previous, selected: [resolved.id], padding: null, scroll: [0, 0] });
+  const control = focusControl(target);
+  const bounds = cardBounds(selected);
+  const area = surface.getBoundingClientRect();
+  const scale = surfaceScale(area);
+  const box = control.getBoundingClientRect();
+  const center = target.side || (bounds.bottom - bounds.top) * diagramZoom > viewport.clientHeight
+    ? diagramPoint({ x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, area, scale)
+    : boundsCenter(bounds);
+  setView(diagramZoom, center);
+  control.focus({ preventScroll: true });
+  navigationStatus(target);
+  revealInWindow(control);
+  return true;
+}
+
+byId("diagram-back").addEventListener("click", () => {
+  if (!viewControlsAvailable()) return;
+  const current = JSON.stringify(captureView());
+  while (backStack.length) {
+    const view = revalidateView(draft, backStack.pop());
+    if (!view || JSON.stringify(view) === current) continue;
+    setScope(view.path, view);
+    const control = focusControl(view.focus);
+    control.focus({ preventScroll: true });
+    const chosen = singleSelection();
+    navigationStatus(view.focus?.path ? view.focus : { path: chosen === null ? scope : [...scope, chosen] });
+    revealInWindow(control);
+    break;
+  }
+  updateViewControls();
+});
+
+function renderPath() {
+  const up = byId("up");
+  const nameAt = (depth) => depth ? identifierLabel(scope[depth - 1]) : "Root diagram";
+  byId("ancestor-path").replaceChildren(...scope.slice(1).map((_, depth) =>
+    button(nameAt(depth), () => jumpTo({ kind: "graph", path: scope.slice(0, depth) }))));
+  up.hidden = scope.length === 0;
+  if (scope.length) up.textContent = nameAt(scope.length - 1);
+  byId("graph-title").textContent = nameAt(scope.length);
+}
+
+byId("up").addEventListener("click", () => {
+  if (scope.length) jumpTo({ kind: "graph", path: scope.slice(0, -1) });
+});
+
+function showFindResults() {
+  const { found, truncated } = findTargets(draft, findQuery.value, findSubtree.checked ? scope : []);
+  byId("find-status").textContent = !findQuery.value.trim() ? "Enter a name to search." : truncated
+    ? `${found.length} shown. Narrow the search to see more specific matches.`
+    : `${found.length} ${found.length === 1 ? "match" : "matches"}.`;
+  findResults.replaceChildren(...found.map(({ target, label }) => {
+    const row = element("li");
+    const control = button(label, () => {
+      if (!findDialog.open || !control.isConnected) return;
+      findDialog.close();
+      if (!jumpTo(target)) message("That instance or port is no longer available.", true);
+    });
+    if (target.side) control.append(element("small", `${target.side.slice(0, -1)} ${identifierLabel(target.port)}`));
+    row.append(control);
+    return row;
+  }));
+  findResults.scrollTop = 0;
+}
+
+byId("find-diagram").addEventListener("click", () => {
+  if (!viewControlsAvailable()) return;
+  findSubtree.checked = false;
+  byId("find-subtree-label").hidden = !scope.length;
+  showFindResults();
+  findDialog.showModal();
+  findQuery.select();
+});
+byId("close-find").addEventListener("click", () => findDialog.close());
+findDialog.addEventListener("close", updateViewControls);
+findQuery.addEventListener("input", showFindResults);
+findSubtree.addEventListener("change", showFindResults);
+findDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    findDialog.close();
+    return;
+  }
+  const results = [...findResults.querySelectorAll("button")];
+  const index = results.indexOf(event.target);
+  if (event.target === findQuery && event.key === "Enter") {
+    event.preventDefault();
+    results[0]?.click();
+  } else if (event.key === "ArrowDown" && (event.target === findQuery || index >= 0)) {
+    event.preventDefault();
+    results[index + 1]?.focus();
+  } else if (event.key === "ArrowUp" && index >= 0) {
+    event.preventDefault();
+    (results[index - 1] ?? findQuery).focus();
+  }
+});
 
 for (const [id, direction] of [["zoom-out", -1], ["zoom-in", 1], ["zoom-reset", 0]]) {
   byId(id).addEventListener("click", () => {
@@ -1611,8 +1826,7 @@ function updateTools() {
 function render() {
   shapeFor = portShapes(draft.definitions);
   const { graph, definitionId } = currentGraph();
-  byId("up").hidden = scope.length === 0;
-  byId("graph-title").textContent = scope.length ? namePath(scope) : "Root diagram";
+  renderPath();
   byId("empty-graph").hidden = Object.keys(graph.instances).length > 0;
   byId("edit-tools").hidden = run !== null;
   byId("graph-instructions").textContent = run
@@ -1791,6 +2005,7 @@ function invalidateScope(child) {
 function draftChanged(modelChanged = true) {
   draftRevision += 1;
   if (!modelChanged) return;
+  pruneNavigation();
   wireDrag = null;
   retainedObserver = null;
   for (const view of scopeWindows.values()) {
@@ -1890,7 +2105,7 @@ function renderInspector() {
   const units = definition.kind === "built_in" && definition.operation === "sine" ? sineUnits : undefined;
   inspector.append(element("h3", namePath(path)), element("p", `Definition ${instance.definition}`));
   if (definition.kind === "subsystem") {
-    inspector.append(button("Open subsystem", () => setScope(path)));
+    inspector.append(button("Open subsystem", () => jumpTo({ kind: "graph", path })));
   }
   if (run) {
     const live = element("dl", undefined, "live-values");
