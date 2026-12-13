@@ -88,6 +88,14 @@ Drag a selection rectangle on blank canvas with the mouse. Hold Shift when start
 
 The diagram toolbar shows the selection count. Choose **Group** and enter a subsystem name, or use **Delete** to remove the indicated blocks and their connections. Delete keeps definitions available in the library. If a selected block participates in an exposed subsystem binding, Delete identifies that block and leaves the entire selection in place.
 
+## Copy and paste blocks
+
+Select one or more blocks and choose **Copy** in the diagram toolbar. Choose **Paste** in the current diagram or open another graph in the same draft. With focus on a diagram control, use Command+C and Command+V on macOS or Ctrl+C and Ctrl+V elsewhere. Text fields keep their usual clipboard shortcuts. Finish or cancel placement or wiring before copying or pasting.
+
+Paste selects fresh instances with their own parameter and initial-value overrides. They share the current definitions with the originals. Their relative positions and wires between copied blocks are preserved. Wires to other blocks and exposed bindings of the source graph stay with the originals. Use **Undo** once to remove the entire paste.
+
+The editor remembers the copied selection while you navigate, save, undo, or return to the draft from a run. **New** and **Open JSON** clear it when they replace the draft. Reloading the editor also clears it. If the destination would make a subsystem recursive or a copied block depends on a declaration that has been removed, Paste reports the conflict and keeps the copied selection available.
+
 ## Group blocks and reuse a definition
 
 The new block takes the group's top-left position. Inside the subsystem, the grouped blocks retain their relative placement. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.

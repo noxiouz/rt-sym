@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout, readDocument,
+  copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
+  maxLayoutCoordinate, preparePaste, readDocument,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
@@ -20,6 +21,111 @@ test("selection rectangles are direction independent and need positive intersect
   assert.equal(rectanglesOverlap(bounds, {left: 60, right: 80, top: 20, bottom: 24}), false);
   assert.equal(rectanglesOverlap(bounds, {left: 59, right: 80, top: 21, bottom: 24}), false);
   assert.equal(rectanglesOverlap(rectangleBetween(a, a), bounds), false);
+});
+
+test("clipboard snapshots overrides and ordered internal wires with exact instance and port names", () => {
+  const source = "__proto__";
+  const first = "receive / A";
+  const second = "receive  A";
+  const occupied = `${source} copy`;
+  const definitions = {
+    source: { ...starters.constant, outputs: ["signal / out"] },
+    target: { ...starters.integrator, inputs: ["signal  in"] },
+  };
+  const graph = {
+    instances: {
+      [source]: { ...instance("source"), parameters: { value: 2 } },
+      [first]: { ...instance("target"), initial_state: { x: 3 } },
+      [second]: instance("target"),
+      [occupied]: instance("source"), external: instance("target"),
+    },
+    connections: [second, "external", first].map((id) =>
+      connection(endpoint(source, "signal / out"), endpoint(id, "signal  in"))),
+  };
+  const layout = new Map([[source, { x: 32.25, y: 46.5 }], [first, { x: 217.75, y: 21 }],
+    [second, { x: 204, y: 101.25 }]]);
+  const clip = copyBlocks(definitions, graph, layout, new Set([source, first, second]));
+  graph.instances[source].parameters.value = 5;
+  graph.instances[first].initial_state.x = 6;
+  graph.connections[0].source.port = "changed";
+  layout.get(source).x = 0;
+  definitions.source.parameters = { value: 9 };
+
+  const paste = () => preparePaste(definitions, graph, null, clip, { x: 80, y: 60 }, { right: 500, bottom: 700 });
+  const insertion = paste();
+  const copies = Object.fromEntries(insertion.blocks.map((block) => [block.id, block]));
+  assert.deepEqual(copies[`${occupied}_2`].position, { x: 110, y: 753.5 });
+  assert.deepEqual(copies[`${first} copy`].position, { x: 295.5, y: 728 });
+  assert.deepEqual(copies[`${second} copy`].position, { x: 281.75, y: 808.25 });
+  assert.deepEqual(insertion.connections, [second, first].map((id) =>
+    connection(endpoint(`${occupied}_2`, "signal / out"), endpoint(`${id} copy`, "signal  in"))));
+  assert.equal(copies[`${occupied}_2`].instance.parameters.value, 2);
+  assert.equal(copies[`${first} copy`].instance.initial_state.x, 3);
+  assert.equal(copies[`${first} copy`].instance.definition, "target");
+  copies[`${occupied}_2`].instance.parameters.value = 12;
+  assert.equal(paste().blocks[0].instance.parameters.value, 2);
+  assert.equal(graph.instances[source].parameters.value, 5);
+});
+
+test("paste preserves the full layout at the origin limit or reports that it cannot fit", () => {
+  const document = emptyDocument();
+  document.definitions.source = starters.constant;
+  document.root.instances = { a: instance("source"), b: instance("source") };
+  const clip = copyBlocks(document.definitions, document.root,
+    new Map([["a", { x: 0, y: 0 }], ["b", { x: 15.5, y: maxLayoutCoordinate }]]), new Set(["a", "b"]));
+  const place = (occupied) => preparePaste(document.definitions, emptyGraph(), null, clip,
+    { x: 700, y: 600 }, occupied).blocks.map(({ position }) => position);
+  assert.deepEqual(place(null), [{ x: 30, y: 0 }, { x: 45.5, y: maxLayoutCoordinate }]);
+  assert.deepEqual(place({ right: 500, bottom: 300 }),
+    [{ x: 530, y: 0 }, { x: 545.5, y: maxLayoutCoordinate }]);
+  assert.throws(() => place({ right: maxLayoutCoordinate - 1, bottom: 300 }), /no room/);
+});
+
+test("paste preflights live definitions, required copied ports and indirect recursion", () => {
+  const source = { ...starters.constant, parameters: { value: 1 } };
+  const target = { ...starters.integrator, initial_state: { x: 0 } };
+  const emptySubsystem = (instances) => ({
+    kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: { instances, connections: [] }, bindings: { inputs: {}, outputs: {} },
+  });
+  const definitions = {
+    source, target, outer: emptySubsystem({ p: instance("middle") }),
+    middle: emptySubsystem({ q: instance("inner") }), inner: emptySubsystem({}),
+  };
+  const graph = {
+    instances: {
+      a: { ...instance("source"), parameters: { value: 2 } },
+      b: { ...instance("target"), initial_state: { x: 3 } },
+      outer: instance("outer"),
+    },
+    connections: [connection(endpoint("a", "y"), endpoint("b", "u"))],
+  };
+  const clip = copyBlocks(definitions, graph,
+    new Map(Object.keys(graph.instances).map((name) => [name, { x: 35, y: 28 }])),
+    new Set(Object.keys(graph.instances)));
+  const destination = emptyGraph();
+  const paste = (enclosing = null) =>
+    preparePaste(definitions, destination, enclosing, clip, { x: 0, y: 0 }, null);
+  assert.throws(() => paste("outer"), /outer would make subsystem outer recursive/);
+  assert.throws(() => paste("inner"), /outer would make subsystem inner recursive/);
+  delete definitions.target;
+  assert.throws(() => paste(), /Cannot paste b.*target is missing/);
+  definitions.target = { ...target, kind: "equation" };
+  assert.throws(() => paste(), /Cannot paste b.*target has changed type/);
+  definitions.target = { ...target, operation: "constant" };
+  assert.throws(() => paste(), /Cannot paste b.*target has changed type/);
+  definitions.target = { ...target, initial_state: {} };
+  assert.throws(() => paste(), /Cannot paste b.*longer declares state x/);
+  definitions.target = { ...target, inputs: [] };
+  assert.throws(() => paste(), /Cannot paste b.*longer has input u/);
+  definitions.target = target;
+  definitions.source = { ...source, parameters: {} };
+  assert.throws(() => paste(), /Cannot paste a.*longer declares parameter value/);
+  definitions.source = { ...source, outputs: [] };
+  assert.throws(() => paste(), /Cannot paste a.*longer has output y/);
+  definitions.source = source;
+  assert.deepEqual(destination, emptyGraph());
+  assert.equal(paste().blocks.length, 3);
 });
 
 test("draft history restores independent layouts with their root and nested graph keys", () => {

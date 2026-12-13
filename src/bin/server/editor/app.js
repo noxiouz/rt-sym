@@ -1,6 +1,6 @@
 import {
-  availableName, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
-  layoutMargin, maxLayoutCoordinate, readDocument, rectangleBetween, rectanglesOverlap,
+  availableName, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
+  layoutMargin, maxLayoutCoordinate, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
   restoreLayouts, saveLayout, scopeDefinition,
   setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
@@ -26,6 +26,8 @@ let openRequest = 0;
 let layouts = new WeakMap();
 let scope = [];
 let selected = new Set();
+let clipboard = null;
+const canvasPointers = new Set();
 let marquee = null;
 let suppressBlankClick = false;
 let placement = null;
@@ -98,6 +100,7 @@ function setScope(path) {
   cancelMarquee();
   scope = path;
   selected = new Set();
+  canvasPointers.clear();
   pendingWire = null;
   wireDrag = null;
   scopePress = null;
@@ -111,6 +114,7 @@ function setDocument({ layout, ...document }, name) {
   cancelMarquee();
   draftChanged();
   history.clear();
+  clipboard = null;
   draft = document;
   fileName = name;
   layouts = restoreLayouts(document, layout);
@@ -374,10 +378,20 @@ document.addEventListener("keydown", (event) => {
   if (textControl) return;
   if (!draftControlsAvailable() || event.altKey || event.ctrlKey === event.metaKey) return;
   const key = event.key.toLowerCase();
-  if (key === "a" && !event.shiftKey && target instanceof Element && target.closest(".drawing")) {
-    event.preventDefault();
-    selectAll();
-    return;
+  if (!event.shiftKey && target instanceof Element && target.closest(".drawing")) {
+    if (key === "a") {
+      event.preventDefault();
+      selectAll();
+      return;
+    }
+    const copy = key === "c" && selected.size > 0 && document.getSelection()?.isCollapsed !== false;
+    const paste = key === "v" && clipboard;
+    if ((copy || paste) && clipboardAvailable()) {
+      event.preventDefault();
+      if (copy) copySelection();
+      else pasteSelection();
+      return;
+    }
   }
   if (key === "z" || (key === "y" && event.ctrlKey && !event.shiftKey)) {
     event.preventDefault();
@@ -436,6 +450,80 @@ function selectAll() {
 }
 
 byId("select-all").addEventListener("click", selectAll);
+
+function clipboardAvailable() {
+  return draftControlsAvailable() && !placement && !pendingWire && !wireDrag && !canvasPointers.size;
+}
+
+function updateClipboardControls() {
+  const enabled = clipboardAvailable();
+  byId("copy-blocks").disabled = !enabled || !selected.size;
+  byId("paste-blocks").disabled = !enabled || !clipboard;
+}
+
+function copySelection() {
+  if (!clipboardAvailable() || !selected.size) return;
+  const { graph } = currentGraph();
+  clipboard = copyBlocks(draft.definitions, graph, positions(graph), selected);
+  updateClipboardControls();
+  const description = selected.size === 1 ? identifierLabel(singleSelection()) : `${selected.size} blocks`;
+  message(`Copied ${description}.`);
+}
+
+function pasteSelection() {
+  if (!clipboardAvailable() || !clipboard) return;
+  const { graph, definitionId } = currentGraph();
+  const layout = positions(graph);
+  const cards = byId("blocks").children;
+  const occupied = cards.length ? { right: 0, bottom: 0 } : null;
+  for (const card of cards) {
+    const { x, y } = layout.get(card.dataset.instance);
+    occupied.right = Math.max(occupied.right, x + card.offsetWidth);
+    occupied.bottom = Math.max(occupied.bottom, y + card.offsetHeight);
+  }
+  let insertion;
+  try {
+    insertion = preparePaste(draft.definitions, graph, definitionId, clipboard,
+      { x: viewport.scrollLeft, y: viewport.scrollTop }, occupied);
+  } catch (error) {
+    message(error.message, true);
+    return;
+  }
+  const before = beforeDraftEdit();
+  selected = new Set();
+  let leftmost = insertion.blocks[0].position;
+  let top = leftmost.y;
+  for (const { id, instance, position } of insertion.blocks) {
+    setEntry(graph.instances, id, instance);
+    layout.set(id, position);
+    selected.add(id);
+    if (position.x < leftmost.x || (position.x === leftmost.x && position.y < leftmost.y)) leftmost = position;
+    top = Math.min(top, position.y);
+  }
+  graph.connections = graph.connections.concat(insertion.connections);
+  recordDraftEdit(before, selected.size === 1 ? "paste block" : "paste blocks");
+  render();
+  viewport.focus({ preventScroll: true });
+  const left = Math.max(0, leftmost.x - layoutMargin.x);
+  top = Math.max(0, top - layoutMargin.y);
+  const visibleHeader = Array.from(byId("blocks").children).some((card) => {
+    const id = card.dataset.instance;
+    if (!selected.has(id)) return false;
+    const { x, y } = layout.get(id);
+    const header = card.querySelector(".block-head");
+    return x + card.offsetWidth <= left + viewport.clientWidth
+      && y + header.offsetHeight <= top + viewport.clientHeight;
+  });
+  if (!visibleHeader) {
+    top = leftmost.y - layoutMargin.y;
+  }
+  viewport.scrollTo(left, top);
+  const description = selected.size === 1 ? identifierLabel(singleSelection()) : `${selected.size} blocks`;
+  message(`Pasted ${description}.`);
+}
+
+byId("copy-blocks").addEventListener("click", copySelection);
+byId("paste-blocks").addEventListener("click", pasteSelection);
 
 byId("group").addEventListener("click", () => {
   if (!draftControlsAvailable() || !selected.size) return;
@@ -591,6 +679,10 @@ function surfaceScale() {
 
 surface.addEventListener("pointerdown", (event) => {
   suppressBlankClick = false;
+  if (event.button === 0) {
+    canvasPointers.add(event.pointerId);
+    updateClipboardControls();
+  }
   if (!draftControlsAvailable() || event.pointerType !== "mouse" || event.button !== 0
       || placement || pendingWire || wireDrag || event.target.closest(".block")) return;
   viewport.focus({ preventScroll: true });
@@ -714,6 +806,7 @@ for (const event of ["pointerup", "pointercancel"]) {
     if (blockDrag?.pointer === pointer.pointerId) finishBlockDrag(event === "pointerup");
     if (event === "pointerup") trackScopePress(pointer);
     else if (scopePress?.pointer === pointer.pointerId) scopePress = null;
+    if (canvasPointers.delete(pointer.pointerId)) updateClipboardControls();
   });
 }
 
@@ -902,6 +995,7 @@ function drawWires() {
 function updateTools() {
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   updateHistoryControls();
+  updateClipboardControls();
   for (const control of library.querySelectorAll("button[data-kind]")) {
     const armed = placement?.kind === control.dataset.kind && placement.key === control.dataset.key;
     control.setAttribute("aria-pressed", String(armed));

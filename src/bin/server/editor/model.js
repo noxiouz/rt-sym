@@ -95,6 +95,89 @@ export function wouldRecurse(definitions, candidate, enclosingId) {
   return false;
 }
 
+export function copyBlocks(definitions, graph, layout, selected) {
+  const blocks = [];
+  let left = Infinity;
+  let top = Infinity;
+  for (const [id, instance] of entries(graph.instances)) {
+    if (!selected.has(id)) continue;
+    const { x, y } = layout.get(id);
+    const { kind, operation } = definitions[instance.definition];
+    blocks.push({ id, instance: structuredClone(instance), kind, operation, x, y });
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+  }
+  for (const block of blocks) {
+    block.x -= left;
+    block.y -= top;
+  }
+  const connections = graph.connections.filter(({ source, destination }) =>
+    selected.has(source.instance) && selected.has(destination.instance));
+  return { blocks, connections: structuredClone(connections) };
+}
+
+export function preparePaste(definitions, graph, enclosingId, clipboard, visible, occupied) {
+  const reserved = { ...graph.instances };
+  const inserted = new Map();
+  let width = 0;
+  let height = 0;
+  for (const block of clipboard.blocks) {
+    const { id, instance, kind, operation, x, y } = block;
+    const definition = owns(definitions, instance.definition) && definitions[instance.definition];
+    const name = identifierLabel(id);
+    const definitionName = identifierLabel(instance.definition);
+    if (!definition) throw new Error(`Cannot paste ${name}. Definition ${definitionName} is missing.`);
+    if (definition.kind !== kind || (kind === "built_in" && definition.operation !== operation)) {
+      throw new Error(`Cannot paste ${name}. Definition ${definitionName} has changed type.`);
+    }
+    for (const [key, label] of [["parameters", "parameter"], ["initial_state", "state"]]) {
+      const missing = Object.keys(instance[key]).find((name) => !owns(definition[key], name));
+      if (missing !== undefined) {
+        throw new Error(`Cannot paste ${name}. Definition ${definitionName} no longer declares ${label} ${identifierLabel(missing)}.`);
+      }
+    }
+    if (kind === "subsystem" && wouldRecurse(definitions, instance.definition, enclosingId)) {
+      throw new Error(`Cannot paste ${name}. Definition ${definitionName} would make subsystem ${identifierLabel(enclosingId)} recursive.`);
+    }
+    const fresh = availableName(reserved, `${id} copy`);
+    setEntry(reserved, fresh, true);
+    inserted.set(id, { id: fresh, instance: structuredClone(instance), definition, x, y });
+    width = Math.max(width, x);
+    height = Math.max(height, y);
+  }
+
+  function remap({ instance, port }, side, label) {
+    const block = inserted.get(instance);
+    if (!block.definition[side].includes(port)) {
+      throw new Error(`Cannot paste ${identifierLabel(instance)}. Definition ${identifierLabel(block.instance.definition)} no longer has ${label} ${identifierLabel(port)}.`);
+    }
+    return endpoint(block.id, port);
+  }
+  const connections = clipboard.connections.map(({ source, destination }) => ({
+    source: remap(source, "outputs", "output"),
+    destination: remap(destination, "inputs", "input"),
+  }));
+
+  const maxX = maxLayoutCoordinate - width;
+  const maxY = maxLayoutCoordinate - height;
+  const insetX = Math.min(maxX, visible.x + layoutMargin.x);
+  const insetY = Math.min(maxY, visible.y + layoutMargin.y);
+  let origin;
+  if (maxX >= 0 && maxY >= 0) {
+    if (!occupied) origin = { x: Math.min(maxX, layoutMargin.x), y: Math.min(maxY, layoutMargin.y) };
+    else if (occupied.bottom + layoutMargin.y <= maxY) {
+      origin = { x: insetX, y: occupied.bottom + layoutMargin.y };
+    } else if (occupied.right + layoutMargin.x <= maxX) {
+      origin = { x: occupied.right + layoutMargin.x, y: insetY };
+    }
+  }
+  if (!origin) throw new Error("There is no room below or beside the blocks for this paste.");
+  const blocks = Array.from(inserted.values(), ({ id, instance, x, y }) => ({
+    id, instance, position: { x: origin.x + x, y: origin.y + y },
+  }));
+  return { blocks, connections };
+}
+
 export function group(document, graph, enclosing, selected, definitionId) {
   if (!selected.size) throw new Error("Select at least one block to group.");
   if (!definitionId || owns(document.definitions, definitionId)) {
