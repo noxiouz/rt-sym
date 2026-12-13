@@ -138,6 +138,45 @@ class Diagram:
         """Split the vector input u into numbered scalar outputs."""
         self.add_builtin(name, "demux", inputs=["u"], outputs=_lane_ports("y", width))
 
+    def add_sampled_signal(
+        self,
+        name: str,
+        points: Iterable[tuple[float, float]],
+        *,
+        interpolation: str = "linear",
+    ) -> None:
+        """Add an ordered time/value source with linear or hold interpolation."""
+        if interpolation not in ("linear", "hold"):
+            raise ValueError("interpolation must be 'linear' or 'hold'")
+        parameters = {"interpolation": 0 if interpolation == "linear" else 1}
+        previous = None
+        for index, point in enumerate(points):
+            row = index + 1
+            try:
+                time, value = point
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"row {row} requires one time/value pair") from error
+            pair = []
+            for field, number in (("time", time), ("value", value)):
+                if not isinstance(number, (int, float)) or isinstance(number, bool):
+                    raise ValueError(f"row {row} {field} must be a finite number")
+                try:
+                    number = float(number)
+                except OverflowError:
+                    number = math.inf
+                if not math.isfinite(number):
+                    raise ValueError(f"row {row} {field} must be a finite number")
+                pair.append(number)
+            time, value = pair
+            if previous is not None and time <= previous:
+                raise ValueError(f"row {row} must have a strictly increasing time")
+            parameters[f"t{index}"] = time
+            parameters[f"v{index}"] = value
+            previous = time
+        if previous is None:
+            raise ValueError("enter at least one time/value pair")
+        self.add_builtin(name, "sampled_signal", parameters=parameters)
+
     def add_equation(
         self,
         name: str,

@@ -1,12 +1,13 @@
 import {
   availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
-  isTransferFunction, keyboardPlacementY, laneNames, numericText,
+  isSampledSignal, isTransferFunction, keyboardPlacementY, laneNames, numericText,
   layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
-  restoreLayouts, routingDefinition, routingWidth, saveLayout, scopeDefinition, shapeLabel,
+  restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
   setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
+import { sampledSignalEditor } from "./sampled-signal.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 
 const byId = (id) => document.getElementById(id);
@@ -23,7 +24,8 @@ const svgNamespace = "http://www.w3.org/2000/svg";
 const history = new DraftHistory();
 const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
-const definitionDialogOpen = () => equationDialog.open || transferDialog.open;
+const sampledDialog = byId("sampled-dialog");
+const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -62,6 +64,25 @@ const transfers = transferEditor({
   apply: applyDefinition,
   updateControls: updateTools,
 });
+const sampledSignals = sampledSignalEditor({
+  canEdit,
+  draftState: () => ({ model: draft, revision: draftRevision }),
+  apply: applyDefinition,
+  updateControls: updateTools,
+});
+
+const definitionEditors = {
+  equation: { editor: equations, label: "equation definition" },
+  transfer: { editor: transfers, label: "Transfer Function" },
+  sampled: { editor: sampledSignals, label: "Sampled Signal" },
+};
+
+function definitionEditorKey(definition) {
+  if (isSampledSignal(definition)) return "sampled";
+  if (isTransferFunction(definition)) return "transfer";
+  if (definition.kind === "equation") return "equation";
+  return null;
+}
 
 byId("new-equation").addEventListener("click", (event) => openDefinition(equations, event.currentTarget));
 
@@ -283,7 +304,7 @@ function showLibrary(definitionId) {
     .filter(([id]) => !wouldRecurse(draft.definitions, id, definitionId))
     .map(([id, definition]) => {
       const placement = libraryButton("definition", id, definition);
-      if (definition.kind !== "equation" && !isTransferFunction(definition)) return placement;
+      if (!definitionEditorKey(definition)) return placement;
       const entry = element("div", undefined, "equation-library-entry");
       entry.append(placement, editDefinitionButton(id, definition));
       return entry;
@@ -292,11 +313,11 @@ function showLibrary(definitionId) {
 }
 
 function editDefinitionButton(id, definition) {
-  const transfer = isTransferFunction(definition);
-  const editor = transfer ? transfers : equations;
+  const key = definitionEditorKey(definition);
+  const { editor } = definitionEditors[key];
   const edit = button("Edit definition", (event) => openDefinition(editor, event.currentTarget, id));
   edit.disabled = !canEdit();
-  edit.dataset[transfer ? "transferId" : "equationId"] = id;
+  edit.dataset[`${key}Id`] = id;
   edit.setAttribute("aria-label", `Edit definition ${identifierLabel(id)}`);
   edit.setAttribute("aria-haspopup", "dialog");
   return edit;
@@ -322,9 +343,9 @@ function applyDefinition(id, definition, origin) {
   pendingWire = null;
   wireDrag = null;
   scopePress = null;
-  const transfer = isTransferFunction(definition);
-  const label = transfer ? "Transfer Function" : "equation definition";
-  const newButton = transfer ? "new-transfer" : "new-equation";
+  const key = definitionEditorKey(definition);
+  const { label } = definitionEditors[key];
+  const newButton = `new-${key}`;
   recordDraftEdit(before, `${previous ? "edit" : "create"} ${label}`);
   render();
   message(`Saved definition ${identifierLabel(id)}.`);
@@ -333,8 +354,8 @@ function applyDefinition(id, definition, origin) {
       control.dataset.key === id) ?? origin;
   }
   const parent = fromInspector ? inspector : byId("saved-blocks");
-  return [...parent.querySelectorAll(transfer ? "[data-transfer-id]" : "[data-equation-id]")]
-    .find((control) => control.dataset[transfer ? "transferId" : "equationId"] === id) ?? byId(newButton);
+  return [...parent.querySelectorAll(`[data-${key}-id]`)]
+    .find((control) => control.dataset[`${key}Id`] === id) ?? byId(newButton);
 }
 
 function sameDefinition(previous, definition) {
@@ -913,6 +934,7 @@ const blockMarks = new Map([
   ["constant", { path: "M3 18V4 M3 18H21 M6 8H20" }],
   ["step", { path: "M3 18V4 M3 18H21 M5 14H11V7H20" }],
   ["sine", { path: "M2 11C5 2 9 2 12 11S19 20 22 11", label: "Sine" }],
+  ["sampled_signal", { path: "M2 16L9 6L15 13L22 8M2 15v2M9 5v2M15 12v2M22 7v2", label: "Sampled Signal" }],
   ["signed_sum", { text: "Σ" }],
   ["gain", { path: "M4 4L20 11 4 18Z" }],
   ["saturation", { path: "M2 18H7L17 4H22" }],
@@ -1326,6 +1348,30 @@ function updateSelectedLive() {
   for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(snapshot.state, path, name));
 }
 
+function showSampledSignalSummary(instance, definition) {
+  inspector.append(element("h3", "Sample table"));
+  const summary = element("dl", undefined, "live-values");
+  const sample = { ...definition.parameters, ...instance.parameters };
+  try {
+    const { mode, rows } = sampledSignalData(sample);
+    const start = rows[0][0];
+    const end = rows.at(-1)[0];
+    const endpoints = numericText(start) === numericText(end) ? [String(start), String(end)]
+      : [numericText(start), numericText(end)];
+    const span = rows.length === 1 ? `${endpoints[0]} s` : `${endpoints[0]} to ${endpoints[1]} s`;
+    const overrides = Object.keys(instance.parameters).length;
+    for (const [name, value] of [["Interpolation", mode], ["Points", String(rows.length)],
+      ["Time span", span], ["Overrides", overrides ? `${overrides} active` : "None"]]) {
+      summary.append(element("dt", name), element("dd", value));
+    }
+    inspector.append(summary);
+  } catch (error) {
+    inspector.append(element("p", error.message));
+  }
+  if (run) inspector.append(element("p", "Sample table settings are fixed for this run."));
+  else inspector.append(editDefinitionButton(instance.definition, definition));
+}
+
 function renderInspector() {
   inspector.replaceChildren();
   const chosen = singleSelection();
@@ -1338,11 +1384,9 @@ function renderInspector() {
   const instance = graph.instances[chosen];
   const definition = draft.definitions[instance.definition];
   const path = [...scope, chosen];
+  const sampled = isSampledSignal(definition);
   const transfer = isTransferFunction(definition);
   const units = definition.kind === "built_in" && definition.operation === "sine" ? sineUnits : undefined;
-  const parameters = transfer
-    ? ["b", "a"].flatMap((prefix) => coefficientEntries(definition.parameters, prefix))
-    : entries(definition.parameters);
   inspector.append(element("h3", namePath(path)), element("p", `Definition ${instance.definition}`));
   if (definition.kind === "subsystem") {
     inspector.append(button("Open subsystem", () => setScope(path)));
@@ -1352,6 +1396,15 @@ function renderInspector() {
     live.id = "selected-live";
     inspector.append(element("h3", "Live block values"), live);
     updateSelectedLive();
+  }
+  if (sampled) {
+    showSampledSignalSummary(instance, definition);
+    return;
+  }
+  const parameters = transfer
+    ? ["b", "a"].flatMap((prefix) => coefficientEntries(definition.parameters, prefix))
+    : entries(definition.parameters);
+  if (run) {
     if (definition.kind !== "subsystem" && Object.keys(definition.parameters).length) {
       const fixed = transfer || (definition.kind === "built_in"
         && ["transport_delay", "unit_delay"].includes(definition.operation));
@@ -1597,5 +1650,10 @@ newTransfer.id = "new-transfer";
 newTransfer.setAttribute("aria-haspopup", "dialog");
 newTransfer.append(blockIcon({ kind: "built_in", operation: "transfer_function" }), element("span", "Transfer Function"));
 byId("starter-blocks").append(newTransfer);
+const newSampledSignal = button(undefined, (event) => openDefinition(sampledSignals, event.currentTarget));
+newSampledSignal.id = "new-sampled";
+newSampledSignal.setAttribute("aria-haspopup", "dialog");
+newSampledSignal.append(blockIcon({ kind: "built_in", operation: "sampled_signal" }), element("span", "Sampled Signal"));
+byId("starter-blocks").append(newSampledSignal);
 render();
 updateRunControls();

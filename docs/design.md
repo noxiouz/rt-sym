@@ -47,6 +47,7 @@ An executable version-1 built-in definition names one of the operations below. E
 | `constant` | None | `value` | None | `value` at every time |
 | `step` | None | `time`, `before`, `after` | None | `before` for times strictly earlier than `time`, then `after` |
 | `sine` | None | `amplitude`, `frequency`, `phase`, `offset` | None | `offset + amplitude*sin(2π*frequency*t + phase)` |
+| `sampled_signal` | None | Indexed times and values, `interpolation` | None | Table value at the supplied model time |
 | `signed_sum` | One or more named inputs | A parameter of the same name for each input with a value of -1 or 1 | None | Sum of each input multiplied by its sign |
 | `gain` | `u` | `gain` | None | `gain * u` |
 | `saturation` | `u` | `lower`, `upper` | None | Limit `u` to the closed interval `[lower, upper]` |
@@ -72,6 +73,12 @@ Equal limits `c` give the constant output `c` for Saturation and the shifted sig
 Sine evaluates the waveform at the supplied model time in seconds, including solver trial times. Amplitude and offset can have either sign. Frequency is nonnegative in Hz, and phase is in radians. All four parameters must be finite. The starter has amplitude 1, frequency 1 Hz, phase 0 and offset 0. Zero frequency holds the value set by the phase, and zero amplitude gives the offset. An exact whole turn in the rounded frequency-times-time product repeats the initial phase reading. [Sine generator task](../tasks/0035-sine-generator-block.md)
 
 Paused edits apply at the current model time and can cause an immediate jump in the live value. Accepted samples retain their recorded values. Restart evaluates the effective parameters at time zero. Choose a step small compared with the period to resolve the waveform on the plot.
+
+### Sampled Signal
+
+Enter or paste one or more time/value pairs in seconds and choose Linear or Hold. Times must be finite and strictly increasing, and values must be finite. A version-1 definition stores the pairs in order as indexed `t` and `v` parameters and stores the mode in `interpolation`. The same definition can be reused. Table settings and instance overrides are set in the draft and held for the run. [Sampled Signal task](../tasks/0036-sampled-signal-source.md)
+
+Both modes return the stored value at a knot and hold the first and last values outside the table. Between knots, Linear follows the segment and Hold uses the earlier value. The source evaluates at the model time supplied by the solver, including trial times. Fixed steps can cross knots, and Scope shows only accepted samples. Choose a step small enough to resolve the changes of interest.
 
 ### Equation block source
 

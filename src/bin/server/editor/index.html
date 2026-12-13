@@ -188,5 +188,36 @@ y = x</code></pre>
       </footer>
     </form>
   </dialog>
+  <dialog id="sampled-dialog" aria-labelledby="sampled-title">
+    <form id="sampled-form" method="dialog" novalidate>
+      <header class="equation-header">
+        <h2 id="sampled-title">New Sampled Signal</h2>
+        <p id="sampled-shared" hidden>Changes apply to all instances of this definition.</p>
+      </header>
+      <div class="equation-scroll sampled-fields">
+        <label class="equation-id">
+          Definition ID
+          <input type="text" id="sampled-id" spellcheck="false" autocomplete="off" autocapitalize="off">
+        </label>
+        <fieldset id="sampled-mode" aria-describedby="sampled-mode-help">
+          <legend>Interpolation</legend>
+          <div class="sampled-choices">
+            <label><input id="sampled-linear" type="radio" name="interpolation" value="0"> Linear</label>
+            <label><input id="sampled-hold" type="radio" name="interpolation" value="1"> Hold</label>
+          </div>
+        </fieldset>
+        <p class="equation-example" id="sampled-mode-help">Linear connects points with ramps. Hold keeps each value until the next point.</p>
+        <label for="sampled-table">Time (s) and value</label>
+        <p class="equation-example" id="sampled-format">Enter one pair per line, separated by a comma, space, or tab. Times must increase.</p>
+        <textarea id="sampled-table" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off"
+                  aria-describedby="sampled-format sampled-status"></textarea>
+      </div>
+      <footer class="equation-footer">
+        <p id="sampled-status" role="status"></p>
+        <button type="button" id="sampled-cancel">Cancel</button>
+        <button type="submit" class="primary" id="sampled-save">Save definition</button>
+      </footer>
+    </form>
+  </dialog>
 </body>
 </html>

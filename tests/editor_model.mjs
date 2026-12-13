@@ -1,16 +1,77 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
+  checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
   keyboardPlacementY, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste, readDocument, routingDefinition,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire, wirePath,
+  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
+import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("Sampled Signal text accepts pasted pairs and reports the physical line and field", () => {
+  assert.deepEqual(parseSampledSignal("\n-0, -2\r\n .25\t 3\r1e0 -5e-324\n"), [[-0, -2], [0.25, 3], [1, -5e-324]]);
+  assert.deepEqual(parseSampledSignal("0e-999\t0"), [[0, 0]]);
+  for (const [text, error] of [
+    ["\n  ", /at least one/],
+    ["0, 2\n\n0, 3", /Line 3 time.*previous/],
+    ["0, 2\n-1, 3", /Line 2 time.*previous/],
+    ["1e999, 2", /Line 1 time.*finite/],
+    ["0, 1e-999", /Line 1 value.*representable/],
+    ["1e-999, 0", /Line 1 time.*representable/],
+    ["0, ", /Line 1 value.*finite/],
+    ["0, 1, 2", /Line 1.*one time and one value/],
+  ]) assert.throws(() => parseSampledSignal(text), error);
+});
+
+test("Sampled Signal imports preserve numerical table order and editable numeric errors", () => {
+  const draft = emptyDocument();
+  const rows = Array.from({ length: 13 }, (_, index) => [index - 2, -index - 1]);
+  draft.definitions.profile = sampledSignalDefinition(rows, 1);
+  const parameters = draft.definitions.profile.parameters;
+  draft.definitions.profile.parameters = Object.fromEntries(Object.entries(parameters).reverse());
+  const parsed = readDocument(JSON.stringify(draft));
+  const data = sampledSignalData(parsed.definitions.profile.parameters);
+  assert.equal(data.mode, "Hold");
+  assert.deepEqual([2, 10, 12].map((index) => data.rows[index]), [[0, -3], [8, -11], [10, -13]]);
+  const shape = structuredClone(draft);
+  delete shape.definitions.profile.parameters.v10;
+  assert.throws(() => readDocument(JSON.stringify(shape)), /Row 11.*v10/);
+  const invalid = structuredClone(draft);
+  invalid.definitions.profile.parameters.t2 = -1;
+  const reopened = readDocument(JSON.stringify(invalid)).definitions.profile;
+  assert.equal(sampledSignalRows(reopened.parameters)[2][0], -1);
+  assert.throws(() => sampledSignalData(reopened.parameters), /Row 3.*t2/);
+  reopened.parameters.interpolation = 5;
+  assert.throws(() => sampledSignalData(reopened.parameters), /Linear or Hold/);
+});
+
+test("Shared Sampled Signal edits preserve nested point and mode overrides or fail atomically", () => {
+  const document = emptyDocument();
+  const before = sampledSignalDefinition([[0, 2], [1, 3], [3, 4]], 0);
+  document.definitions.profile = before;
+  document.root.instances.source = instance("profile");
+  document.definitions.pack = {
+    kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: { instances: { leaf: { ...instance("profile"), parameters: { t1: 0.75, v1: 8, interpolation: 1 } } }, connections: [] },
+    bindings: { inputs: {}, outputs: {} },
+  };
+  const allowed = sampledSignalDefinition([[0, -2], [1, 7], [3, 4], [5, 0]], 1).parameters;
+  checkSampledSignalEdit(document, "profile", before.parameters, allowed);
+  const unchanged = structuredClone(document);
+  for (const [rows, error] of [
+    [[[0, 2], [1.25, 3], [3, 4]], /Subsystem pack, instance leaf.*row 2.*t1 override/],
+    [[[0.8, 2], [1, 3], [3, 4]], /Subsystem pack, instance leaf.*effective table.*Row 2.*t1/],
+    [[[0, 2]], /Subsystem pack, instance leaf.*remove.*t1/],
+  ]) {
+    assert.throws(() => checkSampledSignalEdit(document, "profile", before.parameters, sampledSignalDefinition(rows, 0).parameters), error);
+    assert.deepEqual(document, unchanged);
+  }
+});
 
 test("editor live numbers stay compact and preserve their finite extremes", () => {
   assert.equal(numericText(1 / 3), "0.33333333333");

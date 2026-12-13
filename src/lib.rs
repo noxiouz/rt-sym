@@ -6,6 +6,7 @@ pub mod diagram;
 pub mod equations;
 mod pid;
 pub mod run;
+mod sampled_signal;
 mod sine;
 pub mod solver;
 mod transfer;
@@ -65,16 +66,16 @@ impl<'de> Deserialize<'de> for Definition {
         }
 
         let raw = RawDefinition::deserialize(deserializer)?;
-        let routing = match &raw.kind {
+        let exact_ports = match &raw.kind {
             DefinitionKind::BuiltIn { operation }
-                if matches!(operation.as_str(), "mux" | "demux") =>
+                if matches!(operation.as_str(), "mux" | "demux" | "sampled_signal") =>
             {
                 Some(operation.as_str())
             }
             _ => None,
         };
         let collect = |names: Vec<String>, side| {
-            if let Some(operation) = routing {
+            if let Some(operation) = exact_ports {
                 let mut ports = BTreeSet::new();
                 for name in names {
                     if ports.contains(&name) {

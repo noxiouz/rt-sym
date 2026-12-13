@@ -533,6 +533,7 @@ impl Compiler<'_> {
                     Operation::TransportDelay => ParameterRule::Fixed("transport_delay"),
                     Operation::UnitDelay => ParameterRule::Fixed("unit_delay"),
                     Operation::TransferFunction => ParameterRule::Fixed("transfer_function"),
+                    Operation::SampledSignal => ParameterRule::Fixed("sampled_signal"),
                     Operation::Pid => ParameterRule::Pid,
                     Operation::Sine => ParameterRule::Sine,
                     operation => match operation.ordered_limits_name() {

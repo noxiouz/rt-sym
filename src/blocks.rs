@@ -2,11 +2,13 @@
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::pid;
+use crate::sampled_signal::{self, Table};
 use crate::sine;
 use crate::transfer::{evaluate_terms, TransferFunction};
 use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 pub type Values = BTreeMap<String, f64>;
 
@@ -53,6 +55,7 @@ pub struct BuiltIn {
     last_sample: Option<Sample>,
     delay_history: DelayHistory,
     transfer: Option<TransferFunction>,
+    sampled_signal: Option<Arc<Table>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +63,7 @@ pub(crate) enum Operation {
     Constant,
     Step,
     Sine,
+    SampledSignal,
     SignedSum,
     Gain,
     Saturation,
@@ -84,6 +88,10 @@ impl BuiltIn {
         self.transfer.as_ref()
     }
 
+    pub(crate) fn sampled_signal(&self) -> Option<&Arc<Table>> {
+        self.sampled_signal.as_ref()
+    }
+
     /// Resolve the instance's definition and apply its overrides.
     pub fn resolve(document: &Document, instance: &Instance) -> Result<Self, BlockError> {
         let definition = document
@@ -100,6 +108,7 @@ impl BuiltIn {
             "constant" => Operation::Constant,
             "step" => Operation::Step,
             "sine" => Operation::Sine,
+            "sampled_signal" => Operation::SampledSignal,
             "signed_sum" => Operation::SignedSum,
             "gain" => Operation::Gain,
             "saturation" => Operation::Saturation,
@@ -148,6 +157,18 @@ impl BuiltIn {
         } else {
             None
         };
+        let sampled_signal = if matches!(kind, Operation::SampledSignal) {
+            let defaults = Table::resolve(&definition.parameters)
+                .map_err(|error| BlockError::new(format!("default {error}")))?;
+            Some(Arc::new(if instance.parameters.is_empty() {
+                defaults
+            } else {
+                Table::resolve(&parameters)
+                    .map_err(|error| BlockError::new(format!("effective {error}")))?
+            }))
+        } else {
+            None
+        };
         match kind {
             Operation::SignedSum => {
                 validate_signs(&definition.parameters)?;
@@ -192,6 +213,7 @@ impl BuiltIn {
             last_sample: None,
             delay_history: DelayHistory::default(),
             transfer,
+            sampled_signal,
         })
     }
 
@@ -369,6 +391,17 @@ impl BlockEvaluator for BuiltIn {
                 self.parameters["offset"],
             )
             .map_err(error)?,
+            Operation::SampledSignal => {
+                let table = self
+                    .sampled_signal
+                    .as_ref()
+                    .expect("resolved Sampled Signal");
+                sampled_signal::evaluate(
+                    finite_time(values.time)?,
+                    &table.knots,
+                    table.interpolation,
+                )
+            }
             Operation::SignedSum => {
                 let mut sum = 0.0;
                 for (input, sign) in &self.parameters {
@@ -489,6 +522,7 @@ impl Operation {
             Self::Constant => (&[], &["value"], &[]),
             Self::Step => (&[], &["after", "before", "time"], &[]),
             Self::Sine => (&[], &["amplitude", "frequency", "offset", "phase"], &[]),
+            Self::SampledSignal => (&[], &[], &[]),
             Self::SignedSum => (&[], &[], &[]),
             Self::Gain => (&["u"], &["gain"], &[]),
             Self::Saturation | Self::DeadZone => (&["u"], &["lower", "upper"], &[]),
@@ -530,7 +564,9 @@ impl Operation {
             } else {
                 check_names(name, "inputs", definition.inputs.iter(), inputs)?;
             }
-            check_names(name, "parameters", definition.parameters.keys(), parameters)?;
+            if !matches!(self, Self::SampledSignal) {
+                check_names(name, "parameters", definition.parameters.keys(), parameters)?;
+            }
         }
         Ok(())
     }

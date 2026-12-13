@@ -105,6 +105,85 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_sampled_signal_authoring_round_trips_numeric_indices_and_overrides(self):
+        model = Diagram()
+        model.add_sampled_signal("command", ((index - 3, index * -7) for index in range(13)), interpolation="hold")
+        model.root.add_instance("source", "command", parameters={"v10": 100, "t12": 10})
+        data = model.to_dict()
+        params = data["definitions"]["command"]["parameters"]
+        data["definitions"]["command"]["parameters"] = dict(sorted(params.items(), reverse=True))
+        with TemporaryDirectory() as root:
+            path = Path(root) / "profile.json"
+            Diagram.from_dict(data).save(path)
+            reopened = Diagram.load(path)
+        self.assertEqual(reopened.to_dict(), data)
+        self.assertEqual([(params[f"t{i}"], params[f"v{i}"]) for i in (2, 10, 12)],
+                         [(-1, -14), (7, -70), (9, -84)])
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(reopened, 1)
+            run.advance(10)
+            rows = run.observer().samples(signals=[("source", "y")]).samples
+            self.assertEqual([(rows[i].time, rows[i].signal("source", "y")) for i in (7, 9, 10)],
+                             [(7, 100), (9, -77), (10, -84)])
+            reopened.root.set_parameter("source", "t12", 7)
+            with self.assertRaisesRegex(ServerError, r"source.*effective.*row 13 \(t12\)"):
+                Client(base_url=endpoint).create_run(reopened, 1)
+        for points, mode, error in [
+            ([], "linear", "at least one"),
+            ([(0, 1)], "nearest", "interpolation"),
+            ([(0,)], "linear", "row 1 requires"),
+            ([(0, math.inf)], "linear", "row 1 value"),
+            ([(math.nan, 1)], "hold", "row 1 time"),
+            ([(False, 1)], "hold", "row 1 time"),
+            ([(0, 1), (0, 2)], "linear", "row 2.*increasing"),
+            ([(0, 1), (-1, 2)], "hold", "row 2.*increasing"),
+            ([(2**53, 0), (2**53 + 1, 1)], "hold", "row 2.*increasing"),
+        ]:
+            with self.subTest(points=points, mode=mode):
+                with self.assertRaisesRegex(ValueError, error):
+                    Diagram().add_sampled_signal("invalid", points, interpolation=mode)
+
+    def test_sampled_signal_modes_follow_fixed_solver_trials_and_remain_fixed_while_paused(self):
+        fixture = Diagram.load(ROOT / "tests" / "fixtures" / "sampled_signal_integrator.json")
+        source = ("wave", "source")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for mode, middle, euler, rk4 in [
+                ("linear", 4, [0, 1, 3, 1], [0, 7/6, 19/6, 7/6]),
+                ("hold", 2, [0, 1, 2, 0], [0, 1, 17/6, 5/6]),
+            ]:
+                model = fixture.to_dict()
+                profile = Diagram()
+                profile.add_sampled_signal("profile", [(0.25, 2), (0.75, 6), (1, -4)], interpolation=mode)
+                model["definitions"]["profile"] = profile.to_dict()["definitions"]["profile"]
+                diagram = Diagram.from_dict(model)
+                for solver, integral in [("euler", euler), ("rk4", rk4)]:
+                    with self.subTest(solver=solver, mode=mode):
+                        quarter = client.create_run(diagram, 0.25, solver=solver)
+                        quarter.advance(6)
+                        rows = quarter.observer().samples(signals=[(source, "y")]).samples
+                        self.assertEqual([row.time for row in rows], [0, .25, .5, .75, 1, 1.25, 1.5])
+                        self.assertEqual([row.signal(source, "y") for row in rows], [2, 2, middle, 6, -4, -4, -4])
+                        run = client.create_run(diagram, 0.5, solver=solver)
+                        end = run.advance(3)
+                        run.pause()
+                        selection = [(source, "y"), ("wave", "y"), ("integral", "y"), ("other", "y")]
+                        recorded = run.observer().samples(signals=selection).samples
+                        self.assertEqual([row.time for row in recorded], [0, .5, 1, 1.5])
+                        for index, row in enumerate(recorded):
+                            self.assertEqual(row.signal(source, "y"), [2, middle, -4, -4][index])
+                            self.assertEqual(row.signal("wave", "y"), row.signal(source, "y"))
+                            self.assertAlmostEqual(row.signal("integral", "y"), integral[index], delta=1e-12)
+                        self.assertAlmostEqual(end.state("integral", "x"), integral[-1], delta=1e-12)
+                        for member in ("interpolation", "t0", "v0"):
+                            with self.assertRaisesRegex(ServerError, rf"wave.*source.*{member}.*fixed") as rejected:
+                                run.edit_parameter(source, member, 1)
+                            self.assertEqual(rejected.exception.status, 422)
+                        self.assertEqual(run.edit_parameter("other", "value", 8).signal("other", "y"), 8)
+                        self.assertEqual(run.observer().samples(signals=selection).samples, recorded)
+                        restarted = run.restart()
+                        self.assertEqual((restarted.time, restarted.signal(source, "y"), restarted.state("integral", "x")), (0, 2, 0))
+
     def test_sine_source_is_sampled_at_solver_times_and_paused_edits_keep_accepted_rows(self):
         model = Diagram()
         model.add_builtin("sine", "sine", parameters={"amplitude": 3, "frequency": 1, "phase": 0, "offset": 2})

@@ -8,6 +8,7 @@ use crate::blocks::{finite_result, BlockError, Operation};
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
 use crate::pid;
+use crate::sampled_signal::{self, Table};
 use crate::sine;
 use crate::transfer::{LinearOperand, Term};
 use std::collections::BTreeMap;
@@ -78,6 +79,7 @@ pub(super) enum NumericOp {
         phase: usize,
         offset: usize,
     },
+    SampledSignal(Arc<Table>),
     Gain {
         factor: usize,
         input: usize,
@@ -169,6 +171,9 @@ impl Plan {
                         phase: parameter_slots["phase"],
                         offset: parameter_slots["offset"],
                     },
+                    Operation::SampledSignal => NumericOp::SampledSignal(Arc::clone(
+                        block.sampled_signal().expect("resolved Sampled Signal"),
+                    )),
                     Operation::SignedSum => NumericOp::Sum(
                         parameter_slots
                             .iter()
@@ -500,6 +505,11 @@ impl Assignment {
                 parameters[*offset],
             )
             .map_err(|error| BlockError::new(error.to_string())),
+            NumericOp::SampledSignal(table) => Ok(sampled_signal::evaluate(
+                frame.time,
+                &table.knots,
+                table.interpolation,
+            )),
             NumericOp::Gain { factor, input } => {
                 finite_result(parameters[*factor] * frame.signals[*input])
             }

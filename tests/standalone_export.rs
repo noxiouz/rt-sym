@@ -108,6 +108,105 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn native_sampled_signal_matches_both_solvers_and_variable_step_boundaries() {
+    let y = named(&["wave", "source"], "y");
+    let fixture = include_str!("fixtures/sampled_signal_integrator.json");
+    for mode in 0..=1 {
+        let root = Scratch::new();
+        let mut data: Value = serde_json::from_str(fixture).unwrap();
+        data["definitions"]["profile"]["parameters"]["interpolation"] = json!(mode);
+        let document = Document::from_json(&data.to_string()).unwrap();
+        let library = export_native(&document, root.0.join("export")).unwrap();
+        let samples = rows(&run_moved_artifact(
+            &root.0,
+            &library,
+            "tests/fixtures/native_sampled_signal.c",
+            &["ordinary"],
+        ));
+        let middle = if mode == 0 { 4.0 } else { 2.0 };
+        let mut samples = samples.iter();
+        for (solver, stepper) in [&ForwardEuler as &dyn Stepper, &RungeKutta4]
+            .into_iter()
+            .enumerate()
+        {
+            let expected_integral = match (mode, solver) {
+                (0, 0) => [0.0, 1.0, 3.0, 1.0],
+                (0, _) => [0.0, 7.0 / 6.0, 19.0 / 6.0, 7.0 / 6.0],
+                (1, 0) => [0.0, 1.0, 2.0, 0.0],
+                _ => [0.0, 1.0, 17.0 / 6.0, 5.0 / 6.0],
+            };
+            for (schedule, steps) in [&[0.5; 3][..], &[0.25; 6], &[0.125, 0.125, 0.5, 0.25]]
+                .into_iter()
+                .enumerate()
+            {
+                let mut diagram = CompiledDiagram::compile(&document).unwrap();
+                let mut time = 0.0;
+                let mut state = vec![0.0];
+                let start = diagram.restart(time, &state).unwrap();
+                assert_eq!(samples.next().unwrap(), &[0.0, start.signals[&y], 0.0]);
+                for (index, &elapsed) in steps.iter().enumerate() {
+                    let step = advance(&mut diagram, stepper, time, &state, elapsed).unwrap();
+                    let actual = samples.next().unwrap();
+                    assert_eq!(
+                        actual,
+                        &[step.time, step.snapshot.signals[&y], step.state[0]]
+                    );
+                    match schedule {
+                        0 => assert!((actual[2] - expected_integral[index + 1]).abs() < 1e-12),
+                        1 => assert_eq!(actual[1], [2.0, middle, 6.0, -4.0, -4.0, -4.0][index]),
+                        _ => assert_eq!(
+                            (actual[0], actual[1]),
+                            [(0.125, 2.0), (0.25, 2.0), (0.75, 6.0), (1.0, -4.0)][index]
+                        ),
+                    }
+                    (time, state) = (step.time, step.state);
+                }
+            }
+        }
+        assert!(samples.next().is_none());
+    }
+}
+
+#[test]
+fn native_sampled_signal_preserves_extreme_interpolation_and_adjacent_knots() {
+    let h = 2.0_f64.powi(1023);
+    let adjacent = 1.0 + f64::EPSILON;
+    for (kind, points, expected) in [
+        (
+            "extreme",
+            [(-h, -h), (h, h)],
+            vec![[0.0, 0.0, 0.0], [h / 2.0, h / 2.0, 0.0]],
+        ),
+        (
+            "adjacent",
+            [(1.0, -1.0), (adjacent, 7.0)],
+            vec![[0.0, -1.0, 0.0], [1.0, -1.0, 0.0], [adjacent, 7.0, 0.0]],
+        ),
+    ] {
+        let root = Scratch::new();
+        let mut data: Value =
+            serde_json::from_str(include_str!("fixtures/sampled_signal_integrator.json")).unwrap();
+        data["root"]["instances"]
+            .as_object_mut()
+            .unwrap()
+            .remove("integral");
+        data["root"]["connections"] = json!([]);
+        data["definitions"]["profile"]["parameters"] = json!({
+            "interpolation": 0, "t0": points[0].0, "v0": points[0].1, "t1": points[1].0, "v1": points[1].1,
+        });
+        let document = Document::from_json(&data.to_string()).unwrap();
+        let library = export_native(&document, root.0.join("export")).unwrap();
+        let samples = rows(&run_moved_artifact(
+            &root.0,
+            &library,
+            "tests/fixtures/native_sampled_signal.c",
+            &[kind],
+        ));
+        assert_eq!(samples, expected.repeat(2));
+    }
+}
+
+#[test]
 fn native_sine_uses_solver_trial_times_and_rolls_back_nonfinite_candidates() {
     let source = include_str!("fixtures/sine_integrator.json");
     let y = named(&["wave", "sine"], "y");

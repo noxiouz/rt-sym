@@ -77,6 +77,85 @@ export function transferDefinition(numerator, denominator, prior = {}) {
   return builtin("transfer_function", ["u"], parameters, initial);
 }
 
+export const isSampledSignal = (definition) =>
+  definition?.kind === "built_in" && definition.operation === "sampled_signal";
+
+export function sampledSignalDefinition(rows, interpolation) {
+  const parameters = { interpolation };
+  rows.forEach(([time, value], index) => {
+    parameters[`t${index}`] = time;
+    parameters[`v${index}`] = value;
+  });
+  return builtin("sampled_signal", [], parameters);
+}
+
+export function sampledSignalRows(parameters) {
+  const count = Object.keys(parameters).length - 1;
+  if (!owns(parameters, "interpolation")) throw new Error("Missing interpolation parameter.");
+  if (count === 0) throw new Error("Enter at least one time/value pair.");
+  const rows = [];
+  for (let index = 0; index < Math.ceil(count / 2); index += 1) {
+    const time = `t${index}`;
+    const value = `v${index}`;
+    if (!owns(parameters, time) || !owns(parameters, value)) {
+      throw new Error(`Row ${index + 1} requires both ${time} and ${value}.`);
+    }
+    rows.push([parameters[time], parameters[value]]);
+  }
+  return rows;
+}
+
+export function sampledSignalMode(interpolation) {
+  if (interpolation === 0) return "Linear";
+  if (interpolation === 1) return "Hold";
+  throw new Error("Choose Linear or Hold interpolation.");
+}
+
+export function sampledSignalData(parameters) {
+  const mode = sampledSignalMode(parameters.interpolation);
+  const rows = sampledSignalRows(parameters);
+  rows.forEach(([time, value], index) => {
+    if (!Number.isFinite(time) || !Number.isFinite(value)) {
+      throw new Error(`Row ${index + 1} requires a finite time and value.`);
+    }
+    if (index > 0 && time <= rows[index - 1][0]) {
+      throw new Error(`Row ${index + 1} (t${index}) must have a strictly increasing time.`);
+    }
+  });
+  return { mode, rows };
+}
+
+export function checkSampledSignalEdit(document, id, previous, next) {
+  const graphs = [["Root diagram", document.root]];
+  for (const [key, definition] of entries(document.definitions)) {
+    if (definition.kind === "subsystem") {
+      graphs.push([`Subsystem ${identifierLabel(key)}`, definition.graph]);
+    }
+  }
+  for (const [graphLabel, graph] of graphs) {
+    for (const [name, instance] of entries(graph.instances)) {
+      if (instance.definition !== id || !Object.keys(instance.parameters).length) continue;
+      const where = `${graphLabel}, instance ${identifierLabel(name)}.`;
+      try {
+        for (const key of Object.keys(instance.parameters)) {
+          if (!owns(next, key)) throw new Error(`This edit would remove its override of ${key}.`);
+          const point = /^[tv](\d+)$/.exec(key);
+          if (point && previous[`t${point[1]}`] !== next[`t${point[1]}`]) {
+            throw new Error(`Keep the default time at row ${Number(point[1]) + 1} to preserve its ${key} override.`);
+          }
+        }
+      } catch (error) {
+        throw new Error(`${where} ${error.message}`);
+      }
+      try {
+        sampledSignalData({ ...next, ...instance.parameters });
+      } catch (error) {
+        throw new Error(`${where} Invalid effective table. ${error.message}`);
+      }
+    }
+  }
+}
+
 export const starters = {
   constant: builtin("constant", [], { value: 1 }),
   step: builtin("step", [], { time: 0, before: 0, after: 1 }),
@@ -444,6 +523,18 @@ export function readDocument(text) {
         throw new Error(a.length === 1
           ? `${where} has order zero and must have no continuous states.`
           : `${where} requires the continuous states x0 through x${a.length - 2}.`);
+      }
+    }
+    if (isSampledSignal(definition)) {
+      const where = `Sampled Signal ${identifierLabel(id)}.`;
+      if (definition.inputs.length || definition.outputs.length !== 1 ||
+          definition.outputs[0] !== "y" || Object.keys(definition.initial_state).length) {
+        throw new Error(`${where} Use only output y, with no inputs or continuous states.`);
+      }
+      try {
+        sampledSignalRows(definition.parameters);
+      } catch (error) {
+        throw new Error(`${where} ${error.message}`);
       }
     }
   }

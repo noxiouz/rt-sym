@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "definitions": {
+    "profile": {
+      "kind": "built_in", "operation": "sampled_signal", "inputs": [], "outputs": ["y"],
+      "parameters": {"v2": -4, "t1": 0.75, "v0": 2, "interpolation": 0, "t0": 0.25, "v1": 6, "t2": 1},
+      "initial_state": {}
+    },
+    "wave": {
+      "kind": "subsystem", "inputs": [], "outputs": ["y"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"source": {"definition": "profile", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {"inputs": {}, "outputs": {"y": {"instance": "source", "port": "y"}}}
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 0}
+    },
+    "constant": {
+      "kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"],
+      "parameters": {"value": 1}, "initial_state": {}
+    }
+  },
+  "root": {
+    "instances": {
+      "wave": {"definition": "wave", "parameters": {}, "initial_state": {}},
+      "integral": {"definition": "integrator", "parameters": {}, "initial_state": {}},
+      "other": {"definition": "constant", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "wave", "port": "y"}, "destination": {"instance": "integral", "port": "u"}}
+    ]
+  }
+}

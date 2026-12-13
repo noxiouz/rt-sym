@@ -144,6 +144,9 @@ fn generate(diagram: &CompiledDiagram) -> String {
     source.push_str("\n#[allow(dead_code)]\nmod sine {\n");
     source.push_str(include_str!("../sine.rs"));
     source.push_str("}\n");
+    source.push_str("\n#[allow(dead_code)]\nmod sampled_signal {\n");
+    source.push_str(include_str!("../sampled_signal.rs"));
+    source.push_str("}\n");
     for (name, values) in [
         ("INITIAL_STATE", diagram.initial_state.as_slice()),
         ("PARAMETERS", diagram.parameters.as_slice()),
@@ -268,6 +271,28 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
                 source,
                 "    {destination} = sine::evaluate(time, PARAMETERS[{amplitude}], PARAMETERS[{frequency}], PARAMETERS[{phase}], PARAMETERS[{offset}]).map_err(|_| NUMERICAL_ERROR)?;"
             ).unwrap();
+        }
+        NumericOp::SampledSignal(table) => {
+            writeln!(
+                source,
+                "    {destination} = {{\n        static KNOTS: &[(f64, f64)] = &["
+            )
+            .unwrap();
+            for &(time, value) in &table.knots {
+                writeln!(
+                    source,
+                    "            ({}, {}),",
+                    literal(time),
+                    literal(value)
+                )
+                .unwrap();
+            }
+            writeln!(
+                source,
+                "        ];\n        sampled_signal::evaluate(time, KNOTS, sampled_signal::Interpolation::{:?})\n    }};",
+                table.interpolation
+            )
+            .unwrap();
         }
         NumericOp::Gain { factor, input } => {
             writeln!(
