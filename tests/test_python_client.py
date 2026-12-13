@@ -222,6 +222,186 @@ def controllers():
     return diagram
 
 
+class TestSavedDefinitionImport(unittest.TestCase):
+    def source(self):
+        return Diagram.load(ROOT / "examples" / "dc_motor.json")
+
+    def test_path_import_and_both_solvers_after_the_source_is_deleted(self):
+        data = self.source().to_dict()
+        data["definitions"]["unrelated"] = {"kind": "subsystem", "graph": {"instances": {
+            "bad": {"definition": "missing"}
+        }}}
+        data["root"]["instances"]["also unrelated"] = {"definition": "missing"}
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "original.json"
+            destination = Path(folder) / "copy.json"
+            data["definitions"]["unrelated"]["extra"] = "1e400"
+            source.write_text(json.dumps(data).replace('"1e400"', "1e400"), encoding="utf-8")
+            model = Diagram()
+            self.assertEqual(model.import_definition(source, "Speed control"), ("Difference", "PID", "Speed control"))
+            self.assertFalse(model.to_dict()["root"]["instances"])
+            for name, value, port in (("ref", 2, "speed ref"), ("actual", .5, "speed")):
+                model.add_starter(name, "constant", parameters={"value": value})
+                model.root.add_instance(name, name)
+                model.root.connect((name, "y"), ("controlled", port))
+            model.root.add_instance("controlled", "Speed control")
+            model.save(destination)
+            source.unlink()
+            model = Diagram.load(destination)
+        with server() as endpoint:
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    run = Client(base_url=endpoint).create_run(model, step_size=1 / 1024, solver=solver)
+                    self.assertAlmostEqual(run.sample(0).signal("controlled", "amps ref"), .45, delta=1e-12)
+                    run.advance(256)
+                    self.assertAlmostEqual(run.sample(256).signal("controlled", "amps ref"), 1.575, delta=1e-12)
+
+    def test_nested_copies_exact_id_metadata_and_layout_and_reuses_unordered_keys(self):
+        source = self.source()
+        graph = Graph()
+        graph.add_instance("first / drive", "Speed control")
+        graph.add_instance("second.drive", "Speed control")
+        source.add_subsystem("__proto__", graph, inputs={}, outputs={"display": ("second.drive", "amps ref")})
+        data = source.to_dict()
+        outer = data["definitions"]["__proto__"]
+        outer["library_section"] = " hydraulics  "
+        outer["appearance"] = {"symbol": "pump", "custom": {"parts": [True, 2]}}
+        data["layout"]["subsystems"]["__proto__"] = {
+            "first / drive": {"x": 4.5, "y": 8}, "missing": {"x": 1, "y": 1},
+        }
+        data["layout"]["compact"] = {"subsystems": {"__proto__": {
+            "second.drive": {"x": 21, "y": 31}, "first / drive": {"x": True, "y": 2},
+        }}}
+        source = Diagram.from_dict(data)
+        target = Diagram()
+        names = target.import_definition(source, "__proto__")
+        self.assertEqual(names, ("Difference", "PID", "Speed control", "__proto__"))
+        result = target.to_dict()
+        self.assertEqual(result["definitions"]["__proto__"]["library_section"], "Hydraulics")
+        self.assertEqual(result["definitions"]["__proto__"]["graph"], outer["graph"])
+        self.assertEqual(result["definitions"]["__proto__"]["appearance"], outer["appearance"])
+        self.assertEqual(result["layout"]["subsystems"]["__proto__"], {"first / drive": {"x": 4.5, "y": 8}})
+        self.assertEqual(result["layout"]["compact"]["subsystems"]["__proto__"], {"second.drive": {"x": 21, "y": 31}})
+        reversed_outer = dict(reversed(tuple(outer.items())))
+        data["definitions"]["__proto__"] = reversed_outer
+        self.assertEqual(target.import_definition(Diagram.from_dict(data), "__proto__"), ())
+        for wrong, expected in (([1, 2], "definition conflict"), ([2, True], "definition conflict")):
+            reversed_outer["appearance"]["custom"]["parts"] = wrong
+            with self.assertRaisesRegex(ValueError, expected):
+                target.import_definition(Diagram.from_dict(data), "__proto__")
+            self.assertEqual(target.to_dict(), result)
+        self.assertEqual(source.to_dict()["definitions"]["__proto__"]["appearance"]["custom"]["parts"], [True, 2])
+
+    def test_new_definition_does_not_inherit_discarded_positions(self):
+        data = self.source().to_dict()
+        data.pop("layout")
+        source = Diagram.from_dict(data)
+        model = Diagram().to_dict()
+        for layout in (model.setdefault("layout", {}), model["layout"].setdefault("compact", {})):
+            layout["subsystems"] = {"Speed control": {"Error": {"x": 321, "y": 456}},
+                                    "keep": {"old": {"x": 25, "y": 3}}}
+            layout["custom"] = "keep"
+        target = Diagram.from_dict(model)
+        self.assertEqual(len(target.import_definition(source, "Speed control")), 3)
+        self.assertEqual(target.import_definition(source, "Speed control"), ())
+        full = target.to_dict()["layout"]
+        for layout in (full, full["compact"]):
+            self.assertEqual(layout["subsystems"], {"keep": {"old": {"x": 25, "y": 3}}})
+            self.assertEqual(layout["custom"], "keep")
+
+    def test_binary64_comparison_preserves_exact_saved_values(self):
+        data = Diagram().to_dict()
+        definition = Diagram().library.get("starter", "constant").definition
+        original = 2**53 + 1
+        definition["appearance"] = {"extra": [original]}
+        data["definitions"]["Pump / 配管"] = definition
+        data["definitions"]["unused"] = {**definition, "note": {"huge_integer": 10**310}}
+        source = Diagram.from_dict(data)
+        target = Diagram()
+        self.assertEqual(target.import_definition(source, "Pump / 配管"), ("Pump / 配管",))
+        self.assertEqual(target.library.get("definition", "Pump / 配管").definition["appearance"]["extra"],
+                         [original])
+        definition["appearance"]["extra"] = [original - 1]
+        self.assertEqual(target.import_definition(Diagram.from_dict(data), "Pump / 配管"), ())
+        definition["appearance"]["extra"] = [10**310]
+        malformed_target = Diagram.from_dict(data)
+        with self.assertRaisesRegex(ValueError, "definition conflict"):
+            malformed_target.import_definition(source, "Pump / 配管")
+        with self.assertRaisesRegex(ValueError, "finite binary64 range"):
+            target.import_definition(source, "unused")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "source.json"
+            path.write_text(json.dumps(source.to_dict(), ensure_ascii=False), encoding="utf-8-sig")
+            self.assertEqual(target.import_definition(path, "Pump / 配管"), ())
+            with self.assertRaisesRegex(ValueError, "finite binary64 range"):
+                target.import_definition(path, "unused")
+
+    def test_invalid_utf8_file_does_not_replace_id_bytes(self):
+        source = Diagram()
+        source.add_starter("pump / �", "constant")
+        target = Diagram()
+        before = target.to_dict()
+        encoded = json.dumps(source.to_dict(), ensure_ascii=False).encode("utf-8")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "source.json"
+            path.write_bytes(encoded.replace("�".encode("utf-8"), b"\xff"))
+            with self.assertRaises(UnicodeDecodeError):
+                target.import_definition(path, "pump / �")
+            self.assertEqual(target.to_dict(), before)
+
+    def test_dependency_and_layout_conflicts_and_invalid_closures_are_atomic(self):
+        from copy import deepcopy
+
+        source = self.source()
+        target = Diagram()
+        target.import_definition(source, "Speed control")
+        before = target.to_dict()
+        raw = source.to_dict()
+        for case in ("dependency", "layout", "missing", "cycle", "undeclared", "nonfinite",
+                     "metadata", "non_utf8_metadata", "endpoint", "driver", "vector"):
+            data = deepcopy(raw)
+            definitions = data["definitions"]
+            speed = definitions["Speed control"]
+            graph = speed["graph"]
+            if case == "dependency":
+                definitions["PID"]["parameters"]["kp"] += 1
+                expected = "definition conflict.*PID"
+            elif case == "layout":
+                data["layout"]["compact"] = {"subsystems": {"Speed control": {"Error": {"x": 23, "y": 11}}}}
+                expected = "compact layout conflict"
+            elif case == "missing":
+                del definitions["PID"]
+                expected = "missing definition"
+            elif case == "cycle":
+                graph["instances"]["PID"]["definition"] = "Speed control"
+                expected = "recursive dependency"
+            elif case == "undeclared":
+                graph["instances"]["PID"]["initial_state"]["nope"] = 1
+                expected = "undeclared initial_state"
+            elif case == "nonfinite":
+                graph["instances"]["PID"]["parameters"]["kp"] = float("inf")
+                expected = "invalid parameters"
+            elif case in ("metadata", "non_utf8_metadata"):
+                bad_value = float("inf") if case == "metadata" else "\ud800"
+                speed["appearance"] = {"custom": [{"extra": bad_value}]}
+                expected = "invalid JSON data"
+            elif case == "endpoint":
+                graph["connections"][0]["source"]["port"] = "ref"
+                expected = "unknown output"
+            elif case == "driver":
+                speed["bindings"]["inputs"]["speed ref"].append(
+                    deepcopy(speed["bindings"]["inputs"]["speed ref"][0]))
+                expected = "more than one driver"
+            else:
+                definitions["Route"] = Diagram().library.get("starter", "mux").definition
+                graph["instances"]["Route"] = {"definition": "Route", "parameters": {}, "initial_state": {}}
+                graph["connections"][0]["source"] = {"instance": "Route", "port": "y"}
+                expected = "shape mismatch"
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, expected):
+                target.import_definition(Diagram.from_dict(data), "Speed control")
+            self.assertEqual(target.to_dict(), before)
+
+
 class PythonClientTests(unittest.TestCase):
     def test_sampled_signal_authoring_round_trips_numeric_indices_and_overrides(self):
         model = Diagram()

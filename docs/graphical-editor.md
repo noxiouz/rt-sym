@@ -18,6 +18,12 @@ The [Python block library](python-client.md#browse-the-block-library) uses the s
 
 The equation, Transfer Function, and Sampled Signal authoring buttons stay available while browsing or searching. **Scope channels** and **Mux and Demux width** appear above the results whenever their matching starters are shown. Press Tab from search to reach these settings.
 
+### Import a saved definition
+
+Choose **Import definition** in the Block library, pick a local version-1 diagram, and select the exact definition. The preview shows its inputs, outputs, and which definitions will be added or reused. A conflict identifies the definition and whether its declaration, Full layout, or Compact layout differs. Choose **Import** to add the definitions to the library, then place them normally. For an example, import **Speed control** from the [DC motor model](../examples/dc_motor.json).
+
+The import copies the selected subsystem and its dependencies, including their internal wiring, instance overrides, appearance, and saved positions. The resulting diagram is independent of the source file. Import takes one Undo step and preserves the current diagram view, retained Scope, and pinned signal. Cancelling, encountering a conflict, or selecting a set of definitions already present leaves draft history intact.
+
 ### Place several copies of a definition
 
 Choose **Repeat** beside a saved definition. Click blank space for each placement, or press Enter with the canvas focused to place the next block below the existing cards. The toolbar shows which definition is armed. You can scroll or hold Space and drag to pan between placements. Choose **Done** or press Escape when finished. During a pan, Escape first cancels the pan.

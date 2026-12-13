@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection,
+  applyDefinitionImport, branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection,
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
-  readDocument as parseDocument, readLibrarySections,
+  prepareDefinitionImport, readDocument as parseDocument, readImportSource, readLibrarySections,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
@@ -27,6 +28,141 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+function importFixture() {
+  const model = JSON.parse(readFileSync(new URL("../examples/dc_motor.json", import.meta.url), "utf8"));
+  const speed = model.definitions["Speed control"];
+  model.definitions.ignored = { kind: "subsystem", graph: { instances: { bad: instance("missing") } },
+    ignoredNumber: Infinity };
+  model.root.instances.ignored = instance("missing");
+  speed.appearance = { symbol: "pump", binding: { kind: "output", member: "amps ref" }, custom: [true, 2] };
+  speed.library_section = "  hYDRAULICS ";
+  const kept = { Error: { x: 13.25, y: 9 }, PID: { x: 40, y: 68 } };
+  model.layout = {
+    root: { "Speed Loop": { x: 1, y: 1 } },
+    subsystems: { "Speed control": { ...kept, missing: { x: 1, y: 2 } } },
+    compact: { subsystems: { "Speed control": { Error: { x: 5, y: 8 }, PID: { x: true, y: 5 } } } },
+  };
+  return model;
+}
+
+const importPlan = (source, destination, layouts, id = "Speed control") =>
+  prepareDefinitionImport(source, id, destination.definitions, layouts, catalog.sections);
+const decisions = (plan) => plan.map(({ id, status }) => [id, status]);
+
+test("selected definition import preflights just its closure and copies both position maps by exact ID", () => {
+  const raw = importFixture();
+  const source = readImportSource(JSON.stringify(raw));
+  const destination = emptyDocument();
+  const layouts = restoreLayouts(destination);
+  const plan = importPlan(source, destination, layouts);
+  assert.deepEqual(decisions(plan), ["Difference", "PID", "Speed control"].map(id => [id, "add"]));
+  assert.deepEqual(destination, emptyDocument());
+  applyDefinitionImport(plan, destination.definitions, layouts);
+  assert.deepEqual(destination.root, emptyGraph());
+  const speed = destination.definitions["Speed control"];
+  assert.equal(speed.library_section, "Hydraulics");
+  assert.deepEqual(speed.appearance, raw.definitions["Speed control"].appearance);
+  assert.deepEqual(speed.bindings, raw.definitions["Speed control"].bindings);
+  assert.deepEqual(saveLayout(destination, layouts), {
+    root: {}, subsystems: { "Speed control": { Error: { x: 13.25, y: 9 }, PID: { x: 40, y: 68 } } },
+    compact: { root: {}, subsystems: { "Speed control": { Error: { x: 5, y: 8 } } } },
+  });
+  const reordered = Object.fromEntries(Object.entries(raw.definitions["Speed control"]).reverse());
+  raw.definitions["Speed control"] = reordered;
+  assert.deepEqual(decisions(importPlan(raw, destination, layouts)),
+    ["Difference", "PID", "Speed control"].map(id => [id, "reuse"]));
+  source.definitions["Speed control"].appearance.custom[0] = false;
+  assert.equal(speed.appearance.custom[0], true);
+  assert.throws(() => importPlan(source, destination, layouts, "speed control"), /missing/);
+});
+
+test("definition conflicts distinguish metadata types, order, dependency definitions and live positions", () => {
+  const source = importFixture();
+  const destination = emptyDocument();
+  const layouts = restoreLayouts(destination);
+  applyDefinitionImport(importPlan(source, destination, layouts), destination.definitions, layouts);
+  for (const custom of [[1, 2], [2, true]]) {
+    const changed = structuredClone(source);
+    changed.definitions["Speed control"].appearance.custom = custom;
+    assert.equal(importPlan(changed, destination, layouts).at(-1).status, "definition conflict");
+  }
+  const layout = layouts.compact.get(destination.definitions["Speed control"].graph);
+  layout.get("Error").x += 1;
+  assert.equal(importPlan(source, destination, layouts).at(-1).status, "compact layout conflict");
+  layout.get("Error").x -= 1;
+  const changed = structuredClone(source);
+  changed.definitions.PID.parameters.kp += 1;
+  const plan = importPlan(changed, destination, layouts);
+  assert.deepEqual(decisions(plan), [["Difference", "reuse"], ["PID", "definition conflict"], ["Speed control", "reuse"]]);
+  const before = captureDraft(destination, layouts);
+  assert.throws(() => applyDefinitionImport(plan, destination.definitions, layouts), /conflicts/);
+  assert.deepEqual(captureDraft(destination, layouts), before);
+});
+
+test("definition import rejects malformed references, overrides, driver duplicates and vector shapes", () => {
+  const cases = [
+    [(source, speed) => delete source.definitions.PID, /Missing definition PID/],
+    [(source, speed) => speed.graph.instances.PID.definition = "Speed control", /Recursive dependency/],
+    [(source, speed) => speed.graph.instances.PID.parameters.unknown = 1, /undeclared parameter/],
+    [(source, speed) => speed.graph.instances.PID.parameters.kp = true, /Invalid block/],
+    [(source, speed) => speed.appearance.custom.push({ extra: [Infinity] }), /non-finite number/],
+    [(source, speed) => speed.graph.connections[0].source.port = "missing", /Unknown output/],
+    [(source, speed) => speed.graph.connections.push(speed.graph.connections[0]), /more than one driver/],
+    [(source, speed) => speed.bindings.inputs["speed ref"].push(speed.bindings.inputs["speed ref"][0]), /more than one driver/],
+    [(source, speed) => {
+      source.definitions.routing = routingDefinition("mux", 1);
+      speed.graph.instances.Error = instance("routing");
+      speed.bindings.inputs["speed ref"] = [endpoint("Error", "u1")];
+      speed.bindings.inputs.speed = [];
+    }, /vector width 1/],
+    [(source, speed) => {
+      source.definitions.routing = routingDefinition("demux", 1);
+      speed.graph.instances.router = instance("routing");
+      speed.bindings.inputs["speed ref"].push(endpoint("router", "u"));
+    }, /conflicting binding shapes/],
+  ];
+  for (const [corrupt, expected] of cases) {
+    const source = importFixture();
+    corrupt(source, source.definitions["Speed control"]);
+    const destination = emptyDocument();
+    assert.throws(() => importPlan(source, destination, restoreLayouts(destination)), expected);
+    assert.deepEqual(destination, emptyDocument());
+  }
+});
+
+test("definition import accepts supplementary characters and rejects unpaired surrogates only in the selected closure", () => {
+  const source = readImportSource(JSON.stringify({ ...emptyDocument(), definitions: {
+    "Flow 🧪": { ...starters.constant, appearance: { extension: { "tag 🧪": ["🛠️", "\\ud800"] } } },
+    "bad ID \ud800": starters.constant,
+    "bad key": { ...starters.constant, appearance: { extension: { "key\udc00": 2 } } },
+    "bad value": { ...starters.constant, appearance: { extension: { valid: ["value\ud800"] } } },
+  } }));
+  const destination = emptyDocument();
+  const layouts = restoreLayouts(destination);
+  for (const id of ["bad ID \ud800", "bad key", "bad value"]) {
+    assert.throws(() => importPlan(source, destination, layouts, id), /invalid Unicode string/);
+  }
+  assert.deepEqual(destination, emptyDocument());
+  applyDefinitionImport(importPlan(source, destination, layouts, "Flow 🧪"), destination.definitions, layouts);
+  assert.deepEqual(destination.definitions, { "Flow 🧪": source.definitions["Flow 🧪"] });
+});
+
+test("definition import compares JSON numbers in binary64 and scopes finite metadata checks to the closure", () => {
+  const template = { ...starters.constant, appearance: { extra: ["source number"] } };
+  const document = { ...emptyDocument(), definitions: {
+    "Pump / 配管": template, "out of range": { ...template, metadata: { huge_integer: "huge integer" } },
+  } };
+  const raw = JSON.stringify(document).replaceAll('"source number"', '9007199254740993')
+    .replace('"huge integer"', String(10n ** 310n));
+  const source = readImportSource(raw);
+  const destination = emptyDocument();
+  const layouts = restoreLayouts(destination);
+  assert.throws(() => importPlan(source, destination, layouts, "out of range"), /non-finite number/);
+  applyDefinitionImport(importPlan(source, destination, layouts, "Pump / 配管"), destination.definitions, layouts);
+  assert.equal(destination.definitions["Pump / 配管"].appearance.extra[0], 9007199254740992);
+  assert.deepEqual(decisions(importPlan(source, destination, layouts, "Pump / 配管")), [["Pump / 配管", "reuse"]]);
+});
 
 test("browser materializes all shipped starters and enforces counted options without mutating the catalog", () => {
   assert.deepEqual(catalog.starters.map(({ id }) => id), [

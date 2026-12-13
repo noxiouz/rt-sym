@@ -66,7 +66,7 @@ Repeat placement lets authors place several fresh instances of the same reusable
 
 Python and the editor use the same ordered starter catalog. Python can discover starters and reusable definitions in a loaded diagram and create fresh starter definitions offline. [Python block library](../tasks/0051-python-block-library.md)
 
-Planned definition import will copy a reusable definition and its dependencies from another saved model into the current diagram. [Import saved definitions](../tasks/0052-import-saved-block.md)
+Definition import copies one reusable definition and its dependency graph from a saved version-1 model. Identical definitions and subsystem positions reuse their existing IDs. Conflicts block the import and identify the affected definitions. The copy takes one Undo step and is available for placement from the Block library. [Import saved definitions](../tasks/0052-import-saved-block.md)
 
 ### Starter block declarations
 

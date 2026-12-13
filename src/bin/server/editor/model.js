@@ -720,7 +720,10 @@ const names = (value) => Array.isArray(value) && value.every((name) => typeof na
 const numbers = (value) => object(value) && Object.values(value).every(Number.isFinite);
 
 export function readDocument(text, builtins = []) {
-  const document = JSON.parse(text);
+  return checkDocument(JSON.parse(text), builtins);
+}
+
+function checkDocument(document, builtins, normalize = true) {
   if (!object(document) || document.version !== 1 || !object(document.definitions)) {
     throw new Error("Open a version-1 rt-sym diagram.");
   }
@@ -735,13 +738,15 @@ export function readDocument(text, builtins = []) {
         (definition.kind === "equation" && typeof definition.source !== "string")) {
       throw new Error(`Invalid source for definition ${JSON.stringify(id)}.`);
     }
-    checkAppearance(definition, "symbol", equipmentSymbol);
-    checkAppearance(definition, "binding", equipmentBinding);
-    const section = librarySectionName(definition.library_section, sections);
-    if (section) {
-      definition.library_section = section;
-      sections.set(section.toLowerCase(), section);
-    } else delete definition.library_section;
+    if (normalize) {
+      checkAppearance(definition, "symbol", equipmentSymbol);
+      checkAppearance(definition, "binding", equipmentBinding);
+      const section = librarySectionName(definition.library_section, sections);
+      if (section) {
+        definition.library_section = section;
+        sections.set(section.toLowerCase(), section);
+      } else delete definition.library_section;
+    }
     if (definition.kind === "built_in" && ["mux", "demux"].includes(definition.operation)) {
       for (const [field, side] of [["inputs", "input"], ["outputs", "output"]]) {
         const seen = new Set();
@@ -808,7 +813,7 @@ export function readDocument(text, builtins = []) {
           !numbers(instance.parameters) || !numbers(instance.initial_state)) {
         throw new Error(`Invalid block ${JSON.stringify(id)} in ${label}.`);
       }
-      checkAppearance(instance, "tag", equipmentTag);
+      if (normalize) checkAppearance(instance, "tag", equipmentTag);
     }
     const checkEndpoint = (entry, side) => {
       const instance = object(entry) && typeof entry.instance === "string" &&
@@ -914,4 +919,177 @@ export function saveLayout(document, layouts) {
     full.compact = compact;
   }
   return full;
+}
+
+export function readImportSource(text) {
+  const source = JSON.parse(text);
+  if (!object(source) || source.version !== 1 || !object(source.definitions) ||
+      !object(source.root) || !object(source.root.instances) || !Array.isArray(source.root.connections)) {
+    throw new Error("Choose a saved version-1 rt-sym diagram.");
+  }
+  return source;
+}
+
+function importClosure(definitions, selected) {
+  const closure = {};
+  const visiting = new Set();
+  const remaining = [{ id: selected, leave: false }];
+  while (remaining.length) {
+    const { id, parent, leave } = remaining.pop();
+    if (leave) {
+      visiting.delete(id);
+      setEntry(closure, id, structuredClone(definitions[id]));
+      continue;
+    }
+    if (owns(closure, id)) continue;
+    if (visiting.has(id)) throw new Error(`Recursive dependency ${identifierLabel(id)}.`);
+    if (!owns(definitions, id)) throw new Error(parent === undefined
+      ? `Definition ${identifierLabel(id)} is missing.`
+      : `Missing definition ${identifierLabel(id)} referenced by ${identifierLabel(parent)}.`);
+    const definition = definitions[id];
+    if (!object(definition)) throw new Error(`Invalid definition ${identifierLabel(id)}.`);
+    visiting.add(id);
+    remaining.push({ id, leave: true });
+    if (definition.kind !== "subsystem") continue;
+    const instances = definition.graph?.instances;
+    if (!object(instances)) throw new Error(`Invalid graph in subsystem ${identifierLabel(id)}.`);
+    for (const [name, instance] of Object.entries(instances)) {
+      if (!object(instance) || typeof instance.definition !== "string") {
+        throw new Error(`Invalid block ${identifierLabel(name)} in subsystem ${identifierLabel(id)}.`);
+      }
+      remaining.push({ id: instance.definition, parent: id, leave: false });
+    }
+  }
+  return closure;
+}
+
+function checkImportConnections(definitions) {
+  const shapes = portShapes(definitions);
+  for (const [id, definition] of entries(definitions)) {
+    if (definition.kind !== "subsystem") continue;
+    const graph = definition.graph;
+    try {
+      for (const [name, instance] of Object.entries(graph.instances)) {
+        const declared = definitions[instance.definition];
+        for (const field of ["parameters", "initial_state"]) {
+          for (const member of Object.keys(instance[field])) {
+            if (!owns(declared[field], member)) {
+              throw new Error(`Block ${identifierLabel(name)} has an undeclared ${field === "parameters" ? "parameter" : "state"} override ${identifierLabel(member)}.`);
+            }
+          }
+        }
+      }
+      const seen = new Set();
+      for (const [target, driver] of incomingDrivers(graph, definition)) {
+        const key = endpointKey(target);
+        if (seen.has(key)) throw new Error(`Input ${endpointLabel(target)} has more than one driver.`);
+        seen.add(key);
+        if (driver.kind === "connection") {
+          checkWireShape(shapes, driver.source, graph.instances[driver.source.instance].definition,
+            target, graph.instances[target.instance].definition);
+        }
+      }
+      for (const port of definition.inputs) {
+        if (shapes(id, "inputs", port) === "conflict") {
+          throw new Error(`Input ${identifierLabel(port)} has conflicting binding shapes.`);
+        }
+      }
+    } catch (error) {
+      throw new Error(`Subsystem ${identifierLabel(id)}. ${error.message}`);
+    }
+  }
+}
+
+function equalJson(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((item, index) => equalJson(item, b[index]));
+  }
+  return object(a) && object(b) && Object.keys(a).length === Object.keys(b).length
+    && Object.keys(a).every(key => owns(b, key) && equalJson(a[key], b[key]));
+}
+
+function comparableDefinition(definition) {
+  const result = { ...definition };
+  delete result.library_section;
+  const section = librarySectionName(definition.library_section);
+  if (section) result.library_section = section.toLowerCase();
+  return result;
+}
+
+function checkImportData(id, definition) {
+  const pending = [id, definition];
+  // The Unicode flag treats a valid pair as one supplementary code point.
+  const loneSurrogate = /[\uD800-\uDFFF]/u;
+  while (pending.length) {
+    const value = pending.pop();
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new Error(`Definition ${identifierLabel(id)} contains a non-finite number.`);
+    }
+    if (typeof value === "string" && loneSurrogate.test(value)) {
+      throw new Error(`Definition ${identifierLabel(id)} contains an invalid Unicode string.`);
+    }
+    if (value !== null && typeof value === "object") {
+      for (const [key, member] of Object.entries(value)) pending.push(key, member);
+    }
+  }
+}
+
+function importPoints(graph, positions) {
+  const found = new Map();
+  for (const id of Object.keys(graph.instances)) {
+    const point = positions?.get(id);
+    if (validPosition(point)) found.set(id, { x: point.x, y: point.y });
+  }
+  return found;
+}
+
+export function prepareDefinitionImport(source, selected, destination, destinationLayouts, builtins = []) {
+  const definitions = importClosure(source.definitions, selected);
+  const document = { version: 1, definitions, root: emptyGraph() };
+  checkDocument(document, [], false);
+  checkImportConnections(definitions);
+  const layouts = restoreLayouts(document, source.layout);
+  const sections = readLibrarySections(destination, builtins);
+  return entries(definitions).map(([id, definition]) => {
+    checkImportData(id, definition);
+    const section = librarySectionName(definition.library_section, sections);
+    if (section) {
+      definition.library_section = section;
+      sections.set(section.toLowerCase(), section);
+    } else delete definition.library_section;
+    const positions = {};
+    for (const mode of ["full", "compact"]) {
+      if (definition.kind === "subsystem") positions[mode] = importPoints(definition.graph, layouts[mode].get(definition.graph));
+    }
+    let status = "add";
+    if (owns(destination, id)) {
+      const existing = destination[id];
+      if (!object(existing) || !equalJson(comparableDefinition(existing), comparableDefinition(definition))) status = "definition conflict";
+      else {
+        status = "reuse";
+        for (const [mode, points] of Object.entries(positions)) {
+          const current = importPoints(existing.graph, destinationLayouts[mode].get(existing.graph));
+          if (points.size !== current.size || [...points].some(([key, point]) => !equalJson(point, current.get(key)))) {
+            status = `${mode} layout conflict`;
+            break;
+          }
+        }
+      }
+    }
+    return { id, definition, positions, status };
+  });
+}
+
+export function applyDefinitionImport(plan, destination, layouts) {
+  if (plan.some(({ status }) => status !== "add" && status !== "reuse")) {
+    throw new Error("Resolve the definition conflicts before importing.");
+  }
+  for (const { id, definition, positions, status } of plan) {
+    if (status !== "add") continue;
+    setEntry(destination, id, definition);
+    for (const [mode, points] of Object.entries(positions)) {
+      if (points.size) layouts[mode].set(definition.graph, points);
+    }
+  }
 }

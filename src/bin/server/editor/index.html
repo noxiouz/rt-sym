@@ -51,6 +51,7 @@
         <h2 id="library-title">Block library</h2>
         <div class="actions library-authoring" role="group" aria-label="Author definitions">
           <button type="button" class="primary" id="new-equation" aria-haspopup="dialog">New equation block</button>
+          <button type="button" id="import-definition" aria-haspopup="dialog">Import definition</button>
         </div>
       </div>
       <div class="library-filters">
@@ -210,6 +211,22 @@
     <label id="find-subtree-label" hidden><input id="find-subtree" type="checkbox"> Current subtree</label>
     <p id="find-status" role="status"></p>
     <ul id="find-results" aria-label="Matching instances and ports"></ul>
+  </dialog>
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <form id="import-form" method="dialog">
+      <h2 id="import-title">Import a saved definition</h2>
+      <label for="import-file">Source diagram (.json)</label>
+      <input id="import-file" type="file" accept=".json,application/json">
+      <label for="import-choice">Definition</label>
+      <select id="import-choice" disabled></select>
+      <p id="import-ports" hidden></p>
+      <p id="import-status" role="status"></p>
+      <ul id="import-preview" aria-label="Definition import preview" hidden></ul>
+      <div class="actions">
+        <button type="button" id="import-cancel">Cancel</button>
+        <button type="submit" id="import-confirm" class="primary" disabled>Import</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="library-section-dialog" aria-labelledby="library-section-title">
     <form id="library-section-form" method="dialog">

@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Iterable, Mapping, Optional, Union
 
+from .definition_import import import_saved_definition
 from .library import BlockLibrary, _starter_definition
 
 Endpoint = tuple[str, str]
@@ -132,6 +133,15 @@ class Diagram:
             raise ValueError("definition identifier must be a string")
         definition = _starter_definition(id, parameters, initial_state, counts)
         _insert(self._data["definitions"], name, definition)
+
+    def import_definition(self, source: Union[Diagram, str, Path], id: str) -> tuple[str, ...]:
+        """Copy an exact definition and its dependencies, returning the newly added IDs."""
+        if isinstance(source, Diagram):
+            data = source._data
+        else:
+            data = json.loads(Path(source).read_text(encoding="utf-8-sig"),
+                              parse_constant=_finite_decimal, object_pairs_hook=_unique_object)
+        return import_saved_definition(self._data, data, id)
 
     def add_builtin(
         self,

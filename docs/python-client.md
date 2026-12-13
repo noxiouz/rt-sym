@@ -135,6 +135,27 @@ print(sample.signal("Speed Loop", "amps ref"), sample.signal("Speed Loop 2", "am
 
 At 0.375 s, both speed controllers report about `0.36230037` A. The new occurrence has its own state and receives the same reference and measured speed as the original.
 
+### Import a definition from another diagram
+
+Pass a local path or a loaded `Diagram` to `destination.import_definition(source, id)`. It returns the exact IDs added to the destination. When all dependencies are already present and identical, it returns an empty tuple. The import checks the selected definition and its dependencies, including their wiring and both saved subsystem layouts. A conflicting ID or malformed dependency raises `ValueError` before any changes. Place instances with `root.add_instance` after importing.
+
+Files must be UTF-8 and may start with a byte order mark. Import requires finite binary64 numbers in the copied definitions, including metadata. It compares numbers at binary64 precision, as the editor does, and retains the copied values in the Python document.
+
+```python
+from rt_sym import Diagram
+
+diagram = Diagram()
+diagram.import_definition("examples/dc_motor.json", "Speed control")
+diagram.root.add_instance("controller", "Speed control")
+for name, value, port in (("command", 2, "speed ref"), ("measured", 0.5, "speed")):
+    diagram.add_starter(name, "constant", parameters={"value": value})
+    diagram.root.add_instance(name, name)
+    diagram.root.connect((name, "y"), ("controller", port))
+diagram.save("speed-controller.json")
+```
+
+Open `speed-controller.json` in the editor or run it with `Client.create_run`. With a 1/1024 s step, the controller's `amps ref` is 0.45 A at index 0 and 1.575 A at index 256 with either Euler or RK4.
+
 ## Control and observe a run
 
 ```python

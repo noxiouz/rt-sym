@@ -1,10 +1,10 @@
 import {
-  availableName, branchInsertionContext, canBindEquipment, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
+  applyDefinitionImport, availableName, branchInsertionContext, canBindEquipment, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
-  readDocument, readLibrarySections, rectangleBetween, rectanglesOverlap,
+  prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel,
   sameInputDriver, setAppearance, setEntry, wouldRecurse,
 } from "./model.js";
@@ -40,6 +40,11 @@ const librarySection = byId("library-section");
 const librarySearch = byId("library-search");
 const sectionDialog = byId("library-section-dialog");
 const sectionField = byId("library-section-name");
+const importDialog = byId("import-dialog");
+const importFile = byId("import-file");
+const importChoice = byId("import-choice");
+const importPreview = byId("import-preview");
+const importStatus = byId("import-status");
 const svgNamespace = "http://www.w3.org/2000/svg";
 const history = new DraftHistory();
 const backStack = [];
@@ -59,7 +64,7 @@ const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
-const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || findDialog.open || branchDialog.open || insertDialog.open;
+const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open || branchDialog.open || insertDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -107,6 +112,7 @@ let savedLibrary = [];
 let starterCatalog = { sections: ["Basic", documentLibrarySection], starters: [], counts: {} };
 let starterCatalogStatus = "Loading starter catalog…";
 let sectionEdit = null;
+let importSession = null;
 let branchEdit = null;
 let insertion = null;
 
@@ -225,6 +231,7 @@ function setDocument({ layout, ...document }, name) {
   findQuery.value = "";
   findResults.replaceChildren();
   if (findDialog.open) findDialog.close();
+  if (importDialog.open) closeImport();
   librarySearch.value = "";
   librarySection.value = "Basic";
   clipboard = null;
@@ -548,6 +555,146 @@ byId("library-section-form").addEventListener("submit", (event) => {
   showLibrary(currentGraph().definitionId);
   closeSectionEdit(libraryEntry(id) ?? librarySearch);
   message(`Moved ${identifierLabel(id)} to ${name || documentLibrarySection}.`);
+});
+
+function showImportPlan(plan, refreshed = false) {
+  const imports = plan ?? [];
+  const counts = { add: 0, reuse: 0, conflicts: 0 };
+  const labels = { add: "Add", reuse: "Reuse", "definition conflict": "Definition conflict",
+    "full layout conflict": "Full layout conflict", "compact layout conflict": "Compact layout conflict" };
+  const rows = document.createDocumentFragment();
+  for (const { id, status } of imports) {
+    counts[Object.hasOwn(counts, status) ? status : "conflicts"] += 1;
+    rows.append(element("li", `${labels[status]} · ${identifierLabel(id)}`));
+  }
+  importPreview.replaceChildren(rows);
+  importPreview.hidden = !imports.length;
+  byId("import-confirm").disabled = !counts.add || counts.conflicts > 0;
+  if (!plan) return;
+  const summary = counts.conflicts ? "Resolve the listed conflicts before importing."
+    : counts.add ? "Import adds these definitions to the library. Place them separately."
+      : "All of these definitions are already in this diagram.";
+  importStatus.textContent = refreshed ? `The destination changed. Review the refreshed preview. ${summary}` : summary;
+}
+
+function showImportChoice(refreshed = false) {
+  const state = importSession;
+  state.plan = null;
+  state.id = state.ids[importChoice.selectedIndex - 1];
+  const ports = byId("import-ports");
+  ports.hidden = true;
+  showImportPlan(null);
+  if (state.id === undefined) {
+    importStatus.textContent = state.ids.length ? "Choose a definition to preview." : "This file has no definitions.";
+    return;
+  }
+  const definition = state.source.definitions[state.id];
+  if (Array.isArray(definition?.inputs) && Array.isArray(definition?.outputs)) {
+    const list = (names) => names.filter(name => typeof name === "string").map(identifierLabel).join(", ") || "None";
+    ports.textContent = `Inputs · ${list(definition.inputs)}. Outputs · ${list(definition.outputs)}.`;
+    ports.hidden = false;
+  }
+  try {
+    state.plan = prepareDefinitionImport(state.source, state.id, draft.definitions, layouts, starterCatalog.sections);
+    showImportPlan(state.plan, refreshed);
+  } catch (error) {
+    importStatus.textContent = error.message;
+  }
+}
+
+function resetImportChoice() {
+  importChoice.replaceChildren(element("option", "Choose a definition"));
+  importChoice.disabled = true;
+  byId("import-ports").hidden = true;
+  showImportPlan(null);
+}
+
+function closeImport() {
+  importSession = null;
+  importDialog.close();
+  updateTools();
+  byId("import-definition").focus();
+}
+
+byId("import-definition").addEventListener("click", () => {
+  if (!draftControlsAvailable() || canvasPointers.size || wireDrag) return;
+  closePortActions();
+  pendingWire = null;
+  placement = null;
+  cancelInsertion();
+  importSession = { document: draft, request: 0, source: null, ids: [], plan: null };
+  importFile.value = "";
+  importStatus.textContent = "Choose a diagram file to preview its definitions.";
+  resetImportChoice();
+  importDialog.showModal();
+  updateTools();
+  importFile.focus();
+});
+byId("import-cancel").addEventListener("click", closeImport);
+importDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closeImport();
+});
+for (const control of [importDialog, byId("import-definition")]) {
+  control.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.repeat) event.preventDefault();
+  });
+}
+importFile.addEventListener("change", async () => {
+  const file = importFile.files[0];
+  const state = importSession;
+  if (!file || !state || !canEdit()) return;
+  const request = ++state.request;
+  const revision = draftRevision;
+  const current = () => importSession === state && state.request === request && state.document === draft
+    && draftRevision === revision && importDialog.open && canEdit();
+  state.plan = null;
+  state.ids = [];
+  state.source = null;
+  resetImportChoice();
+  importStatus.textContent = "Reading diagram…";
+  try {
+    const bytes = await file.arrayBuffer();
+    await starterCatalogReady;
+    if (!current()) return;
+    let text;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error("Choose a diagram encoded as valid UTF-8.");
+    }
+    state.source = readImportSource(text);
+    state.ids = entries(state.source.definitions).map(([id]) => id);
+    for (const id of state.ids) importChoice.append(element("option", identifierLabel(id) || '""'));
+    importChoice.disabled = !state.ids.length;
+    showImportChoice();
+    if (state.ids.length && document.activeElement === importFile) importChoice.focus();
+  } catch (error) {
+    if (current()) importStatus.textContent = error.message;
+  }
+});
+importChoice.addEventListener("change", () => showImportChoice());
+byId("import-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const state = importSession;
+  const shown = state?.plan;
+  if (state?.document !== draft || !canEdit() || !shown?.some(item => item.status === "add")
+      || byId("import-confirm").disabled) return;
+  showImportChoice();
+  const current = state.plan;
+  if (!current) return;
+  if (current.length !== shown.length || current.some(({ id, status, definition }, index) =>
+    id !== shown[index].id || status !== shown[index].status ||
+    (status === "add" && definition.library_section !== shown[index].definition.library_section))) {
+    showImportPlan(current, true);
+    return;
+  }
+  const before = beforeDraftEdit();
+  applyDefinitionImport(current, draft.definitions, layouts);
+  recordDraftEdit(before, "import definitions", { modelChanged: false, topologyChanged: false });
+  showLibrary(currentGraph().definitionId);
+  closeImport();
+  message(`Imported ${identifierLabel(state.id) || '""'} into the library.`);
 });
 
 function editDefinitionButton(id, definition) {
