@@ -54,7 +54,7 @@ pub struct BuiltIn {
     output_inputs: BTreeSet<String>,
     last_sample: Option<Sample>,
     delay_history: DelayHistory,
-    transfer: Option<TransferFunction>,
+    transfer: Option<Box<TransferFunction>>,
     sampled_signal: Option<Arc<Table>>,
 }
 
@@ -85,7 +85,7 @@ impl BuiltIn {
     }
 
     pub(crate) fn transfer_function(&self) -> Option<&TransferFunction> {
-        self.transfer.as_ref()
+        self.transfer.as_deref()
     }
 
     pub(crate) fn sampled_signal(&self) -> Option<&Arc<Table>> {
@@ -147,13 +147,13 @@ impl BuiltIn {
                 BlockError::new(format!("default transfer_function coefficients: {error}"))
             })?;
             defaults.check_states(&definition.initial_state)?;
-            Some(if instance.parameters.is_empty() {
+            Some(Box::new(if instance.parameters.is_empty() {
                 defaults
             } else {
                 TransferFunction::realize(&parameters).map_err(|error| {
                     BlockError::new(format!("effective transfer_function coefficients: {error}"))
                 })?
-            })
+            }))
         } else {
             None
         };

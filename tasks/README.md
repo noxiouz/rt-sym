@@ -47,6 +47,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0035 · Add the Sine generator block](0035-sine-generator-block.md)
 - [0036 · Add the Sampled Signal source](0036-sampled-signal-source.md)
 - [0037 · Demonstrate cascaded DC motor control](0037-cascaded-dc-motor-demo.md)
+- [0038 · Trim built-in storage and clean up a trace test](0038-trim-built-in-storage.md)
 
 ## Writing a task
 

@@ -602,7 +602,7 @@ fn query_samples_projects_exact_names_in_full_page_order() {
     let endpoint = server.wait_snapshot(&credentials, |snapshot| snapshot["mode"] == "paused");
     assert_eq!(endpoint["sample_count"], 7);
     let leaf = json!({"instance": ["left/axis", "inner.part", "integral"], "member": "y"});
-    let signals = vec![
+    let signals = [
         json!({"instance": ["right", "inner.part", "integral"], "member": "y"}),
         leaf.clone(),
         json!({"instance": ["left/axis", "inner.part"], "member": "position"}),
