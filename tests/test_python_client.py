@@ -104,6 +104,85 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_transfer_function_authoring_and_companion_response_with_both_solvers(self):
+        authored = Diagram()
+        authored.add_builtin("source", "constant", parameters={"value": 1})
+        authored.add_transfer_function("filter", numerator=[4, 14, 14], denominator=[2, 6, 4])
+        branch = Graph()
+        branch.add_instance("filter", "filter")
+        authored.add_subsystem("branch", branch, inputs={"u": [("filter", "u")]},
+                               outputs={"y": ("filter", "y")})
+        authored.root.add_instance("source", "source")
+        authored.root.add_instance("channel", "branch")
+        authored.root.connect(("source", "y"), ("channel", "u"))
+        standard = Diagram.load(ROOT / "tests" / "fixtures" / "transfer_function.json")
+        self.assertEqual(authored.to_dict(), standard.to_dict())
+        path = ("channel", "filter")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver, expected in [
+                ("euler", (0, 0.5, 2.5)),
+                ("rk4", (31 / 384, 89 / 384, 475 / 192)),
+            ]:
+                with self.subTest(solver=solver):
+                    run = client.create_run(authored, 0.5, solver=solver)
+                    finished = run.advance(1)
+                    self.assertEqual(finished.time, 0.5)
+                    for member, wanted in zip(("x0", "x1"), expected[:2]):
+                        self.assertAlmostEqual(finished.state(path, member), wanted, delta=1e-12)
+                    samples = run.observer().samples(signals=[(path, "y"), ("channel", "y")]).samples
+                    self.assertEqual([sample.time for sample in samples], [0, 0.5])
+                    self.assertEqual(samples[0].signal(path, "y"), 2)
+                    self.assertAlmostEqual(samples[1].signal(path, "y"), expected[2], delta=1e-12)
+                    self.assertEqual(samples[1].signal(path, "y"), samples[1].signal("channel", "y"))
+                    run.pause()
+                    before = run.snapshot()
+                    with self.assertRaisesRegex(ServerError, r'channel.*filter.*fixed for this run') as rejected:
+                        run.edit_parameter(path, "b2", 0)
+                    self.assertEqual(rejected.exception.status, 422)
+                    self.assertEqual(run.snapshot(), before)
+                    self.assertAlmostEqual(run.edit_parameter("source", "value", 2).signal(path, "y"),
+                                           expected[2] + 2, delta=1e-12)
+
+    def test_transfer_function_preserves_leading_zeros_and_numeric_state_indices(self):
+        authored = Diagram()
+        authored.add_builtin("source", "constant", parameters={"value": 7})
+        a = [1, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1]
+        b = [0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 2]
+        authored.add_transfer_function("filter", numerator=b, denominator=a, initial_state={"x2": 2, "x10": 5})
+        authored.root.add_instance("driver", "source")
+        authored.root.add_instance("filter", "filter")
+        authored.root.connect(("driver", "y"), ("filter", "u"))
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "transfer.json"
+            authored.save(path)
+            model = Diagram.load(path)
+        self.assertEqual(model.to_dict(), authored.to_dict())
+        parameters = model.to_dict()["definitions"]["filter"]["parameters"]
+        self.assertEqual([parameters[f"b{i}"] for i in range(11, -1, -1)], b)
+        self.assertEqual([parameters[f"a{i}"] for i in range(11, -1, -1)], a)
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(model, 0.125)
+            initial = run.snapshot()
+            self.assertEqual(initial.signal("filter", "y"), 13)
+            self.assertEqual(initial.state("filter", "x2"), 2)
+            self.assertEqual(initial.state("filter", "x10"), 5)
+            self.assertEqual(run.advance(1).state("filter", "x10"), 5 - 9 / 8)
+
+    def test_transfer_function_python_helper_rejects_invalid_lists_and_states(self):
+        model = Diagram()
+        for numerator, denominator, initial, error in [
+            ([], [1], None, "Numerator|numerator"),
+            ([1], [0, 1], None, "leading denominator"),
+            ([1, 0], [1], None, "degree"),
+            ([float("inf")], [1], None, "finite"),
+            ([1], [1, 1], {"x1": 3}, "undeclared initial state"),
+        ]:
+            with self.assertRaisesRegex(ValueError, error):
+                model.add_transfer_function("filter", numerator=numerator, denominator=denominator,
+                                            initial_state=initial)
+        self.assertEqual(model.to_dict()["definitions"], {})
+
     def test_unit_delay_paused_feedback_uses_the_accepted_input_and_restarts_fresh(self):
         model = Diagram.load(ROOT / "tests" / "fixtures" / "unit_delay_feedback.json")
         delay = ("memory", "lag")

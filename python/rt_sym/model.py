@@ -128,6 +128,47 @@ class Diagram:
             {"kind": "equation", "source": source},
         )
 
+    def add_transfer_function(
+        self,
+        name: str,
+        *,
+        numerator: Iterable[float],
+        denominator: Iterable[float],
+        initial_state: Optional[Mapping[str, float]] = None,
+    ) -> None:
+        """Add a scalar transfer function with coefficients in descending powers of s."""
+        def coefficients(label: str, values: Iterable[float]) -> list[float]:
+            values = list(values)
+            if not values:
+                raise ValueError(f"{label} must contain coefficients")
+            for index, number in enumerate(values):
+                try:
+                    finite = (isinstance(number, (int, float)) and not isinstance(number, bool)
+                              and math.isfinite(number))
+                except OverflowError:
+                    finite = False
+                if not finite:
+                    raise ValueError(f"{label} coefficient {index + 1} must be a finite number")
+            return values
+
+        a = coefficients("denominator", denominator)
+        b = coefficients("numerator", numerator)
+        if a[0] == 0:
+            raise ValueError("leading denominator coefficient must be nonzero")
+        order = len(a) - 1
+        if any(b[:max(0, len(b) - len(a))]):
+            raise ValueError("numerator degree exceeds denominator degree")
+        defaults = {f"x{index}": 0 for index in range(order)}
+        for state, value in (initial_state or {}).items():
+            if state not in defaults:
+                raise ValueError(f"undeclared initial state {state!r}")
+            coefficients(f"initial state {state!r}", [value])
+            defaults[state] = value
+        parameters = {f"a{index}": value for index, value in enumerate(reversed(a))}
+        parameters.update((f"b{index}", value) for index, value in enumerate(reversed(b)))
+        self.add_builtin(name, "transfer_function", inputs=("u",), parameters=parameters,
+                         initial_state=defaults)
+
     def add_subsystem(
         self,
         name: str,

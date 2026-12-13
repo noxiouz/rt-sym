@@ -292,6 +292,19 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
             }
             writeln!(source, "    {destination} = finite(sum)?;").unwrap();
         }
+        NumericOp::Linear(terms) => {
+            source.push_str("    let mut sum = 0.0_f64;\n");
+            for &(coefficient, operand) in terms {
+                writeln!(
+                    source,
+                    "    sum += {} * {};",
+                    literal(coefficient),
+                    read(operand)
+                )
+                .unwrap();
+            }
+            writeln!(source, "    {destination} = finite(sum)?;").unwrap();
+        }
         NumericOp::Differentiator { input, history } => {
             writeln!(source, "    let sample = sample_at(time, endpoint.signals[{input}], history[{history}])?;\n    {destination} = sample.output;\n    endpoint.history[{history}] = Some(sample);").unwrap();
         }

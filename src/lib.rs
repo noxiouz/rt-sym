@@ -6,6 +6,7 @@ pub mod diagram;
 pub mod equations;
 pub mod run;
 pub mod solver;
+mod transfer;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

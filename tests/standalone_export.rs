@@ -108,6 +108,52 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn native_transfer_function_matches_qualified_rust_states_and_outputs() {
+    let root = Scratch::new();
+    let document = Document::from_json(include_str!("fixtures/transfer_function.json")).unwrap();
+    let library = export_native(&document, root.0.join("export")).unwrap();
+    let samples = rows(&run_moved_artifact(
+        &root.0,
+        &library,
+        "tests/fixtures/native_transfer_function.c",
+        &[],
+    ));
+    assert_eq!(samples.len(), 4);
+    let path = ["channel", "filter"];
+    let expected = [
+        (&ForwardEuler as &dyn Stepper, [0.0, 0.5, 2.5]),
+        (
+            &RungeKutta4 as &dyn Stepper,
+            [31.0 / 384.0, 89.0 / 384.0, 475.0 / 192.0],
+        ),
+    ];
+    for (index, (stepper, oracle)) in expected.into_iter().enumerate() {
+        let mut diagram = CompiledDiagram::compile(&document).unwrap();
+        let snapshot = diagram.restart(0.0, &[0.0, 0.0]).unwrap();
+        let first = advance(&mut diagram, stepper, 0.0, &[0.0, 0.0], 0.5).unwrap();
+        assert_eq!(
+            samples[index * 2],
+            [0.0, 0.0, 0.0, snapshot.signals[&named(&path, "y")]]
+        );
+        let x0 = diagram.state_slot(&named(&path, "x0")).unwrap();
+        let x1 = diagram.state_slot(&named(&path, "x1")).unwrap();
+        let row = &samples[index * 2 + 1];
+        assert_eq!(
+            *row,
+            [
+                first.time,
+                first.state[x0],
+                first.state[x1],
+                first.snapshot.signals[&named(&path, "y")]
+            ]
+        );
+        for (&actual, wanted) in row[1..].iter().zip(oracle) {
+            assert!((actual - wanted).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
 fn native_unit_delay_preserves_held_trials_captures_and_retries_across_step_sizes() {
     for (mode, document, steps) in [
         (

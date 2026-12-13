@@ -270,6 +270,48 @@ fn uploaded_layout_round_trips_without_affecting_accepted_samples() {
 }
 
 #[test]
+fn validate_transfer_function_defaults_and_unexpanded_overrides_in_an_unfinished_draft() {
+    let server = Server::launch();
+    let path = "/v1/transfer-functions/validate";
+    let validate = |model: &Value, definition| {
+        server.request(
+            "POST",
+            path,
+            None,
+            Some(json!({"model": model, "definition": definition})),
+        )
+    };
+    let mut model: Value =
+        serde_json::from_str(include_str!("fixtures/transfer_function.json")).unwrap();
+    model["root"] = json!({"instances": {}, "connections": []});
+    assert_eq!(validate(&model, "filter"), (200, json!({"valid": true})));
+    assert_eq!(validate(&model, "source").0, 422);
+    assert_eq!(validate(&model, "missing").0, 422);
+    model["definitions"]["branch"]["graph"]["instances"]["filter"]["parameters"] = json!({"a2": 0});
+    let (status, error) = validate(&model, "filter");
+    assert_eq!(status, 422);
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains(r#"subsystem "branch", instance "filter": effective"#));
+    assert!(message.contains("leading denominator coefficient a2"));
+    model["definitions"]["branch"]["graph"]["instances"]["filter"]["parameters"] = json!({"a2": 3});
+    model["definitions"]["filter"]["parameters"]["a2"] = json!(0);
+    let (status, error) = validate(&model, "filter");
+    assert_eq!(status, 422);
+    assert!(error["error"]
+        .as_str()
+        .unwrap()
+        .contains("default transfer_function coefficients"));
+    model["definitions"]["filter"]["parameters"]["a2"] = json!(2);
+    assert_eq!(validate(&model, "filter"), (200, json!({"valid": true})));
+    for body in [
+        json!([model, "filter"]),
+        json!({"model": model, "definition": 1}),
+    ] {
+        assert_eq!(server.request("POST", path, None, Some(body)).0, 422);
+    }
+}
+
+#[test]
 fn validate_equations_in_an_unfinished_draft_with_rust_diagnostics() {
     let server = Server::launch();
     let path = "/v1/equations/validate";

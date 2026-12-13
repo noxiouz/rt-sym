@@ -1,10 +1,12 @@
 import {
-  availableName, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
+  availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
+  isTransferFunction,
   layoutMargin, maxLayoutCoordinate, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
   restoreLayouts, saveLayout, scopeDefinition,
   setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
+import { transferEditor } from "./transfer.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 
 const byId = (id) => document.getElementById(id);
@@ -19,6 +21,8 @@ const library = byId("block-library");
 const svgNamespace = "http://www.w3.org/2000/svg";
 const history = new DraftHistory();
 const equationDialog = byId("equation-dialog");
+const transferDialog = byId("transfer-dialog");
+const definitionDialogOpen = () => equationDialog.open || transferDialog.open;
 
 let draft = emptyDocument();
 let draftRevision = 0;
@@ -45,11 +49,19 @@ const equations = equationEditor({
   draftState: () => ({ model: draft, revision: draftRevision }),
   validate: (model, definition, signal) =>
     request("/v1/equations/validate", "POST", { model, definition }, undefined, signal),
-  apply: applyEquation,
+  apply: applyDefinition,
+  updateControls: updateTools,
+});
+const transfers = transferEditor({
+  canEdit,
+  draftState: () => ({ model: draft, revision: draftRevision }),
+  validate: (model, definition, signal) =>
+    request("/v1/transfer-functions/validate", "POST", { model, definition }, undefined, signal),
+  apply: applyDefinition,
   updateControls: updateTools,
 });
 
-byId("new-equation").addEventListener("click", (event) => openEquation(event.currentTarget));
+byId("new-equation").addEventListener("click", (event) => openDefinition(equations, event.currentTarget));
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -138,7 +150,7 @@ function recordDraftEdit(state, label, modelChanged = true, path = scope) {
 }
 
 function draftControlsAvailable() {
-  return canEdit() && !equationDialog.open && blockDrag === null && marquee === null;
+  return canEdit() && !definitionDialogOpen() && blockDrag === null && marquee === null;
 }
 
 function updateHistoryControls() {
@@ -187,7 +199,7 @@ byId("open-file").addEventListener("change", async (event) => {
   const original = draft;
   const revision = draftRevision;
   const request = ++openRequest;
-  const current = () => canEdit() && !equationDialog.open && request === openRequest
+  const current = () => canEdit() && !definitionDialogOpen() && request === openRequest
     && draft === original && draftRevision === revision;
   try {
     const text = await file.text();
@@ -257,33 +269,35 @@ function showLibrary(definitionId) {
     .filter(([id]) => !wouldRecurse(draft.definitions, id, definitionId))
     .map(([id, definition]) => {
       const placement = libraryButton("definition", id, definition);
-      if (definition.kind !== "equation") return placement;
+      if (definition.kind !== "equation" && !isTransferFunction(definition)) return placement;
       const entry = element("div", undefined, "equation-library-entry");
-      entry.append(placement, editEquationButton(id));
+      entry.append(placement, editDefinitionButton(id, definition));
       return entry;
     }));
   byId("saved-group").hidden = !saved.childElementCount;
 }
 
-function editEquationButton(id) {
-  const edit = button("Edit definition", (event) => openEquation(event.currentTarget, id));
+function editDefinitionButton(id, definition) {
+  const transfer = isTransferFunction(definition);
+  const editor = transfer ? transfers : equations;
+  const edit = button("Edit definition", (event) => openDefinition(editor, event.currentTarget, id));
   edit.disabled = !canEdit();
-  edit.dataset.equationId = id;
+  edit.dataset[transfer ? "transferId" : "equationId"] = id;
   edit.setAttribute("aria-label", `Edit definition ${identifierLabel(id)}`);
   edit.setAttribute("aria-haspopup", "dialog");
   return edit;
 }
 
-function openEquation(origin, id) {
-  if (!canEdit()) return;
+function openDefinition(editor, origin, id) {
+  if (!canEdit() || definitionDialogOpen()) return;
   cancelBlockDrag();
   cancelMarquee();
-  equations.open(origin, id);
+  editor.open(origin, id);
 }
 
-function applyEquation(id, definition, origin) {
+function applyDefinition(id, definition, origin) {
   const previous = Object.hasOwn(draft.definitions, id) ? draft.definitions[id] : null;
-  if (previous && sameEquation(previous, definition)) {
+  if (previous && sameDefinition(previous, definition)) {
     message(`Definition ${identifierLabel(id)} is unchanged.`);
     return origin;
   }
@@ -294,20 +308,24 @@ function applyEquation(id, definition, origin) {
   pendingWire = null;
   wireDrag = null;
   scopePress = null;
-  recordDraftEdit(before, previous ? "edit equation definition" : "create equation definition");
+  const transfer = isTransferFunction(definition);
+  const label = transfer ? "Transfer Function" : "equation definition";
+  const newButton = transfer ? "new-transfer" : "new-equation";
+  recordDraftEdit(before, `${previous ? "edit" : "create"} ${label}`);
   render();
   message(`Saved definition ${identifierLabel(id)}.`);
-  if (origin.id === "new-equation") {
+  if (origin.id === newButton) {
     return [...byId("saved-blocks").querySelectorAll("[data-key]")].find((control) =>
       control.dataset.key === id) ?? origin;
   }
   const parent = fromInspector ? inspector : byId("saved-blocks");
-  return [...parent.querySelectorAll("[data-equation-id]")].find((control) =>
-    control.dataset.equationId === id) ?? byId("new-equation");
+  return [...parent.querySelectorAll(transfer ? "[data-transfer-id]" : "[data-equation-id]")]
+    .find((control) => control.dataset[transfer ? "transferId" : "equationId"] === id) ?? byId(newButton);
 }
 
-function sameEquation(previous, definition) {
-  return previous.source === definition.source
+function sameDefinition(previous, definition) {
+  return previous.kind === definition.kind && previous.operation === definition.operation
+    && previous.source === definition.source
     && ["inputs", "outputs"].every((key) => samePath(previous[key], definition[key]))
     && ["parameters", "initial_state"].every((key) => {
       const before = previous[key];
@@ -346,7 +364,7 @@ function placeAt(position) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (equationDialog.open || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (definitionDialogOpen() || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
   const target = event.target;
   const textControl = target instanceof HTMLElement && (target.isContentEditable ||
     target.matches("textarea, select, input:not([type=checkbox]):not([type=radio])"));
@@ -864,6 +882,7 @@ const blockMarks = new Map([
   ["dead_zone", { path: "M2 18L8 11H16L22 4", label: "Dead Zone" }],
   ["transport_delay", { path: "M2 10H5V3H11V10H15M8 21H11V14H17V21H22", label: "Transport Delay" }],
   ["unit_delay", { text: "z⁻¹", label: "Unit Delay" }],
+  ["transfer_function", { fraction: true, label: "Transfer Function" }],
   ["integrator", { text: "∫" }],
   ["differentiator", { text: "d/dt", compact: true }],
 ]);
@@ -872,7 +891,14 @@ function blockIcon(definition) {
   const mark = definition.kind === "built_in" && blockMarks.get(definition.operation);
   if (!mark) return null;
   const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
-  if (mark.path) icon.append(svg("path", { d: mark.path }));
+  if (mark.fraction) {
+    icon.append(svg("path", { d: "M5 11H19" }));
+    for (const [letter, y] of [["N", 8], ["D", 21]]) {
+      const text = svg("text", { x: 12, y, class: "compact" });
+      text.textContent = letter;
+      icon.append(text);
+    }
+  } else if (mark.path) icon.append(svg("path", { d: mark.path }));
   else {
     const text = svg("text", { x: 12, y: 15, class: mark.compact ? "compact" : "" });
     text.textContent = mark.text;
@@ -1076,8 +1102,7 @@ function numberField(parent, path, name, start, placeholder, change) {
   return field;
 }
 
-function draftFields(title, table, overrides, optional, description) {
-  const fields = entries(table);
+function draftFields(title, table, overrides, optional, description, fields = entries(table)) {
   if (!fields.length) return;
   inspector.append(element("h3", title), element("p", description));
   for (const [name, value] of fields) {
@@ -1247,6 +1272,10 @@ function renderInspector() {
   const instance = graph.instances[chosen];
   const definition = draft.definitions[instance.definition];
   const path = [...scope, chosen];
+  const transfer = isTransferFunction(definition);
+  const parameters = transfer
+    ? ["b", "a"].flatMap((prefix) => coefficientEntries(definition.parameters, prefix))
+    : entries(definition.parameters);
   inspector.append(element("h3", namePath(path)), element("p", `Definition ${instance.definition}`));
   if (definition.kind === "subsystem") {
     inspector.append(button("Open subsystem", () => setScope(path)));
@@ -1257,13 +1286,13 @@ function renderInspector() {
     inspector.append(element("h3", "Live block values"), live);
     updateSelectedLive();
     if (definition.kind !== "subsystem" && Object.keys(definition.parameters).length) {
-      const fixed = definition.kind === "built_in"
-        && ["transport_delay", "unit_delay"].includes(definition.operation);
+      const fixed = transfer || (definition.kind === "built_in"
+        && ["transport_delay", "unit_delay"].includes(definition.operation));
       const help = fixed
         ? "Return to the draft and create a new run to change these values."
         : "Pause to edit this instance.";
       inspector.append(element("h3", "Runtime parameters"), element("p", help));
-      for (const [name, value] of entries(definition.parameters)) {
+      for (const [name, value] of parameters) {
         const effectiveDraft = Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value;
         if (fixed) {
           numberField(inspector, "Runtime parameter", name, effectiveDraft);
@@ -1301,12 +1330,13 @@ function renderInspector() {
     }
     return;
   }
-  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.");
+  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters);
   draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, "Leave blank to use the definition default.");
   if (definition.kind === "equation") {
-    inspector.append(editEquationButton(instance.definition));
+    inspector.append(editDefinitionButton(instance.definition, definition));
   } else {
-    draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.");
+    if (transfer) inspector.append(editDefinitionButton(instance.definition, definition));
+    else draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.");
     draftFields("Definition initial state", definition.initial_state, definition.initial_state, false, "Applies to instances without overrides.");
   }
 }
@@ -1492,5 +1522,10 @@ new ResizeObserver(() => {
 
 byId("starter-blocks").append(...Object.entries({ ...starters, scope: scopeDefinition(2) })
   .map(([key, definition]) => libraryButton("starter", key, definition)));
+const newTransfer = button(undefined, (event) => openDefinition(transfers, event.currentTarget));
+newTransfer.id = "new-transfer";
+newTransfer.setAttribute("aria-haspopup", "dialog");
+newTransfer.append(blockIcon({ kind: "built_in", operation: "transfer_function" }), element("span", "Transfer Function"));
+byId("starter-blocks").append(newTransfer);
 render();
 updateRunControls();

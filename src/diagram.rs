@@ -110,6 +110,13 @@ impl Executable {
         }
     }
 
+    fn transfer_function(&self) -> Option<&crate::transfer::TransferFunction> {
+        match self {
+            Self::BuiltIn(block) => block.transfer_function(),
+            Self::Equation(_) => None,
+        }
+    }
+
     fn parameters(&self) -> &Values {
         match self {
             Self::BuiltIn(block) => block.resolved_operation().1,
@@ -457,6 +464,7 @@ impl Compiler<'_> {
                     Operation::SignedSum => ParameterRule::Signs,
                     Operation::TransportDelay => ParameterRule::Fixed("transport_delay"),
                     Operation::UnitDelay => ParameterRule::Fixed("unit_delay"),
+                    Operation::TransferFunction => ParameterRule::Fixed("transfer_function"),
                     operation => match operation.ordered_limits_name() {
                         Some(operation) => ParameterRule::OrderedLimits {
                             operation,
@@ -610,13 +618,18 @@ impl Compiler<'_> {
         };
         let leaf = self.leaves.len();
         let mut states = BTreeMap::new();
-        for (name, &initial) in block.initial_state() {
+        let initial_state = block.initial_state();
+        let add_state = |name: &String| {
             let slot = self.initial_state.len();
-            self.initial_state.push(initial);
+            self.initial_state.push(initial_state[name]);
             self.names
                 .states
                 .insert(Arc::new(qualify(path, name)), slot);
             states.insert(name.clone(), slot);
+        };
+        match block.transfer_function() {
+            Some(transfer) => transfer.states.iter().for_each(add_state),
+            None => initial_state.keys().for_each(add_state),
         }
         self.leaves.push(Leaf {
             path: path.to_vec(),

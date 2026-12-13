@@ -54,6 +54,7 @@ An executable version-1 built-in definition names one of the operations below. E
 | `differentiator` | `u` | None | None | Backward difference over accepted samples |
 | `transport_delay` | `u` | `delay`, `initial` | None | Interpolate accepted inputs at model time `t - delay` |
 | `unit_delay` | `u` | `initial` | None | Input at the previous accepted step, or `initial` at startup |
+| `transfer_function` | `u` | Indexed denominator `a` and numerator `b` coefficients | `x0` through `x(n-1)` for denominator degree `n` | Continuous scalar response to `B(s)/A(s)` |
 | `scope` | One or more named inputs, each of which can be left unwired | None | None | None |
 
 The signed sum, gain, saturation, dead zone, and differentiator declare their current-input dependencies for `y`. An integrator's output is available from the caller's state snapshot before its input is available for the derivative. Executable resolution checks the operation and its required declarations. Version-1 JSON structurally preserves other built-in operation identifiers.
@@ -71,6 +72,12 @@ Create and edit reusable equation definitions from the browser's Block library. 
 Expressions use input, parameter, and state names, finite decimal literals with optional exponents, parentheses, unary signs, and the binary operators `+`, `-`, `*`, and `/`. Multiplication and division take precedence over addition and subtraction. Operators of equal precedence associate to the left. The parser bounds nesting of unary signs and parentheses. Input, parameter, and state names must be distinct. An output can share a state name, as in `q = q`, where the right side reads the state.
 
 Compilation resolves names and records the current inputs used by each output. Instances share the compiled expressions and resolve their own parameters and initial state. An output that uses only state and parameters is available before inputs used by other outputs or derivatives.
+
+### Transfer Function
+
+Enter real numerator and denominator coefficients in descending powers of `s`, for example numerator `[1]` and denominator `[1, 1]` for `1/(s + 1)`. The denominator must have a nonzero leading coefficient. The numerator can be zero or have degree up to the denominator's degree. The version-1 definition stores the entered coefficients as scalar parameters indexed by exponent, such as `a1 = 1`, `a0 = 1` and `b0 = 1` in this example. [Transfer Function block](../tasks/0032-transfer-function-block.md)
+
+Compilation realizes the effective coefficients as first-order state equations, with `n` states for denominator degree `n` and zero initial values by default. Each instance can override declared coefficients and initial values in the draft. A strictly proper output reads only state, and an effective equal-degree numerator contributes a direct input term. Coefficients are fixed for a run.
 
 ### Differentiator
 

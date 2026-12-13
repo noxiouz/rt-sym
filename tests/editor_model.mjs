@@ -1,15 +1,56 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
+  coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
   maxLayoutCoordinate, preparePaste, readDocument,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, wire, wirePath,
+  restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
+import { coefficientList } from "../src/bin/server/editor/transfer.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("Transfer Function forms preserve numeric exponents, leading zeros and retained state defaults", () => {
+  const a = [1, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1];
+  const b = [0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 2];
+  const filter = transferDefinition(b, a, {x2: 2, x10: 5, x12: 7});
+  assert.deepEqual(filter.inputs, ["u"]);
+  assert.deepEqual(filter.outputs, ["y"]);
+  assert.deepEqual(coefficientEntries(filter.parameters, "a").map(([, value]) => value), a);
+  assert.deepEqual(coefficientEntries(filter.parameters, "b").map(([, value]) => value), b);
+  assert.equal(filter.initial_state.x2, 2);
+  assert.equal(filter.initial_state.x10, 5);
+  assert.equal(filter.initial_state.x9, 0);
+  assert(!Object.hasOwn(filter.initial_state, "x12"));
+  assert.deepEqual(transferDefinition(b, [1, 1], filter.initial_state).initial_state, {x0: 0});
+  assert.deepEqual(coefficientList("[ 0, -2, 1e-310 ]", "Numerator"), [0, -2, 1e-310]);
+  for (const malformed of ["", "1,,2", "[1,]", "0x1", "1e-999", "1e999"]) {
+    assert.throws(() => coefficientList(malformed, "Numerator"), /Numerator/);
+  }
+});
+
+test("opening malformed Transfer Function declarations never renumbers their powers or drops states", () => {
+  const model = emptyDocument();
+  const filter = transferDefinition([0, 1, 4], [2, 6, 4], {x0: -2, x1: 1});
+  model.definitions.filter = filter;
+  assert.deepEqual(readDocument(JSON.stringify(model)).definitions.filter, filter);
+  const invalidNumber = structuredClone(model);
+  invalidNumber.definitions.filter.parameters.a2 = 0;
+  assert.deepEqual(readDocument(JSON.stringify(invalidNumber)), invalidNumber);
+  for (const [change, message] of [
+    [(edit) => { delete edit.parameters.a1; }, /contiguous/],
+    [(edit) => { delete edit.parameters.b1; }, /contiguous/],
+    [(edit) => { edit.parameters.b01 = 1; }, /contiguous/],
+    [(edit) => { delete edit.initial_state.x1; }, /continuous states/],
+    [(edit) => { edit.inputs = ["u", "u"]; }, /input u and output y/],
+  ]) {
+    const invalid = structuredClone(model);
+    change(invalid.definitions.filter);
+    assert.throws(() => readDocument(JSON.stringify(invalid)), message);
+  }
+});
 
 test("Unit Delay starter round-trips one input, one output, and a per-instance initial value", () => {
   assert.deepEqual(starters.unit_delay, {

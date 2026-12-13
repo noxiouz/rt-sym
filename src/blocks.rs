@@ -1,6 +1,7 @@
 //! Scalar block evaluation for the pilot.
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
+use crate::transfer::{evaluate_terms, TransferFunction};
 use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -49,6 +50,7 @@ pub struct BuiltIn {
     output_inputs: BTreeSet<String>,
     last_sample: Option<Sample>,
     delay_history: DelayHistory,
+    transfer: Option<TransferFunction>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +63,7 @@ pub(crate) enum Operation {
     DeadZone,
     TransportDelay,
     UnitDelay,
+    TransferFunction,
     Integrator,
     Differentiator,
     Scope,
@@ -69,6 +72,10 @@ pub(crate) enum Operation {
 impl BuiltIn {
     pub(crate) fn resolved_operation(&self) -> (Operation, &Values) {
         (self.operation, &self.parameters)
+    }
+
+    pub(crate) fn transfer_function(&self) -> Option<&TransferFunction> {
+        self.transfer.as_ref()
     }
 
     /// Resolve the instance's definition and apply its overrides.
@@ -92,6 +99,7 @@ impl BuiltIn {
             "dead_zone" => Operation::DeadZone,
             "transport_delay" => Operation::TransportDelay,
             "unit_delay" => Operation::UnitDelay,
+            "transfer_function" => Operation::TransferFunction,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
             "scope" => Operation::Scope,
@@ -115,6 +123,21 @@ impl BuiltIn {
             &definition.initial_state,
             &instance.initial_state,
         )?;
+        let transfer = if matches!(kind, Operation::TransferFunction) {
+            let defaults = TransferFunction::realize(&definition.parameters).map_err(|error| {
+                BlockError::new(format!("default transfer_function coefficients: {error}"))
+            })?;
+            defaults.check_states(&definition.initial_state)?;
+            Some(if instance.parameters.is_empty() {
+                defaults
+            } else {
+                TransferFunction::realize(&parameters).map_err(|error| {
+                    BlockError::new(format!("effective transfer_function coefficients: {error}"))
+                })?
+            })
+        } else {
+            None
+        };
         match kind {
             Operation::SignedSum => {
                 validate_signs(&definition.parameters)?;
@@ -141,6 +164,11 @@ impl BuiltIn {
             | Operation::Saturation
             | Operation::DeadZone
             | Operation::Differentiator => definition.inputs.clone(),
+            Operation::TransferFunction
+                if transfer.as_ref().is_some_and(|block| block.direct != 0.0) =>
+            {
+                definition.inputs.clone()
+            }
             _ => BTreeSet::new(),
         };
         Ok(Self {
@@ -150,6 +178,7 @@ impl BuiltIn {
             output_inputs,
             last_sample: None,
             delay_history: DelayHistory::default(),
+            transfer,
         })
     }
 
@@ -203,7 +232,11 @@ impl BuiltIn {
     }
 
     pub(crate) fn derivative_input(&self) -> Option<&'static str> {
-        matches!(self.operation, Operation::Integrator).then_some("u")
+        matches!(
+            self.operation,
+            Operation::Integrator | Operation::TransferFunction
+        )
+        .then_some("u")
     }
 
     fn delay_output(&self, time: f64) -> Result<f64, BlockError> {
@@ -325,6 +358,13 @@ impl BlockEvaluator for BuiltIn {
             Operation::UnitDelay => {
                 self.unit_delay_output(finite_time(values.time)?, self.last_sample)?
             }
+            Operation::TransferFunction => evaluate_terms(
+                self.transfer
+                    .as_ref()
+                    .expect("resolved transfer function")
+                    .output_terms(),
+                values,
+            )?,
             Operation::Integrator => value(values.state, "state", "x")?,
             Operation::Differentiator => {
                 self.stage_sample(values, false)?
@@ -338,6 +378,13 @@ impl BlockEvaluator for BuiltIn {
     fn derivative(&self, state: &str, values: &Evaluation<'_>) -> Result<f64, BlockError> {
         match self.operation {
             Operation::Integrator if state == "x" => value(values.inputs, "input", "u"),
+            Operation::TransferFunction => evaluate_terms(
+                self.transfer
+                    .as_ref()
+                    .expect("resolved transfer function")
+                    .derivative_terms(state)?,
+                values,
+            ),
             _ => Err(error(format_args!("unknown continuous state {state:?}"))),
         }
     }
@@ -361,6 +408,7 @@ impl Operation {
             Self::Saturation | Self::DeadZone => (&["u"], &["lower", "upper"], &[]),
             Self::TransportDelay => (&["u"], &["delay", "initial"], &[]),
             Self::UnitDelay => (&["u"], &["initial"], &[]),
+            Self::TransferFunction => (&["u"], &[], &[]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
             Self::Scope => (&[], &[], &[]),
@@ -371,6 +419,9 @@ impl Operation {
             &["y"]
         };
         check_names(name, "outputs", definition.outputs.iter(), outputs)?;
+        if matches!(self, Self::TransferFunction) {
+            return check_names(name, "inputs", definition.inputs.iter(), inputs);
+        }
         check_names(
             name,
             "continuous states",
@@ -396,6 +447,53 @@ impl Operation {
         }
         Ok(())
     }
+}
+
+/// Validate a Transfer Function definition and the overrides on all its declared
+/// instances. This check accepts an unfinished graph without requiring drivers.
+pub fn validate_transfer_function(document: &Document, id: &str) -> Result<(), BlockError> {
+    let definition = document
+        .definitions
+        .get(id)
+        .ok_or_else(|| BlockError::new(format!("unknown definition {id:?}")))?;
+    if !matches!(&definition.kind, DefinitionKind::BuiltIn { operation } if operation == "transfer_function")
+    {
+        return Err(BlockError::new(format!(
+            "definition {id:?} is not a transfer_function"
+        )));
+    }
+    BuiltIn::resolve(
+        document,
+        &Instance {
+            definition: id.into(),
+            parameters: Values::new(),
+            initial_state: Values::new(),
+        },
+    )
+    .map_err(|error| BlockError::new(format!("definition {id:?}: {error}")))?;
+
+    let graphs =
+        std::iter::once((None, &document.root)).chain(document.definitions.iter().filter_map(
+            |(name, definition)| match &definition.kind {
+                DefinitionKind::Subsystem { graph, .. } => Some((Some(name), graph)),
+                _ => None,
+            },
+        ));
+    for (subsystem, graph) in graphs {
+        for (name, instance) in &graph.instances {
+            if instance.definition != id
+                || (instance.parameters.is_empty() && instance.initial_state.is_empty())
+            {
+                continue;
+            }
+            BuiltIn::resolve(document, instance).map_err(|error| {
+                let scope =
+                    subsystem.map_or_else(|| "root graph".into(), |id| format!("subsystem {id:?}"));
+                BlockError::new(format!("{scope}, instance {name:?}: {error}"))
+            })?;
+        }
+    }
+    Ok(())
 }
 
 fn check_names<'a>(

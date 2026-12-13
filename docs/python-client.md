@@ -75,6 +75,8 @@ Add a Transport Delay definition with `diagram.add_builtin("lag", "transport_del
 
 Add a Unit Delay definition with `diagram.add_builtin("previous", "unit_delay", inputs=["u"], parameters={"initial": 0})`. Wire `u` and read `y`. The finite `initial` value is the output at startup and restart. Each later accepted sample outputs the input captured at the preceding sample. You can set `initial` on the definition or as an instance override.
 
+Add a Transfer Function definition with `diagram.add_transfer_function("filter", numerator=[1], denominator=[1, 1])`. The lists are in descending powers of `s` and keep leading numerator zeros. Wire `u` and read `y`. The denominator starts with a nonzero coefficient, and the effective numerator degree must be at most the denominator degree. The saved parameters use the exponent in their names. In this example, `b0 = 1`, `a1 = 1`, and `a0 = 1`. You can use those names in instance coefficient overrides. The denominator degree determines the number of companion states. To supply a nonzero definition default, pass `initial_state={"x0": 2}`. At run creation the server checks that both the default and effective coefficients can be represented in the companion realization.
+
 ## Control and observe a run
 
 ```python
@@ -105,6 +107,10 @@ When editing a Saturation or Dead Zone limit, the server checks the proposed val
 Transport Delay's `delay` and `initial` are fixed at run creation. To change them, edit the diagram and create a new run. If you edit an upstream parameter while paused, the changed input enters the delay history at the next accepted step. Restart clears the history and captures the upstream input at time zero using the current parameter values.
 
 Unit Delay's `initial` is also fixed at creation. A paused upstream edit preserves the input already captured at that timestamp. The next accepted endpoint captures its input using the edited upstream parameters. Restart restores the initial output and captures a fresh input at time zero.
+
+Transfer Function coefficients stay fixed for the run. To change them, edit the diagram and create another run. Paused upstream edits still use the ordinary runtime parameter workflow.
+
+The realization accepts exact cancellation and rejects a nonzero normalized or output coefficient that rounds to zero.
 
 `run.observer()` returns a read-only handle. To attach from another process or transport, share its `run_id` and `credential` and call `other_client.observer(run_id, credential)`. Use `client.controller(run_id, credential)` to reconnect with an existing controller credential. The server enforces the credential's role. `observer.model()` returns the uploaded diagram, including its original configuration.
 

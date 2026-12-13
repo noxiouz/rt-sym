@@ -110,7 +110,7 @@ label { font-size: .84rem; font-weight: 600; }
 .equation-library-entry button:last-child { flex: none; border-radius: 0 6px 6px 0; border-left: 0; color: var(--accent); }
 .equation-library-entry button:focus-visible { position: relative; z-index: 1; }
 
-#equation-dialog {
+#equation-dialog, #transfer-dialog {
   width: min(920px, calc(100% - 24px));
   max-width: none;
   max-height: min(90dvh, 820px);
@@ -122,8 +122,9 @@ label { font-size: .84rem; font-weight: 600; }
   color: var(--ink);
   box-shadow: 0 18px 52px #18363540;
 }
-#equation-dialog::backdrop { background: #14292e75; }
-#equation-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: min(90dvh, 820px); }
+#transfer-dialog { width: min(480px, calc(100% - 24px)); }
+:is(#equation-dialog, #transfer-dialog)::backdrop { background: #14292e75; }
+#equation-form, #transfer-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: min(90dvh, 820px); }
 .equation-header { padding: 18px 21px 13px; border-bottom: 1px solid var(--edge); }
 .equation-header h2 { font-size: 1.24rem; }
 .equation-header p { margin-top: 4px; color: var(--muted); font-size: .84rem; }
@@ -161,15 +162,17 @@ label { font-size: .84rem; font-weight: 600; }
 .equation-example { color: var(--muted); font-size: .82rem; }
 .equation-example pre { margin: 5px 0 0; padding: 7px 9px; background: #edf4f3; border-radius: 6px; color: var(--ink); }
 .equation-footer { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 7px; border-top: 1px solid var(--edge); padding: 12px 21px; }
-#equation-status { min-width: 0; max-height: 5.5rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); font-size: .83rem; }
-#equation-status[data-error] { color: #a73727; }
-#equation-form [aria-invalid="true"] { border-color: #a73727; }
+#equation-status, #transfer-status { min-width: 0; max-height: 5.5rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); font-size: .83rem; }
+:is(#equation-status, #transfer-status)[data-error] { color: #a73727; }
+:is(#equation-form, #transfer-form) [aria-invalid="true"] { border-color: #a73727; }
+.transfer-fields { display: grid; gap: 11px; }
+.transfer-fields input:not(#transfer-id) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 @media (max-width: 640px) {
   .equation-grid { grid-template-columns: minmax(0, 1fr); gap: 15px; }
   .equation-header, .equation-scroll, .equation-footer { padding-inline: 12px; }
-  #equation-status { grid-column: 1 / -1; }
-  #equation-status:empty { display: none; }
-  #equation-cancel { grid-column: 2; }
+  #equation-status, #transfer-status { grid-column: 1 / -1; }
+  :is(#equation-status, #transfer-status):empty { display: none; }
+  #equation-cancel, #transfer-cancel { grid-column: 2; }
 }
 @media (min-width: 641px) {
   .equation-declarations fieldset { padding-block: 4px 7px; }

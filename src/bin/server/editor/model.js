@@ -39,6 +39,29 @@ export function availableName(table, base) {
 const builtin = (operation, inputs, parameters, initial_state = {}) =>
   ({ kind: "built_in", operation, inputs, outputs: ["y"], parameters, initial_state });
 
+export const isTransferFunction = (definition) =>
+  definition?.kind === "built_in" && definition.operation === "transfer_function";
+
+export function coefficientEntries(parameters, prefix) {
+  return Object.entries(parameters)
+    .filter(([name]) => name.startsWith(prefix) && /^(0|[1-9][0-9]*)$/.test(name.slice(1)))
+    .sort(([a], [b]) => Number(b.slice(1)) - Number(a.slice(1)));
+}
+
+export function transferDefinition(numerator, denominator, prior = {}) {
+  const parameters = {};
+  for (const [prefix, coefficients] of [["b", numerator], ["a", denominator]]) {
+    coefficients.forEach((value, index) => {
+      parameters[prefix + (coefficients.length - 1 - index)] = value;
+    });
+  }
+  const initial = Object.fromEntries(denominator.slice(1).map((_, index) => {
+    const state = `x${index}`;
+    return [state, prior[state] ?? 0];
+  }));
+  return builtin("transfer_function", ["u"], parameters, initial);
+}
+
 export const starters = {
   constant: builtin("constant", [], { value: 1 }),
   step: builtin("step", [], { time: 0, before: 0, after: 1 }),
@@ -275,6 +298,28 @@ export function readDocument(text) {
     if ((definition.kind === "built_in" && typeof definition.operation !== "string") ||
         (definition.kind === "equation" && typeof definition.source !== "string")) {
       throw new Error(`Invalid source for definition ${JSON.stringify(id)}.`);
+    }
+    if (isTransferFunction(definition)) {
+      const where = `Transfer Function ${identifierLabel(id)}`;
+      const a = coefficientEntries(definition.parameters, "a");
+      const b = coefficientEntries(definition.parameters, "b");
+      const contiguous = (prefix, list) => list.length > 0
+        && list.every(([key], index) => key === prefix + (list.length - 1 - index));
+      if (!contiguous("a", a) || !contiguous("b", b) ||
+          a.length + b.length !== Object.keys(definition.parameters).length) {
+        throw new Error(`${where} requires contiguous a0, a1, … and b0, b1, … coefficients.`);
+      }
+      if (definition.inputs.length !== 1 || definition.inputs[0] !== "u" ||
+          definition.outputs.length !== 1 || definition.outputs[0] !== "y") {
+        throw new Error(`${where} requires input u and output y.`);
+      }
+      const states = definition.initial_state;
+      if (Object.keys(states).length !== a.length - 1 ||
+          a.slice(1).some((_, index) => !owns(states, `x${index}`))) {
+        throw new Error(a.length === 1
+          ? `${where} has order zero and must have no continuous states.`
+          : `${where} requires the continuous states x0 through x${a.length - 2}.`);
+      }
     }
   }
   function graphShape(graph, label) {

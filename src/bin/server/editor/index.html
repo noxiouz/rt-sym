@@ -154,5 +154,38 @@ y = x</code></pre>
       </footer>
     </form>
   </dialog>
+  <dialog id="transfer-dialog" aria-labelledby="transfer-title">
+    <form id="transfer-form" method="dialog" novalidate>
+      <header class="equation-header">
+        <h2 id="transfer-title">New Transfer Function</h2>
+        <p id="transfer-shared" hidden>Changes apply to all instances of this definition.</p>
+      </header>
+      <div class="equation-scroll transfer-fields">
+        <label class="equation-id">
+          Definition ID
+          <input type="text" id="transfer-id" spellcheck="false" autocomplete="off" autocapitalize="off">
+        </label>
+        <label class="equation-id">
+          Numerator coefficients
+          <input type="text" id="transfer-numerator" spellcheck="false" autocomplete="off"
+                 autocapitalize="off" aria-describedby="transfer-order">
+        </label>
+        <label class="equation-id">
+          Denominator coefficients
+          <input type="text" id="transfer-denominator" spellcheck="false" autocomplete="off"
+                 autocapitalize="off" aria-describedby="transfer-order">
+        </label>
+        <p class="equation-example" id="transfer-order">
+          Use commas and descending powers of <var>s</var>.<br>
+          For 1/(<var>s</var> + 1), enter <code>[1]</code> and <code>[1, 1]</code>.
+        </p>
+      </div>
+      <footer class="equation-footer">
+        <p id="transfer-status" role="status"></p>
+        <button type="button" id="transfer-cancel">Cancel</button>
+        <button type="submit" class="primary" id="transfer-save">Save definition</button>
+      </footer>
+    </form>
+  </dialog>
 </body>
 </html>

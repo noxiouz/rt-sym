@@ -5,7 +5,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use rt_sym::blocks::BlockError;
+use rt_sym::blocks::{validate_transfer_function, BlockError};
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, SlotNames};
 use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
@@ -44,6 +44,7 @@ fn router() -> Router {
         .merge(observer::routes())
         .merge(editor::routes())
         .route("/v1/equations/validate", post(validate_equation))
+        .route("/v1/transfer-functions/validate", post(validate_transfer))
         .route("/v1/runs", post(create))
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
@@ -155,22 +156,31 @@ impl Server {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EquationValidation {
+struct DefinitionValidation {
     model: Box<RawValue>,
     definition: String,
 }
 
-async fn validate_equation(
-    request: Result<Json<JsonObject<EquationValidation>>, JsonRejection>,
-) -> Result<impl IntoResponse, ApiError> {
-    #[derive(Serialize)]
-    struct ValidationResult {
-        valid: bool,
-    }
+#[derive(Serialize)]
+struct ValidationResult {
+    valid: bool,
+}
 
+async fn validate_equation(
+    request: Result<Json<JsonObject<DefinitionValidation>>, JsonRejection>,
+) -> Result<Json<ValidationResult>, ApiError> {
     let Json(JsonObject(request)) = request.map_err(ApiError::json)?;
     let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
     CompiledEquation::compile(&document, &request.definition).map_err(ApiError::invalid)?;
+    Ok(Json(ValidationResult { valid: true }))
+}
+
+async fn validate_transfer(
+    request: Result<Json<JsonObject<DefinitionValidation>>, JsonRejection>,
+) -> Result<Json<ValidationResult>, ApiError> {
+    let Json(JsonObject(request)) = request.map_err(ApiError::json)?;
+    let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
+    validate_transfer_function(&document, &request.definition).map_err(ApiError::invalid)?;
     Ok(Json(ValidationResult { valid: true }))
 }
 

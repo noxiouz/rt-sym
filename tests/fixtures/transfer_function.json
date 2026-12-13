@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "definitions": {
+    "source": {
+      "kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"],
+      "parameters": {"value": 1}, "initial_state": {}
+    },
+    "filter": {
+      "kind": "built_in", "operation": "transfer_function", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"a2": 2, "a1": 6, "a0": 4, "b2": 4, "b1": 14, "b0": 14},
+      "initial_state": {"x0": 0, "x1": 0}
+    },
+    "branch": {
+      "kind": "subsystem", "inputs": ["u"], "outputs": ["y"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"filter": {"definition": "filter", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"u": [{"instance": "filter", "port": "u"}]},
+        "outputs": {"y": {"instance": "filter", "port": "y"}}
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "source": {"definition": "source", "parameters": {}, "initial_state": {}},
+      "channel": {"definition": "branch", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "source", "port": "y"}, "destination": {"instance": "channel", "port": "u"}}
+    ]
+  }
+}

@@ -22,6 +22,12 @@ Choose **Transport Delay** in the Block library and place it on the schematic. W
 
 Choose **Unit Delay** (`z⁻¹`) to pass the input from the preceding accepted step. Wire the signal to `u` and use `y` in a feedback loop or a Scope. The starter outputs `initial = 0` at startup and restart. To change that value, set a definition default or an instance override in the draft inspector. The field is read-only during the run. When you edit an upstream parameter while paused, the value already captured at that timestamp still feeds the next output.
 
+Choose **Transfer Function** in the Block library. Enter a definition ID and comma-separated numerator and denominator coefficients in descending powers of `s`. For `1/(s + 1)`, enter `1` and `1, 1`. Choose **Save definition**, then select its library entry and click the diagram or press Enter to place it. Wire the input to `u` and use `y` as the output. The inspector shows the coefficients by exponent and the continuous states `x0`, `x1`, and so on. An instance can override declared coefficients and state defaults in the draft. Coefficients are read-only in a run.
+
+Use **Edit definition** in the library or inspector to reopen the list editor. The change applies to all instances that share the definition, including those in subsystems. The validator checks effective overrides even when the diagram still has unwired inputs. If shortening a list or lowering the order would remove a declaration with an override, clear that override before saving. Retained state defaults keep their values, and new states start at zero. One **Undo** reverses a saved definition edit.
+
+**Open JSON** checks that a Transfer Function declares `u` and `y`, contiguous coefficient exponents, and the states for its denominator order. A file with malformed declarations leaves the open draft in place. A file with correct declarations and an invalid coefficient value, such as a zero leading denominator coefficient, can still be opened and corrected in the list editor.
+
 To check a downloaded integrator model through the same server, run this script from the repository root. Replace the path with the location of the downloaded file.
 
 ```sh

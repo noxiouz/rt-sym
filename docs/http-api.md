@@ -33,6 +33,8 @@ If the model uses `transport_delay`, `step_size` must be at most the shortest ef
 
 The `unit_delay` block returns the preceding accepted input and supports any valid step size. Its `initial` parameter is fixed for the run. A paused controller request to change it through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
 
+The `transfer_function` block's `aN` and `bN` coefficients are fixed for the run. A paused controller request to change one through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
+
 The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.
 
 ```sh
@@ -96,6 +98,18 @@ jq -n --slurpfile model tests/fixtures/native_pilot.json --arg definition plant 
 Success returns HTTP 200 with `{"valid":true}`. The server checks model version, graph references, exposed bindings, and instance overrides, then compiles the named equation's declarations and source. Equation definitions can be unused or have instances with unwired inputs. Creating a run performs the executable wiring, cycle, and initial evaluation checks.
 
 A rejected model or equation definition returns HTTP 422 with an `error` string. Source diagnostics include a line and column when available. Malformed requests use the normal JSON request error statuses. Validation only checks the supplied draft.
+
+## Validate a Transfer Function definition
+
+Send `POST /v1/transfer-functions/validate` with `Content-Type: application/json`. The body contains the version-1 `model` and its exact `definition` ID. This request needs no run credential.
+
+```sh
+jq -n --slurpfile model tests/fixtures/transfer_function.json --arg definition filter \
+  '{model: $model[0], definition: $definition}' |
+  curl -fsS "$base/v1/transfer-functions/validate" -H 'Content-Type: application/json' -d @-
+```
+
+Success returns HTTP 200 with `{"valid":true}`. The server checks the proposed graph and validates the selected definition's default and effective coefficients, including overrides inside shared subsystem definitions. The definition may be unused, and its instances may have unwired inputs. Invalid definitions, removed declarations with overrides, and out-of-range coefficients return HTTP 422 with an `error` string. Creating a run performs the wiring, cycle, and initial evaluation checks.
 
 ## Read and control a run
 

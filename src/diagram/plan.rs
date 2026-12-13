@@ -7,6 +7,7 @@ use super::{
 use crate::blocks::{finite_result, BlockError, Operation};
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
+use crate::transfer::{LinearOperand, Term};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -73,6 +74,7 @@ pub(super) enum NumericOp {
         upper: usize,
     },
     Sum(Box<[(usize, usize)]>),
+    Linear(Box<[(f64, Value)]>),
     Differentiator {
         input: usize,
         history: usize,
@@ -189,6 +191,13 @@ impl Plan {
                             initial: parameter_slots["initial"],
                         }
                     }
+                    Operation::TransferFunction => bind_linear(
+                        leaf,
+                        block
+                            .transfer_function()
+                            .expect("resolved transfer function")
+                            .output_terms(),
+                    ),
                     Operation::Scope => unreachable!("scope has no scheduled output"),
                 },
                 Executable::Equation(block) => plan.bind_expression(
@@ -209,7 +218,10 @@ impl Plan {
             let parameters = &parameters[&leaf.path].slots;
             for (state, &slot) in &leaf.states {
                 let operation = match &leaf.block {
-                    Executable::BuiltIn(_) => NumericOp::Read(Value::Signal(leaf.inputs["u"])),
+                    Executable::BuiltIn(block) => match block.transfer_function() {
+                        Some(transfer) => bind_linear(leaf, transfer.derivative_terms(state)?),
+                        None => NumericOp::Read(Value::Signal(leaf.inputs["u"])),
+                    },
                     Executable::Equation(block) => {
                         plan.bind_expression(block, leaf, parameters, Target::Derivative, state)?
                     }
@@ -342,6 +354,22 @@ impl Plan {
     }
 }
 
+fn bind_linear<'a>(leaf: &Leaf, terms: impl Iterator<Item = Term<'a>>) -> NumericOp {
+    NumericOp::Linear(
+        terms
+            .map(|(coefficient, operand)| {
+                (
+                    coefficient,
+                    match operand {
+                        LinearOperand::Input => Value::Signal(leaf.inputs["u"]),
+                        LinearOperand::State(name) => Value::State(leaf.states[name]),
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
 struct Evaluation<'a> {
     time: f64,
     state: &'a [f64],
@@ -415,6 +443,13 @@ impl Assignment {
                 let mut sum = 0.0;
                 for &(parameter, input) in terms {
                     sum += parameters[parameter] * frame.signals[input];
+                }
+                finite_result(sum)
+            }
+            NumericOp::Linear(terms) => {
+                let mut sum = 0.0;
+                for &(coefficient, value) in terms {
+                    sum += coefficient * frame.read(value);
                 }
                 finite_result(sum)
             }
