@@ -48,6 +48,8 @@ Users can define blocks with differential equations. In the pilot, the author de
 
 A group of connected blocks can become a named, reusable subsystem with exposed inputs and outputs. A diagram can contain multiple instances of its definition. For example, two axes of a larger installation can use the same controller definition with separate measurements and commands. Each instance owns its state, including the state of any integrator inside it. The editor and Python must both be able to address signals from a particular instance.
 
+The editor will let users give a subsystem placement its own graph and interface while retaining shared child definitions. It will also let authors edit exposed ports and bindings, with a preview of the references affected by a shared change. [Make one subsystem independent](../tasks/0053-independent-subsystem.md), [edit exposed ports](../tasks/0054-subsystem-ports.md)
+
 The planned Block library will group starters and reusable document definitions into named sections and offer search across them. Authors will be able to assign a definition to a section without changing its execution. [Library sections and search](../tasks/0047-library-sections.md)
 
 Python and the editor will use the same starter catalog. Both will be able to copy a reusable definition and its dependencies from a saved model into the current diagram. [Python block library](../tasks/0051-python-block-library.md), [import saved definitions](../tasks/0052-import-saved-block.md)

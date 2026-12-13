@@ -17,6 +17,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0051 · Use the block library from Python](0051-python-block-library.md)
 - [0052 · Import a reusable block from a saved diagram](0052-import-saved-block.md)
 - [0053 · Make one subsystem placement independent](0053-independent-subsystem.md)
+- [0054 · Edit exposed subsystem ports and bindings](0054-subsystem-ports.md)
 
 ## Model and solver
 
