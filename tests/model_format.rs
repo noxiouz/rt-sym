@@ -95,6 +95,19 @@ fn assert_invalid(json: &Value, expected: &[&str]) {
 }
 
 #[test]
+fn typed_round_trip_preserves_the_executable_graph_of_a_layout_document() {
+    let fixture = include_str!("fixtures/native_pilot.json");
+    let baseline = Document::from_json(fixture).unwrap();
+    let mut arranged: Value = serde_json::from_str(fixture).unwrap();
+    arranged["layout"] = json!({
+        "root": {"plant": {"x": 256.5, "y": 164}},
+        "subsystems": {"pi": {"integral": {"x": 52, "y": 63}}}
+    });
+    let document = Document::from_json(&arranged.to_string()).unwrap();
+    assert_eq!(document.to_json().unwrap(), baseline.to_json().unwrap());
+}
+
+#[test]
 fn round_trip_shared_definition_overrides_fan_out_and_feedback() {
     let mut json = leaf_document();
     json["definitions"]["leaf"]["kind"] = json!("built_in");

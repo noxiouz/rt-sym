@@ -104,6 +104,24 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_layout_survives_a_model_file_round_trip_and_parameter_edit(self):
+        model = controllers().to_dict()
+        model["layout"] = {
+            "root": {"left": {"x": 320.5, "y": 120}, "source.left": {"x": 21, "y": 23}},
+            "subsystems": {"controller": {"__proto__": {"x": 16, "y": 34},
+                                          "accumulator": {"x": 17, "y": 39.75}}},
+        }
+        with TemporaryDirectory() as temporary:
+            before = Path(temporary) / "original.json"
+            after = Path(temporary) / "edited.json"
+            Diagram.from_dict(model).save(before)
+            edited = Diagram.load(before)
+            edited.root.set_parameter("source.left", "value", 4)
+            edited.save(after)
+            reopened = Diagram.load(after).to_dict()
+        self.assertEqual(reopened["layout"], model["layout"])
+        self.assertEqual(reopened["root"]["instances"]["source.left"]["parameters"]["value"], 4)
+
     def test_select_fixed_step_solver_and_restart_with_effective_parameters(self):
         with server() as endpoint:
             client = Client(base_url=endpoint)

@@ -25,6 +25,8 @@ This pilot service uses HTTP/1 and JSON. Runs, uploaded models, and samples live
 
 Send `POST /v1/runs` with `Content-Type: application/json`. The body has a complete version-1 `model` object and a positive finite `step_size` in simulation seconds. The server checks the model, compiles it, and accepts the configured initial state at time zero. The run starts paused with one recorded sample and trace generation zero.
 
+A supplied model may include the optional [editor layout](graphical-editor.md#saved-layout). The server executes the model graph and returns the uploaded metadata from `GET /v1/runs/{run_id}/model`. The browser submits the executable draft when creating a run or checking an equation.
+
 The optional `solver` string selects `euler` for forward Euler or `rk4` for classical fixed-step Runge–Kutta 4. Omitting the field selects Euler. An explicit null, another JSON type, or an unknown name returns HTTP 422. To choose RK4, add `"solver":"rk4"` beside `step_size` in the run request. The solver stays with the run through batches, paused edits, and restarts.
 
 The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.

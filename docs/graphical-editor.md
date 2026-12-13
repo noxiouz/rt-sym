@@ -8,7 +8,7 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 ## Build and save a diagram
 
-The editor opens on an empty diagram. Choose a starter in the **Block library** above the workspace, then click where it should go on the diagram. With the keyboard, press Enter or Space on the library button and then Enter on the diagram. Press Escape to cancel before placing. Drag a block header to move it. The editor keeps positions for the current session and arranges blocks when it opens a saved file.
+The editor opens on an empty diagram. Choose a starter in the **Block library** above the workspace, then click where it should go on the diagram. With the keyboard, press Enter or Space on the library button and then Enter on the diagram. Press Escape to cancel before placing. Drag a block header to move it. **Save JSON** records the arranged positions for the root diagram and its shared subsystem definitions. **Open JSON** restores usable positions and automatically arranges blocks that lack them.
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Wires use horizontal and vertical segments with right-angle turns and an arrow into the input. They update as blocks move. Starter block symbols appear next to their type names. Connecting to an already driven input replaces its previous driver. Select a block header to inspect and edit its numeric parameters or initial state. The inspector shows definition defaults separately from instance overrides. Clear an override to use its definition's value.
 
@@ -30,6 +30,31 @@ print(sample.time, sample.signal("integrator", "y"))
 PY
 ```
 
+## Saved layout
+
+A version-1 model file can include a top-level `layout` member alongside its executable fields.
+
+```json
+{
+  "layout": {
+    "root": {
+      "plant": {"x": 256.5, "y": 164}
+    },
+    "subsystems": {
+      "pi/loop": {
+        "integral.part": {"x": 52, "y": 63}
+      }
+    }
+  }
+}
+```
+
+The keys in `root` are exact root instance IDs. In `subsystems`, each outer key is a definition ID and its inner keys are local instance IDs. All instances of that definition share its internal positions. Each point uses two finite JSON numbers from 0 through 1,000,000 in CSS pixels from the corresponding diagram surface origin. An editor save keeps the positions of existing blocks, including saved layouts for subsystem definitions you have yet to open. Files with missing or unusable points use the editor's automatic arrangement at those blocks.
+
+The editor rebuilds wire routes from block positions, rendered port geometry, viewport dimensions, and connection order. At the same viewing geometry, the routes reopen in the same shape. Changes in viewport size or port placement can change the bends while wires follow their named endpoints.
+
+Python preserves layout metadata through [model file edits](python-client.md#author-a-model). The [HTTP API](http-api.md#create-a-run) can return it with the uploaded model. The typed Rust `Document` reads and writes the executable fields, which also drive [native export](standalone-export.md).
+
 ## Author an equation block
 
 In the **Block library**, choose **New equation block**. Enter a unique definition ID, then add the inputs, outputs, parameter defaults, and continuous-state initial values the block needs. **Add input**, **Add output**, **Add parameter**, and **Add state** focus the new row. Write one assignment per output and one derivative assignment per state in **Equation source**.
@@ -49,7 +74,7 @@ Use **Edit definition** beside the library entry or in an equation instance's in
 
 ## Group blocks and reuse a definition
 
-Check the grouping boxes on the blocks to include, choose **Group**, and enter a new subsystem name. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
+Check the grouping boxes on the blocks to include, choose **Group**, and enter a new subsystem name. The new block takes the group's top-left position. Inside the subsystem, the grouped blocks retain their relative placement. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
 
 Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Choose the new definition under **Document definitions** in the library to place another instance. A starter selection creates a fresh definition. The document group reuses the selected definition, including imported equations and built-ins. Nested diagrams omit definitions that would create recursive nesting. Each instance has independent continuous state when the diagram runs.
 

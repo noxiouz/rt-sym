@@ -2,6 +2,8 @@
 
 The exporter turns a checked version 1 diagram into a native shared library with a C ABI. It embeds the resolved schedule, effective parameters, initial state, and qualified names. A host can load and step the library using the platform loader. The host needs the artifact and the platform's usual shared-library dependencies. The server, editor, source diagram, and Python package can all be absent while the host runs.
 
+You can export a file saved by the browser editor. Native export uses the executable model, including its equations and connections, from files with or without [saved layout](graphical-editor.md#saved-layout).
+
 ## Export and run the pilot
 
 Run these commands from the repository root. The export machine needs Cargo to build the exporter and a host Rust toolchain with its standard library and platform linker. The exporter invokes `rustc` from `PATH` or the executable supplied in `RUSTC`. It invokes the compiler directly with no network access or dependency resolution. The example host needs a C11 compiler.

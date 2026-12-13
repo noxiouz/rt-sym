@@ -8,6 +8,8 @@ export const endpoint = (instance, port) => ({ instance, port });
 export const endpointKey = ({ instance, port }) => JSON.stringify([instance, port]);
 export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
+export const layoutMargin = { x: 30, y: 28 };
+export const maxLayoutCoordinate = 1_000_000;
 const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 export const entries = (table) => Object.entries(table).sort(([a], [b]) => order(a, b));
 const owns = (table, name) => Object.hasOwn(table, name);
@@ -247,12 +249,64 @@ export function initialLayout(graph, definitions) {
   const nextRow = new Map();
   return new Map(nodes.map(([id, instance]) => {
     const column = columns.get(id) ?? 0;
-    const y = nextRow.get(column) ?? 28;
+    const y = nextRow.get(column) ?? layoutMargin.y;
     const definition = definitions[instance.definition];
     const ports = Math.max(new Set(definition.inputs).size, new Set(definition.outputs).size, 1);
     nextRow.set(column, y + 102 + ports * 27);
-    return [id, { x: 30 + column * 255, y }];
+    return [id, { x: layoutMargin.x + column * 255, y }];
   }));
+}
+
+function validPosition(point) {
+  return object(point) && owns(point, "x") && owns(point, "y") && [point.x, point.y].every((value) =>
+    Number.isFinite(value) && value >= 0 && value <= maxLayoutCoordinate);
+}
+
+export function restoreLayouts(document, saved) {
+  const layouts = new WeakMap();
+  if (!object(saved)) return layouts;
+
+  function restore(graph, points) {
+    if (!object(points)) return;
+    const positions = initialLayout(graph, document.definitions);
+    for (const id of positions.keys()) {
+      if (owns(points, id) && validPosition(points[id])) {
+        const { x, y } = points[id];
+        positions.set(id, { x, y });
+      }
+    }
+    layouts.set(graph, positions);
+  }
+
+  restore(document.root, saved.root);
+  if (object(saved.subsystems)) {
+    for (const [id, definition] of entries(document.definitions)) {
+      if (definition.kind === "subsystem" && owns(saved.subsystems, id)) {
+        restore(definition.graph, saved.subsystems[id]);
+      }
+    }
+  }
+  return layouts;
+}
+
+export function saveLayout(document, layouts) {
+  function livePositions(graph) {
+    const result = {};
+    const positions = layouts.get(graph);
+    for (const id of Object.keys(graph.instances)) {
+      const point = positions?.get(id);
+      if (validPosition(point)) setEntry(result, id, { x: point.x, y: point.y });
+    }
+    return result;
+  }
+
+  const subsystems = {};
+  for (const [id, definition] of entries(document.definitions)) {
+    if (definition.kind === "subsystem" && layouts.has(definition.graph)) {
+      setEntry(subsystems, id, livePositions(definition.graph));
+    }
+  }
+  return { root: livePositions(document.root), subsystems };
 }
 
 // Length of a line segment inside a card. A zero-length touch at a corner is clear.

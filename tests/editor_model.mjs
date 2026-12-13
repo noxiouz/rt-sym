@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  emptyDocument, emptyGraph, endpoint, group, identifierLabel, readDocument, scopeDefinition, starters, wire, wirePath,
+  emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout, readDocument,
+  restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
@@ -53,6 +54,63 @@ test("v1 imports preserve duplicate declaration arrays and reject undefined port
   assert.deepEqual(readDocument(JSON.stringify(model)), model);
   model.root.connections[0].destination.port = "missing";
   assert.throws(() => readDocument(JSON.stringify(model)), /Unknown input port/);
+});
+
+test("valid saved positions overlay deterministic fallbacks for exact graph-local keys", () => {
+  const model = emptyDocument();
+  model.definitions.source = starters.constant;
+  const subsystem = (localId) => ({
+    kind: "subsystem", inputs: [], outputs: [], parameters: {}, initial_state: {},
+    graph: { instances: { [localId]: instance("source") }, connections: [] },
+    bindings: { inputs: {}, outputs: {} },
+  });
+  const shared = subsystem("inside / block");
+  const distinct = subsystem("inside / block");
+  const ownKey = subsystem("__proto__");
+  setEntry(model.definitions, "shared / definition", shared);
+  setEntry(model.definitions, "distinct", distinct);
+  setEntry(model.definitions, "__proto__", ownKey);
+  model.root.instances = {
+    ["__proto__"]: instance("source"), fractional: instance("source"),
+    huge: instance("source"), negative: instance("source"), nullPoint: instance("source"),
+    missing: instance("source"), stringPoint: instance("source"),
+    left: instance("shared / definition"), right: instance("shared / definition"),
+  };
+  const saved = {
+    root: {
+      ["__proto__"]: { x: 0, y: 1_000_000 }, fractional: { x: 56.5, y: 10.25 },
+      huge: { x: 1_000_001, y: 60 }, negative: { x: 0, y: -1 }, nullPoint: { x: 20, y: null },
+      stringPoint: { x: "6", y: 2 }, removed: { x: 15, y: 21 },
+    },
+    subsystems: {
+      "shared / definition": { "inside / block": { x: 92, y: 26 } },
+      distinct: { "inside / block": { x: 150, y: 170 } },
+      ["__proto__"]: { ["__proto__"]: { x: 200, y: 210 } },
+      deleted: { "inside / block": { x: 1, y: 2 } },
+      source: { "inside / block": { x: 2, y: 3 } },
+    },
+  };
+  const layouts = restoreLayouts(model, JSON.parse(JSON.stringify(saved)));
+  const fallback = initialLayout(model.root, model.definitions);
+  const root = layouts.get(model.root);
+  assert.deepEqual(root.get("__proto__"), { x: 0, y: 1_000_000 });
+  assert.deepEqual(root.get("fractional"), { x: 56.5, y: 10.25 });
+  for (const id of ["huge", "negative", "nullPoint", "missing", "stringPoint"]) {
+    assert.deepEqual(root.get(id), fallback.get(id));
+  }
+  assert.equal(root.has("removed"), false);
+  assert.deepEqual(layouts.get(shared.graph).get("inside / block"), { x: 92, y: 26 });
+  assert.deepEqual(layouts.get(distinct.graph).get("inside / block"), { x: 150, y: 170 });
+  const serialized = saveLayout(model, layouts);
+  assert.deepEqual(serialized.subsystems["__proto__"]["__proto__"], { x: 200, y: 210 });
+  assert.deepEqual(Object.keys(serialized.subsystems).sort(), ["__proto__", "distinct", "shared / definition"]);
+  assert.deepEqual(serialized.root.fractional, { x: 56.5, y: 10.25 });
+  assert.equal(Object.hasOwn(serialized.root, "removed"), false);
+  for (const candidate of [undefined, null, [], { root: null, subsystems: [] }]) {
+    const empty = restoreLayouts(model, candidate);
+    assert.equal(empty.has(model.root), false);
+    assert.equal(empty.has(shared.graph), false);
+  }
 });
 
 test("grouping preserves the enclosing binding and both internal and external fan-out", () => {

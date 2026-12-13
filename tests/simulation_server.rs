@@ -250,6 +250,26 @@ fn signal(snapshot: &Value, instance: &str) -> f64 {
 }
 
 #[test]
+fn uploaded_layout_round_trips_without_affecting_accepted_samples() {
+    let server = Server::launch();
+    let model = integrator_model();
+    let mut arranged = model.clone();
+    arranged["layout"] = json!({"root": {"source.with.dot": {"x": 256.5, "y": 164}}});
+    let with_layout = server.create(arranged.clone(), 0.01);
+    let without_layout = server.create(model, 0.01);
+    assert_eq!(server.read(&with_layout, "model"), arranged);
+    for run in [&with_layout, &without_layout] {
+        server.control(run, "start", Some(json!({"steps": 10})), 202);
+        let finished = server.wait_snapshot(run, |snapshot| snapshot["mode"] == "paused");
+        assert_eq!(finished["sample_count"], 11);
+    }
+    assert_eq!(
+        server.read(&with_layout, "samples"),
+        server.read(&without_layout, "samples")
+    );
+}
+
+#[test]
 fn validate_equations_in_an_unfinished_draft_with_rust_diagnostics() {
     let server = Server::launch();
     let path = "/v1/equations/validate";

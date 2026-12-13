@@ -65,6 +65,8 @@ diagram = Diagram.load("model.json")
 
 `add_subsystem` stores a copy of the supplied graph. Use `diagram.subsystem_graph("axis")` to edit the saved internal graph. An input can bind to multiple internal endpoints. Use `add_instance`, `set_parameter`, and `set_initial_state` to set instance overrides. `from_dict` and `to_dict` exchange detached version-1 objects. Saving atomically replaces the previous file after the complete UTF-8 model has been written. It preserves an existing file's mode and follows symbolic links to the file to update. The server checks model references and executable definitions when creating a run.
 
+Loading and saving a browser-authored diagram preserves its optional [layout metadata](graphical-editor.md#saved-layout), including when you edit parameters or save under a new filename.
+
 ## Control and observe a run
 
 ```python

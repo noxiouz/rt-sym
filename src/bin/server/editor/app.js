@@ -1,6 +1,7 @@
 import {
   availableName, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
-  readDocument, scopeDefinition, setEntry, starters, wire, wirePath, wouldRecurse,
+  layoutMargin, maxLayoutCoordinate, readDocument, restoreLayouts, saveLayout, scopeDefinition,
+  setEntry, starters, wire, wirePath, wouldRecurse,
 } from "./model.js";
 import { equationEditor } from "./equation.js";
 
@@ -94,11 +95,11 @@ function setScope(path) {
   viewport.scrollTo(0, 0);
 }
 
-function setDocument(document, name) {
+function setDocument({ layout, ...document }, name) {
   draftChanged();
   draft = document;
   fileName = name;
-  layouts = new WeakMap();
+  layouts = restoreLayouts(document, layout);
   setScope([]);
 }
 
@@ -131,7 +132,8 @@ byId("open-file").addEventListener("change", async (event) => {
 
 byId("save-document").addEventListener("click", () => {
   if (!canEdit()) return;
-  const file = new Blob([JSON.stringify(draft, null, 2) + "\n"], { type: "application/json" });
+  const saved = { ...draft, layout: saveLayout(draft, layouts) };
+  const file = new Blob([JSON.stringify(saved, null, 2) + "\n"], { type: "application/json" });
   const url = URL.createObjectURL(file);
   const link = element("a");
   link.href = url;
@@ -234,7 +236,10 @@ function placeAt(position) {
   const id = availableName(graph.instances, key);
   const layout = positions(graph);
   setEntry(graph.instances, id, { definition: definitionId, parameters: {}, initial_state: {} });
-  layout.set(id, position);
+  layout.set(id, {
+    x: Math.min(maxLayoutCoordinate, position.x),
+    y: Math.min(maxLayoutCoordinate, position.y),
+  });
   draftChanged();
   placement = null;
   chosen = id;
@@ -279,16 +284,31 @@ viewport.addEventListener("keydown", (event) => {
 
 byId("group").addEventListener("click", () => {
   if (!canEdit() || !selected.size) return;
-  const id = prompt("Name the new subsystem");
-  if (id === null) return;
+  const name = prompt("Name the new subsystem");
+  if (name === null) return;
+  const id = name.trim();
   const { graph, definition } = currentGraph();
   const layout = positions(graph);
+  const points = [...selected].map((id) => layout.get(id));
   const origin = {
-    x: Math.min(...Array.from(selected, (name) => layout.get(name).x)),
-    y: Math.min(...Array.from(selected, (name) => layout.get(name).y)),
+    x: Math.min(...points.map(({ x }) => x)),
+    y: Math.min(...points.map(({ y }) => y)),
   };
+  const extent = {
+    x: Math.max(...points.map(({ x }) => x)) - origin.x,
+    y: Math.max(...points.map(({ y }) => y)) - origin.y,
+  };
+  const margin = {
+    x: Math.min(layoutMargin.x, Math.max(0, maxLayoutCoordinate - extent.x)),
+    y: Math.min(layoutMargin.y, Math.max(0, maxLayoutCoordinate - extent.y)),
+  };
+  const inner = new Map([...selected].map((name) => {
+    const { x, y } = layout.get(name);
+    return [name, { x: x - origin.x + margin.x, y: y - origin.y + margin.y }];
+  }));
   try {
-    const wrapper = group(draft, graph, definition, selected, id.trim());
+    const wrapper = group(draft, graph, definition, selected, id);
+    layouts.set(draft.definitions[id].graph, inner);
     for (const name of selected) layout.delete(name);
     layout.set(wrapper, origin);
     selected.clear();
@@ -397,9 +417,9 @@ function trackScopePress(event) {
 document.addEventListener("pointermove", (event) => {
   trackScopePress(event);
   const drag = blockDrag;
-  if (!drag || drag.pointer !== event.pointerId) return;
-  const x = Math.max(15, event.clientX - drag.offsetX);
-  const y = Math.max(15, event.clientY - drag.offsetY);
+  if (!drag || drag.pointer !== event.pointerId || !canEdit()) return;
+  const x = Math.min(maxLayoutCoordinate, Math.max(15, event.clientX - drag.offsetX));
+  const y = Math.min(maxLayoutCoordinate, Math.max(15, event.clientY - drag.offsetY));
   if (!drag.moved && Math.abs(x - drag.position.x) + Math.abs(y - drag.position.y) < 4) return;
   drag.moved = true;
   drag.position.x = x;

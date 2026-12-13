@@ -105,12 +105,16 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
-fn export_instrumented_pilot_and_compare_moved_library_with_uninstrumented_engine() {
+fn export_arranged_instrumented_pilot_and_compare_with_uninstrumented_engine() {
     let root = Scratch::new();
     let model_path = root.0.join("pilot.json");
     let artifact = root.0.join("export");
     let model = include_str!("fixtures/native_pilot.json");
     let mut instrumented: Value = serde_json::from_str(model).unwrap();
+    instrumented["layout"] = json!({
+        "root": {"plant": {"x": 256.5, "y": 164}},
+        "subsystems": {"pi": {"integral": {"x": 52, "y": 63}}}
+    });
     instrumented["definitions"]["screen"] = json!({
         "kind": "built_in", "operation": "scope", "inputs": ["r", "q", "spare"],
         "outputs": [], "parameters": {}, "initial_state": {}
