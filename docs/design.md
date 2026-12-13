@@ -46,6 +46,7 @@ An executable version-1 built-in definition names one of the operations below. E
 | --- | --- | --- | --- | --- |
 | `constant` | None | `value` | None | `value` at every time |
 | `step` | None | `time`, `before`, `after` | None | `before` for times strictly earlier than `time`, then `after` |
+| `sine` | None | `amplitude`, `frequency`, `phase`, `offset` | None | `offset + amplitude*sin(2π*frequency*t + phase)` |
 | `signed_sum` | One or more named inputs | A parameter of the same name for each input with a value of -1 or 1 | None | Sum of each input multiplied by its sign |
 | `gain` | `u` | `gain` | None | `gain * u` |
 | `saturation` | `u` | `lower`, `upper` | None | Limit `u` to the closed interval `[lower, upper]` |
@@ -65,6 +66,12 @@ The signed sum, gain, saturation, dead zone, and differentiator declare their cu
 The Saturation and Dead Zone starters supply `lower = -1` and `upper = 1`. Their executable defaults and each instance's effective limits must be finite with `lower <= upper`. Each paused edit checks the resulting pair against the instance's current effective limits before updating the live observation. [Saturation block](../tasks/0028-saturation-block.md)
 
 Equal limits `c` give the constant output `c` for Saturation and the shifted signal `u - c` for Dead Zone, with zero at `u = c`. A Dead Zone subtraction that produces a non-finite output rejects the candidate evaluation. [Dead Zone block](../tasks/0029-dead-zone-block.md)
+
+### Sine generator
+
+Sine evaluates the waveform at the supplied model time in seconds, including solver trial times. Amplitude and offset can have either sign. Frequency is nonnegative in Hz, and phase is in radians. All four parameters must be finite. The starter has amplitude 1, frequency 1 Hz, phase 0 and offset 0. Zero frequency holds the value set by the phase, and zero amplitude gives the offset. An exact whole turn in the rounded frequency-times-time product repeats the initial phase reading. [Sine generator task](../tasks/0035-sine-generator-block.md)
+
+Paused edits apply at the current model time and can cause an immediate jump in the live value. Accepted samples retain their recorded values. Restart evaluates the effective parameters at time zero. Choose a step small compared with the period to resolve the waveform on the plot.
 
 ### Equation block source
 

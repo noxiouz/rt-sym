@@ -8,6 +8,7 @@ use crate::blocks::{finite_result, BlockError, Operation};
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
 use crate::pid;
+use crate::sine;
 use crate::transfer::{LinearOperand, Term};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -70,6 +71,12 @@ pub(super) enum NumericOp {
         time: usize,
         before: usize,
         after: usize,
+    },
+    Sine {
+        amplitude: usize,
+        frequency: usize,
+        phase: usize,
+        offset: usize,
     },
     Gain {
         factor: usize,
@@ -155,6 +162,12 @@ impl Plan {
                         time: parameter_slots["time"],
                         before: parameter_slots["before"],
                         after: parameter_slots["after"],
+                    },
+                    Operation::Sine => NumericOp::Sine {
+                        amplitude: parameter_slots["amplitude"],
+                        frequency: parameter_slots["frequency"],
+                        phase: parameter_slots["phase"],
+                        offset: parameter_slots["offset"],
                     },
                     Operation::SignedSum => NumericOp::Sum(
                         parameter_slots
@@ -474,6 +487,19 @@ impl Assignment {
             } else {
                 parameters[*after]
             }),
+            NumericOp::Sine {
+                amplitude,
+                frequency,
+                phase,
+                offset,
+            } => sine::evaluate(
+                frame.time,
+                parameters[*amplitude],
+                parameters[*frequency],
+                parameters[*phase],
+                parameters[*offset],
+            )
+            .map_err(|error| BlockError::new(error.to_string())),
             NumericOp::Gain { factor, input } => {
                 finite_result(parameters[*factor] * frame.signals[*input])
             }

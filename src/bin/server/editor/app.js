@@ -1,6 +1,6 @@
 import {
   availableName, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries, group, identifierLabel, initialLayout,
-  isTransferFunction, keyboardPlacementY, laneNames,
+  isTransferFunction, keyboardPlacementY, laneNames, numericText,
   layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, saveLayout, scopeDefinition, shapeLabel,
   setEntry, starters, wire, wirePath, wouldRecurse,
@@ -912,6 +912,7 @@ const blockMarks = new Map([
   ["scope", { path: "M2 4H22V18H2Z M5 13H8L11 8L14 14L17 10H19" }],
   ["constant", { path: "M3 18V4 M3 18H21 M6 8H20" }],
   ["step", { path: "M3 18V4 M3 18H21 M5 14H11V7H20" }],
+  ["sine", { path: "M2 11C5 2 9 2 12 11S19 20 22 11", label: "Sine" }],
   ["signed_sum", { text: "Σ" }],
   ["gain", { path: "M4 4L20 11 4 18Z" }],
   ["saturation", { path: "M2 18H7L17 4H22" }],
@@ -1116,18 +1117,20 @@ function render() {
   renderInspector();
 }
 
-const numericText = (value) => value === undefined ? "—" : Number(value.toPrecision(11)).toString();
 const samePath = (a, b) => a.length === b.length && a.every((part, index) => part === b[index]);
 
-function numberField(parent, path, name, start, placeholder, change) {
-  const label = element("label", name, "inspect-value");
+const sineUnits = new Map([["frequency", "Hz"], ["phase", "rad"]]);
+
+function numberField(parent, path, name, start, placeholder, change, unit) {
+  const caption = unit ? `${name} (${unit})` : name;
+  const label = element("label", caption, "inspect-value");
   const field = element("input");
   field.type = "number";
   field.step = "any";
   const textValue = (number) => number === undefined ? "" : Object.is(number, -0) ? "-0" : String(number);
   field.value = textValue(start);
   field.placeholder = placeholder === undefined ? "" : String(placeholder);
-  field.setAttribute("aria-label", `${path} ${name}`);
+  field.setAttribute("aria-label", `${path} ${caption}`);
   field.readOnly = !change;
   if (change) field.addEventListener("change", async () => {
     const before = textValue(start);
@@ -1145,7 +1148,7 @@ function numberField(parent, path, name, start, placeholder, change) {
   return field;
 }
 
-function draftFields(title, table, overrides, optional, description, fields = entries(table)) {
+function draftFields(title, table, overrides, optional, description, fields = entries(table), units) {
   if (!fields.length) return;
   inspector.append(element("h3", title), element("p", description));
   for (const [name, value] of fields) {
@@ -1175,7 +1178,7 @@ function draftFields(title, table, overrides, optional, description, fields = en
       recordDraftEdit(before, optional ? "edit instance value" : "edit definition default");
       message("Updated the draft.");
       return true;
-    });
+    }, units?.get(name));
     if (optional) {
       field.dataset.defaultGroup = title;
       field.dataset.member = name;
@@ -1336,6 +1339,7 @@ function renderInspector() {
   const definition = draft.definitions[instance.definition];
   const path = [...scope, chosen];
   const transfer = isTransferFunction(definition);
+  const units = definition.kind === "built_in" && definition.operation === "sine" ? sineUnits : undefined;
   const parameters = transfer
     ? ["b", "a"].flatMap((prefix) => coefficientEntries(definition.parameters, prefix))
     : entries(definition.parameters);
@@ -1378,7 +1382,7 @@ function renderInspector() {
             if (visible()) renderInspector();
             message("The parameter edit was not confirmed. Enter the desired value again while paused.", true);
           });
-        });
+        }, units?.get(name));
         field.classList.add("runtime-parameter");
         field.dataset.parameterKey = key;
         if (unconfirmed) {
@@ -1393,13 +1397,13 @@ function renderInspector() {
     }
     return;
   }
-  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters);
+  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters, units);
   draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, "Leave blank to use the definition default.");
   if (definition.kind === "equation") {
     inspector.append(editDefinitionButton(instance.definition, definition));
   } else {
     if (transfer) inspector.append(editDefinitionButton(instance.definition, definition));
-    else draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.");
+    else draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.", parameters, units);
     draftFields("Definition initial state", definition.initial_state, definition.initial_state, false, "Applies to instances without overrides.");
   }
 }

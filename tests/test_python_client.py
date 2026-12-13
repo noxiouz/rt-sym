@@ -1,6 +1,7 @@
 """Exercise the public Python API against the built rt-sym server."""
 
 import json
+import math
 import os
 import queue
 import socket
@@ -104,6 +105,83 @@ def controllers():
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_sine_source_is_sampled_at_solver_times_and_paused_edits_keep_accepted_rows(self):
+        model = Diagram()
+        model.add_builtin("sine", "sine", parameters={"amplitude": 3, "frequency": 1, "phase": 0, "offset": 2})
+        inner = Graph()
+        inner.add_instance("sine", "sine")
+        model.add_subsystem("wave", inner, inputs={}, outputs={"y": ("sine", "y")})
+        model.add_builtin("integrator", "integrator", inputs=["u"], initial_state={"x": 0})
+        model.root.add_instance("wave", "wave")
+        model.root.add_instance("integral", "integrator")
+        model.root.connect(("wave", "y"), ("integral", "u"))
+        fixture = Diagram.load(ROOT / "tests" / "fixtures" / "sine_integrator.json")
+        self.assertEqual(model.to_dict(), fixture.to_dict())
+        wave = ("wave", "sine")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver, first, edited in [("euler", 1, 0.5), ("rk4", 2, 3)]:
+                with self.subTest(solver=solver):
+                    quarter = client.create_run(model, 0.25, solver=solver)
+                    quarter.advance(4)
+                    values = quarter.observer().samples(signals=[(wave, "y")]).samples
+                    self.assertEqual([sample.time for sample in values], [0, 0.25, 0.5, 0.75, 1])
+                    for sample, expected in zip(values, [2, 5, 2, -1, 2]):
+                        self.assertAlmostEqual(sample.signal(wave, "y"), expected, delta=1e-12)
+                    run = client.create_run(model, 0.5, solver=solver)
+                    first_boundary = run.advance(1)
+                    self.assertEqual(first_boundary.time, 0.5)
+                    self.assertAlmostEqual(first_boundary.state("integral", "x"), first, delta=1e-12)
+                    self.assertAlmostEqual(first_boundary.signal(wave, "y"), 2, delta=1e-12)
+                    both = run.advance(1)
+                    self.assertEqual(both.time, 1)
+                    self.assertAlmostEqual(both.state("integral", "x"), 2, delta=1e-12)
+                    run.restart()
+                    run.advance(1)
+                    run.pause()
+                    selection = [(wave, "y"), ("integral", "y")]
+                    old = run.observer().samples(signals=selection).samples
+                    changed = run.edit_parameter(wave, "phase", math.pi / 2)
+                    self.assertAlmostEqual(changed.signal(wave, "y"), -1, delta=1e-12)
+                    self.assertAlmostEqual(changed.state("integral", "x"), first, delta=1e-12)
+                    with self.assertRaisesRegex(ServerError, r"wave.*sine.*frequency.*nonnegative") as error:
+                        run.edit_parameter(wave, "frequency", -1)
+                    self.assertEqual(error.exception.status, 422)
+                    self.assertEqual(run.snapshot(), changed)
+                    self.assertEqual(run.observer().samples(signals=selection).samples, old)
+                    self.assertAlmostEqual(run.advance(1).state("integral", "x"), edited, delta=1e-12)
+                    reset = run.restart()
+                    self.assertEqual((reset.time, reset.signal(wave, "y"), reset.state("integral", "x")), (0, 5, 0))
+
+    def test_sine_overflowing_phase_edit_preserves_live_values_parameters_and_trace(self):
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "sine_integrator.json")
+        data = model.to_dict()
+        h = 1.5 * math.ldexp(1, 1023)
+        data["definitions"]["sine"]["parameters"] = {"amplitude": h, "offset": h, "frequency": 1, "phase": -math.pi / 2}
+        wave = ("wave", "sine")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    model = Diagram.from_dict(data)
+                    failing = client.create_run(model, 0.5, solver=solver)
+                    with self.assertRaisesRegex(RunFailed, r"wave.*sine.*non-finite"):
+                        failing.advance(1)
+                    self.assertEqual(failing.snapshot().time, 0)
+                    self.assertEqual(failing.snapshot().state("integral", "x"), 0)
+                    self.assertEqual(len(failing.samples().samples), 1)
+
+                    run = client.create_run(model, 0.125, solver=solver)
+                    run.advance(1)
+                    paused = run.pause()
+                    accepted = run.samples().samples
+                    with self.assertRaisesRegex(ServerError, r"wave.*sine.*non-finite") as rejected:
+                        run.edit_parameter(wave, "phase", math.pi / 4)
+                    self.assertEqual(rejected.exception.status, 422)
+                    self.assertEqual(run.snapshot(), paused)
+                    self.assertEqual(run.samples().samples, accepted)
+                    self.assertEqual(run.edit_parameter(wave, "frequency", 2).signal(wave, "y"), h)
+
     def test_vector_feedback_uses_nested_lane_aliases_and_existing_scalar_reads(self):
         model = Diagram.load(ROOT / "tests" / "fixtures" / "vector_feedback.json")
         with TemporaryDirectory() as directory:

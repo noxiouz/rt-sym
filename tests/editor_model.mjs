@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint, group, identifierLabel, initialLayout,
-  keyboardPlacementY, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, routingDefinition,
+  keyboardPlacementY, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste, readDocument, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, saveLayout, scopeDefinition, setEntry, starters, transferDefinition, wire, wirePath,
 } from "../src/bin/server/editor/model.js";
@@ -11,6 +11,26 @@ import { coefficientList } from "../src/bin/server/editor/transfer.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("editor live numbers stay compact and preserve their finite extremes", () => {
+  assert.equal(numericText(1 / 3), "0.33333333333");
+  assert.equal(numericText(undefined), "—");
+  assert.equal(numericText(Number.MAX_VALUE), String(Number.MAX_VALUE));
+  assert.equal(numericText(-Number.MAX_VALUE), String(-Number.MAX_VALUE));
+});
+
+test("Sine starter persists its source ports, defaults, and independent waveform overrides", () => {
+  assert.deepEqual(starters.sine, {
+    kind: "built_in", operation: "sine", inputs: [], outputs: ["y"],
+    parameters: { amplitude: 1, frequency: 1, phase: 0, offset: 0 }, initial_state: {},
+  });
+  const model = emptyDocument();
+  model.definitions.sine = starters.sine;
+  model.root.instances.reference = {
+    ...instance("sine"), parameters: { amplitude: -3, frequency: 0, phase: Math.PI / 2, offset: 2 },
+  };
+  assert.deepEqual(readDocument(JSON.stringify(model)), model);
+});
 
 test("keyboard placement clears tall cards and retains ordinary card spacing and scroll anchoring", () => {
   assert.equal(keyboardPlacementY(0, []), 35);

@@ -67,6 +67,8 @@ diagram = Diagram.load("model.json")
 
 Loading and saving a browser-authored diagram preserves its optional [layout metadata](graphical-editor.md#saved-layout), including when you edit parameters or save under a new filename.
 
+Add a periodic source with `diagram.add_builtin("reference", "sine", parameters={"amplitude": 1, "frequency": 1, "phase": 0, "offset": 0})`. Read or wire its output `y`. The source uses absolute model time in seconds, frequency in Hz, and phase in radians. All parameters must be finite, and each instance's effective frequency must be nonnegative. Zero frequency keeps the phase-dependent value constant. Zero amplitude returns the offset. Use a step substantially smaller than the period to resolve the waveform.
+
 Add a Saturation definition with `diagram.add_builtin("limit", "saturation", inputs=["u"], parameters={"lower": -1, "upper": 1})`. Add an instance with `diagram.root.add_instance("actuator_limit", "limit")`, wire the input to `("actuator_limit", "u")`, and read its output at `("actuator_limit", "y")`. Each instance can override both limits. The defaults and effective limits must be finite and ordered. Equal limits are valid.
 
 Add a Dead Zone definition with `diagram.add_builtin("zone", "dead_zone", inputs=["u"], parameters={"lower": -2, "upper": 1})`. Wire the input to `u` and read the output at `y`. An input of −3, 0, or 3 produces −1, 0, or 2 respectively. A Dead Zone can also have equal limits. For example, both limits at 2 give an output of `u - 2` with zero at 2.
@@ -117,6 +119,8 @@ Transfer Function coefficients stay fixed for the run. To change them, edit the 
 The realization accepts exact cancellation and rejects a nonzero normalized or output coefficient that rounds to zero.
 
 Tune PID gains or `tau` with `run.edit_parameter` while paused. The command can update immediately using the current continuous states. A zero `ki` or `kd` holds its state, and re-enabling the branch uses that retained value. Restart uses the effective parameters and configured initial states.
+
+Edit any Sine parameter while paused. The revised waveform is evaluated at the current model time, so a frequency or phase edit can change the live output immediately. Accepted samples and downstream continuous states keep their values. Restart evaluates the effective waveform at time zero.
 
 `run.observer()` returns a read-only handle. To attach from another process or transport, share its `run_id` and `credential` and call `other_client.observer(run_id, credential)`. Use `client.controller(run_id, credential)` to reconnect with an existing controller credential. The server enforces the credential's role. `observer.model()` returns the uploaded diagram, including its original configuration.
 

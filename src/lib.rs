@@ -6,6 +6,7 @@ pub mod diagram;
 pub mod equations;
 mod pid;
 pub mod run;
+mod sine;
 pub mod solver;
 mod transfer;
 

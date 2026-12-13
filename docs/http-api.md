@@ -139,6 +139,8 @@ The server advances the batch independently of further requests and releases the
 
 For a PID, a paused controller can edit `kp`, `ki`, `kd`, or `tau` on the qualified instance. The response uses the current `integral` and `filter` states with the proposed parameter. A nonpositive `tau` or a resulting non-finite evaluation returns HTTP 422 and preserves the previous parameter, observation, and trace.
 
+For a Sine source, a paused controller can edit `amplitude`, `frequency`, `phase`, or `offset` on the qualified instance. The response evaluates the proposed waveform at the same model time. Frequency is in Hz and must be nonnegative, and phase is in radians. An invalid frequency or a non-finite evaluation returns HTTP 422 and preserves the previous observation and parameter values.
+
 ```sh
 curl -fsS "$base/v1/runs/$run_id/start" \
   -H "Authorization: Bearer $controller" -H 'Content-Type: application/json' \

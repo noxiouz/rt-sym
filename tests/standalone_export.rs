@@ -108,6 +108,64 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn native_sine_uses_solver_trial_times_and_rolls_back_nonfinite_candidates() {
+    let source = include_str!("fixtures/sine_integrator.json");
+    let y = named(&["wave", "sine"], "y");
+    for mode in ["ordinary", "overflow"] {
+        let root = Scratch::new();
+        let mut data: Value = serde_json::from_str(source).unwrap();
+        if mode == "overflow" {
+            let h = 1.5 * 2.0_f64.powi(1023);
+            data["definitions"]["sine"]["parameters"] = json!({
+                "amplitude": h, "offset": h, "frequency": 1.0, "phase": -std::f64::consts::FRAC_PI_2,
+            });
+        }
+        let document = Document::from_json(&data.to_string()).unwrap();
+        let library = export_native(&document, root.0.join("export")).unwrap();
+        let args: &[&str] = if mode == "overflow" { &[mode] } else { &[] };
+        let samples = rows(&run_moved_artifact(
+            &root.0,
+            &library,
+            "tests/fixtures/native_sine.c",
+            args,
+        ));
+        assert_eq!(samples.len(), 6);
+        for (index, stepper) in [&ForwardEuler as &dyn Stepper, &RungeKutta4]
+            .into_iter()
+            .enumerate()
+        {
+            let mut diagram = CompiledDiagram::compile(&document).unwrap();
+            let start = diagram.restart(0.0, &[0.0]).unwrap();
+            let actual = &samples[index * 3..index * 3 + 3];
+            assert_eq!(actual[0], [0.0, start.signals[&y], 0.0]);
+            if mode == "overflow" {
+                let retry = advance(&mut diagram, stepper, 0.0, &[0.0], 0.125).unwrap();
+                let expected = [retry.time, retry.snapshot.signals[&y], retry.state[0]];
+                assert_eq!(actual[2], expected);
+                if index == 0 {
+                    assert_eq!(actual[1], [1.0, 0.0, 0.0]);
+                } else {
+                    assert_eq!(actual[1], expected);
+                }
+            } else {
+                let mut time = 0.0;
+                let mut state = vec![0.0];
+                for (row, integral) in actual[1..]
+                    .iter()
+                    .zip([if index == 0 { 1.0 } else { 2.0 }, 2.0])
+                {
+                    let step = advance(&mut diagram, stepper, time, &state, 0.5).unwrap();
+                    assert_eq!(*row, [step.time, step.snapshot.signals[&y], step.state[0]]);
+                    assert!((row[1] - 2.0).abs() < 1e-12);
+                    assert!((row[2] - integral).abs() < 1e-12);
+                    (time, state) = (step.time, step.state);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn native_scalar_reads_match_nested_vector_routes_and_both_solvers() {
     let root = Scratch::new();
     let document = Document::from_json(include_str!("fixtures/vector_feedback.json")).unwrap();

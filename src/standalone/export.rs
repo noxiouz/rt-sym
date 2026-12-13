@@ -141,6 +141,9 @@ fn generate(diagram: &CompiledDiagram) -> String {
     source.push_str("\n#[allow(dead_code)]\nmod pid {\n");
     source.push_str(include_str!("../pid.rs"));
     source.push_str("}\n");
+    source.push_str("\n#[allow(dead_code)]\nmod sine {\n");
+    source.push_str(include_str!("../sine.rs"));
+    source.push_str("}\n");
     for (name, values) in [
         ("INITIAL_STATE", diagram.initial_state.as_slice()),
         ("PARAMETERS", diagram.parameters.as_slice()),
@@ -254,6 +257,17 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
             after,
         } => {
             writeln!(source, "    {destination} = if time < PARAMETERS[{time}] {{ PARAMETERS[{before}] }} else {{ PARAMETERS[{after}] }};").unwrap();
+        }
+        NumericOp::Sine {
+            amplitude,
+            frequency,
+            phase,
+            offset,
+        } => {
+            writeln!(
+                source,
+                "    {destination} = sine::evaluate(time, PARAMETERS[{amplitude}], PARAMETERS[{frequency}], PARAMETERS[{phase}], PARAMETERS[{offset}]).map_err(|_| NUMERICAL_ERROR)?;"
+            ).unwrap();
         }
         NumericOp::Gain { factor, input } => {
             writeln!(

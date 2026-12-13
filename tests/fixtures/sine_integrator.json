@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "definitions": {
+    "sine": {
+      "kind": "built_in", "operation": "sine", "inputs": [], "outputs": ["y"],
+      "parameters": {"amplitude": 3, "frequency": 1, "phase": 0, "offset": 2},
+      "initial_state": {}
+    },
+    "wave": {
+      "kind": "subsystem", "inputs": [], "outputs": ["y"], "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {"sine": {"definition": "sine", "parameters": {}, "initial_state": {}}},
+        "connections": []
+      },
+      "bindings": {"inputs": {}, "outputs": {"y": {"instance": "sine", "port": "y"}}}
+    },
+    "integrator": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 0}
+    }
+  },
+  "root": {
+    "instances": {
+      "wave": {"definition": "wave", "parameters": {}, "initial_state": {}},
+      "integral": {"definition": "integrator", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "wave", "port": "y"}, "destination": {"instance": "integral", "port": "u"}}
+    ]
+  }
+}

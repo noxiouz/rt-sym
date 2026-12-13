@@ -2,6 +2,7 @@
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::pid;
+use crate::sine;
 use crate::transfer::{evaluate_terms, TransferFunction};
 use crate::{validate_values, Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,6 +59,7 @@ pub struct BuiltIn {
 pub(crate) enum Operation {
     Constant,
     Step,
+    Sine,
     SignedSum,
     Gain,
     Saturation,
@@ -97,6 +99,7 @@ impl BuiltIn {
         let kind = match operation.as_str() {
             "constant" => Operation::Constant,
             "step" => Operation::Step,
+            "sine" => Operation::Sine,
             "signed_sum" => Operation::SignedSum,
             "gain" => Operation::Gain,
             "saturation" => Operation::Saturation,
@@ -164,6 +167,7 @@ impl BuiltIn {
                 return Err(error("transport_delay requires a positive effective delay"));
             }
             Operation::Pid => validate_pid_tau(parameters["tau"])?,
+            Operation::Sine => validate_sine_frequency(parameters["frequency"])?,
             _ => {}
         }
         let output_inputs = match kind {
@@ -357,6 +361,14 @@ impl BlockEvaluator for BuiltIn {
                     self.parameters["after"]
                 }
             }
+            Operation::Sine => sine::evaluate(
+                finite_time(values.time)?,
+                self.parameters["amplitude"],
+                self.parameters["frequency"],
+                self.parameters["phase"],
+                self.parameters["offset"],
+            )
+            .map_err(error)?,
             Operation::SignedSum => {
                 let mut sum = 0.0;
                 for (input, sign) in &self.parameters {
@@ -476,6 +488,7 @@ impl Operation {
             Self::Mux | Self::Demux => unreachable!("routing declarations were checked"),
             Self::Constant => (&[], &["value"], &[]),
             Self::Step => (&[], &["after", "before", "time"], &[]),
+            Self::Sine => (&[], &["amplitude", "frequency", "offset", "phase"], &[]),
             Self::SignedSum => (&[], &[], &[]),
             Self::Gain => (&["u"], &["gain"], &[]),
             Self::Saturation | Self::DeadZone => (&["u"], &["lower", "upper"], &[]),
@@ -617,6 +630,14 @@ pub(crate) fn validate_sign(input: &str, sign: f64) -> Result<(), BlockError> {
 pub(crate) fn validate_pid_tau(tau: f64) -> Result<(), BlockError> {
     if tau <= 0.0 || !tau.is_finite() {
         Err(error("pid requires a positive finite tau"))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn validate_sine_frequency(frequency: f64) -> Result<(), BlockError> {
+    if frequency < 0.0 || !frequency.is_finite() {
+        Err(error("sine requires a nonnegative finite frequency"))
     } else {
         Ok(())
     }

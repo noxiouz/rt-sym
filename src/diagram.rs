@@ -1,8 +1,8 @@
 //! Compilation and evaluation of connected blocks and subsystem instances.
 
 use crate::blocks::{
-    validate_ordered_limits, validate_pid_tau, validate_sign, BlockError, BlockEvaluator, BuiltIn,
-    Operation, Values,
+    validate_ordered_limits, validate_pid_tau, validate_sign, validate_sine_frequency, BlockError,
+    BlockEvaluator, BuiltIn, Operation, Values,
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
 use crate::equations::{CompiledEquation, EquationInstance};
@@ -75,6 +75,7 @@ enum ParameterRule {
     Finite,
     Signs,
     Pid,
+    Sine,
     Fixed(&'static str),
     OrderedLimits {
         operation: &'static str,
@@ -286,6 +287,11 @@ impl CompiledDiagram {
                 ParameterRule::Pid => {
                     if parameter.member == "tau" {
                         validate_pid_tau(value)?;
+                    }
+                }
+                ParameterRule::Sine => {
+                    if parameter.member == "frequency" {
+                        validate_sine_frequency(value)?;
                     }
                 }
                 ParameterRule::Fixed(operation) => return Err(BlockError::new(format!(
@@ -528,6 +534,7 @@ impl Compiler<'_> {
                     Operation::UnitDelay => ParameterRule::Fixed("unit_delay"),
                     Operation::TransferFunction => ParameterRule::Fixed("transfer_function"),
                     Operation::Pid => ParameterRule::Pid,
+                    Operation::Sine => ParameterRule::Sine,
                     operation => match operation.ordered_limits_name() {
                         Some(operation) => ParameterRule::OrderedLimits {
                             operation,

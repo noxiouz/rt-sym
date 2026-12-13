@@ -44,6 +44,7 @@ Each task lives in its own Markdown file. Start with the model format while the 
 - [0032 · Add the Transfer Function block](0032-transfer-function-block.md)
 - [0033 · Add the PID controller block](0033-pid-controller-block.md)
 - [0034 · Route vector wires with Mux and Demux](0034-mux-demux-vector-wires.md)
+- [0035 · Add the Sine generator block](0035-sine-generator-block.md)
 
 ## Writing a task
 

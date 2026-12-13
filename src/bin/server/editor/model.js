@@ -19,6 +19,12 @@ export function keyboardPlacementY(scrollTop, cards) {
   return y;
 }
 
+export function numericText(value) {
+  if (value === undefined) return "—";
+  const rounded = Number(value.toPrecision(11));
+  return String(Number.isFinite(rounded) ? rounded : value);
+}
+
 export function rectangleBetween(a, b) {
   return {
     left: Math.min(a.x, b.x), right: Math.max(a.x, b.x),
@@ -74,6 +80,7 @@ export function transferDefinition(numerator, denominator, prior = {}) {
 export const starters = {
   constant: builtin("constant", [], { value: 1 }),
   step: builtin("step", [], { time: 0, before: 0, after: 1 }),
+  sine: builtin("sine", [], { amplitude: 1, frequency: 1, phase: 0, offset: 0 }),
   signed_sum: builtin("signed_sum", ["a", "b"], { a: 1, b: -1 }),
   gain: builtin("gain", ["u"], { gain: 1 }),
   saturation: builtin("saturation", ["u"], { lower: -1, upper: 1 }),
