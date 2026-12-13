@@ -254,6 +254,15 @@ label { font-size: .84rem; font-weight: 600; }
 #import-preview { max-height: min(220px, 33dvh); overflow: auto; padding-inline-start: 21px; margin: 0; }
 #import-preview li { padding-block: 2px; }
 #import-form .actions { justify-content: end; }
+#fork-dialog { width: min(480px, calc(100% - 24px)); max-height: 90dvh; border: 1px solid var(--edge); border-radius: 12px; }
+#fork-dialog::backdrop { background: #14292e75; }
+#fork-form { display: grid; gap: 8px; overflow-wrap: anywhere; }
+#fork-current, #fork-warning, #fork-status { color: var(--muted); font-size: .85rem; }
+#fork-status:empty { display: none; }
+#fork-name { display: block; margin-top: 4px; width: 100%; }
+#fork-form .actions { justify-content: end; }
+.subsystem-actions { margin-top: 7px; }
+.subsystem-actions button { margin-top: 0; }
 
 #equation-dialog, #transfer-dialog, #sampled-dialog {
   width: min(920px, calc(100% - 24px));

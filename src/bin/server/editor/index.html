@@ -228,6 +228,24 @@
       </div>
     </form>
   </dialog>
+  <dialog id="fork-dialog" aria-labelledby="fork-title" aria-describedby="fork-occurrence fork-current">
+    <form id="fork-form" method="dialog">
+      <h2 id="fork-title">Make subsystem independent</h2>
+      <p id="fork-occurrence"></p>
+      <p id="fork-current"></p>
+      <p id="fork-warning">Children keep their shared definitions. Editing a child's definition still affects its other placements.</p>
+      <div id="fork-name-fields">
+        <label for="fork-name">New definition ID</label>
+        <input id="fork-name" autocomplete="off" spellcheck="false">
+      </div>
+      <p id="fork-status" role="status"></p>
+      <div class="actions">
+        <button id="fork-cancel" type="button">Cancel</button>
+        <button id="fork-ancestor" type="button" hidden>Go to shared ancestor</button>
+        <button id="fork-confirm" type="submit" class="primary">Make independent</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="library-section-dialog" aria-labelledby="library-section-title">
     <form id="library-section-form" method="dialog">
       <h2 id="library-section-title">Library section</h2>

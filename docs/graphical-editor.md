@@ -200,6 +200,14 @@ The new block takes the group's top-left position. Inside the subsystem, the gro
 
 Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Find the new definition in the library to place another instance. A starter selection creates a fresh definition. The document group reuses the selected definition, including imported equations and built-ins. Nested diagrams omit definitions that would create recursive nesting. Each instance has independent continuous state when the diagram runs.
 
+### Make a subsystem placement independent
+
+Select one subsystem in the draft and choose **Make independent** beside **Open subsystem**. Check the placement path and enter a new definition ID. The placement keeps its name, parent wires, and position. Its new definition has its own internal graph, interface, and Full and Compact positions. Internal blocks keep their existing definitions, so edits to those shared definitions still affect other placements.
+
+If the placement is inside a shared ancestor, choose **Go to shared ancestor** and make that placement independent before retrying. A reference in a saved library definition can make an ancestor shared even when that definition has no placement. Cancel or Escape leaves the draft intact.
+
+One Undo reverses the change. Making a placement independent invalidates the retained Scope and clears a pinned signal. Pasting uses the definition referenced when you copied the selection, so copy again to reuse the new definition.
+
 ## Run from a draft
 
 Choose a step size and **Solver**, then select **Create run**. **Forward Euler** is selected initially. Choose **Runge–Kutta 4** to use the classical four-stage fixed-step solver. The server accepts the draft at time zero and reports the solver in the active run and trace panel. The choice stays with that run across continuation and restart. Saving the diagram saves its model configuration. Use **Start / continue** to request a step batch. The schematic remains visible. The block library is available when you return to the draft. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.

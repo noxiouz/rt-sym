@@ -19,7 +19,8 @@ import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
-import { findTargets, occurrenceLabel, resolveTarget, revalidateView, sharedOccurrences } from "../src/bin/server/editor/navigation.js";
+import { commitSubsystemFork, findTargets, occurrenceLabel, prepareSubsystemFork, resolveTarget,
+  revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
@@ -28,6 +29,101 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+function forkFixture() {
+  const document = emptyDocument();
+  const graph = (instances, connections = []) => ({ instances, connections });
+  const wrap = (graph, input, output) => ({
+    kind: "subsystem", inputs: ["in"], outputs: ["out"], parameters: {}, initial_state: {}, graph,
+    bindings: { inputs: { in: [input] }, outputs: { out: output } },
+  });
+  const child = wrap(graph({ "adjust / gain": {
+    ...instance("gain"), parameters: { gain: 2 }, appearance: { tag: "REG 1", note: ["keep"] },
+  } }), endpoint("adjust / gain", "u"), endpoint("adjust / gain", "y"));
+  child.appearance = { symbol: "pump", binding: { kind: "output", member: "out" }, extra: { parts: [1] } };
+  child.library_section = "Hydraulics";
+  const outer = wrap(graph({ "child.with.dot": instance("child") }),
+    endpoint("child.with.dot", "in"), endpoint("child.with.dot", "out"));
+  document.definitions = { gain: starters.gain, constant: starters.constant, child, "outer / drive": outer };
+  document.root = graph({
+    source: instance("constant"),
+    "Drive / A": { ...instance("outer / drive"), appearance: { tag: "A" } },
+  }, [connection(endpoint("source", "y"), endpoint("Drive / A", "in"))]);
+  return document;
+}
+
+test("independence checks every saved graph, reports the first shared ancestor, and permits a shared target", () => {
+  const document = forkFixture();
+  const original = document.definitions["outer / drive"];
+  document.definitions.unused = { ...original, graph: {
+    instances: { latent: instance("outer / drive") }, connections: [],
+  } };
+  document.root.instances.spare = instance("child");
+  const nested = ["Drive / A", "child.with.dot"];
+  const parent = ["Drive / A"];
+  const layouts = restoreLayouts(document);
+  assert.equal(subsystemForkTarget(document, nested).sharedAncestor.definitionId, "outer / drive");
+  assert.deepEqual(subsystemForkTarget(document, nested).sharedAncestor.path, parent);
+  assert.throws(() => prepareSubsystemFork(document, layouts, subsystemForkTarget(document, nested), "child copy"),
+    /independent first/);
+  const outer = subsystemForkTarget(document, parent);
+  commitSubsystemFork(document, layouts, outer, prepareSubsystemFork(document, layouts, outer, "outer / A"));
+  assert.equal(subsystemForkTarget(document, nested).sharedAncestor, null);
+  const target = subsystemForkTarget(document, nested);
+  const oldParentBindings = structuredClone(document.definitions["outer / A"].bindings);
+  const independent = prepareSubsystemFork(document, layouts, target, "  child copy.1  ");
+  commitSubsystemFork(document, layouts, target, independent);
+  assert.equal(document.definitions["outer / A"].graph.instances["child.with.dot"].definition, "  child copy.1  ");
+  assert.deepEqual(document.definitions["outer / A"].bindings, oldParentBindings);
+  assert.equal(original.graph.instances["child.with.dot"].definition, "child");
+  assert.equal(document.root.instances.spare.definition, "child");
+});
+
+test("independence copies metadata and sparse layouts, preserves parent data and gives history exact references", () => {
+  const document = forkFixture();
+  const original = document.definitions.child;
+  const graph = document.definitions["outer / drive"].graph;
+  const layouts = restoreLayouts(document);
+  layouts.full.set(original.graph, new Map([["adjust / gain", { x: 12.25, y: 51 }]]));
+  layouts.compact.set(graph, new Map([["child.with.dot", { x: 77, y: 99 }]]));
+  const locator = ["Drive / A", "child.with.dot"];
+  const target = subsystemForkTarget(document, locator);
+  const selected = new Set(["child.with.dot"]);
+  const oldClipboard = copyBlocks(document.definitions, graph, layouts.compact.get(graph), selected);
+  const parentPlacement = target.instance;
+  const before = captureDraft(document, layouts);
+  const history = new DraftHistory();
+  assert.throws(() => prepareSubsystemFork(document, layouts, target, "  "), /Enter a new/);
+  assert.throws(() => prepareSubsystemFork(document, layouts, target, "child"), /already exists/);
+  assert.deepEqual(captureDraft(document, layouts), before);
+  const plan = prepareSubsystemFork(document, layouts, target, "__proto__");
+  commitSubsystemFork(document, layouts, target, plan);
+  history.record({ state: before, label: "make subsystem independent", path: target.scope,
+    modelChanged: true, topologyChanged: true });
+  assert.equal(Object.hasOwn(document.definitions, "__proto__"), true);
+  assert.equal(graph.instances["child.with.dot"], parentPlacement);
+  assert.equal(parentPlacement.definition, "__proto__");
+  assert.deepEqual(document.definitions["__proto__"], original);
+  assert.equal(document.definitions["__proto__"].graph.instances["adjust / gain"].definition, "gain");
+  assert.notEqual(document.definitions["__proto__"].appearance.extra, original.appearance.extra);
+  const after = captureDraft(document, layouts);
+  const newClipboard = copyBlocks(document.definitions, graph, layouts.compact.get(graph), selected);
+  assert.equal(oldClipboard.blocks[0].instance.definition, "child");
+  assert.equal(newClipboard.blocks[0].instance.definition, "__proto__");
+  assert.deepEqual(layouts.full.get(plan.definition.graph), layouts.full.get(original.graph));
+  assert.notEqual(layouts.full.get(plan.definition.graph).get("adjust / gain"),
+    layouts.full.get(original.graph).get("adjust / gain"));
+  assert.equal(layouts.compact.has(plan.definition.graph), false);
+  assert.deepEqual(layouts.compact.get(graph).get("child.with.dot"), { x: 77, y: 99 });
+  const undone = restoreDraft(history.step("undo", after).state);
+  const prior = subsystemForkTarget(undone.draft, locator);
+  assert.equal(prior.definitionId, "child");
+  assert.throws(() => preparePaste(undone.draft.definitions, prior.graph, "outer / drive",
+    newClipboard, { x: 0, y: 0 }, null), /Definition __proto__ is missing/);
+  assert.deepEqual(captureDraft(undone.draft, undone.layouts), before);
+  const redone = restoreDraft(history.step("redo", before).state);
+  assert.deepEqual(captureDraft(redone.draft, redone.layouts), after);
+});
 
 function importFixture() {
   const model = JSON.parse(readFileSync(new URL("../examples/dc_motor.json", import.meta.url), "utf8"));

@@ -1,4 +1,4 @@
-import { equipmentTag, identifierLabel, portNames } from "./model.js";
+import { equipmentTag, identifierLabel, portNames, setEntry } from "./model.js";
 
 const limits = { instances: 20000, ports: 64000, results: 120 };
 const branches = ["inputs", "outputs"];
@@ -39,6 +39,55 @@ export function revalidateView(document, view) {
     ? view.focus : null;
   if ((view.selected.length || view.focus?.path) && !selected.length && !focus?.path) return null;
   return { ...view, selected, focus };
+}
+
+export function subsystemForkTarget(document, path) {
+  const target = resolveTarget(document, { path });
+  if (target?.definition.kind !== "subsystem") return null;
+  const ancestors = [];
+  let graph = document.root;
+  for (const id of target.scope) {
+    const definitionId = graph.instances[id].definition;
+    ancestors.push(definitionId);
+    graph = document.definitions[definitionId].graph;
+  }
+
+  const counts = new Map(ancestors.map(id => [id, 0]));
+  if (counts.size) {
+    function count(graph) {
+      for (const { definition } of Object.values(graph.instances)) {
+        if (counts.has(definition)) counts.set(definition, counts.get(definition) + 1);
+      }
+    }
+    count(document.root);
+    for (const definition of Object.values(document.definitions)) {
+      if (definition.kind === "subsystem") count(definition.graph);
+    }
+  }
+  const shared = ancestors.findIndex(id => counts.get(id) > 1);
+  return { ...target, definitionId: target.instance.definition, sharedAncestor: shared < 0 ? null : {
+    path: path.slice(0, shared + 1), definitionId: ancestors[shared],
+  } };
+}
+
+export function prepareSubsystemFork(document, layouts, target, id) {
+  if (target.sharedAncestor) {
+    const { path } = target.sharedAncestor;
+    throw new Error(`Make ${occurrenceLabel(path)} independent first.`);
+  }
+  if (typeof id !== "string" || !id.trim()) throw new Error("Enter a new definition ID.");
+  if (has(document.definitions, id)) throw new Error(`Definition ${identifierLabel(id)} already exists.`);
+  const definition = structuredClone(target.definition);
+  const positions = Object.entries(layouts).flatMap(([mode, table]) =>
+    table.has(target.definition.graph) ? [[mode, structuredClone(table.get(target.definition.graph))]] : []);
+  return { id, definition, positions };
+}
+
+export function commitSubsystemFork(document, layouts, target, plan) {
+  const { id, definition, positions } = plan;
+  setEntry(document.definitions, id, definition);
+  for (const [mode, points] of positions) layouts[mode].set(definition.graph, points);
+  target.instance.definition = id;
 }
 
 function* walkOccurrences(document, start, root) {

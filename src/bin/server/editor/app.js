@@ -16,7 +16,8 @@ import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "./layout.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
-import { findTargets, occurrenceLabel as namePath, resolveTarget, revalidateView, sharedOccurrences } from "./navigation.js";
+import { commitSubsystemFork, findTargets, occurrenceLabel as namePath, prepareSubsystemFork,
+  resolveTarget, revalidateView, sharedOccurrences, subsystemForkTarget } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 
 const byId = (id) => document.getElementById(id);
@@ -58,13 +59,19 @@ const disconnectInput = byId("disconnect-input");
 const insertBlock = byId("insert-block");
 const branchDialog = byId("branch-dialog");
 const branchQuery = byId("branch-query");
+const forkDialog = byId("fork-dialog");
+const forkName = byId("fork-name");
+const forkStatus = byId("fork-status");
+const forkConfirm = byId("fork-confirm");
+const forkAncestor = byId("fork-ancestor");
 const insertDialog = byId("insert-dialog");
 const insertQuery = byId("insert-query");
 const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
-const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open || branchDialog.open || insertDialog.open;
+const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
+  || branchDialog.open || insertDialog.open || forkDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -114,6 +121,8 @@ let starterCatalogStatus = "Loading starter catalog…";
 let sectionEdit = null;
 let importSession = null;
 let branchEdit = null;
+let forkEdit = null;
+let forkTap = null;
 let insertion = null;
 
 const equations = equationEditor({
@@ -232,6 +241,7 @@ function setDocument({ layout, ...document }, name) {
   findResults.replaceChildren();
   if (findDialog.open) findDialog.close();
   if (importDialog.open) closeImport();
+  if (forkDialog.open) closeForkDialog(false);
   librarySearch.value = "";
   librarySection.value = "Basic";
   clipboard = null;
@@ -1005,6 +1015,8 @@ function updateCanvasControls() {
   syncInspector();
   byId("copy-blocks").disabled = !enabled || !selected.size;
   byId("paste-blocks").disabled = !enabled || !clipboard;
+  const independence = byId("make-independent");
+  if (independence) independence.disabled = !enabled || Boolean(insertion);
 }
 
 function viewControlsAvailable() {
@@ -1550,6 +1562,123 @@ const pointerActivation = (event) => (event?.pointerType || event?.detail) ? {
 const sameActivation = (previous, event) => previous && event?.detail > 1
   && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 5;
 
+function showForkAncestor(shared) {
+  forkEdit.sharedAncestor = shared;
+  const blocked = shared !== null;
+  byId("fork-warning").hidden = blocked;
+  byId("fork-name-fields").hidden = blocked;
+  forkConfirm.hidden = blocked;
+  forkConfirm.disabled = blocked;
+  forkAncestor.hidden = !blocked;
+  forkStatus.textContent = blocked
+    ? `Make ${namePath(shared.path)} independent first. Its definition ${identifierLabel(shared.definitionId)} has more than one reference, which can include unused definitions.`
+    : "";
+}
+
+function openForkDialog(path, event) {
+  if (!canvasActionsAvailable() || insertion || singleSelection() !== path.at(-1)
+      || !samePath(path.slice(0, -1), scope)) return;
+  const target = subsystemForkTarget(draft, path);
+  if (!target) return;
+  endRepeatedPlacement();
+  cancelPan();
+  closePortActions();
+  forkTap = pointerActivation(event);
+  forkEdit = { draft, revision: draftRevision, path, target };
+  byId("fork-occurrence").textContent = `Placement · ${namePath(path)}`;
+  byId("fork-current").textContent = `Current definition · ${identifierLabel(target.definitionId)}`;
+  const base = /[\r\n]/u.test(target.definitionId) ? identifierLabel(target.definitionId) : target.definitionId;
+  forkName.value = availableName(draft.definitions, `${base} copy`);
+  showForkAncestor(target.sharedAncestor);
+  forkDialog.showModal();
+  updateTools();
+  if (target.sharedAncestor) forkAncestor.focus();
+  else {
+    forkName.focus();
+    forkName.select();
+  }
+}
+
+function closeForkDialog(restoreFocus = true) {
+  if (!forkDialog.open) return;
+  const action = forkEdit;
+  forkEdit = null;
+  forkDialog.close();
+  updateTools();
+  if (restoreFocus) {
+    const relevant = action?.draft === draft && samePath(action.target.scope, scope)
+      && singleSelection() === action.target.id;
+    (relevant ? byId("make-independent") ?? viewport : viewport).focus({ preventScroll: true });
+  }
+}
+
+function protectForkKeys(event) {
+  if (!event.isComposing && (repeatsActivation(event) || (event.repeat && event.key === "Escape"))) {
+    event.preventDefault();
+  }
+}
+
+forkDialog.addEventListener("keydown", protectForkKeys);
+forkDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closeForkDialog();
+});
+byId("fork-cancel").addEventListener("click", (event) => {
+  forkTap = pointerActivation(event);
+  closeForkDialog();
+});
+forkAncestor.addEventListener("click", (event) => {
+  const path = forkEdit?.sharedAncestor?.path;
+  if (!path) return;
+  forkTap = pointerActivation(event);
+  closeForkDialog(false);
+  jumpTo({ path });
+  byId("make-independent")?.focus({ preventScroll: true });
+});
+forkConfirm.addEventListener("click", (event) => { forkTap = pointerActivation(event); });
+forkName.addEventListener("input", () => { if (!forkConfirm.disabled) forkStatus.textContent = ""; });
+byId("fork-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const action = forkEdit;
+  if (!action || !forkDialog.open || forkConfirm.disabled) return;
+  const { path, target: original } = action;
+  const current = canEdit() && action.draft === draft && action.revision === draftRevision
+    && samePath(original.scope, scope) && singleSelection() === original.id
+    ? subsystemForkTarget(draft, path) : null;
+  if (!current || current.graph !== original.graph || current.instance !== original.instance
+      || current.definition !== original.definition || current.definitionId !== original.definitionId) {
+    forkStatus.textContent = "This placement changed. Close this dialog and start again.";
+    forkConfirm.disabled = true;
+    byId("fork-cancel").focus();
+    return;
+  }
+  if (current.sharedAncestor) {
+    showForkAncestor(current.sharedAncestor);
+    forkAncestor.focus();
+    return;
+  }
+  let plan;
+  try {
+    plan = prepareSubsystemFork(draft, layouts, current, forkName.value);
+  } catch (error) {
+    forkStatus.textContent = error.message;
+    forkName.focus();
+    forkName.select();
+    return;
+  }
+  const scroll = [viewport.scrollLeft, viewport.scrollTop];
+  const pageScroll = [window.scrollX, window.scrollY];
+  closeForkDialog(false);
+  const before = beforeDraftEdit();
+  commitSubsystemFork(draft, layouts, current, plan);
+  recordDraftEdit(before, "make subsystem independent");
+  render();
+  message(`Made ${namePath(path)} independent as ${identifierLabel(plan.id)}.`);
+  viewport.scrollTo(...scroll);
+  window.scrollTo(...pageScroll);
+  byId("make-independent")?.focus({ preventScroll: true });
+});
+
 function branchFocus(target) {
   focusControl(target).focus({ preventScroll: true });
 }
@@ -1918,7 +2047,8 @@ byId("branch-form").addEventListener("submit", (event) => {
 });
 // A second click can land on a different control when a dialog opens or closes.
 document.addEventListener("click", (event) => {
-  const previous = branchEdit?.placementTap ?? insertion?.chooserTap ?? insertion?.openerTap;
+  const previous = forkTap ?? branchEdit?.placementTap ?? insertion?.chooserTap ?? insertion?.openerTap;
+  forkTap = null;
   if (!sameActivation(previous, event)) return;
   insertionPressResult = null;
   event.preventDefault();
@@ -3456,9 +3586,19 @@ function renderInspector() {
   const sampled = isSampledSignal(definition);
   const transfer = isTransferFunction(definition);
   const units = definition.kind === "built_in" && definition.operation === "sine" ? sineUnits : undefined;
-  inspector.append(element("h3", namePath(path)), element("p", `Definition ${instance.definition}`));
+  inspector.append(element("h3", namePath(path)), element("p", `Definition ${identifierLabel(instance.definition)}`));
   if (definition.kind === "subsystem") {
-    inspector.append(button("Open subsystem", () => jumpTo({ kind: "graph", path })));
+    const actions = element("div", undefined, "actions subsystem-actions");
+    actions.append(button("Open subsystem", () => jumpTo({ kind: "graph", path })));
+    if (!run) {
+      const independent = button("Make independent", (event) => openForkDialog(path, event));
+      independent.id = "make-independent";
+      independent.setAttribute("aria-haspopup", "dialog");
+      independent.disabled = !canvasActionsAvailable() || Boolean(insertion);
+      independent.addEventListener("keydown", protectForkKeys);
+      actions.append(independent);
+    }
+    inspector.append(actions);
   }
   appearanceFields(chosen, instance, definition);
   if (run) {
