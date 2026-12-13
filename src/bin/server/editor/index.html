@@ -49,20 +49,29 @@
     <section id="block-library" class="panel library" aria-labelledby="library-title">
       <div class="library-heading">
         <h2 id="library-title">Block library</h2>
-        <button type="button" class="primary" id="new-equation" aria-haspopup="dialog">New equation block</button>
+        <div class="actions library-authoring" role="group" aria-label="Author definitions">
+          <button type="button" class="primary" id="new-equation" aria-haspopup="dialog">New equation block</button>
+        </div>
       </div>
-      <div class="library-groups">
-        <div class="library-group">
+      <div class="library-filters">
+        <label>Section <select id="library-section"></select></label>
+        <label>Search blocks <input id="library-search" type="search" placeholder="All sections" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="library-settings">
+        <label id="scope-options" class="scope-count">Scope channels <input id="scope-count" type="number" min="1" max="1000" step="1" value="2"></label>
+        <label id="vector-options" class="scope-count">Mux and Demux width <input id="vector-width" type="number" min="1" max="1000" step="1" value="2"></label>
+      </div>
+      <div id="library-results" class="library-groups">
+        <div id="starter-group" class="library-group">
           <h3 id="starters-title">Starter blocks</h3>
           <div id="starter-blocks" class="library-buttons" role="group" aria-labelledby="starters-title"></div>
-          <label class="scope-count">Scope channels <input id="scope-count" type="number" min="1" step="1" value="2"></label>
-          <label class="scope-count">Mux and Demux width <input id="vector-width" type="number" min="1" max="1000" step="1" value="2"></label>
         </div>
         <div id="saved-group" class="library-group" hidden>
           <h3 id="saved-title">Document definitions</h3>
           <div id="saved-blocks" class="library-buttons" role="group" aria-labelledby="saved-title"></div>
         </div>
       </div>
+      <p id="library-status" role="status"></p>
     </section>
     <p id="message" role="status"></p>
 
@@ -160,6 +169,20 @@
     <label id="find-subtree-label" hidden><input id="find-subtree" type="checkbox"> Current subtree</label>
     <p id="find-status" role="status"></p>
     <ul id="find-results" aria-label="Matching instances and ports"></ul>
+  </dialog>
+  <dialog id="library-section-dialog" aria-labelledby="library-section-title">
+    <form id="library-section-form" method="dialog">
+      <h2 id="library-section-title">Library section</h2>
+      <p id="library-section-definition"></p>
+      <label for="library-section-name">Section name</label>
+      <input id="library-section-name" list="library-section-names" autocomplete="off" spellcheck="false">
+      <datalist id="library-section-names"></datalist>
+      <p id="library-section-error" role="status"></p>
+      <div class="actions">
+        <button type="button" id="library-section-cancel">Cancel</button>
+        <button type="submit" class="primary">Save section</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="equation-dialog" aria-labelledby="equation-title">
     <form id="equation-form" method="dialog" novalidate>

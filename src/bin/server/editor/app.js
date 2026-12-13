@@ -1,9 +1,10 @@
 import {
-  availableName, canBindEquipment, coefficientEntries, copyBlocks, emptyDocument, endpoint, endpointKey, entries,
+  availableName, canBindEquipment, coefficientEntries, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementY, laneNames, numericText,
-  layoutMargin, maxLayoutCoordinate, portNames, portShapes, preparePaste, readDocument, rectangleBetween, rectanglesOverlap,
+  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, preparePaste,
+  readDocument, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingDefinition, routingWidth, sampledSignalData, saveLayout, scopeDefinition, shapeLabel,
   setAppearance, setEntry, starters, wire, wouldRecurse,
 } from "./model.js";
@@ -33,6 +34,10 @@ const monitor = byId("monitor");
 const scopeCount = byId("scope-count");
 const vectorWidth = byId("vector-width");
 const library = byId("block-library");
+const librarySection = byId("library-section");
+const librarySearch = byId("library-search");
+const sectionDialog = byId("library-section-dialog");
+const sectionField = byId("library-section-name");
 const svgNamespace = "http://www.w3.org/2000/svg";
 const history = new DraftHistory();
 const backStack = [];
@@ -46,7 +51,7 @@ const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
-const editorDialogOpen = () => definitionDialogOpen() || findDialog.open;
+const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || findDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -87,6 +92,9 @@ let panReady = false;
 let panDrag = null;
 let portAction = null;
 let pin = null;
+let librarySections;
+let savedLibrary = [];
+let sectionEdit = null;
 
 const equations = equationEditor({
   canEdit,
@@ -201,6 +209,8 @@ function setDocument({ layout, ...document }, name) {
   findQuery.value = "";
   findResults.replaceChildren();
   if (findDialog.open) findDialog.close();
+  librarySearch.value = "";
+  librarySection.value = "Basic";
   clipboard = null;
   draft = document;
   fileName = name;
@@ -281,7 +291,7 @@ byId("open-file").addEventListener("change", async (event) => {
   const original = draft;
   const revision = draftRevision;
   const request = ++openRequest;
-  const current = () => canEdit() && !definitionDialogOpen() && request === openRequest
+  const current = () => canEdit() && !editorDialogOpen() && request === openRequest
     && draft === original && draftRevision === revision;
   try {
     const text = await file.text();
@@ -333,12 +343,18 @@ function starterDefinition(key) {
   return starters[key];
 }
 
-function libraryButton(kind, key, definition) {
-  const label = kind === "starter"
-    ? (blockMarks.get(key)?.label ?? key[0].toUpperCase() + key.slice(1).replaceAll("_", " "))
-    : identifierLabel(key);
+const starterLabel = (key) =>
+  blockMarks.get(key)?.label ?? key[0].toUpperCase() + key.slice(1).replaceAll("_", " ");
+
+function canPlaceDefinition(key) {
+  return Object.hasOwn(draft.definitions, key)
+    && !wouldRecurse(draft.definitions, key, currentGraph().definitionId);
+}
+
+function libraryButton(kind, key, definition, label, detail) {
   const control = button(undefined, (event) => {
     if (!canEdit()) return;
+    if (kind === "definition" && !canPlaceDefinition(key)) return;
     pendingWire = null;
     if (kind === "starter" && starterDefinition(key) === null) return;
     placement = { kind, key };
@@ -351,23 +367,156 @@ function libraryButton(kind, key, definition) {
   control.dataset.key = key;
   const mark = blockIcon(definition);
   if (mark) control.append(mark);
-  control.append(element("span", label));
+  const text = element("span", label);
+  if (detail) text.append(element("small", detail));
+  control.append(text);
   return control;
 }
 
-function showLibrary(definitionId) {
-  const saved = byId("saved-blocks");
-  saved.replaceChildren(...entries(draft.definitions)
-    .filter(([id]) => !wouldRecurse(draft.definitions, id, definitionId))
-    .map(([id, definition]) => {
-      const placement = libraryButton("definition", id, definition);
-      if (!definitionEditorKey(definition)) return placement;
-      const entry = element("div", undefined, "equation-library-entry");
-      entry.append(placement, editDefinitionButton(id, definition));
-      return entry;
-    }));
-  byId("saved-group").hidden = !saved.childElementCount;
+function sectionOption(name) {
+  const option = element("option", name);
+  option.value = name;
+  return option;
 }
+
+function showLibrary(definitionId) {
+  librarySections = readLibrarySections(draft.definitions);
+  const selected = librarySection.value;
+  librarySection.replaceChildren(...[...librarySections.values()].map(sectionOption));
+  librarySection.value = librarySections.get(selected.toLowerCase()) ?? "Basic";
+  savedLibrary = entries(draft.definitions)
+    .filter(([id]) => !wouldRecurse(draft.definitions, id, definitionId))
+    .map(([id, definition]) => ({
+      id, definition, label: identifierLabel(id),
+      section: librarySectionName(definition.library_section, librarySections) || documentLibrarySection,
+    }));
+  showLibraryResults();
+}
+
+function showLibraryResults() {
+  const query = librarySearch.value.trim();
+  const matches = matchLibrary(query);
+  const selected = librarySection.value;
+  const starters = byId("starter-blocks");
+  const visibleStarters = starterLibrary.filter(({ id, label }) =>
+    query ? matches(id, label) : selected === "Basic");
+  starters.replaceChildren(...visibleStarters.map(({ id, label, definition }) =>
+    libraryButton("starter", id, definition, label, query ? "Basic · Starter" : "")));
+  byId("starter-group").hidden = !visibleStarters.length;
+
+  const definitions = document.createDocumentFragment();
+  let armedDefinitionVisible = false;
+  for (const { id, definition, label, section } of savedLibrary) {
+    if (query ? !matches(id, label) : section !== selected) continue;
+    if (placement?.kind === "definition" && placement.key === id) armedDefinitionVisible = true;
+    const entry = element("div", undefined, "library-entry");
+    entry.append(libraryButton("definition", id, definition, label, query ? `${section} · Definition` : ""));
+    if (definitionEditorKey(definition)) entry.append(editDefinitionButton(id, definition));
+    const change = button("Section", () => openSectionEdit(id, change));
+    change.disabled = !canEdit();
+    change.setAttribute("aria-label", `Library section for ${label}`);
+    change.setAttribute("aria-haspopup", "dialog");
+    entry.append(change);
+    definitions.append(entry);
+  }
+  const saved = byId("saved-blocks");
+  saved.replaceChildren(definitions);
+  byId("saved-group").hidden = !saved.childElementCount;
+  const matching = new Set(visibleStarters.map(({ id }) => id));
+  if (placement && !(placement.kind === "starter" ? matching.has(placement.key) : armedDefinitionVisible)) {
+    placement = null;
+    message("Placement cancelled.");
+  }
+  byId("scope-options").hidden = !matching.has("scope");
+  byId("vector-options").hidden = !matching.has("mux") && !matching.has("demux");
+  byId("library-status").textContent = visibleStarters.length || saved.childElementCount
+    ? "" : query ? "No matching blocks." : `No blocks in ${selected}.`;
+}
+
+function libraryEntry(id) {
+  return [...byId("saved-blocks").querySelectorAll('button[data-kind="definition"]')]
+    .find((control) => control.dataset.key === id);
+}
+
+librarySection.addEventListener("change", () => {
+  librarySearch.value = "";
+  showLibraryResults();
+  byId("library-results").scrollTop = 0;
+  updateTools();
+});
+librarySearch.addEventListener("input", () => {
+  showLibraryResults();
+  byId("library-results").scrollTop = 0;
+  updateTools();
+});
+librarySearch.addEventListener("keydown", (event) => {
+  if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
+  const first = byId("library-results").querySelector("button[data-kind]");
+  if (first) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+
+function openSectionEdit(id, origin) {
+  if (!canEdit() || editorDialogOpen()) return;
+  sectionEdit = { id, origin };
+  byId("library-section-definition").textContent = identifierLabel(id);
+  byId("library-section-names").replaceChildren(...[...librarySections.values()].map(sectionOption));
+  sectionField.value = draft.definitions[id].library_section ?? "";
+  sectionField.placeholder = documentLibrarySection;
+  byId("library-section-error").textContent = "";
+  sectionDialog.showModal();
+  updateTools();
+  sectionField.focus();
+}
+
+function closeSectionEdit(focus = sectionEdit?.origin) {
+  sectionDialog.close();
+  sectionEdit = null;
+  updateTools();
+  focus?.focus();
+}
+
+byId("library-section-cancel").addEventListener("click", () => closeSectionEdit());
+sectionDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closeSectionEdit();
+});
+const sectionError = "Enter a section on one line using up to 48 characters.";
+sectionField.addEventListener("input", () => { byId("library-section-error").textContent = ""; });
+sectionField.addEventListener("paste", (event) => {
+  const text = event.clipboardData?.getData("text/plain");
+  if (text === undefined) return;
+  const { value, selectionStart, selectionEnd } = sectionField;
+  if (librarySectionName(value.slice(0, selectionStart) + text + value.slice(selectionEnd), librarySections) === null) {
+    event.preventDefault();
+    byId("library-section-error").textContent = sectionError;
+  }
+});
+byId("library-section-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!canEdit() || !sectionEdit) return;
+  const name = librarySectionName(sectionField.value, librarySections);
+  if (name === null) {
+    byId("library-section-error").textContent = sectionError;
+    sectionField.focus();
+    return;
+  }
+  const { id } = sectionEdit;
+  const definition = draft.definitions[id];
+  if (name === (definition.library_section ?? "")) {
+    closeSectionEdit();
+    return;
+  }
+  const before = beforeDraftEdit();
+  if (name) definition.library_section = name;
+  else delete definition.library_section;
+  recordDraftEdit(before, "change library section", { modelChanged: false });
+  showLibrary(currentGraph().definitionId);
+  closeSectionEdit(libraryEntry(id) ?? librarySearch);
+  message(`Moved ${identifierLabel(id)} to ${name || documentLibrarySection}.`);
+});
 
 function editDefinitionButton(id, definition) {
   const key = definitionEditorKey(definition);
@@ -381,7 +530,7 @@ function editDefinitionButton(id, definition) {
 }
 
 function openDefinition(editor, origin, id) {
-  if (!canEdit() || definitionDialogOpen()) return;
+  if (!canEdit() || editorDialogOpen()) return;
   cancelBlockDrag();
   cancelMarquee();
   editor.open(origin, id);
@@ -393,7 +542,6 @@ function applyDefinition(id, definition, origin) {
     message(`Definition ${identifierLabel(id)} is unchanged.`);
     return origin;
   }
-  const fromInspector = inspector.contains(origin);
   const before = beforeDraftEdit();
   if (previous) definition = { ...previous, ...definition };
   setEntry(draft.definitions, id, definition);
@@ -403,20 +551,13 @@ function applyDefinition(id, definition, origin) {
   scopePress = null;
   const key = definitionEditorKey(definition);
   const { label } = definitionEditors[key];
-  const newButton = `new-${key}`;
   const topologyChanged = Boolean(previous && (previous.kind !== definition.kind
     || previous.operation !== definition.operation
     || ["inputs", "outputs"].some((side) => !samePath(previous[side], definition[side]))));
   recordDraftEdit(before, `${previous ? "edit" : "create"} ${label}`, { topologyChanged });
   render();
   message(`Saved definition ${identifierLabel(id)}.`);
-  if (origin.id === newButton) {
-    return [...byId("saved-blocks").querySelectorAll("[data-key]")].find((control) =>
-      control.dataset.key === id) ?? origin;
-  }
-  const parent = fromInspector ? inspector : byId("saved-blocks");
-  return [...parent.querySelectorAll(`[data-${key}-id]`)]
-    .find((control) => control.dataset[`${key}Id`] === id) ?? byId(newButton);
+  return libraryEntry(id) ?? librarySearch;
 }
 
 function sameDefinition(previous, definition) {
@@ -434,6 +575,12 @@ function sameDefinition(previous, definition) {
 function placeAt(position) {
   if (!placement || !canEdit()) return false;
   const { kind, key } = placement;
+  if (kind === "definition" && !canPlaceDefinition(key)) {
+    placement = null;
+    updateTools();
+    message(`Cannot place ${identifierLabel(key)} in this diagram.`, true);
+    return false;
+  }
   const starter = kind === "starter" ? starterDefinition(key) : null;
   if (kind === "starter" && starter === null) return false;
   const before = beforeDraftEdit();
@@ -2703,6 +2850,7 @@ function updateRunControls() {
   library.hidden = run !== null;
   scopeCount.disabled = !canEdit();
   vectorWidth.disabled = !canEdit();
+  librarySection.disabled = librarySearch.disabled = !canEdit();
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
@@ -2928,20 +3076,20 @@ async function loadStartupExample() {
 
 new ResizeObserver(scheduleWires).observe(viewport);
 
-byId("starter-blocks").append(...Object.entries({
+const starterLibrary = Object.entries({
   ...starters, mux: routingDefinition("mux", 2), demux: routingDefinition("demux", 2), scope: scopeDefinition(2),
-})
-  .map(([key, definition]) => libraryButton("starter", key, definition)));
+}).map(([id, definition]) => ({ id, definition, label: starterLabel(id) }));
+const authoring = library.querySelector(".library-authoring");
 const newTransfer = button(undefined, (event) => openDefinition(transfers, event.currentTarget));
 newTransfer.id = "new-transfer";
 newTransfer.setAttribute("aria-haspopup", "dialog");
 newTransfer.append(blockIcon({ kind: "built_in", operation: "transfer_function" }), element("span", "Transfer Function"));
-byId("starter-blocks").append(newTransfer);
+authoring.append(newTransfer);
 const newSampledSignal = button(undefined, (event) => openDefinition(sampledSignals, event.currentTarget));
 newSampledSignal.id = "new-sampled";
 newSampledSignal.setAttribute("aria-haspopup", "dialog");
 newSampledSignal.append(blockIcon({ kind: "built_in", operation: "sampled_signal" }), element("span", "Sampled Signal"));
-byId("starter-blocks").append(newSampledSignal);
+authoring.append(newSampledSignal);
 render();
 updateRunControls();
 loadStartupExample();

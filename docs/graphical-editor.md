@@ -10,6 +10,12 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 The editor opens on an empty diagram. Choose a starter in the **Block library** above the workspace, then click where it should go on the diagram. With the keyboard, press Enter or Space on the library button and then Enter on the diagram. Press Escape to cancel before placing. Drag a block header to move it. **Save JSON** records the arranged positions for the root diagram and its shared subsystem definitions. **Open JSON** restores usable positions and automatically arranges blocks that lack them.
 
+Use **Section** to browse **Basic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. Basic holds the placement starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled. Use **Find** above the canvas to locate an instance already placed in the diagram.
+
+Place a starter to create a fresh definition. Place a document definition to reuse its existing parameters, source, or subsystem graph. Use **Section** beside a definition to assign it to an existing section or type a new one, even when the definition has no instances. Section names are one line and up to 48 characters after trimming. A blank section or **Document definitions** clears the assignment. The optional `library_section` field survives a Python round trip. Changing it takes one Undo step, and leaves the retained Scope and pinned signals in place.
+
+The equation, Transfer Function, and Sampled Signal authoring buttons stay available while browsing or searching. **Scope channels** and **Mux and Demux width** appear above the results whenever their matching starters are shown. Press Tab from search to reach these settings.
+
 Choose **Auto layout** above the diagram to arrange the current draft from left to right, with room for feedback and Scopes near the signals they observe. Inside a subsystem, it arranges that shared definition. **Undo** restores the previous positions in one step. The canvas uses the full workspace until you select a block. Opening its inspector keeps the selected card in view.
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Connecting to an already driven input replaces its previous driver. Wires use right-angle turns and an arrow into each input. A dot marks where a signal branches. A small gap at a crossing identifies separate signals. Hover over any connected port or focus it with Tab to highlight that signal's output and all of its inputs. Tracing also works during a run.
@@ -170,7 +176,7 @@ The editor remembers the copied selection while you navigate, save, undo, or ret
 
 The new block takes the group's top-left position. Inside the subsystem, the grouped blocks retain their relative placement. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
 
-Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Choose the new definition under **Document definitions** in the library to place another instance. A starter selection creates a fresh definition. The document group reuses the selected definition, including imported equations and built-ins. Nested diagrams omit definitions that would create recursive nesting. Each instance has independent continuous state when the diagram runs.
+Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Find the new definition in the library to place another instance. A starter selection creates a fresh definition. The document group reuses the selected definition, including imported equations and built-ins. Nested diagrams omit definitions that would create recursive nesting. Each instance has independent continuous state when the diagram runs.
 
 ## Run from a draft
 

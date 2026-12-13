@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  canBindEquipment, checkSampledSignalEdit, coefficientEntries, copyBlocks, emptyDocument, emptyGraph, endpoint,
+  canBindEquipment, checkSampledSignalEdit, coefficientEntries, copyBlocks, defaultLibrarySections, documentLibrarySection,
+  emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, observationKey,
-  keyboardPlacementY, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste, readDocument, routingDefinition,
+  keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, preparePaste,
+  readDocument, readLibrarySections, routingDefinition,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, scopeDefinition, setAppearance, setEntry, starters, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
@@ -19,6 +21,39 @@ import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
+
+test("library sections normalize imported names, preserve extensions, and leave assignment optional", () => {
+  const model = emptyDocument();
+  for (const [id, name] of [
+    ["first", "  Pilot drives  "], ["second", "PILOT DRIVES"], ["basic", "bAsic"],
+    ["stock", "Electrical"], ["unassigned", " document definitions "], ["bad", "One\nTwo"],
+    ["long", "x".repeat(49)], ["wrong", { section: "Electrical" }],
+  ]) {
+    model.definitions[id] = { ...starters.constant, library_section: name, future: true };
+  }
+  const draft = readDocument(JSON.stringify(model));
+  assert.deepEqual(Object.values(draft.definitions).map(def => def.library_section),
+    ["Pilot drives", "Pilot drives", "Basic", "Electrical", undefined, undefined, undefined, undefined]);
+  assert(Object.values(draft.definitions).every(def => def.future));
+  const sections = readLibrarySections(draft.definitions);
+  assert.deepEqual([...sections.values()], [...defaultLibrarySections, "Pilot drives"]);
+  assert.equal(librarySectionName(" pilot DRIVES ", sections), "Pilot drives");
+  assert.equal(librarySectionName(documentLibrarySection.toUpperCase(), sections), "");
+  assert.equal(librarySectionName("🛠".repeat(48)), "🛠".repeat(48));
+  for (const invalid of ["🛠".repeat(49), "two\u2028lines", 1, null]) {
+    assert.equal(librarySectionName(invalid), null);
+  }
+});
+
+test("library search matches starter captions and preserves exact definition IDs", () => {
+  const find = matchLibrary(" VolTage   Sum ");
+  assert(find("Voltage / Sum"));
+  assert(!find("Voltage Gain"));
+  assert(matchLibrary("signed sum")("signed_sum", "Signed Sum"));
+  assert(matchLibrary("HELLO / WORLD")("Hello / World", identifierLabel("Hello / World")));
+  assert(matchLibrary("gain")("gain", "Gain"));
+  assert(matchLibrary("gain")("Gain", "Gain"));
+});
 
 test("equipment readings use exact occurrence paths and separate state and output members", () => {
   const first = ["axis / one", "leaf"];

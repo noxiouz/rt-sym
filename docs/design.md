@@ -58,7 +58,9 @@ A group of connected blocks can become a named, reusable subsystem with exposed 
 
 The editor will let users give a subsystem placement its own graph and interface while retaining shared child definitions. It will also let authors edit exposed ports and bindings, with a preview of the references affected by a shared change. [Make one subsystem independent](../tasks/0053-independent-subsystem.md), [edit exposed ports](../tasks/0054-subsystem-ports.md)
 
-The planned Block library will group starters and reusable document definitions into named sections and offer search across them. Authors will be able to assign a definition to a section and place several instances without reselecting it. [Library sections and search](../tasks/0047-library-sections.md), [repeat placement](../tasks/0048-repeat-placement.md)
+The Block library groups starters and reusable document definitions into named sections. Search looks across sections and distinguishes starters from existing definitions using their exact IDs. Section assignment is saved on the shared definition and has no effect on calculations. [Library sections and search](../tasks/0047-library-sections.md)
+
+Planned repeat placement will let authors place several instances without reselecting their definition. [Repeat placement](../tasks/0048-repeat-placement.md)
 
 Python and the editor will use the same starter catalog. Both will be able to copy a reusable definition and its dependencies from a saved model into the current diagram. [Python block library](../tasks/0051-python-block-library.md), [import saved definitions](../tasks/0052-import-saved-block.md)
 

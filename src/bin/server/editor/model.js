@@ -10,6 +10,37 @@ export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
 export const layoutMargin = { x: 30, y: 28 };
 export const maxLayoutCoordinate = 1_000_000;
+export const documentLibrarySection = "Document definitions";
+export const defaultLibrarySections = ["Basic", "Electrical", "Hydraulics", "Servers", documentLibrarySection];
+const builtinLibrarySections = new Map(defaultLibrarySections.map(name => [name.toLowerCase(), name]));
+
+export function librarySectionName(value, sections = builtinLibrarySections) {
+  if (typeof value !== "string" || /[\r\n\v\f\u0085\u2028\u2029]/u.test(value)) return null;
+  const name = value.trim();
+  let length = 0;
+  for (const _ of name) if (++length > 48) return null;
+  const canonical = sections.get(name.toLowerCase()) ?? name;
+  return canonical === documentLibrarySection ? "" : canonical;
+}
+
+export function readLibrarySections(definitions) {
+  const sections = new Map(builtinLibrarySections);
+  for (const [, definition] of entries(definitions)) {
+    const name = librarySectionName(definition.library_section, sections);
+    if (name) sections.set(name.toLowerCase(), name);
+  }
+  return sections;
+}
+
+export function matchLibrary(query) {
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  return (name, label = name) => {
+    const id = name.toLowerCase();
+    const visible = label.toLowerCase();
+    return terms.every(term => id.includes(term) || visible.includes(term));
+  };
+}
+
 export const equipmentSymbols = new Map([["pump", "Pump"], ["gate_valve", "Gate valve"]]);
 
 export function equipmentTagValue(value) {
@@ -531,6 +562,7 @@ export function readDocument(text) {
   if (!object(document) || document.version !== 1 || !object(document.definitions)) {
     throw new Error("Open a version-1 rt-sym diagram.");
   }
+  const sections = new Map(builtinLibrarySections);
   for (const [id, definition] of entries(document.definitions)) {
     if (!object(definition) || !names(definition.inputs) || !names(definition.outputs) ||
         !numbers(definition.parameters) || !numbers(definition.initial_state) ||
@@ -543,6 +575,11 @@ export function readDocument(text) {
     }
     checkAppearance(definition, "symbol", equipmentSymbol);
     checkAppearance(definition, "binding", equipmentBinding);
+    const section = librarySectionName(definition.library_section, sections);
+    if (section) {
+      definition.library_section = section;
+      sections.set(section.toLowerCase(), section);
+    } else delete definition.library_section;
     if (definition.kind === "built_in" && ["mux", "demux"].includes(definition.operation)) {
       for (const [field, side] of [["inputs", "input"], ["outputs", "output"]]) {
         const seen = new Set();
