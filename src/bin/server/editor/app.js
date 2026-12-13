@@ -6,12 +6,13 @@ import {
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel,
-  sameInputDriver, setAppearance, setEntry, wouldRecurse,
+  commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, wouldRecurse,
 } from "./model.js";
 import { materializeStarter } from "./library.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
 import { sampledSignalEditor } from "./sampled-signal.js";
+import { subsystemPortEditor } from "./subsystem-ports.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "./layout.js";
@@ -64,6 +65,7 @@ const forkName = byId("fork-name");
 const forkStatus = byId("fork-status");
 const forkConfirm = byId("fork-confirm");
 const forkAncestor = byId("fork-ancestor");
+const subsystemPortsDialog = byId("subsystem-ports-dialog");
 const insertDialog = byId("insert-dialog");
 const insertQuery = byId("insert-query");
 const equationDialog = byId("equation-dialog");
@@ -71,7 +73,7 @@ const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
-  || branchDialog.open || insertDialog.open || forkDialog.open;
+  || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -122,7 +124,7 @@ let sectionEdit = null;
 let importSession = null;
 let branchEdit = null;
 let forkEdit = null;
-let forkTap = null;
+let dialogTap = null;
 let insertion = null;
 
 const equations = equationEditor({
@@ -153,6 +155,13 @@ const definitionEditors = {
   transfer: { editor: transfers, label: "Transfer Function" },
   sampled: { editor: sampledSignals, label: "Sampled Signal" },
 };
+const subsystemPorts = subsystemPortEditor({
+  isCurrent: currentSubsystemPorts,
+  apply: applySubsystemPortEdit,
+  updateControls: updateTools,
+  protectKeys: protectDialogKeys,
+  rememberTap: rememberDialogTap,
+});
 
 function definitionEditorKey(definition) {
   if (isSampledSignal(definition)) return "sampled";
@@ -242,6 +251,7 @@ function setDocument({ layout, ...document }, name) {
   if (findDialog.open) findDialog.close();
   if (importDialog.open) closeImport();
   if (forkDialog.open) closeForkDialog(false);
+  if (subsystemPortsDialog.open) subsystemPorts.close(false);
   librarySearch.value = "";
   librarySection.value = "Basic";
   clipboard = null;
@@ -1015,8 +1025,10 @@ function updateCanvasControls() {
   syncInspector();
   byId("copy-blocks").disabled = !enabled || !selected.size;
   byId("paste-blocks").disabled = !enabled || !clipboard;
-  const independence = byId("make-independent");
-  if (independence) independence.disabled = !enabled || Boolean(insertion);
+  for (const id of ["make-independent", "edit-ports"]) {
+    const control = byId(id);
+    if (control) control.disabled = !enabled || Boolean(insertion);
+  }
 }
 
 function viewControlsAvailable() {
@@ -1562,6 +1574,46 @@ const pointerActivation = (event) => (event?.pointerType || event?.detail) ? {
 const sameActivation = (previous, event) => previous && event?.detail > 1
   && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 5;
 
+function rememberDialogTap(event) {
+  dialogTap = pointerActivation(event);
+}
+
+function openSubsystemPorts(path, event) {
+  if (!canvasActionsAvailable() || insertion || singleSelection() !== path.at(-1)
+      || !samePath(path.slice(0, -1), scope)) return;
+  const target = resolveTarget(draft, { path });
+  if (target?.definition.kind !== "subsystem") return;
+  endRepeatedPlacement();
+  cancelPan();
+  closePortActions();
+  rememberDialogTap(event);
+  subsystemPorts.open({
+    document: draft, revision: draftRevision, path, graph: target.graph,
+    definition: target.definition, instance: target.instance, id: target.instance.definition, origin: event.currentTarget,
+  });
+}
+
+function currentSubsystemPorts(context) {
+  if (!canEdit() || context.document !== draft || context.revision !== draftRevision
+      || singleSelection() !== context.path.at(-1) || !samePath(context.path.slice(0, -1), scope)) return false;
+  const target = resolveTarget(draft, { path: context.path });
+  return target?.graph === context.graph && target.definition === context.definition
+    && target.instance === context.instance && target.instance.definition === context.id;
+}
+
+function applySubsystemPortEdit(context, plan) {
+  const scroll = [viewport.scrollLeft, viewport.scrollTop];
+  const pageScroll = [window.scrollX, window.scrollY];
+  const before = beforeDraftEdit();
+  commitSubsystemPorts(draft, plan);
+  recordDraftEdit(before, "edit subsystem ports");
+  render();
+  message(`Updated ports of ${identifierLabel(context.id)}.`);
+  viewport.scrollTo(...scroll);
+  window.scrollTo(...pageScroll);
+  byId("edit-ports")?.focus({ preventScroll: true });
+}
+
 function showForkAncestor(shared) {
   forkEdit.sharedAncestor = shared;
   const blocked = shared !== null;
@@ -1583,7 +1635,7 @@ function openForkDialog(path, event) {
   endRepeatedPlacement();
   cancelPan();
   closePortActions();
-  forkTap = pointerActivation(event);
+  rememberDialogTap(event);
   forkEdit = { draft, revision: draftRevision, path, target };
   byId("fork-occurrence").textContent = `Placement · ${namePath(path)}`;
   byId("fork-current").textContent = `Current definition · ${identifierLabel(target.definitionId)}`;
@@ -1612,30 +1664,30 @@ function closeForkDialog(restoreFocus = true) {
   }
 }
 
-function protectForkKeys(event) {
+function protectDialogKeys(event) {
   if (!event.isComposing && (repeatsActivation(event) || (event.repeat && event.key === "Escape"))) {
     event.preventDefault();
   }
 }
 
-forkDialog.addEventListener("keydown", protectForkKeys);
+forkDialog.addEventListener("keydown", protectDialogKeys);
 forkDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   closeForkDialog();
 });
 byId("fork-cancel").addEventListener("click", (event) => {
-  forkTap = pointerActivation(event);
+  rememberDialogTap(event);
   closeForkDialog();
 });
 forkAncestor.addEventListener("click", (event) => {
   const path = forkEdit?.sharedAncestor?.path;
   if (!path) return;
-  forkTap = pointerActivation(event);
+  rememberDialogTap(event);
   closeForkDialog(false);
   jumpTo({ path });
   byId("make-independent")?.focus({ preventScroll: true });
 });
-forkConfirm.addEventListener("click", (event) => { forkTap = pointerActivation(event); });
+forkConfirm.addEventListener("click", rememberDialogTap);
 forkName.addEventListener("input", () => { if (!forkConfirm.disabled) forkStatus.textContent = ""; });
 byId("fork-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -2047,8 +2099,8 @@ byId("branch-form").addEventListener("submit", (event) => {
 });
 // A second click can land on a different control when a dialog opens or closes.
 document.addEventListener("click", (event) => {
-  const previous = forkTap ?? branchEdit?.placementTap ?? insertion?.chooserTap ?? insertion?.openerTap;
-  forkTap = null;
+  const previous = dialogTap ?? branchEdit?.placementTap ?? insertion?.chooserTap ?? insertion?.openerTap;
+  dialogTap = null;
   if (!sameActivation(previous, event)) return;
   insertionPressResult = null;
   event.preventDefault();
@@ -3593,10 +3645,14 @@ function renderInspector() {
     if (!run) {
       const independent = button("Make independent", (event) => openForkDialog(path, event));
       independent.id = "make-independent";
-      independent.setAttribute("aria-haspopup", "dialog");
-      independent.disabled = !canvasActionsAvailable() || Boolean(insertion);
-      independent.addEventListener("keydown", protectForkKeys);
-      actions.append(independent);
+      const ports = button("Edit ports", (event) => openSubsystemPorts(path, event));
+      ports.id = "edit-ports";
+      for (const control of [independent, ports]) {
+        control.setAttribute("aria-haspopup", "dialog");
+        control.disabled = !canvasActionsAvailable() || Boolean(insertion);
+        control.addEventListener("keydown", protectDialogKeys);
+        actions.append(control);
+      }
     }
     inspector.append(actions);
   }

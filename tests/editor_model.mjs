@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  applyDefinitionImport, branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection,
+  applyDefinitionImport, branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemPorts, copyBlocks, documentLibrarySection,
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
-  prepareDefinitionImport, readDocument as parseDocument, readImportSource, readLibrarySections,
+  prepareDefinitionImport, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, transferDefinition, wire,
+  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, subsystemPortRows, transferDefinition, wire,
 } from "../src/bin/server/editor/model.js";
 import { materializeStarter } from "../src/bin/server/editor/library.js";
 import catalog from "../python/rt_sym/block_library.json" with { type: "json" };
@@ -29,6 +29,132 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+const subsystem = (instances, inputs, outputs, connections = []) => ({
+  kind: "subsystem", inputs: Object.keys(inputs), outputs: Object.keys(outputs), parameters: {}, initial_state: {},
+  graph: { instances, connections }, bindings: { inputs, outputs },
+});
+const link = (from, port, to, target) => connection(endpoint(from, port), endpoint(to, target));
+
+test("subsystem port swaps follow original row and direction in all callers while preserving layout graph keys", () => {
+  const document = emptyDocument();
+  const original = subsystem({ "first / gain": instance("gain"), "second.gain": instance("gain") }, {
+    left: [endpoint("first / gain", "u")], right: [endpoint("second.gain", "u")],
+  }, { left: endpoint("first / gain", "y"), right: endpoint("second.gain", "y") });
+  original.appearance = { symbol: "pump", binding: { kind: "output", member: "left", extension: true } };
+  const saved = subsystem({ local: instance("D") }, {
+    "outside inlet": [endpoint("local", "left")],
+  }, { "unchanged alias": endpoint("local", "right") });
+  document.definitions = { source: starters.constant, gain: starters.gain, scope: scopeDefinition(2), D: original, saved };
+  document.root.instances = { a: instance("source"), b: instance("source"), d: instance("D"), trace: instance("scope") };
+  document.root.connections = [
+    link("a", "y", "d", "left"), link("b", "y", "d", "right"), link("d", "left", "trace", "in1"), link("d", "right", "trace", "in2"),
+  ];
+  const layouts = restoreLayouts(document);
+  layouts.full.set(original.graph, new Map([["first / gain", { x: 45, y: 87 }]]));
+  const savedGraph = saved.graph;
+  const originalGraph = original.graph;
+  const before = captureDraft(document, layouts);
+  const rows = subsystemPortRows(original);
+  for (const side of ["inputs", "outputs"]) [rows[side][0].name, rows[side][1].name] = ["right", "left"];
+  const plan = prepareSubsystemPorts(document, "D", rows);
+  assert.deepEqual(plan.unused, ["saved"]);
+  assert.deepEqual(captureDraft(document, layouts), before);
+  document.root.instances.extra = instance("D");
+  assert.equal(sameSubsystemPortUses(plan, prepareSubsystemPorts(document, "D", rows)), false);
+  delete document.root.instances.extra;
+  commitSubsystemPorts(document, plan);
+  assert.deepEqual(document.root.connections, [
+    link("a", "y", "d", "right"), link("b", "y", "d", "left"), link("d", "right", "trace", "in1"), link("d", "left", "trace", "in2"),
+  ]);
+  assert.deepEqual(original.bindings.inputs.right, [endpoint("first / gain", "u")]);
+  assert.deepEqual(saved.bindings.inputs["outside inlet"], [endpoint("local", "right")]);
+  assert.deepEqual(saved.bindings.outputs["unchanged alias"], endpoint("local", "left"));
+  assert.deepEqual(original.appearance.binding, { kind: "output", member: "right", extension: true });
+  assert.equal(saved.graph, savedGraph);
+  assert.equal(original.graph, originalGraph);
+  assert.equal(layouts.full.get(originalGraph).get("first / gain").x, 45);
+  assert.equal(prepareSubsystemPorts(document, "D", subsystemPortRows(original)).changed, false);
+});
+
+test("subsystem port edits keep taps, reject removed or changed fixed shapes, and protect equipment state", () => {
+  const document = emptyDocument();
+  const block = subsystem({ a: instance("mux"), b: instance("mux"), scalar: instance("constant") },
+    {}, { bus: endpoint("a", "y"), flag: endpoint("scalar", "y") });
+  block.appearance = { symbol: "gate_valve", binding: { kind: "output", member: "flag" } };
+  document.definitions = { D: block, constant: starters.constant, mux: routingDefinition("mux", 1),
+    scope: scopeDefinition(2), wider: routingDefinition("mux", 2) };
+  block.graph.instances.wide = instance("wider");
+  document.root.instances = { d: instance("D"), trace: instance("scope"), other: instance("scope") };
+  document.root.connections = [link("d", "bus", "trace", "in1"), link("d", "bus", "other", "in2")];
+  const rows = subsystemPortRows(block);
+  rows.outputs[0].source = endpoint("wide", "y");
+  assert.throws(() => prepareSubsystemPorts(document, "D", rows), /must stay vector width 1/);
+  rows.outputs[0].source = endpoint("scalar", "y");
+  assert.throws(() => prepareSubsystemPorts(document, "D", rows), /must stay vector width 1/);
+  rows.outputs[0].source = endpoint("b", "y");
+  rows.outputs.pop();
+  const taps = structuredClone(document.root.connections);
+  const plan = prepareSubsystemPorts(document, "D", rows);
+  assert.equal(plan.cleared, "flag");
+  commitSubsystemPorts(document, plan);
+  assert.deepEqual(document.root.connections, taps);
+  assert.deepEqual(block.appearance, { symbol: "gate_valve" });
+  assert.deepEqual(block.bindings.outputs.bus, endpoint("b", "y"));
+  assert.throws(() => prepareSubsystemPorts(document, "D", { inputs: [], outputs: [] }), /Cannot remove output bus/);
+  rows.outputs.push({ original: null, name: "bus[1]", source: endpoint("scalar", "y") });
+  assert.throws(() => prepareSubsystemPorts(document, "D", rows), /generated vector lane/);
+  rows.outputs[1].name = "flag";
+  commitSubsystemPorts(document, prepareSubsystemPorts(document, "D", rows));
+  block.appearance.binding = { kind: "output", member: "flag" };
+  const bound = subsystemPortRows(block);
+  bound.outputs[1].source = endpoint("wide", "y");
+  assert.throws(() => prepareSubsystemPorts(document, "D", bound), /Equipment state source flag.*must stay scalar/);
+});
+
+test("subsystem ports refuse ambiguous legacy declarations without repairing them incidentally", () => {
+  for (const side of ["inputs", "outputs"]) {
+    const original = subsystem({ gain: instance("gain") }, { x: [endpoint("gain", "u")] }, { y: endpoint("gain", "y") });
+    original[side].push(original[side][0]);
+    const model = readDocument(JSON.stringify({ ...emptyDocument(), definitions: { original, gain: starters.gain } }));
+    const before = structuredClone(model);
+    assert.throws(() => prepareSubsystemPorts(model, "original", subsystemPortRows(model.definitions.original)),
+      /declared more than once in the saved interface/);
+    assert.deepEqual(model, before);
+  }
+});
+
+test("flexible subsystem input narrowing checks every transitive and unplaced caller and sibling", () => {
+  const document = emptyDocument();
+  const sink = subsystem({ view: instance("scope"), gain: instance("gain") },
+    { feed: [endpoint("view", "in1")] }, {});
+  const middle = subsystem({ sink: instance("sink") }, { forwarded: [endpoint("sink", "feed")] }, {});
+  const outer = subsystem({ relay: instance("middle") }, { upstream: [endpoint("relay", "forwarded")] }, {});
+  const hidden = subsystem({ relay: instance("outer"), pack: instance("mux"), source: instance("constant") },
+    {}, {}, [link("pack", "y", "relay", "upstream")]);
+  document.definitions = { sink, middle, outer, hidden, gain: starters.gain, constant: starters.constant,
+    mux: routingDefinition("mux", 2), scope: scopeDefinition(2) };
+  document.root.instances = { source: instance("constant"), visible: instance("outer") };
+  document.root.connections = [link("source", "y", "visible", "upstream")];
+  const rows = subsystemPortRows(sink);
+  rows.inputs[0].targets = [endpoint("view", "in2")];
+  commitSubsystemPorts(document, prepareSubsystemPorts(document, "sink", rows));
+  rows.inputs[0].targets = [endpoint("gain", "u")];
+  assert.throws(() => prepareSubsystemPorts(document, "sink", rows), /vector width 2.*scalar.*definition hidden/);
+  middle.graph.instances.route = instance("demux");
+  document.definitions.demux = routingDefinition("demux", 2);
+  middle.bindings.inputs.forwarded.push(endpoint("route", "u"));
+  assert.throws(() => prepareSubsystemPorts(document, "sink", rows), /conflicting binding shapes/);
+  middle.bindings.inputs.forwarded.pop();
+  hidden.graph.connections = [link("source", "y", "relay", "upstream")];
+  commitSubsystemPorts(document, prepareSubsystemPorts(document, "sink", rows));
+  assert.equal(portShapes(document.definitions)("outer", "inputs", "upstream"), "scalar");
+  const duplicate = subsystemPortRows(sink);
+  duplicate.inputs.push({ original: null, name: "alternate", targets: [endpoint("gain", "u")] });
+  assert.throws(() => prepareSubsystemPorts(document, "sink", duplicate), /more than one driver/);
+  duplicate.inputs[0].targets = [];
+  assert.throws(() => prepareSubsystemPorts(document, "sink", duplicate), /must stay scalar/);
+});
 
 function forkFixture() {
   const document = emptyDocument();

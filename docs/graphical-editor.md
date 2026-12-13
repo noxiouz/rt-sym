@@ -208,6 +208,16 @@ If the placement is inside a shared ancestor, choose **Go to shared ancestor** a
 
 One Undo reverses the change. Making a placement independent invalidates the retained Scope and clears a pinned signal. Pasting uses the definition referenced when you copied the selection, so copy again to reuse the new definition.
 
+### Edit exposed subsystem ports
+
+Select a subsystem in the draft and choose **Edit ports**. Name the exposed inputs and outputs and select their internal terminals. An input can feed zero or more internal inputs, and an output has one internal source. Edit related names and targets together, then choose **Review changes** to see the affected occurrences and any unplaced parent definitions. **Apply to all occurrences** makes the change in one Undo step. To edit a single station, make its subsystem placement independent first.
+
+Renaming a port updates its wires, any enclosing binding that uses it, and the subsystem's equipment state source. An enclosing alias keeps its own name. Disconnect the callers before removing a port they still use. If only the equipment state source uses an output, the review warns that removing it will clear the binding and the symbol will show **Unknown**.
+
+Keep connected scalar and fixed-width vector ports the same shape. A flexible inlet can bind to a scalar input if every caller, including unplaced ones, supplies a scalar and the enclosing bindings remain compatible. For example, a Scope-only inlet can switch to a different Scope input while accepting both scalar and vector callers. To bind it to a scalar gain input, first change any vector callers.
+
+Cancel, Escape, and invalid or unchanged forms preserve Undo, Redo, the retained Scope, and the signal pin. Applying a change invalidates the retained Scope and clears the pin. Use **Create run** to check executable behavior, including instantaneous loops.
+
 ## Run from a draft
 
 Choose a step size and **Solver**, then select **Create run**. **Forward Euler** is selected initially. Choose **Runge–Kutta 4** to use the classical four-stage fixed-step solver. The server accepts the draft at time zero and reports the solver in the active run and trace panel. The choice stays with that run across continuation and restart. Saving the diagram saves its model configuration. Use **Start / continue** to request a step batch. The schematic remains visible. The block library is available when you return to the draft. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.

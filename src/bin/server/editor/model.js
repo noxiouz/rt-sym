@@ -1093,3 +1093,237 @@ export function applyDefinitionImport(plan, destination, layouts) {
     }
   }
 }
+
+const portSides = ["inputs", "outputs"];
+
+export function subsystemPortRows(definition) {
+  return {
+    inputs: portNames(definition, "inputs").map(name => ({
+      original: name, name, targets: structuredClone(owns(definition.bindings.inputs, name) ? definition.bindings.inputs[name] : []),
+    })),
+    outputs: portNames(definition, "outputs").map(name => ({
+      original: name, name, source: structuredClone(definition.bindings.outputs[name]),
+    })),
+  };
+}
+
+function editPortInterface(definition, graph, definitions, rows) {
+  const ports = { inputs: [], outputs: [] };
+  const renames = { inputs: new Map(), outputs: new Map() };
+  const bindings = { ...definition.bindings, inputs: {}, outputs: {} };
+  const changes = [];
+  for (const side of portSides) {
+    const noun = side === "inputs" ? "Input" : "Output";
+    const declared = new Set();
+    for (const name of definition[side]) {
+      if (declared.has(name)) throw new Error(`${noun} ${identifierLabel(name)} is declared more than once in the saved interface.`);
+      declared.add(name);
+    }
+    const names = new Set();
+    for (const row of rows[side]) {
+      const { original, name } = row;
+      const existing = original !== null;
+      if (existing && (!declared.has(original) || renames[side].has(original))) {
+        throw new Error(`${noun} ${identifierLabel(original)} is out of date.`);
+      }
+      if (typeof name !== "string" || ((name !== original) && (!name.trim() || /[\uD800-\uDFFF]/u.test(name)))) {
+        throw new Error(`Enter a name for every ${noun.toLowerCase()}.`);
+      }
+      if (names.has(name)) throw new Error(`${noun} ${identifierLabel(name)} is listed more than once.`);
+      names.add(name);
+      ports[side].push(name);
+      if (existing) renames[side].set(original, name);
+      const binding = side === "inputs" ? row.targets : row.source;
+      if (side === "inputs") {
+        if (!Array.isArray(binding)) throw new Error(`${noun} ${identifierLabel(name)} needs valid targets.`);
+        for (const target of binding) {
+          if (!target || typeof target.instance !== "string" || typeof target.port !== "string") {
+            throw new Error(`Choose every internal target for input ${identifierLabel(name)}, or remove the empty target.`);
+          }
+          definitionForPort(graph, definitions, target, side);
+        }
+        if (binding.length || !existing || owns(definition.bindings.inputs, original)) setEntry(bindings.inputs, name, binding);
+      } else {
+        if (!binding) throw new Error(`${noun} ${identifierLabel(name)} needs one source.`);
+        definitionForPort(graph, definitions, binding, side);
+        setEntry(bindings.outputs, name, binding);
+      }
+      if (!existing) changes.push(`${noun} ${identifierLabel(name)} added.`);
+      else {
+        if (original !== name) changes.push(`${noun} ${identifierLabel(original)} renamed to ${identifierLabel(name)}.`);
+        const before = owns(definition.bindings[side], original) ? definition.bindings[side][original] : [];
+        if (!equalJson(before, binding)) changes.push(`${noun} ${identifierLabel(name)} rebound.`);
+      }
+    }
+    for (const name of declared) {
+      if (!renames[side].has(name)) changes.push(`${noun} ${identifierLabel(name)} removed.`);
+    }
+  }
+  const candidate = { ...definition, ...ports, bindings };
+  const symbol = equipmentBinding(definition);
+  let cleared = null;
+  if (symbol?.kind === "output" && definition.outputs.includes(symbol.member)) {
+    const next = renames.outputs.get(symbol.member);
+    if (next === undefined) {
+      cleared = symbol.member;
+      setAppearance(candidate, "binding", null);
+    } else if (next !== symbol.member) setAppearance(candidate, "binding", { ...symbol, member: next });
+  }
+  return { candidate, renames, changes, cleared };
+}
+
+export function prepareSubsystemPorts(document, id, rows) {
+  const definitions = document.definitions;
+  const prior = owns(definitions, id) ? definitions[id] : null;
+  if (prior?.kind !== "subsystem") throw new Error("This subsystem definition is no longer available.");
+  const { candidate, renames, changes, cleared } = editPortInterface(prior, prior.graph, definitions, rows);
+  const graphs = [{ owner: null, graph: document.root }];
+  for (const [owner, definition] of Object.entries(definitions)) {
+    if (definition.kind === "subsystem") graphs.push({ owner, graph: definition.graph });
+  }
+  const parents = new Map();
+  for (const { owner, graph } of graphs) {
+    for (const { definition } of Object.values(graph.instances)) {
+      if (!parents.has(definition)) parents.set(definition, new Set());
+      parents.get(definition).add(owner);
+    }
+  }
+  const affected = new Set([id]);
+  for (const child of affected) {
+    for (const owner of parents.get(child) ?? []) if (owner !== null) affected.add(owner);
+  }
+  const reachable = new Set(Object.values(document.root.instances).map(instance => instance.definition));
+  for (const definitionId of reachable) {
+    const definition = definitions[definitionId];
+    if (definition?.kind === "subsystem") {
+      for (const instance of Object.values(definition.graph.instances)) reachable.add(instance.definition);
+    }
+  }
+  const unused = [...affected].filter(name => name !== id && !reachable.has(name)).sort();
+
+  const nextDefinitions = { ...definitions };
+  const patches = [];
+  const uses = [];
+  const used = new Map();
+  setEntry(nextDefinitions, id, candidate);
+  for (const { owner, graph } of graphs) {
+    if (owner !== id && !Object.values(graph.instances).some(instance => affected.has(instance.definition))) continue;
+    for (const [instance, placed] of Object.entries(graph.instances)) {
+      if (affected.has(placed.definition)) uses.push([owner, instance, placed.definition]);
+    }
+    const where = owner === null ? "the root diagram" : `definition ${identifierLabel(owner)}`;
+    const definition = owner === null ? null : nextDefinitions[owner];
+    let modified = false;
+    function rewrite(side, end) {
+      const placed = owns(graph.instances, end.instance) ? graph.instances[end.instance].definition : null;
+      if (!affected.has(placed)) return end;
+      const key = JSON.stringify([placed, side, end.port]);
+      if (!used.has(key)) used.set(key, { placed, side, old: end.port, where });
+      uses.push([owner, side, end.instance, end.port]);
+      if (placed !== id) return end;
+      const name = renames[side].get(end.port);
+      if (name === undefined) throw new Error(`Cannot remove ${side.slice(0, -1)} ${identifierLabel(end.port)}. ${endpointLabel(end)} is used in ${where}.`);
+      if (name === end.port) return end;
+      modified = true;
+      return { ...end, port: name };
+    }
+    const connections = graph.connections.map(connection => {
+      const source = rewrite("outputs", connection.source);
+      const destination = rewrite("inputs", connection.destination);
+      return source === connection.source && destination === connection.destination
+        ? connection : { ...connection, source, destination };
+    });
+    let bindings = null;
+    if (definition) {
+      const inputs = Object.fromEntries(Object.entries(definition.bindings.inputs).map(([name, targets]) =>
+        [name, targets.map(target => rewrite("inputs", target))]));
+      const outputs = Object.fromEntries(Object.entries(definition.bindings.outputs).map(([name, source]) =>
+        [name, rewrite("outputs", source)]));
+      bindings = { ...definition.bindings, inputs, outputs };
+      if (modified) setEntry(nextDefinitions, owner, { ...definition, bindings });
+    }
+    patches.push({ owner, graph, connections, bindings, modified, where });
+  }
+
+  const shapes = portShapes(nextDefinitions);
+  const beforeShapes = portShapes(definitions);
+  for (const { placed, side, old, where } of used.values()) {
+    const name = placed === id ? renames[side].get(old) : old;
+    const priorShape = beforeShapes(placed, side, old);
+    const nextShape = shapes(placed, side, name);
+    if ((typeof priorShape === "number" || priorShape === "scalar") && nextShape !== priorShape && nextShape !== "conflict") {
+      throw new Error(`${side === "inputs" ? "Input" : "Output"} ${identifierLabel(old)} of ${identifierLabel(placed)} is used in ${where} and must stay ${shapeLabel(priorShape)}.`);
+    }
+  }
+  for (const owner of affected) {
+    const definition = nextDefinitions[owner];
+    for (const name of definition.inputs) {
+      if (shapes(owner, "inputs", name) === "conflict") {
+        throw new Error(`Input ${identifierLabel(name)} of ${identifierLabel(owner)} has conflicting binding shapes.`);
+      }
+    }
+    const observed = new Set();
+    for (const port of portNames(definition, "outputs")) {
+      const shape = shapes(owner, "outputs", port);
+      for (const member of typeof shape === "number" ? laneNames(port, shape) : [port]) {
+        if (observed.has(member)) {
+          throw new Error(`Output name ${identifierLabel(member)} conflicts with a generated vector lane in ${identifierLabel(owner)}.`);
+        }
+        observed.add(member);
+      }
+    }
+    const previousBinding = equipmentBinding(definitions[owner]);
+    const binding = equipmentBinding(definition);
+    if (binding?.kind === "output" && previousBinding?.kind === "output"
+        && definitions[owner].outputs.includes(previousBinding.member)
+        && beforeShapes(owner, "outputs", previousBinding.member) === "scalar"
+        && shapes(owner, "outputs", binding.member) !== "scalar") {
+      throw new Error(`Equipment state source ${identifierLabel(binding.member)} in ${identifierLabel(owner)} must stay scalar.`);
+    }
+  }
+
+  for (const { owner, graph, connections, bindings, where } of patches) {
+    const revision = { ...graph, connections };
+    const seen = new Map();
+    try {
+      for (const [target, driver] of incomingDrivers(revision, bindings ? { bindings } : null)) {
+        const targetId = graph.instances[target.instance]?.definition;
+        const sourceId = driver.kind === "connection" ? graph.instances[driver.source.instance]?.definition : null;
+        const relevant = owner === id || affected.has(targetId) || affected.has(sourceId);
+        const key = endpointKey(target);
+        if (seen.has(key) && (relevant || seen.get(key))) {
+          throw new Error(`Input ${endpointLabel(target)} has more than one driver.`);
+        }
+        seen.set(key, relevant);
+        if (relevant && driver.kind === "connection") checkWireShape(shapes, driver.source, sourceId, target, targetId);
+      }
+    } catch (error) {
+      throw new Error(`${error.message} Check ${where}.`);
+    }
+  }
+  const edited = nextDefinitions[id];
+  const changed = !equalJson(prior.inputs, edited.inputs) || !equalJson(prior.outputs, edited.outputs)
+    || !equalJson(prior.bindings, edited.bindings) || !equalJson(prior.appearance, edited.appearance);
+  return { id, edited, patches, changed, changes, cleared, unused, uses };
+}
+
+export function sameSubsystemPortUses(first, second) {
+  return equalJson(first.uses, second.uses) && equalJson(first.unused, second.unused)
+    && equalJson(first.changes, second.changes) && first.cleared === second.cleared;
+}
+
+export function commitSubsystemPorts(document, plan) {
+  if (!plan.changed) return;
+  const { id, edited } = plan;
+  for (const { owner, graph, connections, bindings, modified } of plan.patches) {
+    if (!modified) continue;
+    graph.connections = connections;
+    if (owner !== null && owner !== id) document.definitions[owner].bindings = bindings;
+  }
+  const definition = document.definitions[id];
+  definition.inputs = edited.inputs;
+  definition.outputs = edited.outputs;
+  definition.bindings = edited.bindings;
+  if (owns(edited, "appearance")) definition.appearance = edited.appearance;
+  else delete definition.appearance;
+}

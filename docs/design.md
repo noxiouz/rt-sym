@@ -60,7 +60,7 @@ A group of connected blocks can become a named, reusable subsystem with exposed 
 
 The editor can give one subsystem placement a copy of its graph, interface and internal layouts while retaining shared child definitions. The placement keeps its identity and its parent connections. When the placement is inside a shared ancestor, the editor directs the author to make that ancestor independent first. [Make one subsystem independent](../tasks/0053-independent-subsystem.md)
 
-The editor will let authors edit exposed ports and bindings, with a preview of the references affected by a shared change. [Edit exposed ports](../tasks/0054-subsystem-ports.md)
+The editor previews exposed port and binding edits across the occurrences of a shared subsystem. Renaming a port keeps its parent connections and enclosing bindings. The editor checks the callers in every saved graph and preserves the referenced scalar and vector contracts. A flexible inlet can narrow when all of its callers and sibling targets accept the resulting shape. [Edit exposed ports](../tasks/0054-subsystem-ports.md)
 
 The Block library groups starters and reusable document definitions into named sections. Search looks across sections and distinguishes starters from existing definitions using their exact IDs. Section assignment is saved on the shared definition and has no effect on calculations. [Library sections and search](../tasks/0047-library-sections.md)
 

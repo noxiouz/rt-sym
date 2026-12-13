@@ -246,6 +246,45 @@
       </div>
     </form>
   </dialog>
+  <dialog id="subsystem-ports-dialog" aria-labelledby="subsystem-ports-title" aria-describedby="subsystem-ports-context">
+    <form id="subsystem-ports-form" method="dialog">
+      <h2 id="subsystem-ports-title">Edit subsystem ports</h2>
+      <p id="subsystem-ports-context"></p>
+      <p id="subsystem-ports-status" role="status"></p>
+      <div id="subsystem-ports-fields">
+        <section aria-labelledby="exposed-inputs">
+          <h3 id="exposed-inputs">Exposed inputs</h3>
+          <div id="port-inputs"></div>
+          <button id="add-port-input" type="button">Add input</button>
+        </section>
+        <section aria-labelledby="exposed-outputs">
+          <h3 id="exposed-outputs">Exposed outputs</h3>
+          <div id="port-outputs"></div>
+          <button id="add-port-output" type="button">Add output</button>
+        </section>
+      </div>
+      <div id="subsystem-ports-preview" hidden>
+        <h3 id="port-review-heading" tabindex="-1">Review interface changes</h3>
+        <ul id="port-review-changes" aria-label="Interface changes"></ul>
+        <p id="port-review-warning" hidden></p>
+        <p>To edit a single station, cancel and use <strong>Make independent</strong> first.</p>
+        <label for="port-review-filter">Filter affected occurrences and definitions</label>
+        <input type="search" id="port-review-filter" autocomplete="off">
+        <p id="port-review-count" role="status"></p>
+        <ul id="port-review-occurrences" aria-label="Affected occurrences"></ul>
+        <section id="port-review-unused-section" hidden>
+          <h3>Unplaced parent definitions</h3>
+          <ul id="port-review-unused" aria-label="Unplaced parent definitions"></ul>
+        </section>
+        <button id="port-review-more" type="button" hidden>Show more</button>
+      </div>
+      <div class="actions">
+        <button id="subsystem-ports-cancel" type="button">Cancel</button>
+        <button id="port-review-back" type="button" hidden>Edit form</button>
+        <button id="subsystem-ports-submit" type="submit" class="primary">Review changes</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="library-section-dialog" aria-labelledby="library-section-title">
     <form id="library-section-form" method="dialog">
       <h2 id="library-section-title">Library section</h2>

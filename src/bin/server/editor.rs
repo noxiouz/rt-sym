@@ -11,6 +11,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/app.js", get(script))
         .route("/editor/equation.js", get(equation_script))
         .route("/editor/transfer.js", get(transfer_script))
+        .route("/editor/subsystem-ports.js", get(subsystem_ports_script))
         .route("/editor/sampled-signal.js", get(sampled_signal_script))
         .route("/editor/history.js", get(history_script))
         .route("/editor/model.js", get(model_script))
@@ -115,6 +116,13 @@ async fn transfer_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/transfer.js"),
+    )
+}
+
+async fn subsystem_ports_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/subsystem-ports.js"),
     )
 }
 

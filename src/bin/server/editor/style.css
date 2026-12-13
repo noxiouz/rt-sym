@@ -263,6 +263,25 @@ label { font-size: .84rem; font-weight: 600; }
 #fork-form .actions { justify-content: end; }
 .subsystem-actions { margin-top: 7px; }
 .subsystem-actions button { margin-top: 0; }
+#subsystem-ports-dialog { width: min(720px, calc(100% - 24px)); max-height: 90dvh; border: 1px solid var(--edge); border-radius: 12px; }
+#subsystem-ports-dialog::backdrop { background: #14292e75; }
+#subsystem-ports-form { display: grid; gap: 9px; overflow-wrap: anywhere; }
+#subsystem-ports-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr)); gap: 12px; }
+#subsystem-ports-fields h3, #subsystem-ports-preview h3 { margin-bottom: 6px; }
+#subsystem-ports-context, #subsystem-ports-status, #port-review-count { color: var(--muted); font-size: .85rem; }
+#subsystem-ports-status:empty { display: none; }
+#subsystem-ports-status:not(:empty) { position: sticky; top: 0; z-index: 1; background: white; padding: 5px 0; }
+#subsystem-ports-status[data-error], #port-review-warning { color: #a13420; }
+.exposed-port { display: grid; gap: 6px; margin: 0 0 7px; padding: 8px; min-width: 0; border: 1px solid var(--edge); border-radius: 7px; }
+.exposed-port legend { color: var(--muted); font-size: .8rem; padding-inline: 4px; }
+.exposed-port input, .exposed-port select, #port-review-filter { width: 100%; min-width: 0; }
+.port-targets { display: grid; gap: 5px; }
+.port-binding { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.port-binding button { flex: 0 0 auto; }
+#subsystem-ports-preview { display: grid; gap: 6px; }
+#subsystem-ports-preview ul { margin: 0; padding-inline-start: 21px; max-height: min(165px, 23dvh); overflow: auto; }
+#port-review-more { justify-self: start; }
+#subsystem-ports-form > .actions { justify-content: end; }
 
 #equation-dialog, #transfer-dialog, #sampled-dialog {
   width: min(920px, calc(100% - 24px));
