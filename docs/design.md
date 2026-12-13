@@ -196,6 +196,8 @@ A Unit Delay can break an instantaneous dependency in a feedback loop by passing
 
 Compilation resolves subsystem connections to their internal blocks and preserves exposed output names as aliases. Each signal and continuous-state name has a sequence of instance identifiers and a separate member name. Subsystem state and parameters belong to its internal block instances.
 
+A planned **Check diagram** action will run the compiler before creating a run and offer links to an unwired required input or the blocks in an instantaneous loop. [Check diagram](../tasks/0055-check-diagram.md)
+
 The CPU evaluator compiles built-in operations and equation operands to numeric slots before stepping. It uses qualified names for model validation, parameter edits, diagnostics, and observation. The server records accepted output values by slot and uses the compiled names when serving full or selected trace reads. [Compiled evaluator task](../tasks/0018-compiled-numeric-slots.md)
 
 At a supplied time and state snapshot, the compiled diagram computes outputs in dependency order, then computes all state derivatives from that same snapshot. Candidate evaluation leaves sampled history unchanged. Accepting a sample commits differentiator and delay history after the entire graph succeeds. Restart uses fresh sampled history and commits it after the same checks.
