@@ -1,6 +1,7 @@
 import { disabledMembership, identifierLabel } from "/editor/model.js";
 import { baselineLimit, baselineSize, captureBaseline, nearestSampleIndex } from "./baseline.js";
 import { createMeasurements } from "./measurements.js";
+import { createPhaseView } from "./phase-view.js";
 import { axisValue, selectedRange, validPlotRange } from "./plot.js";
 import { colors, drawObservationChart } from "./chart.js";
 import { displayNumber, labelOf, renderState } from "./readings.js";
@@ -31,9 +32,16 @@ let active = null;
 let monitorSuspended = false;
 let baseline = null;
 let fixedRange = null;
+let xyRange = null;
+let xy = false;
 let displayedPlot = null;
 let plotDrag = null;
 const measurements = scopeWindow ? createMeasurements(redraw) : null;
+const phaseView = scopeWindow ? createPhaseView(() => {
+  cancelPlotDrag();
+  usePlotRange(null);
+  if (rangeDetails.open) fillRangeFields();
+}) : null;
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement);
 const panelReadback = createPanelReadback(operatorView.update);
 const controlClient = createControlClient(operatorView.updateControls);
@@ -93,7 +101,7 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
       const before = previous?.signalInfo.get(key);
       const checked = before?.source === keyOf(source) ? previous.selected.has(key) : true;
       const label = identifierLabel(channel) + (lane === undefined ? "" : ` lane ${lane}`);
-      addSeries(session, key, `Channel ${label} · ${labelOf(source)}`, source, checked);
+      addSeries(session, key, `Channel ${label} · ${labelOf(source)}`, source, checked, label);
     }
   }
   setConnection("Connecting…");
@@ -184,6 +192,9 @@ if (scopeWindow) {
   document.body.classList.add("scope-window");
   byId("scope-heading").hidden = false;
   byId("plot-zoom").hidden = false;
+  byId("scope-plot-view").hidden = false;
+  byId("plot-time").addEventListener("click", () => showPhase(false));
+  byId("plot-xy").addEventListener("click", () => showPhase(true));
   installPlotZoom();
   document.title = "Scope · rt-sym";
   const status = byId("scope-status");
@@ -201,12 +212,15 @@ if (scopeWindow) {
         baseline = null;
         cancelPlotDrag();
         fixedRange = null;
+        xyRange = null;
+        phaseView.reset();
         measurements.reset();
         rangeDetails.open = false;
         byId("plot-feedback").textContent = "";
         byId("baseline-description").value = "";
         detach();
-        render(null);
+        if (xy) showPhase(false);
+        else render(null);
         byId("connection").hidden = true;
         status.textContent = "The draft changed. Open Scope from the current diagram to see a new trace.";
         status.hidden = false;
@@ -502,7 +516,7 @@ function showSnapshot(session, snapshot) {
   byId("observation").hidden = false;
 }
 
-function addSeries(session, key, title, source, checked) {
+function addSeries(session, key, title, source, checked, axisName = title) {
   const label = document.createElement("label");
   label.className = "signal-option";
   const checkbox = document.createElement("input");
@@ -522,7 +536,7 @@ function addSeries(session, key, title, source, checked) {
     session.sourceColors.set(sourceKey, session.sourceColors.size % colors.length);
   }
   session.signalInfo.set(key, {
-    channel: key, title, name: title, label: name, swatch, source: sourceKey, selector: { instance, member },
+    channel: key, title, axisName, name: title, label: name, swatch, source: sourceKey, selector: { instance, member },
     color: session.sourceColors.get(sourceKey),
   });
   checkbox.addEventListener("change", () => {
@@ -584,7 +598,7 @@ byId("remove-baseline").addEventListener("click", () => {
 });
 
 function renderComparison(session, series, inspected) {
-  byId("observation").hidden = !session && !baseline && !fixedRange && !measurements.hasAnchors();
+  byId("observation").hidden = !session && !baseline && !(xy ? xyRange : fixedRange) && !measurements.hasAnchors();
   byId("run-metrics").hidden = !session?.snapshotReady;
   if (!session?.snapshotReady) byId("run-failure").hidden = true;
   byId("signals-panel").hidden = !session?.signalInfo.size;
@@ -599,7 +613,7 @@ function renderComparison(session, series, inspected) {
   byId("pin-baseline").disabled = Boolean(baseline) || Boolean(pin);
   if (byId("pin-status").textContent !== pin) byId("pin-status").textContent = pin;
   byId("baseline-details").hidden = !baseline;
-  byId("baseline-inspection").hidden = !baseline;
+  byId("baseline-inspection").hidden = !baseline || xy;
   if (!baseline) {
     for (const id of ["baseline-identity", "baseline-summary", "baseline-sample", "baseline-values"]) {
       byId(id).textContent = "";
@@ -613,6 +627,7 @@ function renderComparison(session, series, inspected) {
   byId("baseline-identity").textContent = `Baseline · Run ${runId} · generation ${generation}`;
   const extent = `${countText(times.length)} accepted ${last === 0 ? "sample" : "samples"} · ${range}`;
   byId("baseline-summary").textContent = description ? `${description} · ${extent}` : extent;
+  if (xy) return;
   const index = nearestSampleIndex(times.length, (index) => times[index], inspected?.time);
   byId("baseline-sample").textContent = index !== null ? `Index ${index} · ${displayNumber(times[index])} s`
     : inspected ? "No baseline sample at this time." : "Awaiting a current accepted sample.";
@@ -668,7 +683,11 @@ function render(session) {
     rows.push(row);
   }
   byId("values").replaceChildren(...rows);
-  if (scopeWindow) renderComparison(session, series, inspected);
+  if (scopeWindow) {
+    renderComparison(session, series, inspected);
+    if (xy) phaseView.setChannels(session ? [...session.signalInfo.values()].filter(({ channel }) => session.selected.has(channel))
+      : []);
+  }
   const datasets = traceDatasets(session, series);
   measurements?.update(datasets);
   draw(datasets, series, inspected);
@@ -680,6 +699,7 @@ function traceDatasets(session, series) {
     const { runId, generation, samples } = session;
     datasets.push({
       kind: "Current", runId, generation, series, count: samples.length,
+      identity: samples,
       timeAt: (index) => samples[index].time,
       valueAt: (index, source) => samples[index].values.get(source),
     });
@@ -688,6 +708,7 @@ function traceDatasets(session, series) {
     const { runId, generation, times, values } = baseline;
     datasets.push({
       kind: "Baseline", runId, generation, series: baseline.series, count: times.length, pinned: true,
+      identity: times,
       timeAt: (index) => times[index],
       valueAt: (index, source) => values.get(source)[index],
     });
@@ -703,9 +724,35 @@ function fillRangeFields() {
 }
 
 function usePlotRange(range) {
-  fixedRange = range;
+  if (xy) xyRange = range;
+  else fixedRange = range;
   byId("plot-feedback").textContent = "";
   render(active);
+}
+
+function showPhase(visible) {
+  if (xy === visible) return;
+  cancelPlotDrag();
+  xy = visible;
+  byId("plot-time").setAttribute("aria-pressed", !xy);
+  byId("plot-xy").setAttribute("aria-pressed", xy);
+  byId("trace-title").textContent = xy ? "Phase portrait" : "Accepted trace";
+  byId("phase-settings").hidden = !xy;
+  byId("accepted-plot").classList.toggle("phase-chart", xy);
+  byId("accepted-values").hidden = xy;
+  if (!xy) {
+    byId("phase-inspection").hidden = true;
+    canvas.setAttribute("aria-label", "Selected signal values versus model time in seconds");
+  }
+  const labels = xy ? ["X minimum", "X maximum", "Y minimum", "Y maximum"]
+    : ["Time start (s)", "Time end (s)", "Minimum value", "Maximum value"];
+  for (const [index, id] of ["range-first-label", "range-last-label", "range-low-label", "range-high-label"].entries()) {
+    byId(id).textContent = labels[index];
+  }
+  byId("plot-feedback").textContent = "";
+  measurements.setVisible(!xy);
+  render(active);
+  if (rangeDetails.open) fillRangeFields();
 }
 
 function cancelPlotDrag() {
@@ -737,7 +784,8 @@ function installPlotZoom() {
     event.preventDefault();
     const range = Object.fromEntries(Object.entries(rangeControls).map(([key, input]) => [key, input.valueAsNumber]));
     if (!validPlotRange(range)) {
-      byId("plot-feedback").textContent = "Enter finite, distinct limits with the end above the start and the maximum above the minimum.";
+      byId("plot-feedback").textContent = xy ? "Enter finite limits with each maximum above its minimum."
+        : "Enter finite, distinct limits with the end above the start and the maximum above the minimum.";
       return;
     }
     cancelPlotDrag();
@@ -820,7 +868,7 @@ function installPlotZoom() {
 }
 
 function redraw() {
-  if (active || baseline || fixedRange || measurements?.hasAnchors()) {
+  if (active || baseline || (xy ? xyRange : fixedRange) || measurements?.hasAnchors()) {
     const series = selectedSeries(active);
     draw(traceDatasets(active, series), series, active?.samples[Number(slider.value)]);
   } else if (scopeWindow) {
@@ -829,22 +877,25 @@ function redraw() {
 }
 
 function draw(datasets, series, inspected) {
+  const fixed = xy ? xyRange : fixedRange;
   if (scopeWindow) {
-    byId("plot-mode").hidden = !fixedRange;
-    byId("fit-plot").disabled = !fixedRange;
+    byId("plot-mode").hidden = !fixed;
+    byId("fit-plot").disabled = !fixed;
   }
   const size = canvas.getBoundingClientRect();
   if (plotDrag && (plotDrag.transform.width !== size.width || plotDrag.transform.height !== size.height)) {
     cancelPlotDrag();
   }
-  const result = drawObservationChart(canvas, byId("plot-empty"), datasets, series, inspected, {
-    size,
-    range: plotDrag?.transform.range ?? fixedRange,
-    overlay: measurements ? (ctx, transform) => {
-      measurements.showWindow(transform?.range ?? null);
-      if (transform) measurements.draw(ctx, transform);
-    } : null,
-  });
+  const options = { size, range: plotDrag?.transform.range ?? fixed };
+  const empty = byId("plot-empty");
+  const result = xy ? phaseView.draw(canvas, empty, datasets, Number(slider.value), inspected?.time, options)
+    : drawObservationChart(canvas, empty, datasets, series, inspected, {
+      ...options,
+      overlay: measurements ? (ctx, transform) => {
+        measurements.showWindow(transform?.range ?? null);
+        if (transform) measurements.draw(ctx, transform);
+      } : null,
+    });
   displayedPlot = result.transform ? result : null;
   canvas.classList.toggle("zoom-ready", scopeWindow && result.drawable);
 }

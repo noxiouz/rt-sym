@@ -333,6 +333,16 @@ Each trace reports its own nearest accepted sample at A and B. Its table lists t
 
 Closing **Measurements** hides the guides and tables. Restart and new runs of the same draft keep the anchors. **Clear cursors**, reloading the Scope, or changing the executable draft removes both anchors.
 
+### Plot a phase portrait
+
+Open `/editor?example=phase-portrait` at the server's HTTP address, or use **Open JSON** with the [damped oscillator model](../examples/phase_portrait.json). The example URL fills in **Runge–Kutta 4**, a step of **0.03125 s**, and **512** steps. Enter those settings when opening the file manually. Choose **Create run** and **Start / continue**, then open **Phase portrait** and select **XY**.
+
+Choose **Position (m)** for X and **Velocity (m/s)** for Y. The pickers use the checked Scope channels and identify their sources, including vector lanes and repeated taps. **Swap axes** switches X and Y. The trajectory starts at the right, at position 1 m and velocity 0 m/s, and spirals clockwise inward as the oscillator loses energy. Inspect index 32 with the slider or its arrow keys to read about 0.575709 m and −0.744674 m/s at 1 s. Index 512 is at 16 s.
+
+The arrow shows the order of the accepted samples. A pinned baseline appears dashed when it captured the same two channels and sources. The baseline marker uses the nearest recorded time within its capture, with the earlier sample winning a tie. Each marker and readout comes from its own accepted row. The comparison reports when a matching row or channel is unavailable.
+
+Drag to zoom, enter X and Y limits in **Plot range**, or choose **Fit** for the full extent of both trajectories. Changing an axis fits the new pair. Switching back to **Time** restores its window and measurement cursors and keeps the inspected index. Long trajectories may show a simplified drawing. The slider still reads every accepted row, with exact coordinates available in the reading tooltips and to screen readers.
+
 ## Check the pilot round trip
 
 Save a full PI model with a nonzero disturbance from Python.

@@ -130,7 +130,8 @@ export function createMeasurements(redraw) {
   let datasets = [];
   let range = null;
   let lastReadings = "";
-  details.hidden = false;
+  let visible = true;
+  details.hidden = !visible;
 
   const hasAnchors = () => cursorNames.some((name) => anchors[name] !== null);
   function refill() {
@@ -150,7 +151,7 @@ export function createMeasurements(redraw) {
     }
   }
   function showReadings() {
-    readings.hidden = !details.open || !hasAnchors();
+    readings.hidden = !visible || !details.open || !hasAnchors();
     if (!readings.hidden) {
       const results = datasets.map((dataset) => ({
         kind: dataset.kind, runId: dataset.runId, generation: dataset.generation, ...measureDataset(dataset, anchors),
@@ -209,7 +210,12 @@ export function createMeasurements(redraw) {
 
   return {
     hasAnchors,
-    isOpen: () => details.open,
+    isOpen: () => visible && details.open,
+    setVisible: (show) => {
+      visible = show;
+      details.hidden = !show;
+      showReadings();
+    },
     place,
     reset: () => { reset(); details.open = false; },
     update: (next) => { datasets = next; showReadings(); },

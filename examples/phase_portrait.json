@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "definitions": {
+    "Damped oscillator": {
+      "kind": "equation",
+      "inputs": [],
+      "outputs": ["q", "v"],
+      "parameters": {},
+      "initial_state": { "q": 1, "v": 0 },
+      "source": "q' = v\nv' = -q - 0.25*v\nq = q\nv = v"
+    },
+    "Phase Scope": {
+      "kind": "built_in",
+      "operation": "scope",
+      "inputs": ["Position (m)", "Velocity (m/s)"],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {}
+    }
+  },
+  "root": {
+    "instances": {
+      "Oscillator": { "definition": "Damped oscillator", "parameters": {}, "initial_state": {} },
+      "Phase portrait": { "definition": "Phase Scope", "parameters": {}, "initial_state": {} }
+    },
+    "connections": [
+      {
+        "source": { "instance": "Oscillator", "port": "q" },
+        "destination": { "instance": "Phase portrait", "port": "Position (m)" }
+      },
+      {
+        "source": { "instance": "Oscillator", "port": "v" },
+        "destination": { "instance": "Phase portrait", "port": "Velocity (m/s)" }
+      }
+    ]
+  },
+  "layout": {
+    "root": {
+      "Oscillator": { "x": 58, "y": 82 },
+      "Phase portrait": { "x": 344, "y": 82 }
+    },
+    "subsystems": {}
+  }
+}

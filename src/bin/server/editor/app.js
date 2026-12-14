@@ -4787,8 +4787,11 @@ byId("return-draft").addEventListener("click", () => {
 
 async function loadStartupExample() {
   const example = new URLSearchParams(location.search).get("example");
-  if (example !== "dc-motor" && example !== "operator-panel") return;
+  if (!["dc-motor", "operator-panel", "phase-portrait"].includes(example)) return;
   const panel = example === "operator-panel";
+  const phase = example === "phase-portrait";
+  const filename = `${example.replaceAll("-", "_")}.json`;
+  const label = panel ? "operator panel" : phase ? "phase portrait" : "DC motor";
   const original = draft;
   const revision = draftRevision;
   const initialOpenRequest = openRequest;
@@ -4809,8 +4812,8 @@ async function loadStartupExample() {
     [byId("run-steps"), byId("run-steps").defaultValue, "1"],
   ] : [
     [byId("solver"), "euler", "rk4"],
-    [byId("step-size"), byId("step-size").defaultValue, "0.0009765625"],
-    [byId("run-steps"), byId("run-steps").defaultValue, "3072"],
+    [byId("step-size"), byId("step-size").defaultValue, phase ? "0.03125" : "0.0009765625"],
+    [byId("run-steps"), byId("run-steps").defaultValue, phase ? "512" : "3072"],
   ];
   for (const [control] of settings) {
     const markEdited = () => edited.add(control);
@@ -4826,17 +4829,18 @@ async function loadStartupExample() {
     const text = await response.text();
     await starterCatalogReady;
     if (!current()) return;
-    setDocument(readDocument(text, starterCatalog.sections), panel ? "operator_panel.json" : "dc_motor.json");
-    if (!panel) viewport.classList.add("dc-motor-example");
+    setDocument(readDocument(text, starterCatalog.sections), filename);
+    if (example === "dc-motor") viewport.classList.add("dc-motor-example");
     for (const [control, initial, suggested] of settings) {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
     }
     syncSolverFields();
     if (panel) switchWorkspace(true);
     message(panel ? "Create a run, choose Drive, then Start / continue. Set gain to 3 and take another step."
-      : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
+      : phase ? "Choose Create run, then Start / continue. Open Phase portrait and choose XY to see the oscillator."
+        : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
   } catch (error) {
-    if (current()) message(`Could not open the ${panel ? "operator panel" : "DC motor"} example. ${error.message}`, true);
+    if (current()) message(`Could not open the ${label} example. ${error.message}`, true);
   } finally {
     abandon();
   }

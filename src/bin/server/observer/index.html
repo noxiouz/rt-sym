@@ -73,7 +73,13 @@
         </section>
 
         <section class="panel plot-panel" aria-labelledby="trace-title">
-          <div class="plot-heading"><h2 id="trace-title">Accepted trace</h2><span id="sample-count"></span></div>
+          <div class="plot-heading">
+            <h2 id="trace-title">Accepted trace</h2><span id="sample-count"></span>
+            <div id="scope-plot-view" role="group" aria-label="Plot view" hidden>
+              <button id="plot-time" type="button" aria-pressed="true">Time</button>
+              <button id="plot-xy" type="button" aria-pressed="false">XY</button>
+            </div>
+          </div>
           <div id="trace-comparison" hidden>
             <p id="current-identity" class="trace-identity"></p>
             <div id="pin-controls">
@@ -91,6 +97,14 @@
               <button id="remove-baseline" type="button">Remove baseline</button>
             </div>
           </div>
+          <div id="phase-settings" hidden>
+            <div class="phase-axes">
+              <label for="phase-x">X channel<select id="phase-x"></select></label>
+              <label for="phase-y">Y channel<select id="phase-y"></select></label>
+              <button id="swap-phase-axes" type="button" aria-label="Swap X and Y axes">Swap axes</button>
+            </div>
+            <p id="phase-notice" class="comparison-note" role="status"></p>
+          </div>
           <div id="plot-zoom" hidden>
             <div class="plot-fit-controls">
               <span id="plot-mode" hidden>Fixed window</span>
@@ -100,10 +114,10 @@
               <summary>Plot range</summary>
               <form id="plot-range-form" novalidate>
                 <div class="plot-range-fields">
-                  <label>Time start (s)<input id="time-start" type="number" step="any" required></label>
-                  <label>Time end (s)<input id="time-end" type="number" step="any" required></label>
-                  <label>Minimum value<input id="value-min" type="number" step="any" required></label>
-                  <label>Maximum value<input id="value-max" type="number" step="any" required></label>
+                  <label><span id="range-first-label">Time start (s)</span><input id="time-start" type="number" step="any" required></label>
+                  <label><span id="range-last-label">Time end (s)</span><input id="time-end" type="number" step="any" required></label>
+                  <label><span id="range-low-label">Minimum value</span><input id="value-min" type="number" step="any" required></label>
+                  <label><span id="range-high-label">Maximum value</span><input id="value-max" type="number" step="any" required></label>
                 </div>
                 <button type="submit">Apply range</button>
               </form>
@@ -147,6 +161,12 @@
               </table>
             </div>
           </div>
+          <section id="phase-inspection" aria-label="Inspected X and Y values" hidden>
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Accepted sample</th><th scope="col" role="columnheader">X</th><th scope="col" role="columnheader">Y</th></tr></thead>
+              <tbody id="phase-values" role="rowgroup"></tbody>
+            </table>
+          </section>
           <div id="baseline-inspection" aria-labelledby="baseline-values-title" hidden>
             <div class="sample-label">
               <h3 id="baseline-values-title">Baseline values</h3>

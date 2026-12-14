@@ -274,6 +274,35 @@ fn editor_serves_the_checked_in_dc_motor_model() {
 }
 
 #[test]
+fn editor_phase_example_produces_the_oscillator_reference() {
+    let server = Server::launch();
+    let (status, model) = server.request("GET", "/editor/examples/phase-portrait.json", None, None);
+    assert_eq!(status, 200);
+    let checked_in: Value =
+        serde_json::from_str(include_str!("../examples/phase_portrait.json")).unwrap();
+    assert_eq!(model, checked_in);
+    let run = server.create_request(json!({"model": model, "step_size": 0.03125, "solver": "rk4"}));
+    server.control(&run, "start", Some(json!({"steps": 512})), 202);
+    server.wait_snapshot(&run, |snapshot| snapshot["mode"] == "paused");
+    let page = server.read(&run, "samples?index=32&limit=1");
+    let sample = &page["samples"][0];
+    assert_eq!(sample["index"], 32);
+    assert_eq!(sample["time"], 1.0);
+    let member = |name: &str| {
+        sample["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|signal| signal["instance"] == json!(["Oscillator"]) && signal["member"] == name)
+            .unwrap()["value"]
+            .as_f64()
+            .unwrap()
+    };
+    assert!((member("q") - 0.5757089567).abs() < 5e-8);
+    assert!((member("v") + 0.7446736186).abs() < 5e-8);
+}
+
+#[test]
 fn uploaded_layout_round_trips_without_affecting_accepted_samples() {
     let server = Server::launch();
     let model = integrator_model();

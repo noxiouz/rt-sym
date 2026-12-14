@@ -114,6 +114,66 @@ td { font-variant-numeric: tabular-nums; }
 #baseline-inspection h3 { margin: 0 0 4px; font-size: .88rem; }
 #baseline-inspection th:first-child { width: 66%; }
 #baseline-values .swatch { margin: 0 6px 2px 0; }
+.scope-window .plot-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+}
+.scope-window #sample-count { grid-row: 2; }
+#scope-plot-view {
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: #eef3f4;
+}
+#scope-plot-view button {
+  min-height: 30px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--accent);
+  background: transparent;
+  font-size: .84rem;
+}
+#scope-plot-view [aria-pressed="true"] { background: var(--accent); color: white; }
+.scope-window:has(#plot-xy[aria-pressed="true"]) #current-identity::before { color: #0c7771; }
+.scope-window:has(#plot-xy[aria-pressed="true"]) #baseline-identity::before { color: #8c4f23; }
+.phase-axes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 8px; }
+.phase-axes select, #swap-phase-axes {
+  min-height: 34px;
+  border: 1px solid #81959e;
+  border-radius: 6px;
+  background: white;
+  padding: 4px 8px;
+  font: inherit;
+}
+.phase-axes select { display: block; width: 100%; margin-top: 3px; color: var(--ink); font-weight: 400; }
+#swap-phase-axes { color: var(--accent); border-color: var(--accent); font-size: .82rem; white-space: nowrap; }
+#swap-phase-axes:disabled { opacity: .55; cursor: default; }
+#phase-notice { margin-top: 6px; }
+.phase-chart { max-width: 38rem; height: clamp(255px, 44vw, 410px); margin-inline: auto; }
+#phase-inspection { margin-bottom: 4px; }
+#phase-inspection th:first-child { width: 44%; }
+#phase-inspection td { font-variant-numeric: tabular-nums; }
+.phase-coordinate { display: none; }
+@media (max-width: 930px) {
+  .phase-axes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #swap-phase-axes { justify-self: start; }
+}
+@media (max-width: 480px) {
+  .phase-axes { grid-template-columns: minmax(0, 1fr); }
+  #phase-inspection thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  #phase-inspection :is(table, tbody) { display: block; }
+  #phase-inspection tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #phase-inspection tbody th { width: auto; grid-column: 1 / -1; }
+  #phase-inspection td { border-top: none; padding-top: 0; }
+  #phase-inspection td[colspan] { grid-column: 1 / -1; }
+  .phase-coordinate { display: block; color: var(--muted); font-size: .75rem; font-weight: 600; }
+}
 #plot-zoom { display: flow-root; margin: 9px 0 5px; }
 .plot-fit-controls { float: right; display: flex; gap: 8px; align-items: center; }
 #plot-mode { color: var(--muted); font-size: .8rem; }

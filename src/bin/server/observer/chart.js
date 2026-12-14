@@ -3,7 +3,7 @@ import { axisTicks, clipPlotSegment, fitAxis, inPlot, plotTransform } from "./pl
 export const colors = ["#0c7771", "#9a471a", "#5555a0", "#a33164", "#356326", "#30618f"];
 const uniqueSeries = (series) => [...new Map(series.map((info) => [info.source, info])).values()];
 
-function drawAxes(ctx, { width, left, right, top, bottom, range }) {
+export function drawAxes(ctx, { width, left, right, top, bottom, range }, labels = ["Model time (s)", "Value"]) {
   const time = axisTicks(range.timeStart, range.timeEnd, width < 430 ? 3 : 5);
   const value = axisTicks(range.valueMin, range.valueMax, 4);
   ctx.font = "12px system-ui";
@@ -36,10 +36,10 @@ function drawAxes(ctx, { width, left, right, top, bottom, range }) {
     ctx.fillText(label, pixel, bottom + 16, labelWidth);
   }
   ctx.textAlign = "center";
-  ctx.fillText(time.offset === null ? "Model time (s)" : `Model time (s) · offset ${time.offset}`,
+  ctx.fillText(time.offset === null ? labels[0] : `${labels[0]} · offset ${time.offset}`,
     (left + right) / 2, bottom + 39, right - left);
   ctx.textAlign = "left";
-  ctx.fillText(value.offset === null ? "Value" : `Value · offset ${value.offset}`, left, 7, right - left);
+  ctx.fillText(value.offset === null ? labels[1] : `${labels[1]} · offset ${value.offset}`, left, 7, right - left);
 }
 
 function drawTrace(ctx, trace, { range, x, y, pixelX, pixelY }) {

@@ -2,10 +2,6 @@
 
 Each task has a Markdown record with its scope, status and acceptance checks.
 
-## Planned work
-
-- [0067 · Plot phase portraits in Scope](0067-scope-phase-plot.md)
-
 ## Model and solver
 
 - [0001 · Agree on the pilot scope](0001-agree-pilot-scope.md)
@@ -80,6 +76,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0064 · Build a saved operator panel](0064-operator-panel.md)
 - [0065 · Adjust a running model from the operator panel](0065-operator-controls.md)
 - [0066 · Add optional adaptive integration](0066-adaptive-integration.md)
+- [0067 · Plot phase portraits in Scope](0067-scope-phase-plot.md)
 
 ## Writing a task
 
