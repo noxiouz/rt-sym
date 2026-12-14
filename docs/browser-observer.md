@@ -14,6 +14,8 @@ Pause and continue from Python to stop and extend the trace. A restart begins a 
 
 When the controller freezes a block in a server run, expand **Frozen blocks** to see the exact held placements. Observation continues and the plot still shows accepted samples. Control remains with the editor or Python controller. Expand **Disabled placements** to see draft-configured zero and bypass modes. The observer labels internal signals and continuous states inactive and displays effective boundary outputs. A Scope inside a disabled subsystem labels its connected channels inactive.
 
+Expand **Project variables** to read the run's confirmed values and any qualified frozen or compile-fixed recipient. A paused controller edit can change live readings while the accepted sample remains unchanged.
+
 ## Native host feed
 
 Open the companion's printed **Native observer** address and enter the separate session ID and view credential. The form clears the credential after use. Reopening or reloading the page requires entering it again. See [how to launch an observed C host](standalone-export.md#observe-a-native-host).

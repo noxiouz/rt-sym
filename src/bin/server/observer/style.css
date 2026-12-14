@@ -167,3 +167,8 @@ td { font-variant-numeric: tabular-nums; }
 :is(#frozen-observation, #disabled-observation) { padding: 5px 8px; border: 1px solid var(--edge); border-radius: 6px; }
 :is(#frozen-observation, #disabled-observation) summary { color: var(--accent); cursor: pointer; }
 :is(#frozen-paths, #disabled-paths) { max-height: 6.5rem; margin: 4px 0; overflow: auto; overflow-wrap: anywhere; }
+#project-variable-observation { padding: 5px 8px; border: 1px solid var(--edge); border-radius: 6px; }
+#project-variable-observation summary { color: var(--accent); cursor: pointer; }
+#project-variable-values { display: grid; grid-template-columns: minmax(70px, 1fr) minmax(0, 2fr); gap: 3px 8px; }
+#project-variable-values dt, #project-variable-values dd { margin: 0; overflow-wrap: anywhere; }
+#project-variable-values small { display: block; color: var(--muted); }

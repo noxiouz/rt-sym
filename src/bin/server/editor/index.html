@@ -23,6 +23,7 @@
           <button type="button" id="redo" disabled>Redo</button>
         </div>
         <button type="button" id="check-diagram" aria-controls="diagram-check">Check diagram</button>
+        <button type="button" id="draft-project-variables" aria-haspopup="dialog">Project variables</button>
       </div>
       <form id="create-run" class="actions" method="post">
         <label for="step-size">Step (s)</label>
@@ -49,6 +50,7 @@
         <button type="button" id="pause-run">Pause</button>
         <button type="button" id="restart-run">Restart</button>
         <button type="button" id="return-draft">Return to draft</button>
+        <button type="button" id="run-project-variables" aria-haspopup="dialog" hidden>Project variables</button>
       </div>
     </section>
     <section id="block-library" class="panel library" aria-labelledby="library-title">
@@ -170,6 +172,19 @@
       <iframe id="monitor" src="/editor/monitor" title="Read-only plots and named states for this editor run"></iframe>
     </section>
   </main>
+  <dialog id="project-variables-dialog" aria-labelledby="project-variables-title">
+    <div class="project-variables-heading">
+      <h2 id="project-variables-title">Project variables</h2>
+      <button type="button" id="close-project-variables">Close</button>
+    </div>
+    <p id="project-variables-status" role="status"></p>
+    <div id="project-variable-list"></div>
+    <form id="add-project-variable" method="post">
+      <label>Name <input id="new-project-variable-name" type="text" autocomplete="off" required></label>
+      <label>Value <input id="new-project-variable-value" type="number" step="any" required></label>
+      <button type="submit">Add variable</button>
+    </form>
+  </dialog>
   <div id="port-actions" role="group" aria-label="Port actions" tabindex="-1" hidden>
     <p id="port-driver"></p>
     <div class="actions">

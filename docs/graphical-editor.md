@@ -130,6 +130,16 @@ Compact uses different marks and colors for each state. Hover or focus the card 
 
 The definition saves this choice as `appearance.binding` with `kind` (`output` or `state`) and the exact `member` name. Bindings survive a Python round trip and ordinary definition edits. Removing a member leaves its binding available to inspect and change. Binding edits can be undone and leave the retained Scope and its baseline available.
 
+## Share parameters with project variables
+
+Choose **Project variables** in the draft toolbar. Enter an exact name and a finite number, then choose **Add variable**. Use **Apply** next to a variable to change its saved value. Choose **Delete** after detaching every reference, including those in unused saved definitions.
+
+Select a block and expand **Project variable bindings** in its inspector. Choose a parameter and a variable, then choose **Bind**. Binding replaces the instance's literal override. Inside a shared subsystem, that edit applies to every occurrence. The inspector shows each bound parameter's variable name. **Detach** keeps the current saved value as a literal override. Clear that override to use the definition default.
+
+In a paused run, open **Project variables** in the run toolbar. **Apply** adjusts all active bindings at the same accepted model time. A frozen recipient or an active compile-fixed recipient prevents the edit and the dialog names the affected parameter. A dormant recipient inside a frozen ancestor also blocks the edit. Bound values in the block inspector are read-only. Accepted samples stay intact, including the sample at the paused time. Restart retains confirmed runtime variable values. **Return to draft** restores the saved variable editor.
+
+Each draft change takes one Undo step and clears retained Scope while preserving the signal pin. Saving a project variable or reference uses version 2. Importing a definition that uses project variables requires matching declarations in the destination first.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.
@@ -244,7 +254,7 @@ Select a block or subsystem and choose **Disable** in the inspector. **Zero outp
 
 A dashed card and slashed mark identify disabled placements. Inside a disabled subsystem the inspector shows which ancestor disabled it. It reports internal outputs as inactive zero placeholders and continuous states at their configured initial values. A Scope inside the subtree labels its channels inactive. Outside the subtree, Scope can plot the effective boundary outputs. A disabled placement cannot be frozen or tuned during a run. An active ancestor can still hold its bypass outputs with **Freeze**.
 
-Choose **Re-enable** in the draft to restore execution from the configured initial values on the next run. Each mode change keeps the positions, overrides and wiring, takes one Undo step and clears the retained Scope and signal pin. **Save JSON** writes version 2 as long as any saved subsystem or the root contains a disabled placement. Saving a mode-free draft writes version 1 again. Older releases require a mode-free file.
+Choose **Re-enable** in the draft to restore execution from the configured initial values on the next run. Each mode change keeps the positions, overrides and wiring, takes one Undo step and clears the retained Scope and signal pin. **Save JSON** writes version 2 as long as any saved subsystem or the root contains a disabled placement. Saving a draft without executable extensions writes version 1 again. Older releases require a mode-free file.
 
 ## Plot signals with Scope
 

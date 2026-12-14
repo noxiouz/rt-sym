@@ -1598,3 +1598,69 @@ fn disabled_paths_are_read_only_in_observations_and_batch_receipts() {
     );
     assert_eq!(receipt["endpoint"]["disabled_paths"], disabled);
 }
+
+#[test]
+fn project_variable_requests_preserve_accepted_rows_and_saved_configuration() {
+    let server = Server::launch();
+    let model: Value =
+        serde_json::from_str(include_str!("fixtures/project_variables.json")).unwrap();
+    let run = server.create_request(json!({"model": model, "step_size":0.25, "solver":"rk4"}));
+    let write =
+        |value, generation| json!({"name":"gain/β[1]", "value":value, "generation":generation});
+    let refusal = server.request(
+        "POST",
+        &format!("{}/project-variable", run.path),
+        Some(&run.observer),
+        Some(write(5, 0)),
+    );
+    assert_eq!(refusal.0, 403);
+    server.control(&run, "project-variable", Some(write(5, 1)), 409);
+    server.control(
+        &run,
+        "project-variable",
+        Some(json!(["gain/β[1]", 5, 0])),
+        422,
+    );
+    server.control(&run, "start", Some(json!({"steps":10000})), 202);
+    server.control(&run, "project-variable", Some(write(5, 0)), 409);
+    server.control(&run, "pause", None, 200);
+    let accepted = server.read(&run, "samples?generation=0&index=0&limit=1");
+
+    let updated = server.control(&run, "project-variable", Some(write(5, 0)), 200);
+    assert_eq!(
+        updated["project_variables"]["gain/β[1]"].as_f64(),
+        Some(5.0)
+    );
+    assert_eq!(updated["project_variable_blockers"], json!({}));
+    assert_eq!(server.read(&run, "snapshot"), updated);
+    assert_eq!(
+        server.read(&run, "samples?generation=0&index=0&limit=1"),
+        accepted
+    );
+    assert_eq!(
+        server.read(&run, "model")["project_variables"]["gain/β[1]"],
+        2
+    );
+    let restarted = server.control(&run, "restart", None, 200);
+    assert_eq!(restarted["generation"], 1);
+    assert_eq!(
+        restarted["project_variables"]["gain/β[1]"].as_f64(),
+        Some(5.0)
+    );
+    assert_eq!(signal(&restarted, "lit"), 21.0);
+    let batch = server.control(&run, "start", Some(json!({"steps":1})), 202);
+    server.wait_snapshot(&run, |snapshot| snapshot["sample_count"] == 2);
+    server.control(&run, "project-variable", Some(write(6, 1)), 200);
+    let endpoint = server.read(
+        &run,
+        &format!(
+            "batches/{}?run_scope={}",
+            batch["batch_id"],
+            batch["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(
+        endpoint["endpoint"]["project_variables"]["gain/β[1]"].as_f64(),
+        Some(5.0)
+    );
+}

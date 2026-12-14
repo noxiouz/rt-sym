@@ -13,7 +13,10 @@ from typing import Iterable, Mapping, Optional, Union
 
 from .definition_import import import_saved_definition
 from .library import BlockLibrary, _starter_definition
-from .model_features import DisabledMode, check_header, check_mode, model_with_features
+from .model_features import (
+    DisabledMode, check_header, check_mode, check_project_value, check_references,
+    model_with_features, omit_empty_refs, saved_graphs,
+)
 
 Endpoint = tuple[str, str]
 
@@ -100,7 +103,18 @@ class Graph:
         )
 
     def set_parameter(self, instance: str, name: str, value: float) -> None:
-        self._data["instances"][instance]["parameters"][name] = value
+        placement = self._data["instances"][instance]
+        if name in placement.get("parameter_refs", {}):
+            owner = placement["parameter_refs"][name]
+            raise ValueError(f"parameter {name!r} is bound to project variable {owner!r}")
+        placement["parameters"][name] = value
+
+    def clear_parameter(self, instance: str, name: str) -> None:
+        """Remove the literal override and restore the definition default."""
+        placement = self._data["instances"][instance]
+        if name in placement.get("parameter_refs", {}):
+            raise ValueError(f"parameter {name!r} is bound to project variable {placement['parameter_refs'][name]!r}")
+        placement["parameters"].pop(name, None)
 
     def set_initial_state(self, instance: str, name: str, value: float) -> None:
         self._data["instances"][instance]["initial_state"][name] = value
@@ -132,6 +146,48 @@ class Diagram:
     def library(self) -> BlockLibrary:
         """Discover the shared starters and definitions in this diagram."""
         return BlockLibrary(self._data["definitions"])
+
+    @property
+    def project_variables(self) -> Mapping[str, float]:
+        """Return a detached mapping of the saved project variables."""
+        return dict(self._data.get("project_variables", {}))
+
+    def set_project_variable(self, name: str, value: float) -> None:
+        """Declare or update a finite project variable under its exact name."""
+        check_project_value(name, value)
+        self._data.setdefault("project_variables", {})[name] = value
+
+    def remove_project_variable(self, name: str) -> None:
+        """Remove a variable after all placements have released their references."""
+        values = self._data.get("project_variables", {})
+        if name not in values:
+            raise KeyError(name)
+        for owner, graph in saved_graphs(self._data):
+            for instance, placement in graph["instances"].items():
+                if name in placement.get("parameter_refs", {}).values():
+                    where = "root graph" if owner is None else f"subsystem {owner!r}"
+                    raise ValueError(f"project variable {name!r} is referenced by {where}, instance {instance!r}")
+        del values[name]
+
+    def bind_parameter(self, instance: str, member: str, variable: str, *, subsystem: Optional[str] = None) -> None:
+        """Bind a leaf parameter in the root or specified saved definition, replacing its literal."""
+        placement = (self.root if subsystem is None else self.subsystem_graph(subsystem))._data["instances"][instance]
+        definition = self._data["definitions"][placement["definition"]]
+        if definition["kind"] == "subsystem" or member not in definition["parameters"]:
+            raise ValueError(f"instance {instance!r} has no declared leaf parameter {member!r}")
+        if variable not in self._data.get("project_variables", {}):
+            raise ValueError(f"unknown project variable {variable!r}")
+        placement.setdefault("parameter_refs", {})[member] = variable
+        placement["parameters"].pop(member, None)
+
+    def detach_parameter(self, instance: str, member: str, *, subsystem: Optional[str] = None) -> None:
+        """Replace a binding with the variable's currently saved value."""
+        placement = (self.root if subsystem is None else self.subsystem_graph(subsystem))._data["instances"][instance]
+        refs = placement.get("parameter_refs", {})
+        if member in refs:
+            placement["parameters"][member] = self._data["project_variables"][refs.pop(member)]
+            if not refs:
+                placement.pop("parameter_refs", None)
 
     def add_starter(
         self,
@@ -292,6 +348,8 @@ class Diagram:
         outputs: Mapping[str, Endpoint],
     ) -> None:
         """Store a copy of the graph and expose its input and output bindings."""
+        check_references(graph._data, self._data["definitions"], self._data.get("project_variables", {}),
+                         f"subsystem {name!r}")
         self._add_definition(
             name,
             inputs,
@@ -354,6 +412,11 @@ class Diagram:
             _validate_routing_ports(name, definition)
         diagram = cls()
         diagram._data = copy.deepcopy(data)
+        for owner, graph in saved_graphs(diagram._data):
+            if isinstance(graph, dict) and isinstance(graph.get("instances"), dict):
+                context = "root graph" if owner is None else f"subsystem {owner!r}"
+                check_references(graph, data["definitions"], data.get("project_variables", {}), context)
+                omit_empty_refs(graph)
         diagram.root = Graph._view(diagram._data["root"])
         return diagram
 

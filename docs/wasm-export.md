@@ -3,7 +3,7 @@
 The exporter builds a version-1 WebAssembly module and a small ES module
 for Node.js or a browser. The generated module contains the compiled model,
 parameters, initial state, and names. It runs without the source model,
-the simulation server, or a Rust toolchain.
+the simulation server, or a Rust toolchain. Export resolves project variables from the saved document and keeps the same JavaScript ABI.
 
 ## Build a portable bundle
 

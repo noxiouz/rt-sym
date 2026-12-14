@@ -1,8 +1,8 @@
 //! Compilation and evaluation of connected blocks and subsystem instances.
 
 use crate::blocks::{
-    validate_ordered_limits, validate_pid_tau, validate_sign, validate_sine_frequency, BlockError,
-    BlockEvaluator, BuiltIn, DiagnosticPort, DiagramDiagnostic, Operation, PortSide, Values,
+    BlockError, BlockEvaluator, BuiltIn, DiagnosticPort, DiagramDiagnostic, Operation, PortSide,
+    Values,
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
 use crate::equations::{CompiledEquation, EquationInstance};
@@ -18,8 +18,11 @@ use std::sync::Arc;
 
 mod disable;
 pub(crate) mod freeze;
+mod parameters;
 mod plan;
 use freeze::{Activity, AllActive, ClockStep, FreezeOverlay};
+use parameters::ProjectVariables;
+pub use parameters::{ProjectVariableBlocker, ProjectVariableBlockerReason};
 use plan::{Input, Plan};
 
 #[path = "standalone/export.rs"]
@@ -74,6 +77,7 @@ pub struct CompiledDiagram {
     initial_state: Vec<f64>,
     parameter_slots: BTreeMap<Vec<String>, ParameterGroup>,
     parameters: Vec<f64>,
+    project_variables: ProjectVariables,
     history: Vec<Option<Sample>>,
     delay_history: Vec<DelayHistory>,
     delay_limit: Option<(f64, Arc<QualifiedName>)>,
@@ -88,7 +92,7 @@ struct ParameterGroup {
     rule: ParameterRule,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum ParameterRule {
     Finite,
     Signs,
@@ -106,6 +110,7 @@ enum ParameterRule {
 struct Leaf {
     path: Vec<String>,
     block: Option<Executable>,
+    parameter_refs: BTreeMap<String, String>,
     bypass: bool,
     inputs: BTreeMap<String, usize>,
     states: BTreeMap<String, usize>,
@@ -267,6 +272,7 @@ struct LeafInput {
 struct Compiler<'a> {
     document: &'a Document,
     equation_definitions: BTreeMap<String, CompiledEquation>,
+    equation_variables: Option<Arc<Values>>,
     leaves: Vec<Leaf>,
     outputs: Vec<Output>,
     names: SlotNames,
@@ -283,6 +289,8 @@ impl CompiledDiagram {
         let mut compiler = Compiler {
             document,
             equation_definitions: BTreeMap::new(),
+            equation_variables: (!document.project_variables.is_empty())
+                .then(|| Arc::new(document.project_variables.clone())),
             leaves: Vec::new(),
             outputs: Vec::new(),
             names: SlotNames::default(),
@@ -323,80 +331,6 @@ impl CompiledDiagram {
 
     pub(crate) fn names(&self) -> &Arc<SlotNames> {
         &self.names
-    }
-
-    pub(crate) fn edit_parameter(
-        &mut self,
-        parameter: &QualifiedName,
-        value: f64,
-        time: f64,
-        state: &[f64],
-        activity: impl Activity,
-    ) -> Result<NumericSnapshot, BlockError> {
-        self.require_enabled(&parameter.instance)?;
-        let group = self
-            .parameter_slots
-            .get(&parameter.instance)
-            .ok_or_else(|| {
-                BlockError::new(format!("unknown executable leaf {:?}", parameter.instance))
-            })?;
-        if activity.held(group.leaf) {
-            return Err(BlockError::new(format!(
-                "parameter {parameter}: unfreeze the block before editing its parameters"
-            )));
-        }
-        let slot = (|| {
-            if !value.is_finite() {
-                return Err(BlockError::new(format!(
-                    "non-finite parameter {:?}",
-                    parameter.member
-                )));
-            }
-            let slot = group.slots.get(&parameter.member).copied().ok_or_else(|| {
-                BlockError::new(format!("undeclared parameter {:?}", parameter.member))
-            })?;
-            match group.rule {
-                ParameterRule::Finite => {}
-                ParameterRule::Signs => validate_sign(&parameter.member, value)?,
-                ParameterRule::Pid => {
-                    if parameter.member == "tau" {
-                        validate_pid_tau(value)?;
-                    }
-                }
-                ParameterRule::Sine => {
-                    if parameter.member == "frequency" {
-                        validate_sine_frequency(value)?;
-                    }
-                }
-                ParameterRule::Fixed(operation) => return Err(BlockError::new(format!(
-                    "{operation} parameters are fixed for this run. Return to the draft and create a new run."
-                ))),
-                ParameterRule::OrderedLimits {
-                    operation,
-                    lower,
-                    upper,
-                } => {
-                    let proposed = |limit| {
-                        if slot == limit {
-                            value
-                        } else {
-                            self.parameters[limit]
-                        }
-                    };
-                    validate_ordered_limits(operation, proposed(lower), proposed(upper))?;
-                }
-            }
-            Ok(slot)
-        })()
-        .map_err(|error| at(format_args!("parameter {parameter}"), error))?;
-        let previous = std::mem::replace(&mut self.parameters[slot], value);
-        let result = self
-            .evaluate_with_activity(time, state, false, SamplePhase::Endpoint, activity)
-            .map(|(snapshot, _)| snapshot);
-        if result.is_err() {
-            self.parameters[slot] = previous;
-        }
-        result.map_err(|error| at(format_args!("parameter {parameter}"), error))
     }
 
     pub(crate) fn freeze_target(&self, path: &[String]) -> Result<Vec<usize>, BlockError> {
@@ -829,11 +763,14 @@ impl Compiler<'_> {
             .iter()
             .min_by(|a, b| parameters[a.delay].total_cmp(&parameters[b.delay]))
             .map(|capture| (parameters[capture.delay], Arc::clone(&capture.name)));
+        let project_variables =
+            ProjectVariables::compile(&self.document.project_variables, &self.leaves, &groups);
         Ok(CompiledDiagram {
             plan,
             names: Arc::new(self.names),
             initial_state: self.initial_state,
             parameter_slots: groups,
+            project_variables,
             parameters,
             history,
             delay_history: Vec::new(),
@@ -1017,9 +954,12 @@ impl Compiler<'_> {
                 let equation = match self.equation_definitions.get(&instance.definition) {
                     Some(equation) => equation,
                     None => {
-                        let equation =
-                            CompiledEquation::compile(self.document, &instance.definition)
-                                .map_err(|error| at(format!("instance {path:?}"), error))?;
+                        let equation = CompiledEquation::compile_with_variables(
+                            self.document,
+                            &instance.definition,
+                            self.equation_variables.clone(),
+                        )
+                        .map_err(|error| at(format!("instance {path:?}"), error))?;
                         self.equation_definitions
                             .entry(instance.definition.clone())
                             .or_insert(equation)
@@ -1058,6 +998,7 @@ impl Compiler<'_> {
         self.leaves.push(Leaf {
             path: path.to_vec(),
             block: (!dormant).then_some(block),
+            parameter_refs: instance.parameter_refs.clone(),
             bypass: false,
             inputs: BTreeMap::new(),
             states,

@@ -5,8 +5,10 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use rt_sym::blocks::{validate_transfer_function, BlockError, DiagramDiagnostic};
-use rt_sym::diagram::{CompiledDiagram, DisabledPlacement, QualifiedName, SlotNames};
+use rt_sym::blocks::{validate_transfer_function, BlockError, DiagramDiagnostic, Values};
+use rt_sym::diagram::{
+    CompiledDiagram, DisabledPlacement, ProjectVariableBlocker, QualifiedName, SlotNames,
+};
 use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
 use rt_sym::solver::{ClockedEvaluator, DerivativeEvaluator, ForwardEuler, RungeKutta4, Stepper};
@@ -55,6 +57,10 @@ fn router() -> Router {
         .route("/v1/runs/{id}/batches/{batch}", get(batch_receipt))
         .route("/v1/runs/{id}/pause", post(pause))
         .route("/v1/runs/{id}/parameter", post(edit))
+        .route(
+            "/v1/runs/{id}/project-variable",
+            post(edit_project_variable),
+        )
         .route("/v1/runs/{id}/freeze", post(freeze))
         .route("/v1/runs/{id}/restart", post(restart))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "unknown route") })
@@ -110,6 +116,8 @@ struct BatchEndpoint {
     state: Vec<f64>,
     signals: Arc<Vec<f64>>,
     frozen_paths: Vec<Vec<String>>,
+    project_variables: Values,
+    project_variable_blockers: BTreeMap<String, ProjectVariableBlocker>,
 }
 
 #[derive(Clone, Copy)]
@@ -572,6 +580,38 @@ async fn edit(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EditProjectVariable {
+    name: String,
+    value: f64,
+    generation: u64,
+}
+
+async fn edit_project_variable(
+    State(server): State<Server>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    request: Result<Json<JsonObject<EditProjectVariable>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let run = server.authorized_run(&id, &headers, Role::Controller)?;
+    let Json(JsonObject(edit)) = request.map_err(ApiError::json)?;
+    let mut execution = run.execution.lock().unwrap();
+    if edit.generation != execution.run.trace_generation() {
+        return Err(ApiError::conflict("trace generation changed. Read the current snapshot before changing a project variable"));
+    }
+    if execution.run.mode() != RunMode::Paused || execution.remaining_steps() != 0 {
+        return Err(ApiError::conflict(
+            "project variable edits require a paused run",
+        ));
+    }
+    execution
+        .run
+        .edit_project_variable(&edit.name, edit.value)
+        .map_err(ApiError::invalid)?;
+    Ok(execution.response(StatusCode::OK))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Freeze {
     instance: Vec<String>,
     frozen: bool,
@@ -814,6 +854,8 @@ struct Observation<'a> {
     remaining_steps: usize,
     frozen_paths: &'a [Vec<String>],
     disabled_paths: &'a [DisabledPlacement],
+    project_variables: &'a Values,
+    project_variable_blockers: std::borrow::Cow<'a, BTreeMap<String, ProjectVariableBlocker>>,
     failure: Option<&'a str>,
     state: Vec<NamedValue<'a>>,
     signals: Vec<NamedValue<'a>>,
@@ -833,6 +875,8 @@ impl BatchEndpoint {
             state: run.state().to_vec(),
             signals: Arc::clone(&sample.snapshot),
             frozen_paths: run.frozen_paths().to_vec(),
+            project_variables: run.project_variables().clone(),
+            project_variable_blockers: run.project_variable_blockers(),
         }
     }
 
@@ -850,6 +894,8 @@ impl BatchEndpoint {
             remaining_steps: 0,
             frozen_paths: &self.frozen_paths,
             disabled_paths,
+            project_variables: &self.project_variables,
+            project_variable_blockers: std::borrow::Cow::Borrowed(&self.project_variable_blockers),
             failure: None,
             state: named_values(&names.states, &self.state),
             signals: named_values(&names.signals, &self.signals),
@@ -892,6 +938,10 @@ impl Execution {
             remaining_steps: self.remaining_steps(),
             frozen_paths: self.run.frozen_paths(),
             disabled_paths: self.run.disabled_paths(),
+            project_variables: self.run.project_variables(),
+            project_variable_blockers: std::borrow::Cow::Owned(
+                self.run.project_variable_blockers(),
+            ),
             failure,
             state: self
                 .run

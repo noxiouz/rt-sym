@@ -8,6 +8,7 @@ from .client import (
     Controller,
     Cursor,
     Observer,
+    ProjectVariableBlocker,
     QualifiedName,
     RunFailed,
     Sample,
@@ -22,6 +23,6 @@ from .transport import ClientError, ProtocolError, ServerError, TransportError
 __all__ = [
     "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
     "Controller", "Cursor", "Diagram", "Endpoint", "Graph",
-    "LibraryEntry", "Observer", "ProtocolError", "QualifiedName", "RunFailed", "Sample",
+    "LibraryEntry", "Observer", "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "Sample",
     "SamplePage", "ServerError", "Snapshot", "StarterCount", "TraceResetError", "TransportError",
 ]

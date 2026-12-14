@@ -156,6 +156,30 @@ diagram.save("speed-controller.json")
 
 Open `speed-controller.json` in the editor or run it with `Client.create_run`. With a 1/1024 s step, the controller's `amps ref` is 0.45 A at index 0 and 1.575 A at index 256 with either Euler or RK4.
 
+## Share parameters with a project variable
+
+Continue with the `diagram` from [Author a model](#author-a-model). Both placed axes use the same saved subsystem graph, so binding its `scale` reaches both integrators.
+
+```python
+from rt_sym import Client
+
+name = "gain/β[1]"
+diagram.set_project_variable(name, 2)
+diagram.bind_parameter("integral", "scale", name, subsystem="axis")
+diagram.save("variable-axes.json")
+
+client = Client(base_url="http://127.0.0.1:8080")
+run = client.create_run(diagram, step_size=0.001)
+snapshot = run.snapshot()
+updated = run.edit_project_variable(name, 5, generation=snapshot.generation)
+assert updated.project_variables[name] == 5
+assert run.model().project_variables[name] == 2
+```
+
+Omit `subsystem` to bind in the root. For nested placements, pass the exact saved subsystem definition ID. A binding replaces that placement's literal override. Use `diagram.detach_parameter("integral", "scale", subsystem="axis")` to materialize the saved value, then call `diagram.subsystem_graph("axis").clear_parameter("integral", "scale")` to restore the default if desired. `remove_project_variable` refuses deletion until no saved placement uses the variable.
+
+A paused runtime edit commits every active binding together. Check `snapshot.project_variable_blockers` for a frozen recipient or an active compile-fixed recipient. A dormant recipient inside a frozen ancestor counts as held. Its `instance` and optional `frozen_by` are exact tuples. Use `run.observer().snapshot()` or the completed batch receipt for readback. Confirmed runtime variables survive Restart. The accepted row at the paused time and the saved draft stay intact. The `project_variables` feature needs a current reader, including when importing a closure that references a destination variable. Matching uses the finite binary64 value.
+
 ## Disable a placement
 
 Use `Graph.set_disabled` on the graph that contains the placement. Zero mode supplies zero at each output. Bypass forwards the current input through one input and output of the same concrete shape.
@@ -167,7 +191,7 @@ diagram.root.set_disabled("left.axis")
 diagram.root.set_disabled("left.axis", None)  # Re-enable before creating the next run.
 ```
 
-Pass `"bypass"` to choose bypass, or set a mode during placement with `add_instance(..., disabled="zero")`. The server checks bypass wiring and shape at compile time. A model with any configured disabled placement saves as version 2 with `required_features` equal to `["block_disable"]`. Source headers are checked before importing a saved definition. The destination header reflects the placements that were imported. A mode-free model saves as version 1.
+Pass `"bypass"` to choose bypass, or set a mode during placement with `add_instance(..., disabled="zero")`. The server checks bypass wiring and shape at compile time. A model with any configured disabled placement saves as version 2 with `block_disable` in `required_features`. Source headers are checked before importing a saved definition. The destination header reflects the placements that were imported. A model without executable extensions saves as version 1.
 
 ## Control and observe a run
 

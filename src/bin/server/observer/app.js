@@ -54,6 +54,7 @@ function detach() {
   byId("trace-status").textContent = "";
   showFrozenPaths([]);
   showDisabledPaths([]);
+  showProjectVariables({}, {});
   byId("scope-inactive").hidden = true;
   signalList.replaceChildren();
 }
@@ -322,6 +323,31 @@ function showDisabledPaths(paths) {
   }));
 }
 
+function showProjectVariables(values, blockers) {
+  const panel = byId("project-variable-observation");
+  const key = JSON.stringify([values, blockers]);
+  if (panel.dataset.observation === key) return;
+  panel.dataset.observation = key;
+  panel.hidden = !Object.keys(values).length || scopeWindow;
+  const labels = [];
+  for (const [name, value] of Object.entries(values)) {
+    const label = document.createElement("dt");
+    label.textContent = identifierLabel(name);
+    const reading = document.createElement("dd");
+    reading.textContent = displayNumber(value);
+    reading.title = String(value);
+    if (Object.hasOwn(blockers, name)) {
+      const blocker = blockers[name];
+      const path = [...blocker.instance, blocker.member].map(identifierLabel).join(" / ");
+      const note = document.createElement("small");
+      note.textContent = blocker.kind === "frozen" ? `Frozen recipient · ${path}` : `Compile-fixed recipient · ${path}`;
+      reading.append(note);
+    }
+    labels.push(label, reading);
+  }
+  byId("project-variable-values").replaceChildren(...labels);
+}
+
 function describeDisabledSeries(session, paths) {
   const key = JSON.stringify(paths);
   if (key === session.disabledKey) return;
@@ -350,6 +376,7 @@ function showSnapshot(session, snapshot) {
   byId("solver").textContent = snapshot.solver === "rk4" ? "Runge–Kutta 4" : "Forward Euler";
   byId("model-time").textContent = displayNumber(snapshot.time);
   showFrozenPaths(snapshot.frozen_paths ?? []);
+  showProjectVariables(snapshot.project_variables ?? {}, snapshot.project_variable_blockers ?? {});
   const failure = byId("run-failure");
   failure.hidden = !snapshot.failure;
   failure.textContent = snapshot.failure || "";

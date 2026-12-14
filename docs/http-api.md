@@ -147,6 +147,7 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
 | `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller","proportional"],"member":"gain","value":3}`. The run must be paused. |
+| `POST /project-variable` | Controller | HTTP 200 with the updated observation. Send `{"name":"gain/β[1]","value":5,"generation":0}` while paused. |
 | `POST /freeze` | Controller | HTTP 200 with the acknowledged observation. The body is `{"instance":["controller","integral"],"frozen":true,"generation":0}`. Use `false` to unfreeze. The command works during a batch or while paused. |
 | `POST /restart` | Controller | HTTP 200 with the new generation at time zero, using the current runtime parameters and configured initial state. A successful restart cancels any active budget, clears freezes, and leaves the run paused. The request has no body. |
 
@@ -171,9 +172,17 @@ curl -fsS "$base/v1/runs/$run_id/snapshot" \
   -H "Authorization: Bearer $observer"
 ```
 
+### Project variables
+
+Set `project_variables` on the model to declare exact nonempty names and finite numeric values. Set a leaf instance's optional `parameter_refs` entries to map its declared parameter names to variable names. A parameter uses one instance-level source. A reference requires a declared variable and prohibits a literal override of the same parameter. Empty maps are omitted on save. Any variable use requires version 2, with the sorted `required_features` list containing `project_variables`. A file using disabled placements as well lists `["block_disable", "project_variables"]`.
+
+The controller writes an exact `name`, finite `value`, and the current `generation` to `POST /project-variable`. Running or stale-generation requests return HTTP 409. Unknown names, a recipient held by freeze, an active compile-fixed recipient, invalid effective parameters, and numerical evaluation failures return HTTP 422. A dormant recipient inside a frozen ancestor still counts as held. The update uses all the proposed values together. Failed requests leave current values, accepted samples and histories intact. A member with a reference cannot be written through `POST /parameter`. Runtime edits survive Restart. `GET /model` continues to return the uploaded configuration.
+
+Observations include `project_variables` with confirmed values and `project_variable_blockers` keyed by variable name. A blocker has a `kind` of `frozen` or `compile_fixed`, an exact `instance` path and a `member`. A frozen blocker also includes the `frozen_by` path. Completed batch receipts retain these fields at their captured boundary. The observer credential can read them.
+
 ### Disabled placements in the model
 
-An instance can set `disabled` to `"zero"` or `"bypass"`. Omit the field to enable the instance. A document with any disabled placement must set `"version": 2` and `"required_features": ["block_disable"]`. This includes placements in unused subsystem definitions. Version 1 has neither field extension. Invalid modes, missing or inconsistent declarations and unsupported feature identifiers are rejected during model validation. The same rules apply to **Check diagram**, run creation and export.
+An instance can set `disabled` to `"zero"` or `"bypass"`. Omit the field to enable the instance. A document with any disabled placement must set `"version": 2` and include `block_disable` in `required_features`. This includes placements in unused subsystem definitions. Version 1 has neither field extension. Invalid modes, missing or inconsistent declarations and unsupported feature identifiers are rejected during model validation. The same rules apply to **Check diagram**, run creation and export.
 
 Zero mode supplies zero at the boundary. Bypass requires a wired input and one output of the same concrete shape. Bypass participates in instantaneous cycle detection. Names within a disabled subtree remain available. Internal output values are zero and continuous states retain their configured initial values. A paused parameter edit or a freeze directed at a disabled placement or its descendant returns HTTP 422.
 

@@ -17,26 +17,47 @@ export const endpointKey = ({ instance, port }) => JSON.stringify([instance, por
 export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
 
-function requiredFeatures(document) {
-  const graphs = [document.root];
-  for (const definition of Object.values(document.definitions ?? {})) {
-    if (definition?.kind === "subsystem") graphs.push(definition.graph);
+function* savedGraphs(document) {
+  yield [null, document.root];
+  for (const [key, definition] of Object.entries(document.definitions ?? {})) {
+    if (definition?.kind === "subsystem") yield [key, definition.graph];
   }
+}
+
+export const validVariableName = (value) =>
+  typeof value === "string" && value !== "" && !/[\uD800-\uDFFF]/u.test(value);
+
+function requiredFeatures(document) {
+  const variables = owns(document, "project_variables") ? document.project_variables : {};
+  if (!numbers(variables)) throw new Error("Project variables must be an object with finite values.");
+  if (Object.keys(variables).some(name => !validVariableName(name))) {
+    throw new Error("Project variable names must be nonempty Unicode strings.");
+  }
+  let references = false;
   let disabled = false;
-  for (const graph of graphs) {
+  for (const [, graph] of savedGraphs(document)) {
     if (Array.isArray(graph)) throw new Error("Graphs require named instances and connections fields.");
     for (const [id, instance] of Object.entries(graph?.instances ?? {})) {
       if (Array.isArray(instance) && instance.length > 3) {
-        throw new Error(`Disabled placement ${identifierLabel(id)} requires named instance fields.`);
+        throw new Error(`Extended placement ${identifierLabel(id)} requires named instance fields.`);
       }
-      if (!object(instance) || !owns(instance, "disabled")) continue;
-      if (instance.disabled !== "zero" && instance.disabled !== "bypass") {
-        throw new Error(`Disabled mode on ${identifierLabel(id)} must be zero or bypass.`);
+      if (!object(instance)) continue;
+      if (owns(instance, "disabled")) {
+        if (instance.disabled !== "zero" && instance.disabled !== "bypass") {
+          throw new Error(`Disabled mode on ${identifierLabel(id)} must be zero or bypass.`);
+        }
+        disabled = true;
       }
-      disabled = true;
+      if (owns(instance, "parameter_refs")) {
+        if (!object(instance.parameter_refs) || !Object.values(instance.parameter_refs).every(validVariableName)) {
+          throw new Error(`Parameter references on ${identifierLabel(id)} must be an object with nonempty project variable names.`);
+        }
+        references ||= Object.keys(instance.parameter_refs).length > 0;
+      }
     }
   }
-  return disabled ? ["block_disable"] : [];
+  return [...(disabled ? ["block_disable"] : []),
+    ...(references || Object.keys(variables).length ? ["project_variables"] : [])];
 }
 
 function checkModelHeader(document) {
@@ -48,7 +69,7 @@ function checkModelHeader(document) {
   if (document.version === 1 && !expected.length && !owns(document, "required_features")) return;
   if (document.version === 2 && expected.length && Array.isArray(declared)
       && declared.length === expected.length && declared.every((feature, index) => feature === expected[index])) return;
-  throw new Error('Invalid required_features. Version 2 requires exactly ["block_disable"] and a disabled placement. Version 1 permits neither.');
+  throw new Error(`Invalid required_features. Model content requires ${JSON.stringify(expected)} in canonical order for version 2. Version 1 requires no features.`);
 }
 
 export function modelWithFeatures(document) {
@@ -56,7 +77,60 @@ export function modelWithFeatures(document) {
   const result = { ...document, version: features.length ? 2 : 1 };
   if (features.length) result.required_features = features;
   else delete result.required_features;
+  if (!Object.keys(result.project_variables ?? {}).length) delete result.project_variables;
   return result;
+}
+
+export const parameterOwner = (instance, member) =>
+  instance.parameter_refs && owns(instance.parameter_refs, member) ? instance.parameter_refs[member] : undefined;
+
+export function effectiveParameters(instance, variables) {
+  const refs = Object.entries(instance.parameter_refs ?? {});
+  if (!refs.length) return instance.parameters;
+  const values = { ...instance.parameters };
+  for (const [member, name] of refs) setEntry(values, member, variables[name]);
+  return values;
+}
+
+function checkParameterReferences(instance, definition, variables, location) {
+  for (const [member, name] of Object.entries(instance.parameter_refs ?? {})) {
+    if (definition.kind === "subsystem" || !owns(definition.parameters, member)) {
+      throw new Error(`${location} requires a declared leaf parameter for ${identifierLabel(member)}.`);
+    }
+    if (owns(instance.parameters, member)) {
+      throw new Error(`${location} has both a literal override and reference for ${identifierLabel(member)}.`);
+    }
+    if (!owns(variables, name)) {
+      throw new Error(`${location} refers to missing project variable ${identifierLabel(name)}.`);
+    }
+  }
+}
+
+export function variableReference(document, name) {
+  for (const [definition, graph] of savedGraphs(document)) {
+    for (const [id, instance] of entries(graph.instances)) {
+      for (const [member, reference] of Object.entries(instance.parameter_refs ?? {})) {
+        if (reference === name) return { definition, id, member };
+      }
+    }
+  }
+  return null;
+}
+
+export function setParameterReference(instance, member, name, variables) {
+  const owner = parameterOwner(instance, member);
+  if (owner === name) return false;
+  if (name !== undefined) {
+    if (!owns(variables, name)) throw new Error(`Unknown project variable ${identifierLabel(name)}.`);
+    instance.parameter_refs ??= {};
+    setEntry(instance.parameter_refs, member, name);
+    delete instance.parameters[member];
+  } else {
+    setEntry(instance.parameters, member, variables[owner]);
+    delete instance.parameter_refs[member];
+    if (!Object.keys(instance.parameter_refs).length) delete instance.parameter_refs;
+  }
+  return true;
 }
 
 const pathContains = (path, prefix) =>
@@ -356,10 +430,12 @@ export function checkSampledSignalEdit(document, id, previous, next) {
   }
   for (const [graphLabel, graph] of graphs) {
     for (const [name, instance] of entries(graph.instances)) {
-      if (instance.definition !== id || !Object.keys(instance.parameters).length) continue;
+      if (instance.definition !== id) continue;
+      const overrides = effectiveParameters(instance, document.project_variables ?? {});
+      if (!Object.keys(overrides).length) continue;
       const where = `${graphLabel}, instance ${identifierLabel(name)}.`;
       try {
-        for (const key of Object.keys(instance.parameters)) {
+        for (const key of Object.keys(overrides)) {
           if (!owns(next, key)) throw new Error(`This edit would remove its override of ${key}.`);
           const point = /^[tv](\d+)$/.exec(key);
           if (point && previous[`t${point[1]}`] !== next[`t${point[1]}`]) {
@@ -370,7 +446,7 @@ export function checkSampledSignalEdit(document, id, previous, next) {
         throw new Error(`${where} ${error.message}`);
       }
       try {
-        sampledSignalData({ ...next, ...instance.parameters });
+        sampledSignalData({ ...next, ...overrides });
       } catch (error) {
         throw new Error(`${where} Invalid effective table. ${error.message}`);
       }
@@ -715,7 +791,7 @@ export function copyBlocks(definitions, graph, layout, selected) {
   return { blocks, connections: structuredClone(connections) };
 }
 
-export function preparePaste(definitions, graph, enclosingId, clipboard, visible, occupied) {
+export function preparePaste(definitions, graph, enclosingId, clipboard, visible, occupied, variables = {}) {
   const reserved = { ...graph.instances };
   const inserted = new Map();
   let width = 0;
@@ -735,6 +811,7 @@ export function preparePaste(definitions, graph, enclosingId, clipboard, visible
         throw new Error(`Cannot paste ${name}. Definition ${definitionName} no longer declares ${label} ${identifierLabel(missing)}.`);
       }
     }
+    checkParameterReferences(instance, definition, variables, `Cannot paste ${name}. Placement`);
     if (kind === "subsystem" && wouldRecurse(definitions, instance.definition, enclosingId)) {
       throw new Error(`Cannot paste ${name}. Definition ${definitionName} would make subsystem ${identifierLabel(enclosingId)} recursive.`);
     }
@@ -971,6 +1048,9 @@ function checkDocument(document, builtins, normalize = true) {
           !numbers(instance.parameters) || !numbers(instance.initial_state)) {
         throw new Error(`Invalid block ${JSON.stringify(id)} in ${label}.`);
       }
+      checkParameterReferences(instance, document.definitions[instance.definition], document.project_variables ?? {},
+        `Instance ${identifierLabel(id)} in ${label}`);
+      if (owns(instance, "parameter_refs") && !Object.keys(instance.parameter_refs).length) delete instance.parameter_refs;
       if (normalize) {
         checkAppearance(instance, "tag", equipmentTag);
         checkAppearance(instance, "port_sides", (item) =>
@@ -1207,12 +1287,25 @@ function importPoints(graph, positions) {
   return found;
 }
 
-export function prepareDefinitionImport(source, selected, destination, destinationLayouts, builtins = []) {
+export function prepareDefinitionImport(source, selected, destination, destinationLayouts, builtins = [], destinationVariables = {}) {
   checkModelHeader(source);
   const definitions = importClosure(source.definitions, selected);
-  const document = modelWithFeatures({ definitions, root: emptyGraph() });
+  const variables = source.project_variables ?? {};
+  const document = modelWithFeatures({ definitions, root: emptyGraph(), project_variables: variables });
   checkDocument(document, [], false);
   checkImportConnections(definitions);
+  for (const [, graph] of savedGraphs(document)) {
+    for (const instance of Object.values(graph.instances)) {
+      for (const name of Object.values(instance.parameter_refs ?? {})) {
+        if (!owns(destinationVariables, name)) {
+          throw new Error(`Destination has no project variable ${identifierLabel(name)}.`);
+        }
+        if (destinationVariables[name] !== variables[name]) {
+          throw new Error(`Project variable value conflicts for ${identifierLabel(name)}.`);
+        }
+      }
+    }
+  }
   const layouts = restoreLayouts(document, source.layout);
   const sections = readLibrarySections(destination, builtins);
   return entries(definitions).map(([id, definition]) => {

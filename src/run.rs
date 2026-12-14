@@ -178,6 +178,18 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         self.diagram.disabled_paths()
     }
 
+    /// The committed values for this run, including variables without recipients.
+    pub fn project_variables(&self) -> &crate::blocks::Values {
+        self.diagram.project_variables()
+    }
+
+    /// A qualified held or compile-fixed recipient for each blocked variable.
+    pub fn project_variable_blockers(
+        &self,
+    ) -> std::collections::BTreeMap<String, crate::diagram::ProjectVariableBlocker> {
+        self.diagram.project_variable_blockers(self.frozen_paths())
+    }
+
     /// Hold or release one executable subtree at the current accepted boundary.
     /// This updates the live observation without recording a sample.
     pub fn set_frozen(&mut self, path: &[String], frozen: bool) -> Result<(), BlockError> {
@@ -268,6 +280,36 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         } else {
             self.diagram
                 .edit_parameter(parameter, value, self.time, &self.state, AllActive)?
+        };
+        self.live = (self.record)(&self.diagram, snapshot);
+        Ok(())
+    }
+
+    /// Apply an atomic project variable edit at the paused accepted boundary.
+    pub fn edit_project_variable(&mut self, name: &str, value: f64) -> Result<(), BlockError> {
+        if self.mode != RunMode::Paused {
+            return Err(BlockError::new(
+                "project variable edits require a paused run",
+            ));
+        }
+        let snapshot = if let Some(overlay) = self.freeze.as_deref() {
+            self.diagram.edit_project_variable(
+                name,
+                value,
+                self.time,
+                &self.state,
+                overlay.paths(),
+                overlay,
+            )?
+        } else {
+            self.diagram.edit_project_variable(
+                name,
+                value,
+                self.time,
+                &self.state,
+                &[],
+                AllActive,
+            )?
         };
         self.live = (self.record)(&self.diagram, snapshot);
         Ok(())

@@ -1658,3 +1658,72 @@ class TestDisabledPlacements(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "named instances"):
                     other.import_definition(source, "Filter")
         self.assertEqual(other.to_dict(), Diagram().to_dict())
+
+
+class TestProjectVariables(unittest.TestCase):
+    def setUp(self):
+        self.source = ROOT / "tests" / "fixtures" / "project_variables.json"
+        self.diagram = Diagram.load(self.source)
+        self.name = "gain/β[1]"
+        self.child = "scale / β[1]"
+
+    def test_bind_detach_and_check_unused_imports_before_publishing(self):
+        self.assertEqual(self.diagram.project_variables["__proto__"], 11)
+        with self.assertRaisesRegex(ValueError, "referenced"):
+            self.diagram.remove_project_variable(self.name)
+        graph = self.diagram.subsystem_graph("Shared")
+        with self.assertRaisesRegex(ValueError, "bound to project variable"):
+            graph.set_parameter(self.child, "gain", 4)
+        self.diagram.detach_parameter(self.child, "gain", subsystem="Shared")
+        self.assertEqual(self.diagram.to_dict()["definitions"]["Shared"]["graph"]["instances"][self.child]["parameters"]["gain"], 2)
+        graph.clear_parameter(self.child, "gain")
+        self.diagram.bind_parameter(self.child, "gain", "__proto__", subsystem="Shared")
+        self.diagram.remove_project_variable(self.name)
+        self.assertNotIn(self.name, self.diagram.project_variables)
+
+        destination = Diagram()
+        untouched = destination.to_dict()
+        with self.assertRaisesRegex(ValueError, "no project variable"):
+            destination.import_definition(self.source, "Shared")
+        self.assertEqual(destination.to_dict(), untouched)
+        destination.set_project_variable(self.name, math.nextafter(2, math.inf))
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            destination.import_definition(self.source, "Shared")
+        destination.set_project_variable(self.name, 2)
+        self.assertCountEqual(destination.import_definition(self.source, "Shared"), ("K", "Shared"))
+        self.assertEqual(destination.import_definition(self.source, "Shared"), ())
+        self.assertEqual(destination.project_variables, {self.name: 2})
+        with self.assertRaisesRegex(ValueError, "referenced"):
+            destination.remove_project_variable(self.name)
+
+        copied = Diagram()
+        copied.add_starter("K", "gain")
+        imports = {"inputs":{"in":[(self.child,"u")]}, "outputs":{"out":(self.child,"y")}}
+        with self.assertRaisesRegex(ValueError, "missing project variable"):
+            copied.add_subsystem("Shared", Diagram.load(self.source).subsystem_graph("Shared"), **imports)
+        self.assertNotIn("Shared", copied.to_dict()["definitions"])
+        copied.set_project_variable(self.name, 2)
+        copied.add_subsystem("Shared", Diagram.load(self.source).subsystem_graph("Shared"), **imports)
+        self.assertEqual(copied.to_dict()["version"], 2)
+
+    def test_running_and_observer_acknowledgements_use_confirmed_values(self):
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    run = client.create_run(self.diagram, step_size=0.25, solver=solver)
+                    snapshot = run.snapshot()
+                    self.assertEqual(snapshot.signal("arm", "out"), 6)
+                    frozen = run.set_frozen("arm", True, generation=snapshot.generation)
+                    blocker = frozen.project_variable_blockers[self.name]
+                    self.assertEqual(blocker.instance, ("arm", self.child))
+                    self.assertEqual(blocker.frozen_by, ("arm",))
+                    with self.assertRaisesRegex(ServerError, "frozen placement"):
+                        run.edit_project_variable(self.name, 5, generation=snapshot.generation)
+                    run.set_frozen("arm", False, generation=snapshot.generation)
+                    confirmed = run.edit_project_variable(self.name, 5, generation=snapshot.generation)
+                    self.assertEqual(confirmed.signal("arm", "out"), 15)
+                    self.assertEqual(run.observer().snapshot().project_variables[self.name], 5)
+                    self.assertEqual(run.advance(2).project_variables[self.name], 5)
+                    self.assertEqual(run.model().project_variables[self.name], 2)
+                    self.assertEqual(run.restart().project_variables[self.name], 5)

@@ -39,6 +39,7 @@ fn resolve(document: &Document) -> Result<BuiltIn, rt_sym::blocks::BlockError> {
             parameters: Values::new(),
             initial_state: Values::new(),
             disabled: None,
+            parameter_refs: Default::default(),
         },
     )
 }

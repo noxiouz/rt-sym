@@ -5,6 +5,7 @@ mod delay;
 pub mod diagram;
 pub mod equations;
 mod pid;
+mod project_variables;
 pub mod run;
 mod sampled_signal;
 mod sine;
@@ -19,6 +20,7 @@ use std::fmt;
 pub const FORMAT_VERSION: u32 = 1;
 const FEATURE_FORMAT_VERSION: u32 = 2;
 const BLOCK_DISABLE_FEATURE: &str = "block_disable";
+const PROJECT_VARIABLES_FEATURE: &str = "project_variables";
 
 /// A model document with checked JSON conversion through [Self::from_json] and [Self::to_json].
 ///
@@ -38,6 +40,7 @@ pub struct Document {
     pub version: u32,
     pub definitions: BTreeMap<String, Definition>,
     pub root: Graph,
+    pub project_variables: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -161,6 +164,8 @@ pub struct Instance {
     pub initial_state: BTreeMap<String, f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled: Option<DisabledMode>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameter_refs: BTreeMap<String, String>,
 }
 
 impl<'de> Deserialize<'de> for Instance {
@@ -172,6 +177,8 @@ impl<'de> Deserialize<'de> for Instance {
             initial_state: BTreeMap<String, f64>,
             #[serde(default, deserialize_with = "present")]
             disabled: Option<DisabledMode>,
+            #[serde(default)]
+            parameter_refs: BTreeMap<String, String>,
         }
 
         struct Placed;
@@ -189,6 +196,7 @@ impl<'de> Deserialize<'de> for Instance {
                     parameters: named.parameters,
                     initial_state: named.initial_state,
                     disabled: named.disabled,
+                    parameter_refs: named.parameter_refs,
                 })
             }
 
@@ -204,7 +212,7 @@ impl<'de> Deserialize<'de> for Instance {
                     .ok_or_else(|| de::Error::invalid_length(2, &self))?;
                 if seq.next_element::<de::IgnoredAny>()?.is_some() {
                     return Err(de::Error::custom(
-                        "disabled placements require named instance fields",
+                        "extended placements require named instance fields",
                     ));
                 }
                 Ok(Instance {
@@ -212,13 +220,20 @@ impl<'de> Deserialize<'de> for Instance {
                     parameters,
                     initial_state,
                     disabled: None,
+                    parameter_refs: BTreeMap::new(),
                 })
             }
         }
 
         deserializer.deserialize_struct(
             "Instance",
-            &["definition", "parameters", "initial_state", "disabled"],
+            &[
+                "definition",
+                "parameters",
+                "initial_state",
+                "disabled",
+                "parameter_refs",
+            ],
             Placed,
         )
     }
@@ -298,18 +313,29 @@ impl Document {
     pub fn from_json(json: &str) -> Result<Self, ModelError> {
         let version: Version = serde_json::from_str(json).map_err(ModelError::Json)?;
         check_version(version.version)?;
-        let wire: WireDocument<_, _> = serde_json::from_str(json).map_err(ModelError::Json)?;
+        let wire: WireDocument<_, _, _> = serde_json::from_str(json).map_err(ModelError::Json)?;
         let document = Self {
             version: wire.version,
             definitions: wire.definitions,
             root: wire.root,
+            project_variables: wire.project_variables.unwrap_or_default(),
         };
-        match (document.version, wire.required_features.as_deref(), document.has_disabled()) {
-            (FORMAT_VERSION, None, false) => {}
-            (FEATURE_FORMAT_VERSION, Some([feature]), true) if feature == BLOCK_DISABLE_FEATURE => {}
-            _ => return Err(ModelError::InvalidModel(
-                "invalid required_features: version 2 requires exactly [\"block_disable\"] and at least one disabled placement; version 1 permits neither".into()
-            )),
+        let expected = document.required_features();
+        let valid = if expected.is_empty() {
+            document.version == FORMAT_VERSION && wire.required_features.is_none()
+        } else {
+            document.version == FEATURE_FORMAT_VERSION
+                && wire.required_features.as_ref().is_some_and(|features| {
+                    features
+                        .iter()
+                        .map(String::as_str)
+                        .eq(expected.iter().copied())
+                })
+        };
+        if !valid {
+            return Err(ModelError::InvalidModel(format!(
+                "invalid required_features: model content requires {expected:?} in canonical order for version 2; version 1 requires no features"
+            )));
         }
         document.validate()?;
         Ok(document)
@@ -318,10 +344,11 @@ impl Document {
     /// Validate the document before serializing it as JSON.
     pub fn to_json(&self) -> Result<String, ModelError> {
         self.validate()?;
-        let (version, required_features) = if self.has_disabled() {
+        let features = self.required_features();
+        let (version, required_features) = if !features.is_empty() {
             (
                 FEATURE_FORMAT_VERSION,
-                Some(vec![BLOCK_DISABLE_FEATURE.to_owned()]),
+                Some(features.into_iter().map(str::to_owned).collect()),
             )
         } else {
             (FORMAT_VERSION, None)
@@ -331,12 +358,16 @@ impl Document {
             required_features,
             definitions: &self.definitions,
             root: &self.root,
+            project_variables: (!self.project_variables.is_empty())
+                .then_some(&self.project_variables),
         };
         serde_json::to_string_pretty(&wire).map_err(ModelError::Json)
     }
 
-    fn has_disabled(&self) -> bool {
-        std::iter::once(&self.root)
+    fn required_features(&self) -> Vec<&'static str> {
+        let mut disabled = false;
+        let mut variables = !self.project_variables.is_empty();
+        for instance in std::iter::once(&self.root)
             .chain(
                 self.definitions
                     .values()
@@ -345,16 +376,30 @@ impl Document {
                         _ => None,
                     }),
             )
-            .any(|graph| {
-                graph
-                    .instances
-                    .values()
-                    .any(|instance| instance.disabled.is_some())
-            })
+            .flat_map(|graph| graph.instances.values())
+        {
+            disabled |= instance.disabled.is_some();
+            variables |= !instance.parameter_refs.is_empty();
+        }
+        [
+            (disabled, BLOCK_DISABLE_FEATURE),
+            (variables, PROJECT_VARIABLES_FEATURE),
+        ]
+        .into_iter()
+        .filter_map(|(present, feature)| present.then_some(feature))
+        .collect()
     }
 
     pub fn validate(&self) -> Result<(), ModelError> {
         check_version(self.version)?;
+        for (name, value) in &self.project_variables {
+            if name.is_empty() || !value.is_finite() {
+                return Err(invalid(
+                    "project variables",
+                    format_args!("expected a nonempty name and finite value for {name:?}"),
+                ));
+            }
+        }
         self.validate_graph("root graph", &self.root, None)?;
         for (id, definition) in &self.definitions {
             let context = format!("definition {id:?}");
@@ -387,6 +432,12 @@ impl Document {
                 "parameter",
                 &instance.parameters,
                 Some(&definition.parameters),
+            )?;
+            project_variables::validate_references(
+                &location,
+                &self.project_variables,
+                instance,
+                definition,
             )?;
             validate_values(
                 &location,
@@ -504,7 +555,7 @@ struct Version {
 }
 
 #[derive(Serialize, Deserialize)]
-struct WireDocument<Definitions, Root> {
+struct WireDocument<Definitions, Root, Variables> {
     version: u32,
     #[serde(
         default,
@@ -514,6 +565,13 @@ struct WireDocument<Definitions, Root> {
     required_features: Option<Vec<String>>,
     definitions: Definitions,
     root: Root,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        bound(deserialize = "Variables: Deserialize<'de>"),
+        skip_serializing_if = "Option::is_none"
+    )]
+    project_variables: Option<Variables>,
 }
 
 fn check_version(version: u32) -> Result<(), ModelError> {

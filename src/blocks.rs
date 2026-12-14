@@ -2,6 +2,7 @@
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::pid;
+use crate::project_variables::resolved_overrides;
 use crate::sampled_signal::{self, Table};
 use crate::sine;
 use crate::transfer::{evaluate_terms, TransferFunction};
@@ -178,12 +179,11 @@ impl BuiltIn {
         };
         kind.validate_declarations(operation, definition)?;
 
-        let parameters = resolve_values(
-            operation,
-            "parameter",
-            &definition.parameters,
-            &instance.parameters,
-        )?;
+        let overrides =
+            resolved_overrides(operation, &document.project_variables, instance).map_err(error)?;
+
+        let parameters =
+            resolve_values(operation, "parameter", &definition.parameters, &overrides)?;
         let initial_state = resolve_values(
             operation,
             "initial state",
@@ -195,7 +195,7 @@ impl BuiltIn {
                 BlockError::new(format!("default transfer_function coefficients: {error}"))
             })?;
             defaults.check_states(&definition.initial_state)?;
-            Some(Box::new(if instance.parameters.is_empty() {
+            Some(Box::new(if overrides.is_empty() {
                 defaults
             } else {
                 TransferFunction::realize(&parameters).map_err(|error| {
@@ -208,7 +208,7 @@ impl BuiltIn {
         let sampled_signal = if matches!(kind, Operation::SampledSignal) {
             let defaults = Table::resolve(&definition.parameters)
                 .map_err(|error| BlockError::new(format!("default {error}")))?;
-            Some(Arc::new(if instance.parameters.is_empty() {
+            Some(Arc::new(if overrides.is_empty() {
                 defaults
             } else {
                 Table::resolve(&parameters)
@@ -640,6 +640,7 @@ pub fn validate_transfer_function(document: &Document, id: &str) -> Result<(), B
             parameters: Values::new(),
             initial_state: Values::new(),
             disabled: None,
+            parameter_refs: Default::default(),
         },
     )
     .map_err(|error| BlockError::new(format!("definition {id:?}: {error}")))?;
@@ -654,7 +655,9 @@ pub fn validate_transfer_function(document: &Document, id: &str) -> Result<(), B
     for (subsystem, graph) in graphs {
         for (name, instance) in &graph.instances {
             if instance.definition != id
-                || (instance.parameters.is_empty() && instance.initial_state.is_empty())
+                || (instance.parameters.is_empty()
+                    && instance.parameter_refs.is_empty()
+                    && instance.initial_state.is_empty())
             {
                 continue;
             }

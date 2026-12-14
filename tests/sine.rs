@@ -46,6 +46,7 @@ fn sine_declarations_and_effective_frequency_are_validated() {
         parameters: Values::new(),
         initial_state: Values::new(),
         disabled: None,
+        parameter_refs: Default::default(),
     };
     for field in ["input", "output", "parameter", "continuous state"] {
         let mut invalid = document.clone();
@@ -263,6 +264,7 @@ fn sine_frequency_edit_updates_only_the_qualified_instance_at_absolute_time() {
             parameters: Values::new(),
             initial_state: Values::new(),
             disabled: None,
+            parameter_refs: Default::default(),
         },
     );
     let other_y = name(&["other", "sine"], "y");

@@ -408,3 +408,28 @@ label { font-size: .84rem; font-weight: 600; }
   .equation-declarations fieldset { padding-block: 4px 7px; }
   .equation-declarations :is(input:not([type=checkbox]), button) { min-height: 31px; }
 }
+
+#project-variables-dialog { width: min(560px, calc(100% - 28px)); max-height: 90dvh; border: 1px solid var(--edge); border-radius: 12px; color: var(--ink); }
+#project-variables-dialog::backdrop { background: #14292e75; }
+.project-variables-heading { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+.project-variables-heading h2 { margin: 0; }
+#project-variables-status { overflow-wrap: anywhere; }
+#project-variables-status:empty { display: none; }
+#project-variables-status[data-error] { color: #982f2f; }
+.project-variable-row, #add-project-variable, .parameter-binding-fields {
+  display: flex; align-items: end; gap: 6px; flex-wrap: wrap;
+}
+.project-variable-row { padding-block: 8px; border-bottom: 1px solid #ccd7d9; }
+.project-variable-row label, #add-project-variable label, .parameter-binding-fields label {
+  display: grid; gap: 3px; flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere;
+}
+.project-variable-row input, #add-project-variable input, .parameter-binding-fields select {
+  width: 100%; min-width: 0;
+}
+.project-variable-note { flex-basis: 100%; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+#add-project-variable { margin-top: 12px; }
+.parameter-bindings { padding-block: 5px; }
+.parameter-bindings summary { cursor: pointer; }
+.parameter-bindings ul { margin: 5px 0; padding: 0; list-style: none; }
+.parameter-bindings li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.parameter-owner { display: block; grid-column: 1 / -1; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }

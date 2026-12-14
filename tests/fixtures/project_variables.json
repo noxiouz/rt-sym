@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "required_features": ["project_variables"],
+  "project_variables": {"gain/β[1]": 2, "__proto__": 11},
+  "definitions": {
+    "Three": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": 3}, "initial_state": {}},
+    "Minus": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": -2}, "initial_state": {}},
+    "K": {"kind": "built_in", "operation": "gain", "inputs": ["u"], "outputs": ["y"], "parameters": {"gain": 17}, "initial_state": {}},
+    "Shared": {"kind": "subsystem", "graph": {"instances": {"scale / β[1]": {"definition": "K", "parameters": {}, "initial_state": {}, "parameter_refs": {"gain": "gain/β[1]"}}}, "connections": []}, "inputs": ["in"], "outputs": ["out"], "parameters": {}, "initial_state": {}, "bindings": {"inputs": {"in": [{"instance": "scale / β[1]", "port": "u"}]}, "outputs": {"out": {"instance": "scale / β[1]", "port": "y"}}}},
+    "View": {"kind": "built_in", "operation": "scope", "inputs": ["a", "b", "literal", "proto"], "outputs": [], "parameters": {}, "initial_state": {}}
+  },
+  "root": {
+    "instances": {
+      "a": {"definition": "Three", "parameters": {}, "initial_state": {}},
+      "b": {"definition": "Minus", "parameters": {}, "initial_state": {}},
+      "arm": {"definition": "Shared", "parameters": {}, "initial_state": {}},
+      "arm / scale / β[1]": {"definition": "Shared", "parameters": {}, "initial_state": {}},
+      "lit": {"definition": "K", "parameters": {"gain": 7}, "initial_state": {}},
+      "proto": {"definition": "K", "parameters": {}, "initial_state": {}, "parameter_refs": {"gain": "__proto__"}},
+      "scope": {"definition": "View", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "a", "port": "y"}, "destination": {"instance": "arm", "port": "in"}},
+      {"source": {"instance": "b", "port": "y"}, "destination": {"instance": "arm / scale / β[1]", "port": "in"}},
+      {"source": {"instance": "a", "port": "y"}, "destination": {"instance": "lit", "port": "u"}},
+      {"source": {"instance": "a", "port": "y"}, "destination": {"instance": "proto", "port": "u"}},
+      {"source": {"instance": "arm", "port": "out"}, "destination": {"instance": "scope", "port": "a"}},
+      {"source": {"instance": "arm / scale / β[1]", "port": "out"}, "destination": {"instance": "scope", "port": "b"}},
+      {"source": {"instance": "lit", "port": "y"}, "destination": {"instance": "scope", "port": "literal"}},
+      {"source": {"instance": "proto", "port": "y"}, "destination": {"instance": "scope", "port": "proto"}}
+    ]
+  }
+}

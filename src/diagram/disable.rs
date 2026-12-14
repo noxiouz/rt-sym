@@ -13,6 +13,7 @@ impl Compiler<'_> {
         self.leaves.push(Leaf {
             path: path.to_vec(),
             block: None,
+            parameter_refs: BTreeMap::new(),
             bypass: false,
             inputs: BTreeMap::new(),
             states: BTreeMap::new(),

@@ -3,13 +3,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemPorts, copyBlocks, documentLibrarySection,
-  draftDisabledMembership, emptyDocument, emptyGraph, endpoint,
+  draftDisabledMembership, effectiveParameters, emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
-  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
+  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, parameterOwner, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, setPortEdge, subsystemPortRows, transferDefinition, updatePlacedPortSides, wire,
+  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, setParameterReference, setPortEdge, subsystemPortRows, transferDefinition, updatePlacedPortSides, variableReference, wire,
 } from "../src/bin/server/editor/model.js";
 import { materializeStarter } from "../src/bin/server/editor/library.js";
 import catalog from "../python/rt_sym/block_library.json" with { type: "json" };
@@ -2297,4 +2297,62 @@ test("bypass options distinguish vectors, flexible inputs, and inherited inactiv
   assert.deepEqual(draftDisabledMembership(source, ["Shell", "Bypass", "Integral"]),
     { path: ["Shell"], mode: "bypass", direct: false });
   assert.equal(draftDisabledMembership(source, ["Source"]), null);
+});
+
+test("project variables preserve exact keys and replace one explicit parameter source", () => {
+  const fixture = readFileSync(new URL("./fixtures/project_variables.json", import.meta.url), "utf8");
+  const model = readDocument(fixture);
+  const placement = model.definitions.Shared.graph.instances["scale / β[1]"];
+  const variables = model.project_variables;
+  assert(Object.hasOwn(variables, "__proto__"));
+  assert.equal(parameterOwner(placement, "gain"), "gain/β[1]");
+  assert.deepEqual(variableReference(model, "gain/β[1]"),
+    { definition: "Shared", id: "scale / β[1]", member: "gain" });
+  assert.equal(setParameterReference(placement, "gain", undefined, variables), true);
+  assert.deepEqual(placement.parameters, { gain: 2 });
+  assert(!Object.hasOwn(placement, "parameter_refs"));
+  assert.equal(setParameterReference(placement, "gain", "__proto__", variables), true);
+  assert.deepEqual(placement.parameters, {});
+  assert.equal(effectiveParameters(placement, variables).gain, 11);
+  assert.equal(setParameterReference(placement, "gain", "__proto__", variables), false);
+  placement.disabled = "zero";
+  assert.deepEqual(modelWithFeatures(model).required_features, ["block_disable", "project_variables"]);
+
+  for (const change of [
+    bad => { bad.project_variables = []; },
+    bad => { bad.project_variables["gain/β[1]"] = true; },
+    bad => { bad.required_features.push("project_variables"); },
+    bad => { bad.definitions.Shared.graph.instances["scale / β[1]"].parameter_refs = []; },
+  ]) {
+    const bad = JSON.parse(fixture);
+    change(bad);
+    assert.throws(() => readDocument(JSON.stringify(bad)));
+    assert.throws(() => readImportSource(JSON.stringify(bad)));
+  }
+  const bad = JSON.parse(fixture);
+  bad.definitions.Shared.graph.instances["scale / β[1]"].parameters.gain = 2;
+  assert.throws(() => readDocument(JSON.stringify(bad)), /both a literal override and reference/);
+});
+
+test("a selected import and clipboard paste check the current variable owners", () => {
+  const source = readImportSource(readFileSync(new URL("./fixtures/project_variables.json", import.meta.url), "utf8"));
+  const destination = emptyDocument();
+  const layouts = restoreLayouts(destination);
+  const prepare = values => prepareDefinitionImport(source, "Shared", destination.definitions, layouts, [], values);
+  assert.throws(() => prepare({}), /no project variable/);
+  assert.throws(() => prepare({ "gain/β[1]": 2.0000000000000004 }), /value conflicts/);
+  assert.deepEqual(destination.definitions, {});
+  destination.project_variables = { "gain/β[1]": 2 };
+  applyDefinitionImport(prepare(destination.project_variables), destination.definitions, layouts);
+  assert.deepEqual(Object.keys(destination.project_variables), ["gain/β[1]"]);
+  assert(prepare(destination.project_variables).every(item => item.status === "reuse"));
+
+  const graph = destination.definitions.Shared.graph;
+  const id = "scale / β[1]";
+  const clipboard = copyBlocks(destination.definitions, graph, new Map([[id,{ x: 40, y: 60 }]]), new Set([id]));
+  const paste = vars => preparePaste(destination.definitions, graph, "Shared", clipboard, {x:0,y:0}, null, vars);
+  assert.throws(() => paste({}), /missing project variable/);
+  const plan = paste(destination.project_variables);
+  assert.equal(parameterOwner(plan.blocks[0].instance, "gain"), "gain/β[1]");
+  assert.deepEqual(graph.instances[id].parameter_refs, { gain:"gain/β[1]" });
 });

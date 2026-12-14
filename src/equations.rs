@@ -1,6 +1,7 @@
 //! Compilation and evaluation of first-order equation blocks.
 
 use crate::blocks::{resolve_values, value, BlockError, BlockEvaluator, Evaluation, Values};
+use crate::project_variables::resolved_overrides;
 use crate::{Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -14,6 +15,7 @@ pub struct CompiledEquation(Arc<Equation>);
 struct Equation {
     id: Arc<str>,
     parameters: Values,
+    project_variables: Option<Arc<Values>>,
     initial_state: Values,
     outputs: BTreeMap<String, Expression>,
     derivatives: BTreeMap<String, Expression>,
@@ -30,6 +32,16 @@ pub struct EquationInstance {
 impl CompiledEquation {
     /// Compile and resolve an embedded equation definition from a model.
     pub fn compile(document: &Document, definition_id: &str) -> Result<Self, BlockError> {
+        let variables = (!document.project_variables.is_empty())
+            .then(|| Arc::new(document.project_variables.clone()));
+        Self::compile_with_variables(document, definition_id, variables)
+    }
+
+    pub(crate) fn compile_with_variables(
+        document: &Document,
+        definition_id: &str,
+        project_variables: Option<Arc<Values>>,
+    ) -> Result<Self, BlockError> {
         let definition = document
             .definitions
             .get(definition_id)
@@ -68,6 +80,7 @@ impl CompiledEquation {
         Ok(Self(Arc::new(Equation {
             id: definition_id.into(),
             parameters: definition.parameters.clone(),
+            project_variables,
             initial_state: definition.initial_state.clone(),
             outputs,
             derivatives,
@@ -84,14 +97,13 @@ impl CompiledEquation {
             )));
         }
         let context = format!("equation definition {:?}", definition.id);
+        let empty = Values::new();
+        let project_variables = definition.project_variables.as_deref().unwrap_or(&empty);
+        let overrides = resolved_overrides(&context, project_variables, instance)
+            .map_err(|error| BlockError::new(error.to_string()))?;
         Ok(EquationInstance {
             equation: self.clone(),
-            parameters: resolve_values(
-                &context,
-                "parameter",
-                &definition.parameters,
-                &instance.parameters,
-            )?,
+            parameters: resolve_values(&context, "parameter", &definition.parameters, &overrides)?,
             initial_state: resolve_values(
                 &context,
                 "initial state",

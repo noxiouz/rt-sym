@@ -70,6 +70,12 @@ Python and the editor use the same ordered starter catalog. Python can discover 
 
 Definition import copies one reusable definition and its dependency graph from a saved model. Identical definitions and subsystem positions reuse their existing IDs. Conflicts block the import and identify the affected definitions. The copy takes one Undo step and is available for placement from the Block library. [Import saved definitions](../tasks/0052-import-saved-block.md)
 
+A project can declare finite scalar variables by exact name. An instance can bind a declared leaf parameter with `parameter_refs`. An explicit reference takes the place of a literal override. Detach converts the saved variable value to a literal. Bindings inside a shared subsystem apply to every occurrence, and deletion checks all saved graphs. Definition import requires matching destination values for the referenced variables in the selected closure.
+
+The compiler resolves saved variable values before validating effective parameters and uses the resulting slots for CPU, native and Wasm execution. The run keeps expanded recipients for each variable. A paused edit checks every bound occurrence for freeze, stages the active slots, validates coupled rules and evaluates the accepted boundary once before committing the live values. A frozen recipient blocks the edit even when it is dormant inside a frozen ancestor. Compile-fixed rules constrain active recipients. Dormant recipients have no writable slots. A rejected edit leaves the previous values and history intact. Restart retains confirmed runtime values. [Project variables](../tasks/0062-project-variables.md)
+
+Version 2 advertises `project_variables` when the document declares a variable or uses a parameter reference. A document with both extensions lists `["block_disable", "project_variables"]` in that order. Rust callers constructing a `Document` or `Instance` literal can use `project_variables: Default::default()` and `parameter_refs: Default::default()`, respectively, for legacy behavior.
+
 ### Starter block declarations
 
 An executable version-1 built-in definition names one of the operations below. Each operation defines its required declarations. Most signal-producing starters have one output named `y`. Scope is a sink. Definition values supply defaults, and instances can override them by name.
@@ -214,7 +220,7 @@ A disabled placement keeps its configuration and connections. Zero mode supplies
 
 The compiler validates the original structure and schedules only the effective dependencies. A disabled subsystem owns separate boundary output slots. Its descendants retain their qualified names, with zero signal placeholders and their configured initial continuous states. Dormant blocks perform no body evaluation or sampled capture and impose no transport delay step bound. Freezing an active ancestor also holds effective bypass outputs. CPU execution and both standalone exports use these assignments.
 
-A document containing any disabled placement writes version 2 with `required_features` set to `["block_disable"]`. The feature set covers the root and all saved definitions, including unused subsystems. Clients check the source header before a definition import and derive the destination header from the actual copies. Removing the last mode restores version 1 on save, and existing version 1 files are unchanged. Rust callers constructing an `Instance` literal can supply `disabled: None` to keep the default enabled behavior. [Disable a block](../tasks/0061-disable-block.md)
+A document containing any disabled placement writes version 2 with `block_disable` in its `required_features`. The feature set covers the root and all saved definitions, including unused subsystems. Clients check the source header before a definition import and derive the destination header from the actual copies. Removing the last mode restores version 1 on save when the document uses no other executable extension. Existing version 1 files are unchanged. Rust callers constructing an `Instance` literal can supply `disabled: None` to keep the default enabled behavior. [Disable a block](../tasks/0061-disable-block.md)
 
 ### Compiled diagrams
 

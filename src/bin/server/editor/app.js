@@ -1,12 +1,12 @@
 import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
-  equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
+  effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, defaultPortEdge, portEdge, portEdges, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
-  restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel,
-  commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, setPortEdge, updatePlacedPortSides, wouldRecurse,
+  restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel, parameterOwner, variableReference,
+  commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, setParameterReference, setPortEdge, updatePlacedPortSides, wouldRecurse,
 } from "./model.js";
 import { materializeStarter } from "./library.js";
 import { equationEditor } from "./equation.js";
@@ -20,6 +20,7 @@ import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panS
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel as namePath, prepareSubsystemFork,
   resolveTarget, revalidateView, sharedOccurrences, subsystemForkTarget } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
+import { projectVariablesEditor } from "./project-variables.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -78,9 +79,10 @@ const insertQuery = byId("insert-query");
 const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
+const projectVariablesDialog = byId("project-variables-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
-  || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open;
+  || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open || projectVariablesDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -162,6 +164,20 @@ const sampledSignals = sampledSignalEditor({
   draftState: () => ({ model: draft, revision: draftRevision }),
   apply: applyDefinition,
   updateControls: updateTools,
+});
+const projectVariables = projectVariablesEditor({
+  dialog: projectVariablesDialog,
+  context: () => ({ model: draft, snapshot: run?.snapshot, busy }),
+  modifyDraft: modifyProjectVariables,
+  editRun: async (name, value, generation) => {
+    let reason = "";
+    const accepted = await command("project-variable", { name, value, generation }, undefined,
+      error => { reason = error.message; });
+    if (!accepted) throw new Error(reason || "The project variable edit was not confirmed.");
+  },
+  pathLabel: namePath,
+  updateControls: updateRunControls,
+  protectKeys: protectDialogKeys,
 });
 
 const definitionEditors = {
@@ -266,6 +282,7 @@ function setDocument({ layout, ...document }, name) {
   if (importDialog.open) closeImport();
   if (forkDialog.open) closeForkDialog(false);
   if (subsystemPortsDialog.open) subsystemPorts.close(false);
+  if (projectVariablesDialog.open) projectVariablesDialog.close();
   librarySearch.value = "";
   librarySection.value = "Basic";
   clipboard = null;
@@ -300,6 +317,39 @@ function beforeDraftEdit(keepPlacement = false) {
   cancelMarquee();
   cancelPan();
   return captureDraft(draft, layouts);
+}
+
+function modifyProjectVariables(name, value, adding) {
+  if (!canEdit() || !projectVariablesDialog.open) throw new Error("Return to the draft to change project variables.");
+  const variables = draft.project_variables ?? {};
+  const exists = Object.hasOwn(variables, name);
+  if (adding && exists) throw new Error(`Project variable ${identifierLabel(name)} already exists.`);
+  if (!adding && !exists) throw new Error(`Project variable ${identifierLabel(name)} is missing.`);
+  if (value === undefined) {
+    const used = variableReference(draft, name);
+    if (used) {
+      const where = used.definition === null ? "the root diagram" : `subsystem ${identifierLabel(used.definition)}`;
+      throw new Error(`${identifierLabel(name)} is referenced by ${identifierLabel(used.id)} / ${identifierLabel(used.member)} in ${where}.`);
+    }
+  } else if (exists && Object.is(variables[name], value)) {
+    return;
+  }
+  const before = beforeDraftEdit();
+  if (value === undefined) delete variables[name];
+  else setEntry(variables, name, value);
+  if (Object.keys(variables).length) draft.project_variables = variables;
+  else delete draft.project_variables;
+  recordDraftEdit(before, value === undefined ? "delete project variable" : adding ? "add project variable" : "edit project variable",
+    { topologyChanged: false });
+  renderInspector();
+}
+
+for (const id of ["draft-project-variables", "run-project-variables"]) {
+  const launcher = byId(id);
+  launcher.addEventListener("keydown", protectDialogKeys);
+  launcher.addEventListener("click", () => {
+    if (!busy && !editorDialogOpen() && !canvasGestureActive() && !insertion) projectVariables.open(launcher);
+  });
 }
 
 function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope } = {}) {
@@ -347,9 +397,12 @@ for (const direction of ["undo", "redo"]) {
   byId(direction).addEventListener("click", () => changeHistory(direction));
 }
 
+const hasDraftContent = () => Object.keys(draft.definitions).length > 0
+  || Object.keys(draft.project_variables ?? {}).length > 0;
+
 byId("new-document").addEventListener("click", () => {
   if (!canEdit()) return;
-  if (Object.keys(draft.definitions).length && !confirm("Replace the current draft with an empty diagram?")) return;
+  if (hasDraftContent() && !confirm("Replace the current draft with an empty diagram?")) return;
   setDocument(emptyDocument(), "diagram.json");
   message("New empty diagram.");
 });
@@ -368,7 +421,7 @@ byId("open-file").addEventListener("change", async (event) => {
     await starterCatalogReady;
     if (!current()) return;
     const document = readDocument(text, starterCatalog.sections);
-    if (Object.keys(draft.definitions).length && !confirm("Replace the current draft with this file?")) return;
+    if (hasDraftContent() && !confirm("Replace the current draft with this file?")) return;
     setDocument(document, file.name);
     message(`Opened ${file.name}.`);
   } catch (error) {
@@ -629,7 +682,8 @@ function showImportChoice(refreshed = false) {
     ports.hidden = false;
   }
   try {
-    state.plan = prepareDefinitionImport(state.source, state.id, draft.definitions, layouts, starterCatalog.sections);
+    state.plan = prepareDefinitionImport(state.source, state.id, draft.definitions, layouts, starterCatalog.sections,
+      draft.project_variables ?? {});
     showImportPlan(state.plan, refreshed);
   } catch (error) {
     importStatus.textContent = error.message;
@@ -1488,7 +1542,7 @@ function pasteSelection() {
   try {
     const origin = viewOrigin();
     insertion = preparePaste(draft.definitions, graph, definitionId, clipboard,
-      { x: Math.max(0, origin.x), y: Math.max(0, origin.y) }, occupied);
+      { x: Math.max(0, origin.x), y: Math.max(0, origin.y) }, occupied, draft.project_variables ?? {});
   } catch (error) {
     message(error.message, true);
     return;
@@ -3455,10 +3509,16 @@ function numberField(parent, path, name, start, placeholder, change, unit) {
   return field;
 }
 
-function draftFields(title, table, overrides, optional, description, fields = entries(table), units) {
+function draftFields(title, table, overrides, optional, description, fields = entries(table), units, bindingInstance) {
   if (!fields.length) return;
   inspector.append(element("h3", title), element("p", description));
   for (const [name, value] of fields) {
+    const owner = bindingInstance ? parameterOwner(bindingInstance, name) : undefined;
+    if (owner !== undefined) {
+      const bound = numberField(inspector, title, name, draft.project_variables[owner], undefined, undefined, units?.get(name));
+      labelBoundField(bound, owner);
+      continue;
+    }
     const current = Object.hasOwn(overrides, name) ? overrides[name] : undefined;
     const field = numberField(inspector, title, name, current, optional ? value : undefined, (number) => {
       if (!canEdit()) return false;
@@ -3490,6 +3550,87 @@ function draftFields(title, table, overrides, optional, description, fields = en
       field.dataset.defaultGroup = title;
       field.dataset.member = name;
     }
+  }
+}
+
+function labelBoundField(field, owner) {
+  field.readOnly = true;
+  const label = field.closest("label");
+  label.append(element("small", `Bound to ${identifierLabel(owner)}`, "parameter-owner"));
+}
+
+function variableBindings(path, instance, definition) {
+  const variables = draft.project_variables ?? {};
+  const refs = Object.entries(instance.parameter_refs ?? {});
+  if (definition.kind === "subsystem" || !Object.keys(definition.parameters).length
+      || !Object.keys(variables).length || (run && !refs.length)) return;
+  const panel = element("details", undefined, "parameter-bindings");
+  panel.id = "parameter-bindings";
+  panel.append(element("summary", "Project variable bindings"));
+  const apply = (member, name) => {
+    if (!canvasActionsAvailable() || insertion || singleSelection() !== path.at(-1)
+        || !samePath(scope, path.slice(0, -1)) || currentGraph().graph.instances[path.at(-1)] !== instance
+        || !Object.hasOwn(definition.parameters, member) || parameterOwner(instance, member) === name) return;
+    const before = beforeDraftEdit();
+    setParameterReference(instance, member, name, variables);
+    recordDraftEdit(before, name === undefined ? "detach project variable" : "bind project variable", { topologyChanged: false });
+    renderInspector();
+    byId(panel.id).open = true;
+    byId("bind-parameter-member").value = member;
+    byId("bind-parameter-member").focus({ preventScroll: true });
+    message(name === undefined ? `Detached ${identifierLabel(member)} as a literal override.`
+      : `Bound ${identifierLabel(member)} to ${identifierLabel(name)}.`);
+  };
+  if (refs.length) {
+    const list = element("ul");
+    for (const [member, name] of refs) {
+      const item = element("li", `${identifierLabel(member)} · ${identifierLabel(name)}`);
+      if (!run) {
+        const detach = button("Detach", () => apply(member, undefined));
+        detach.setAttribute("aria-label", `Detach ${identifierLabel(member)} from ${identifierLabel(name)}`);
+        detach.addEventListener("keydown", protectDialogKeys);
+        item.append(detach);
+      }
+      list.append(item);
+    }
+    panel.append(list);
+  }
+  if (!run) {
+    const members = Object.keys(definition.parameters);
+    const choices = Object.keys(variables);
+    const fields = element("div", undefined, "parameter-binding-fields");
+    function picker(caption, id, names) {
+      const label = element("label", caption);
+      const select = element("select");
+      select.id = id;
+      for (const name of names) {
+        const option = element("option", identifierLabel(name));
+        option.value = name;
+        select.append(option);
+      }
+      label.append(select);
+      fields.append(label);
+      return select;
+    }
+    const member = picker("Parameter", "bind-parameter-member", members);
+    const variable = picker("Project variable", "bind-parameter-variable", choices.sort());
+    const attach = button("Bind", () => apply(member.value, variable.value));
+    attach.id = "bind-project-variable";
+    attach.addEventListener("keydown", protectDialogKeys);
+    fields.append(attach);
+    panel.append(fields);
+  }
+  inspector.append(panel);
+}
+
+function updateBoundParameters() {
+  if (!run) return;
+  for (const field of inspector.querySelectorAll("[data-bound-variable]")) {
+    const values = run.snapshot.project_variables ?? {};
+    const owner = field.dataset.boundVariable;
+    if (!Object.hasOwn(values, owner)) continue;
+    const value = values[owner];
+    field.value = Object.is(value, -0) ? "-0" : String(value);
   }
 }
 
@@ -3640,7 +3781,8 @@ function updateSelectedLive() {
 function showSampledSignalSummary(instance, definition) {
   inspector.append(element("h3", "Sample table"));
   const summary = element("dl", undefined, "live-values");
-  const sample = { ...definition.parameters, ...instance.parameters };
+  const overrides = effectiveParameters(instance, draft.project_variables ?? {});
+  const sample = { ...definition.parameters, ...overrides };
   try {
     const { mode, rows } = sampledSignalData(sample);
     const start = rows[0][0];
@@ -3648,9 +3790,9 @@ function showSampledSignalSummary(instance, definition) {
     const endpoints = numericText(start) === numericText(end) ? [String(start), String(end)]
       : [numericText(start), numericText(end)];
     const span = rows.length === 1 ? `${endpoints[0]} s` : `${endpoints[0]} to ${endpoints[1]} s`;
-    const overrides = Object.keys(instance.parameters).length;
+    const count = Object.keys(overrides).length;
     for (const [name, value] of [["Interpolation", mode], ["Points", String(rows.length)],
-      ["Time span", span], ["Overrides", overrides ? `${overrides} active` : "None"]]) {
+      ["Time span", span], ["Overrides", count ? `${count} active` : "None"]]) {
       summary.append(element("dt", name), element("dd", value));
     }
     inspector.append(summary);
@@ -3912,6 +4054,7 @@ function renderInspector() {
   if (run && !disabled && canFreezeDefinition(draft.definitions, instance.definition)) freezeFields(path);
   updateFreezeFields();
   appearanceFields(chosen, instance, definition);
+  variableBindings(path, instance, definition);
   if (run) {
     const live = element("dl", undefined, "live-values");
     live.id = "selected-live";
@@ -3929,15 +4072,28 @@ function renderInspector() {
     if (definition.kind !== "subsystem" && Object.keys(definition.parameters).length) {
       const fixed = transfer || (definition.kind === "built_in"
         && ["transport_delay", "unit_delay"].includes(definition.operation));
+      const bound = Object.keys(instance.parameter_refs ?? {}).length > 0;
+      const hasOrdinary = parameters.some(([name]) => parameterOwner(instance, name) === undefined);
       const help = fixed
         ? "Return to the draft and create a new run to change these values."
-        : "Pause to edit this instance.";
+        : !hasOrdinary ? "Use Project variables to view and adjust the bound values." : "Pause to edit this instance.";
       const instruction = element("p", help);
       if (disabled) instruction.textContent = `Re-enable ${namePath(disabled.path)} in the draft and create a run to edit runtime parameters.`;
-      if (!fixed && !disabled) instruction.id = "runtime-parameter-help";
+      if (!fixed && !disabled && hasOrdinary) {
+        instruction.id = "runtime-parameter-help";
+        if (bound) instruction.dataset.hasBindings = "";
+      }
       inspector.append(element("h3", "Runtime parameters"), instruction);
       for (const [name, value] of parameters) {
         const effectiveDraft = Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value;
+        const owner = parameterOwner(instance, name);
+        if (owner !== undefined) {
+          const source = disabled ? draft.project_variables : run.snapshot.project_variables;
+          const field = numberField(inspector, "Runtime parameter", name, source?.[owner], undefined, undefined, units?.get(name));
+          labelBoundField(field, owner);
+          if (!disabled) field.dataset.boundVariable = owner;
+          continue;
+        }
         if (fixed || disabled) {
           numberField(inspector, "Runtime parameter", name, effectiveDraft);
           continue;
@@ -3975,7 +4131,7 @@ function renderInspector() {
     }
     return;
   }
-  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters, units);
+  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters, units, instance);
   draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, "Leave blank to use the definition default.");
   if (definition.kind === "equation") {
     inspector.append(editDefinitionButton(instance.definition, definition));
@@ -4098,6 +4254,12 @@ function updateRunControls() {
   byId("return-draft").disabled = busy;
   byId("create-run").querySelector("button").disabled = busy;
   checkDiagramButton.disabled = !canEdit();
+  // Native modals already make the toolbar inert and restore focus on close.
+  byId("draft-project-variables").disabled = !canEdit();
+  byId("run-project-variables").disabled = busy;
+  byId("run-project-variables").hidden = !Object.keys(run?.snapshot.project_variables ?? {}).length;
+  projectVariables.update();
+  updateBoundParameters();
   const membership = updateFreezeFields();
   const held = membership?.kind === "direct" || membership?.kind === "inherited";
   inspector.querySelectorAll(".runtime-parameter").forEach((field) => {
@@ -4106,7 +4268,10 @@ function updateRunControls() {
   const instruction = byId("runtime-parameter-help");
   const text = membership?.kind === "inherited" ? `Unfreeze ${namePath(membership.target)} to edit this instance.`
     : held ? "Unfreeze this block to edit its parameters." : "Pause to edit this instance.";
-  if (instruction && instruction.textContent !== text) instruction.textContent = text;
+  if (instruction) {
+    const help = text + (Object.hasOwn(instruction.dataset, "hasBindings") ? " Use Project variables for the bound values." : "");
+    if (instruction.textContent !== help) instruction.textContent = help;
+  }
 }
 
 function markEquipmentStale(current) {
@@ -4284,7 +4449,7 @@ async function loadStartupExample() {
   const initialOpenRequest = openRequest;
   const loading = new AbortController();
   const { signal } = loading;
-  const current = () => !signal.aborted && canEdit() && !definitionDialogOpen()
+  const current = () => !signal.aborted && canEdit() && !editorDialogOpen()
     && openRequest === initialOpenRequest && draft === original && draftRevision === revision;
   const abandon = () => loading.abort();
   library.addEventListener("click", (event) => {

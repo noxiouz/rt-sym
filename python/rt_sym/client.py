@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping, Optional, Sequence, Union
 from urllib.parse import urlencode
@@ -61,6 +61,22 @@ class TraceResetError(ClientError):
 
 
 @dataclass(frozen=True)
+class ProjectVariableBlocker:
+    """One qualified recipient preventing a project variable edit."""
+
+    kind: str
+    instance: tuple[str, ...]
+    member: str
+    frozen_by: Optional[tuple[str, ...]] = None
+
+    @classmethod
+    def _parse(cls, payload: dict) -> ProjectVariableBlocker:
+        frozen = payload.get("frozen_by")
+        return cls(payload["kind"], tuple(payload["instance"]), payload["member"],
+                   None if frozen is None else tuple(frozen))
+
+
+@dataclass(frozen=True)
 class Snapshot:
     time: float
     mode: str
@@ -73,6 +89,8 @@ class Snapshot:
     solver: str = "euler"
     frozen_paths: tuple[tuple[str, ...], ...] = ()
     disabled_paths: tuple[tuple[tuple[str, ...], str], ...] = ()
+    project_variables: Mapping[str, float] = field(default_factory=dict)
+    project_variable_blockers: Mapping[str, ProjectVariableBlocker] = field(default_factory=dict)
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -95,6 +113,11 @@ class Snapshot:
             frozen_paths=tuple(tuple(path) for path in payload.get("frozen_paths", ())),
             disabled_paths=tuple((tuple(entry["path"]), entry["mode"])
                                  for entry in payload.get("disabled_paths", ())),
+            project_variables=MappingProxyType(dict(payload.get("project_variables", {}))),
+            project_variable_blockers=MappingProxyType({
+                name: ProjectVariableBlocker._parse(blocker)
+                for name, blocker in payload.get("project_variable_blockers", {}).items()
+            }),
         )
 
 
@@ -336,6 +359,10 @@ class Controller(Observer):
         return self._control(
             "parameter", {"instance": _segments(path), "member": member, "value": value}
         )
+
+    def edit_project_variable(self, name: str, value: float, *, generation: int) -> Snapshot:
+        """Atomically adjust a project variable and all its active recipients while paused."""
+        return self._control("project-variable", {"name": name, "value": value, "generation": generation})
 
     def set_frozen(self, path: Path, frozen: bool, *, generation: int) -> Snapshot:
         """Freeze or release one placed block at the current accepted boundary."""

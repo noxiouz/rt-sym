@@ -1248,6 +1248,10 @@ fn wasm_target_matches_moved_native_and_node_hosts() {
         ("disabled_zero", with_mode(Some(rt_sym::DisabledMode::Zero))),
         ("disabled_enabled", with_mode(None)),
         ("disabled", disabled),
+        (
+            "project_variables",
+            Document::from_json(include_str!("fixtures/project_variables.json")).unwrap(),
+        ),
     ];
     let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
     for (name, document) in models {

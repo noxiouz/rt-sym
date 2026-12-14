@@ -421,3 +421,65 @@ fn block_disable_header_follows_actual_placements_in_all_saved_graphs() {
     assert_eq!(saved["version"], 1);
     assert!(saved.get("required_features").is_none());
 }
+
+#[test]
+fn project_variable_features_match_actual_declarations_and_references() {
+    let mut model: Value =
+        serde_json::from_str(include_str!("fixtures/project_variables.json")).unwrap();
+    let parsed = Document::from_json(&model.to_string()).unwrap();
+    assert_eq!(parsed.project_variables["__proto__"], 11.0);
+    model["root"]["instances"]["proto"]["disabled"] = json!("zero");
+    model["required_features"] = json!(["block_disable", "project_variables"]);
+    let parsed = Document::from_json(&model.to_string()).unwrap();
+    let round_trip: Value = serde_json::from_str(&parsed.to_json().unwrap()).unwrap();
+    assert_eq!(round_trip["required_features"], model["required_features"]);
+
+    for features in [
+        json!(["project_variables", "block_disable"]),
+        json!(["project_variables"]),
+        json!(["block_disable", "project_variables", "project_variables"]),
+    ] {
+        let mut bad = model.clone();
+        bad["required_features"] = features;
+        assert!(Document::from_json(&bad.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("required_features"));
+    }
+    for refs in [
+        json!(null),
+        json!([]),
+        json!({"gain":42}),
+        json!({"gain":""}),
+        json!({"gain":"unknown"}),
+        json!({"missing":"gain/β[1]"}),
+    ] {
+        let mut bad = model.clone();
+        bad["definitions"]["Shared"]["graph"]["instances"]["scale / β[1]"]["parameter_refs"] = refs;
+        assert!(Document::from_json(&bad.to_string()).is_err());
+    }
+    let mut dual = model.clone();
+    dual["definitions"]["Shared"]["graph"]["instances"]["scale / β[1]"]["parameters"]["gain"] =
+        json!(2);
+    dual["root"] = json!({"instances":{},"connections":[]});
+    dual["required_features"] = json!(["project_variables"]);
+    assert!(Document::from_json(&dual.to_string())
+        .unwrap_err()
+        .to_string()
+        .contains("literal override and a reference"));
+    let mut legacy = leaf_document();
+    legacy["project_variables"] = json!({});
+    legacy["root"]["instances"]["a"]["parameter_refs"] = json!({});
+    let saved: Value = serde_json::from_str(
+        &Document::from_json(&legacy.to_string())
+            .unwrap()
+            .to_json()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["version"], 1);
+    assert!(saved.get("project_variables").is_none());
+    assert!(saved["root"]["instances"]["a"]
+        .get("parameter_refs")
+        .is_none());
+}

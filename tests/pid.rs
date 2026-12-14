@@ -24,6 +24,7 @@ fn instance(definition: &str) -> Instance {
         parameters: Values::new(),
         initial_state: Values::new(),
         disabled: None,
+        parameter_refs: Default::default(),
     }
 }
 
