@@ -140,6 +140,16 @@ In a paused run, open **Project variables** in the run toolbar. **Apply** adjust
 
 Each draft change takes one Undo step and clears retained Scope while preserving the signal pin. Saving a project variable or reference uses version 2. Importing a definition that uses project variables requires matching declarations in the destination first.
 
+## Build an operator panel
+
+Choose **Operator panel** above the workspace, then **Add instrument**. Enter a label and optional units. Pick **Numeric display**, **Needle gauge**, or **Threshold lamp**. Search for an output by instance path or physical port name, then choose it from **Matching outputs**. If the port carries a vector, enter a one-based lane. The source label shows the exact occurrence, port, and lane.
+
+Set both limits for a gauge. A reading outside the scale moves the needle to the nearest end and keeps the actual number visible. A lamp shows **On** at or above its threshold and **Off** below it. Choose **Edit** to change a card, clear its source, or remove it. The earlier and later arrow buttons reorder the cards and work with the keyboard. **Undo** and **Redo** apply to each saved edit. Choose **Diagram** to return to the previous canvas view.
+
+Use the usual run controls while the panel is open. The panel displays the latest observed accepted index and its recorded model time. A paused edit can update live diagram readings while the panel's accepted values stay the same. A paused or completed run keeps its most recent confirmed row. An unavailable or overdue read marks retained values **Stale**. Restart clears them until the new generation supplies a row. Inactive outputs inside disabled subsystems are unavailable. The effective zero or bypass output on a disabled subsystem boundary is still measurable.
+
+Save and open the panel with the diagram JSON. Renaming an exposed port or grouping its source updates the binding. Deleting its source leaves the card **Unbound**, even if the same name is used again later. Use **Edit** to bind it again. Panel-only edits preserve Scope baselines and signal pins.
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.

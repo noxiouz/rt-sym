@@ -1,3 +1,5 @@
+use axum::extract::Path;
+
 use axum::http::header;
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -5,6 +7,7 @@ use axum::Router;
 
 pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
+        .route("/panel/{asset}", get(panel_asset))
         .route("/editor", get(page))
         .route("/editor/examples/dc-motor.json", get(dc_motor))
         .route("/editor/block-library.json", get(block_catalog))
@@ -30,6 +33,18 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/signal-path.js", get(signal_path_script))
         .route("/editor/wiring.js", get(wiring_script))
         .route("/editor/style.css", get(styles))
+}
+
+async fn panel_asset(Path(asset): Path<String>) -> axum::response::Response {
+    let (kind, content) = match asset.as_str() {
+        "model.js" => ("text/javascript", include_str!("panel/model.js")),
+        "readback.js" => ("text/javascript", include_str!("panel/readback.js")),
+        "view.js" => ("text/javascript", include_str!("panel/view.js")),
+        "editor.js" => ("text/javascript", include_str!("panel/editor.js")),
+        "style.css" => ("text/css", include_str!("panel/style.css")),
+        _ => return axum::http::StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, kind)], content).into_response()
 }
 
 async fn dc_motor() -> impl IntoResponse {

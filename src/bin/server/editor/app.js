@@ -23,6 +23,10 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 import { projectVariablesEditor } from "./project-variables.js";
 import { subsystemParameterEditor } from "./subsystem-parameter-editor.js";
+import { movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
+import { createPanelReadback } from "../panel/readback.js";
+import { createPanelView } from "../panel/view.js";
+import { createInstrumentEditor } from "../panel/editor.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -83,12 +87,19 @@ const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const projectVariablesDialog = byId("project-variables-dialog");
 const subsystemParameterDialog = byId("subsystem-parameter-dialog");
+const instrumentDialog = byId("instrument-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
   || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open || projectVariablesDialog.open
-  || subsystemParameterDialog.open;
+  || subsystemParameterDialog.open || instrumentDialog.open;
 
 let draft = emptyDocument();
+let panelVisible = false;
+let diagramScroll = [0, 0];
+let instruments = [];
+let panelDocument = null;
+let panelRevision = -1;
+let panelEditable;
 let shapeFor = portShapes(draft.definitions);
 let draftRevision = 0;
 let diagramCheck = null;
@@ -260,7 +271,7 @@ function setScope(path, view) {
   cancelMarquee();
   cancelPan();
   const sameGraph = samePath(scope, path);
-  const scroll = view?.scroll ?? (sameGraph ? [viewport.scrollLeft, viewport.scrollTop] : [0, 0]);
+  const scroll = view?.scroll ?? (sameGraph ? panelVisible ? diagramScroll : [viewport.scrollLeft, viewport.scrollTop] : [0, 0]);
   if (!sameGraph) viewPadding = null;
   if (view) {
     presentation = view.presentation;
@@ -278,7 +289,8 @@ function setScope(path, view) {
   placement = null;
   placementPress = null;
   render();
-  viewport.scrollTo(...scroll);
+  if (panelVisible) diagramScroll = scroll;
+  else viewport.scrollTo(...scroll);
 }
 
 function setDocument({ layout, ...document }, name) {
@@ -299,6 +311,8 @@ function setDocument({ layout, ...document }, name) {
   librarySection.value = "Basic";
   clipboard = null;
   draft = document;
+  prunePanelSources(draft);
+  diagramScroll = [0, 0];
   fileName = name;
   viewport.classList.remove("dc-motor-example");
   diagramZoom = 1;
@@ -364,8 +378,9 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
   });
 }
 
-function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope } = {}) {
-  history.record({ state, label, modelChanged, topologyChanged, path: [...path] });
+function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope, panelOnly = false } = {}) {
+  if (topologyChanged) prunePanelSources(draft);
+  history.record({ state, label, modelChanged, topologyChanged, path: [...path], panelOnly });
   draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
 }
@@ -399,9 +414,16 @@ function changeHistory(direction) {
   endRepeatedPlacement();
   if (!(direction === "undo" ? history.canUndo : history.canRedo)) return;
   const change = history.step(direction, captureDraft(draft, layouts));
-  ({ draft, layouts } = restoreDraft(change.state));
-  draftChanged(change.modelChanged, change.topologyChanged);
-  setScope(survivingScope(change.path));
+  if (change.panelOnly) {
+    if (Object.hasOwn(change.state.draft, "operator_panel")) draft.operator_panel = change.state.draft.operator_panel;
+    else delete draft.operator_panel;
+    draftChanged(false, false);
+    updateRunControls();
+  } else {
+    ({ draft, layouts } = restoreDraft(change.state));
+    draftChanged(change.modelChanged, change.topologyChanged);
+    setScope(survivingScope(change.path));
+  }
   message(`${direction === "undo" ? "Undid" : "Redid"} ${change.label}.`);
 }
 
@@ -410,7 +432,7 @@ for (const direction of ["undo", "redo"]) {
 }
 
 const hasDraftContent = () => Object.keys(draft.definitions).length > 0
-  || Object.keys(draft.project_variables ?? {}).length > 0;
+  || Object.keys(draft.project_variables ?? {}).length > 0 || panelCards(draft).length > 0;
 
 byId("new-document").addEventListener("click", () => {
   if (!canEdit()) return;
@@ -1628,6 +1650,7 @@ byId("group").addEventListener("click", () => {
   }));
   try {
     const wrapper = group(draft, graph, definition, selected, id);
+    movePanelSources(draft, graph, selected, wrapper);
     layouts[presentation].set(draft.definitions[id].graph, inner);
     removePositions(graph, selected);
     layout.set(wrapper, origin);
@@ -1708,6 +1731,7 @@ function applySubsystemPortEdit(context, plan) {
   const scroll = [viewport.scrollLeft, viewport.scrollTop];
   const pageScroll = [window.scrollX, window.scrollY];
   const before = beforeDraftEdit();
+  renamePanelOutputs(draft, context.id, plan.renames.outputs);
   commitSubsystemPorts(draft, plan);
   recordDraftEdit(before, "edit subsystem ports");
   render();
@@ -3476,6 +3500,13 @@ function updateTools() {
 }
 
 function render() {
+  if (panelVisible) workspace.hidden = false;
+  try { renderDiagram(); }
+  finally { workspace.hidden = panelVisible; }
+  updatePanel();
+}
+
+function renderDiagram() {
   closePortActions();
   shapeFor = portShapes(draft.definitions);
   const { graph, definitionId } = currentGraph();
@@ -4320,10 +4351,122 @@ function runRequest(current, action, method = "GET", data) {
   return request(`/v1/runs/${current.id}/${action}`, method, data, current.controller);
 }
 
+const instrumentEditor = createInstrumentEditor({
+  dialog: instrumentDialog,
+  context: () => ({ document: draft, revision: draftRevision, cards: panelCards(draft) }),
+  protectKeys: protectDialogKeys,
+  commit(context, card) {
+    if (!panelVisible || !canEdit() || context.document !== draft || context.revision !== draftRevision) return false;
+    const cards = panelCards(draft).slice();
+    if (card && context.card && sameInstrument(context.card, card)) return true;
+    if (context.index === undefined) {
+      card.id = availableName(Object.fromEntries(cards.map(card => [card?.id, true])), "instrument");
+      cards.push(card);
+    } else if (card) cards[context.index] = card;
+    else cards.splice(context.index, 1);
+    saveInstruments(cards, card ? context.card ? "edit instrument" : "add instrument" : "remove instrument");
+    requestAnimationFrame(() => (card && findInstrumentAction(card.id, "Edit") || byId("add-instrument")).focus());
+    return true;
+  },
+});
+
+function findInstrumentAction(id, label) {
+  const card = Array.from(byId("operator-panel").querySelectorAll("[data-card]")).find(item => item.dataset.card === id);
+  return card?.querySelector(`button[aria-label^=${JSON.stringify(label)}]`);
+}
+
+function saveInstruments(cards, label) {
+  const before = beforeDraftEdit();
+  const previous = draft.operator_panel;
+  draft.operator_panel = { ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}), cards };
+  recordDraftEdit(before, label, { modelChanged: false, panelOnly: true });
+  updatePanel();
+}
+
+const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement, {
+  protectKeys: protectDialogKeys,
+  open: (index, origin) => instrumentEditor.open(index, origin),
+  navigate(source) {
+    if (!switchWorkspace(false)) return;
+    jumpTo({ path: source.path, side: "outputs", port: source.port });
+  },
+  move(index, destination, direction) {
+    if (!panelVisible || !draftControlsAvailable()) return;
+    const cards = panelCards(draft).slice();
+    const moved = cards[index];
+    [cards[index], cards[destination]] = [cards[destination], moved];
+    saveInstruments(cards, "reorder instruments");
+    const next = findInstrumentAction(moved.id, "Edit")?.parentElement;
+    const actions = Array.from(next?.querySelectorAll("button") ?? []);
+    const arrow = actions[direction === "earlier" ? 1 : 2];
+    (arrow && !arrow.disabled ? arrow : actions[0])?.focus();
+  },
+});
+const panelReadback = createPanelReadback(operatorView.update);
+
+function updatePanel() {
+  const editable = run === null;
+  if (panelVisible && (panelDocument !== draft || panelRevision !== draftRevision || panelEditable !== editable)) {
+    panelDocument = draft;
+    panelRevision = draftRevision;
+    panelEditable = editable;
+    instruments = panelPlan(draft);
+    operatorView.populate(instruments, editable);
+  }
+  byId("add-instrument").hidden = !editable;
+  byId("add-instrument").disabled = busy;
+  if (panelVisible && editable) {
+    byId("operator-panel").querySelectorAll(".instrument-actions").forEach(group => { group.inert = busy; });
+  }
+  const session = run;
+  panelReadback.update({
+    session, plan: instruments, visible: panelVisible,
+    snapshot: session?.restartPending ? null : session?.snapshot, reset: session?.restartPending,
+    read: (body, signal) => request(`/v1/runs/${session.id}/samples/query`, "POST", body, session.observer,
+      AbortSignal.any([signal, AbortSignal.timeout(3000)])),
+  });
+}
+
+function switchWorkspace(showPanel) {
+  if (editorDialogOpen()) return false;
+  if (showPanel === panelVisible) return true;
+  if (showPanel) {
+    cancelInsertion();
+    cancelPan();
+    cancelBlockDrag();
+    cancelMarquee();
+    closePortActions();
+    wireDrag = pendingWire = scopePress = null;
+    placement = placementPress = null;
+    diagramScroll = [viewport.scrollLeft, viewport.scrollTop];
+  }
+  panelVisible = showPanel;
+  workspace.hidden = showPanel;
+  byId("operator-panel").hidden = !showPanel;
+  byId("show-diagram").setAttribute("aria-pressed", String(!showPanel));
+  byId("show-operator-panel").setAttribute("aria-pressed", String(showPanel));
+  monitorSession();
+  updateRunControls();
+  if (!showPanel) {
+    sizeSurface();
+    drawWires();
+    viewport.scrollTo(...diagramScroll);
+  }
+  return true;
+}
+
+byId("show-diagram").addEventListener("click", () => switchWorkspace(false));
+byId("show-operator-panel").addEventListener("click", () => switchWorkspace(true));
+instrumentDialog.addEventListener("close", updateHistoryControls);
+byId("add-instrument").addEventListener("keydown", protectDialogKeys);
+byId("add-instrument").addEventListener("click", event => {
+  if (panelVisible && canEdit()) instrumentEditor.open(undefined, event.currentTarget);
+});
+
 function monitorSession() {
   const data = run ? {
     type: "rt-sym-monitor-run", runId: run.id, credential: run.observer,
-    generation: run.snapshot.generation,
+    generation: run.snapshot.generation, suspended: panelVisible,
   }
     : { type: "rt-sym-monitor-clear" };
   monitor.contentWindow.postMessage(data, location.origin);
@@ -4336,14 +4479,14 @@ function updateRunControls() {
   byId("draft-tools").hidden = run !== null;
   if (run) updateHistoryControls();
   else updateTools();
-  library.hidden = run !== null;
+  library.hidden = run !== null || panelVisible;
   scopeCount.disabled = !canEdit();
   vectorWidth.disabled = !canEdit();
   librarySection.disabled = librarySearch.disabled = !canEdit();
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
-  byId("monitor-section").hidden = run === null;
+  byId("monitor-section").hidden = run === null || panelVisible;
   document.body.classList.toggle("run-mode", run !== null);
   byId("start-run").disabled = busy || mode !== "paused";
   byId("pause-run").disabled = busy || mode !== "running";
@@ -4356,6 +4499,7 @@ function updateRunControls() {
   byId("run-project-variables").disabled = busy;
   byId("run-project-variables").hidden = !Object.keys(run?.snapshot.project_variables ?? {}).length;
   projectVariables.update();
+  updatePanel();
   updateBoundParameters();
   const membership = updateFreezeFields();
   const held = membership?.kind === "direct" || membership?.kind === "inherited";
@@ -4419,6 +4563,7 @@ function updateSnapshot(snapshot) {
   if (snapshot.failure) message(snapshot.failure, true);
   updateRunControls();
   confirmEquipment(run, snapshot);
+  updatePanel();
   updateSelectedLive();
 }
 
@@ -4431,6 +4576,7 @@ async function pollRun(current) {
   } catch (error) {
     if (current === run && revision === current.revision && !busy) {
       markEquipmentStale(current);
+      panelReadback.unavailable();
       current.readFailureNotice = message(`${error.message} Retrying…`, true);
     }
   }

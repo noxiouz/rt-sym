@@ -1,0 +1,54 @@
+.panel-view-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.panel-view-switch button[aria-pressed="true"] { background: #153e42; border-color: #153e42; color: #fff; }
+.operator-panel { padding: clamp(12px, 2.2vw, 26px); border: 1px solid #cddade; border-radius: 11px; background: #f5f9f9; color: #182735; }
+.operator-panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 15px; }
+.operator-panel-heading h2 { margin: 0; font-size: 1.2rem; }
+.operator-panel-heading .panel-boundary { flex: 1 1 100%; order: 2; margin: 0; color: #4b626c; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.instrument-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); align-items: stretch; gap: 12px; }
+.instrument { display: flex; flex-direction: column; align-items: start; min-width: 0; min-height: 230px; padding: 15px; border: 1px solid #c7d6d7; border-top: 3px solid #25766c; border-radius: 10px; background: #fff; overflow-wrap: anywhere; }
+.instrument-header { display: flex; width: 100%; align-items: start; flex-wrap: wrap; gap: 3px 12px; justify-content: space-between; margin-bottom: 12px; }
+.instrument h3 { margin: 0; font-size: 1.06rem; }
+.instrument-kind, .instrument-quality, .instrument-threshold, .instrument-source { margin: 0; font-size: .78rem; color: #4b626c; }
+.instrument-kind { padding: 2px 0; }
+.instrument-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; margin: 0; color: #162f38; font-size: clamp(1.5rem, 3.3vw, 2rem); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.instrument-units { color: #4b626c; font-size: .9rem; font-weight: 550; }
+.instrument-quality { margin: 4px 0 7px; }
+.instrument[data-quality="Stale"] { border-top-color: #a36927; }
+.instrument[data-quality="Stale"] .instrument-quality { color: #815118; font-weight: 650; }
+.instrument-source { margin-top: auto; padding-top: 7px; }
+button.instrument-link { min-height: 25px; padding: 7px 0 0; border: 0; width: 100%; text-align: left; color: #125e58; text-decoration: underline; text-underline-offset: 2px; background: transparent; }
+.instrument-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 9px; }
+.instrument-actions button { min-height: 30px; }
+.instrument-empty { margin: 0; padding: 20px; border: 1px dashed #acbfc2; border-radius: 8px; color: #4b626c; }
+.instrument-dial { display: block; width: min(100%, 240px); height: auto; align-self: center; overflow: visible; }
+.dial-track { stroke: #d1dedf; stroke-width: 7; fill: none; stroke-linecap: round; }
+.dial-tick { stroke: #789397; stroke-width: 1.4; }
+.dial-major { stroke: #2b5257; stroke-width: 2; }
+.dial-needle { fill: #176e64; }
+.dial-hub { fill: #24565a; }
+.dial-scale { display: flex; justify-content: space-between; gap: 6px; align-self: center; width: min(100%, 222px); margin: -4px 0 11px; color: #4b626c; font-size: .78rem; font-variant-numeric: tabular-nums; }
+.instrument-lamp { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 1.05rem; font-weight: 650; }
+.instrument-lamp::before { content: ""; display: block; width: 18px; height: 18px; border: 2px solid #526b75; border-radius: 4px; background: #f3f6f6; }
+.instrument-lamp[data-state="on"]::before { border-color: #186b48; border-radius: 50%; background: #73c499; }
+.instrument-lamp[data-state="off"]::before { border-color: #8e472a; background: #f0c0a6; }
+.instrument-lamp[data-state="unknown"]::before { width: 14px; height: 14px; margin: 0 2px; transform: rotate(45deg); }
+.dial-needle[hidden] { display: none; }
+#instrument-dialog { width: min(580px, calc(100% - 22px)); max-height: 90dvh; border: 1px solid #cddade; border-radius: 12px; color: #182735; overflow-wrap: anywhere; }
+#instrument-dialog::backdrop { background: #14292e75; }
+#instrument-form { display: grid; gap: 10px; }
+#instrument-status { display: none; margin: 0; }
+#instrument-status:not(:empty) { display: block; color: #922f2f; }
+.instrument-fields { display: flex; flex-wrap: wrap; gap: 7px; }
+.instrument-fields label { flex: 1 1 113px; }
+#instrument-form label { display: grid; gap: 3px; min-width: 0; font-size: .84rem; }
+#instrument-form input, #instrument-form select { width: 100%; min-width: 0; }
+#instrument-form fieldset { display: grid; gap: 6px; min-width: 0; border: 1px solid #cddade; border-radius: 7px; margin: 0; }
+#instrument-hint, #instrument-source { font-size: .79rem; color: #4b626c; margin: 0; }
+#instrument-hint:empty { display: none; }
+#instrument-clear-source { justify-self: start; }
+.instrument-form-actions { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+#instrument-remove { margin-right: auto; }
+@media (max-width: 540px) {
+  .instrument { min-height: 0; }
+  .instrument-header { margin-bottom: 8px; }
+}

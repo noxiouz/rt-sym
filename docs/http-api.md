@@ -172,6 +172,12 @@ curl -fsS "$base/v1/runs/$run_id/snapshot" \
   -H "Authorization: Bearer $observer"
 ```
 
+### Operator panel metadata
+
+A model may include `operator_panel` with an ordered `cards` array. Each supported card has an `id`, `kind`, `label`, optional `units`, and optional `source`. The source has a `path` array of exact instance identifiers, a physical output `port`, and a one-based `lane` for a vector output. Omit `source` for an unbound card and omit `lane` for a scalar output. Supported kinds are `numeric`, `gauge` with finite increasing `minimum` and `maximum`, and `lamp` with a finite `threshold`. Unknown card kinds are retained as presentation data in saved files. The metadata does not change the executable model or its required feature list.
+
+The standalone browser observer reads the saved panel from the authorized `GET /model` and projects just the confirmed head row using `POST /samples/query` with `limit` equal to 1. It converts a bound vector lane to the corresponding member on that exact path. Disabled internal placeholders and unknown outputs are excluded from the selector list.
+
 ### Project variables
 
 Set `project_variables` on the model to declare exact nonempty names and finite numeric values. Set an instance's optional `parameter_refs` entries to map its declared parameter names to variable names. A parameter uses one instance-level source. A reference requires a declared variable and prohibits a literal override of the same parameter. Empty maps are omitted on save. Any variable use requires version 2, with the sorted `required_features` list containing `project_variables`. A file using disabled placements as well lists `["block_disable", "project_variables"]`.

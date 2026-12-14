@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Run observer · rt-sym</title>
   <link rel="stylesheet" href="/observer/style.css">
+  <link rel="stylesheet" href="/panel/style.css">
   <script type="module" src="/observer/app.js"></script>
 </head>
 <body>
@@ -50,6 +51,14 @@
         <dl id="project-variable-values"></dl>
       </details>
 
+      <div id="observer-workspace-switch" class="panel-view-switch" role="group" aria-label="Observation view" hidden>
+        <button id="show-trace" type="button" aria-pressed="true" aria-controls="observer-trace">Trace</button>
+        <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">Operator panel</button>
+      </div>
+      <section id="operator-panel" class="operator-panel" aria-labelledby="operator-heading" hidden>
+        <header class="operator-panel-heading"><h2 id="operator-heading">Operator panel</h2></header>
+      </section>
+      <div id="observer-trace">
       <p id="no-signals" class="trace-status" hidden>This run declares no output signals.</p>
       <div class="workspace">
         <section id="signals-panel" class="panel signals-panel" aria-labelledby="signals-title">
@@ -156,6 +165,7 @@
           <tbody id="state-values"></tbody>
         </table>
       </section>
+      </div>
     </section>
   </main>
 </body>

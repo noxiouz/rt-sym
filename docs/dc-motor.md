@@ -12,6 +12,10 @@ The **Command** ramps from 0 to 1 rad between 0.125 and 0.375 s. The **Position 
 
 Open **Position Scope (rad)**, **Speed Scope (rad per s)**, and **Current Scope (A)** from their diagram cards. Each tab plots **Setpoint** and **Measured** in the indicated unit. A completed run has 3,073 accepted samples through exactly 3 s.
 
+## Monitor the motor in one panel
+
+In the draft, choose **Operator panel** and add a numeric display for `DC Motor / angle` in `rad`, a gauge for `DC Motor / speed` in `rad/s` with limits 0 and 2, and a lamp for `DC Motor / current` in `A` with threshold 0.3. Use **Save JSON** to keep the panel with the model. Create a Runge–Kutta 4 run at 1/1024 s and set **Steps** to 384. Start from the panel to see all three values at 0.375 s. The speed gauge reads about 2.899 rad/s with the needle at the maximum. The current lamp is on. [Build an operator panel](graphical-editor.md#build-an-operator-panel)
+
 ## Compare a gain change
 
 1. Finish the original 3,072-step run. In Position Scope, enter a baseline description such as `Kp = 5` and choose **Pin baseline**.

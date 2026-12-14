@@ -4,6 +4,9 @@ import { createMeasurements } from "./measurements.js";
 import { axisValue, selectedRange, validPlotRange } from "./plot.js";
 import { colors, drawObservationChart } from "./chart.js";
 import { displayNumber, labelOf, renderState } from "./readings.js";
+import { panelCards, panelPlan } from "../panel/model.js";
+import { createPanelReadback } from "../panel/readback.js";
+import { createPanelView } from "../panel/view.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
@@ -24,11 +27,15 @@ const keyOf = (signal) => JSON.stringify([signal.instance, signal.member]);
 const valuesOf = (signals) => new Map(signals.map((signal) => [keyOf(signal), signal.value]));
 
 let active = null;
+let monitorSuspended = false;
 let baseline = null;
 let fixedRange = null;
 let displayedPlot = null;
 let plotDrag = null;
 const measurements = scopeWindow ? createMeasurements(redraw) : null;
+const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement);
+const panelReadback = createPanelReadback(operatorView.update);
+const standalone = location.pathname === "/observer";
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -46,10 +53,12 @@ form.addEventListener("submit", (event) => {
 function detach() {
   if (active) {
     active.projection?.abort.abort();
+    active.modelAbort?.abort();
     clearTimeout(active.timer);
     active.token = "";
   }
   active = null;
+  showWorkspace(null);
   byId("observation").hidden = true;
   byId("trace-status").textContent = "";
   showFrozenPaths([]);
@@ -87,7 +96,62 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
   }
   setConnection("Connecting…");
   selectProjection(session);
+  if (standalone) loadPanelModel(session);
 }
+
+async function loadPanelModel(session) {
+  session.modelAbort = new AbortController();
+  try {
+    const model = await read(session, "model", session.modelAbort.signal);
+    if (session !== active || !session.token || !panelCards(model).length) return;
+    session.instruments = panelPlan(model);
+    operatorView.populate(session.instruments, false);
+    byId("observer-workspace-switch").hidden = false;
+  } catch {
+    // The ordinary trace remains usable when the optional panel configuration is unavailable.
+  }
+}
+
+function updatePanel(session, reset = false) {
+  panelReadback.update({
+    session, visible: Boolean(session?.panelVisible), plan: session?.instruments ?? [],
+    snapshot: session?.snapshot, reset,
+    read: (body, signal) => read(session, "samples/query", signal, body),
+  });
+}
+
+function showWorkspace(session) {
+  const visible = Boolean(session?.panelVisible);
+  byId("operator-panel").hidden = !visible;
+  byId("observer-trace").hidden = visible;
+  byId("show-trace").setAttribute("aria-pressed", String(!visible));
+  byId("show-operator-panel").setAttribute("aria-pressed", String(visible));
+  if (!session) byId("observer-workspace-switch").hidden = true;
+  updatePanel(session);
+}
+
+function switchWorkspace(showPanel) {
+  const session = active;
+  if (!session?.token || !session.instruments || Boolean(session.panelVisible) === showPanel) return;
+  session.panelVisible = showPanel;
+  if (!showPanel && session.snapshot) {
+    showSnapshot(session, session.snapshot);
+    render(session);
+  }
+  showWorkspace(session);
+  resumeProjection(session);
+}
+
+function resumeProjection(session) {
+  const previous = session.projection;
+  previous.abort.abort();
+  clearTimeout(session.timer);
+  session.projection = { ...previous, abort: new AbortController() };
+  if (!monitorSuspended) poll(session, session.projection);
+}
+
+byId("show-trace").addEventListener("click", () => switchWorkspace(false));
+byId("show-operator-panel").addEventListener("click", () => switchWorkspace(true));
 
 if (location.pathname === "/editor/monitor" && window.parent !== window) {
   document.body.classList.add("embedded-monitor");
@@ -100,7 +164,11 @@ if (location.pathname === "/editor/monitor" && window.parent !== window) {
       message?.type === "rt-sym-monitor-run" &&
       /^[1-9][0-9]*$/.test(String(message.runId)) && typeof message.credential === "string"
     ) {
+      const previous = active?.projection;
+      const changed = monitorSuspended !== Boolean(message.suspended);
+      monitorSuspended = Boolean(message.suspended);
       attach(String(message.runId), message.credential, null, message.generation);
+      if (changed && previous && active?.projection === previous) resumeProjection(active);
     }
   });
 }
@@ -208,13 +276,19 @@ function setGeneration(session, generation) {
   session.live = new Map();
   session.available = 0;
   session.snapshotReady = false;
+  session.snapshot = null;
   session.projection.nextIndex = 0;
   session.followLatest = true;
   session.inspectedIndex = 0;
   slider.value = "0";
   byId("generation").textContent = generation;
   showFrozenPaths([]);
-  if (session.scoped) render(session);
+  if (session.panelVisible) {
+    updatePanel(session, true);
+    renderState([], []);
+    render(session);
+  }
+  else if (session.scoped) render(session);
   else byId("observation").hidden = true;
 }
 
@@ -232,7 +306,7 @@ function selectProjection(session) {
     session.samples = [];
     render(session);
   }
-  poll(session, projection);
+  if (!monitorSuspended) poll(session, projection);
 }
 
 async function poll(session, projection) {
@@ -244,7 +318,7 @@ async function poll(session, projection) {
     setGeneration(session, generation);
     const start = projection.nextIndex;
     const fetched = [];
-    for (let page = 0; page < 4; page += 1) {
+    for (let page = 0; !session.panelVisible && page < 4; page += 1) {
       const index = start + fetched.length;
       const limit = Math.min(256, snapshot.sample_count - index);
       if (limit <= 0) break;
@@ -275,7 +349,8 @@ async function poll(session, projection) {
     }
     projection.nextIndex = start + fetched.length;
     showSnapshot(session, snapshot);
-    render(session);
+    if (session.panelVisible) updatePanel(session);
+    else render(session);
     setConnection(`Connected to run ${session.runId}`, false, true);
   } catch (error) {
     if (signal.aborted) return;
@@ -285,11 +360,14 @@ async function poll(session, projection) {
         render(null);
       } else {
         session.token = "";
+        session.panelVisible = false;
+        showWorkspace(null);
         byId("observation").hidden = true;
       }
       setConnection(error.message, true);
       return;
     }
+    if (session.panelVisible) panelReadback.unavailable();
     setConnection(`${error.message} Retrying…`, true);
   }
   session.timer = setTimeout(() => poll(session, projection), 250);
@@ -369,6 +447,7 @@ function describeDisabledSeries(session, paths) {
 
 function showSnapshot(session, snapshot) {
   session.snapshotReady = true;
+  session.snapshot = snapshot;
   session.live = valuesOf(snapshot.signals);
   session.available = snapshot.sample_count;
   byId("mode").textContent = snapshot.mode === "running" ? "Running" : "Paused";
@@ -389,6 +468,10 @@ function showSnapshot(session, snapshot) {
   }
   const disabled = snapshot.disabled_paths ?? [];
   showDisabledPaths(disabled);
+  if (session.panelVisible) {
+    byId("observation").hidden = false;
+    return;
+  }
   renderState(snapshot.state, disabled);
   let newSeries = false;
   if (!session.scoped) {

@@ -67,6 +67,8 @@ diagram = Diagram.load("model.json")
 
 Loading and saving a browser-authored diagram preserves its optional [layout metadata](graphical-editor.md#saved-layout), including when you edit parameters or save under a new filename.
 
+It also preserves the optional saved operator panel. Load the model with `Diagram.load`, create a run, and attach the read-only browser observer to see the saved instruments. [Browser observer](browser-observer.md)
+
 Add a periodic source with `diagram.add_builtin("reference", "sine", parameters={"amplitude": 1, "frequency": 1, "phase": 0, "offset": 0})`. Read or wire its output `y`. The source uses absolute model time in seconds, frequency in Hz, and phase in radians. All parameters must be finite, and each instance's effective frequency must be nonnegative. Zero frequency keeps the phase-dependent value constant. Zero amplitude returns the offset. Use a step substantially smaller than the period to resolve the waveform.
 
 Add a table source with `diagram.add_sampled_signal("command", [(0, 0), (0.5, 1), (1, 0)], interpolation="linear")`. Pass an iterable of time/value pairs in strictly increasing time order. Times are in model seconds. Times and ordinates may be negative and must be finite. Add an instance and wire or read `y`. Use `interpolation="hold"` to keep the preceding value between knots. Both modes return the stored value at a knot and extend the endpoint values outside the table. One point gives a constant.

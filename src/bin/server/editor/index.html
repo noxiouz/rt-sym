@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Diagram editor · rt-sym</title>
   <link rel="stylesheet" href="/editor/style.css">
+  <link rel="stylesheet" href="/panel/style.css">
   <script type="module" src="/editor/app.js"></script>
 </head>
 <body>
@@ -53,6 +54,10 @@
         <button type="button" id="run-project-variables" aria-haspopup="dialog" hidden>Project variables</button>
       </div>
     </section>
+    <div id="workspace-view" class="panel-view-switch" role="group" aria-label="Workspace view">
+      <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">Diagram</button>
+      <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">Operator panel</button>
+    </div>
     <section id="block-library" class="panel library" aria-labelledby="library-title">
       <div class="library-heading">
         <h2 id="library-title">Block library</h2>
@@ -83,7 +88,13 @@
     </section>
     <p id="message" role="status"></p>
 
-    <section class="workspace" aria-label="Diagram workspace">
+    <section id="operator-panel" class="operator-panel" aria-labelledby="operator-heading" hidden>
+      <header class="operator-panel-heading"><h2 id="operator-heading">Operator panel</h2>
+        <button id="add-instrument" type="button" aria-haspopup="dialog">Add instrument</button>
+      </header>
+    </section>
+
+    <section id="diagram-workspace" class="workspace" aria-label="Diagram workspace">
       <div class="panel drawing">
         <div class="drawing-bar">
           <div class="actions">
@@ -166,6 +177,38 @@
       </aside>
     </section>
     <p id="diagram-identity" role="tooltip" hidden></p>
+    <dialog id="instrument-dialog" aria-labelledby="instrument-title">
+      <form id="instrument-form" method="dialog" novalidate>
+        <h2 id="instrument-title">Add instrument</h2>
+        <p id="instrument-status" role="status"></p>
+        <div class="instrument-fields">
+          <label>Label<input id="instrument-label" required></label>
+          <label>Units <input id="instrument-units"></label>
+          <label>Instrument<select id="instrument-kind"></select></label>
+        </div>
+        <div id="instrument-range" class="instrument-fields" hidden>
+          <label>Minimum <input id="instrument-minimum" type="number" step="any"></label>
+          <label>Maximum <input id="instrument-maximum" type="number" step="any"></label>
+        </div>
+        <div id="instrument-limit" class="instrument-fields" hidden>
+          <label>On at or above <input id="instrument-threshold" type="number" step="any"></label>
+        </div>
+        <fieldset>
+          <legend>Output source</legend>
+          <label>Search outputs <input id="instrument-query" type="search" autocomplete="off"></label>
+          <label>Matching outputs <select id="instrument-output"></select></label>
+          <p id="instrument-hint"></p>
+          <label hidden>Lane <input id="instrument-lane" type="number" min="1" step="1"></label>
+          <p id="instrument-source" aria-live="polite"></p>
+          <button type="button" id="instrument-clear-source">Clear source</button>
+        </fieldset>
+        <div class="instrument-form-actions">
+          <button id="instrument-remove" type="button">Remove instrument</button>
+          <button id="instrument-cancel" type="button">Cancel</button>
+          <button id="instrument-save" class="primary" type="submit">Save instrument</button>
+        </div>
+      </form>
+    </dialog>
 
     <section id="monitor-section" class="panel monitor" aria-labelledby="monitor-title" hidden>
       <h2 id="monitor-title">Run traces</h2>

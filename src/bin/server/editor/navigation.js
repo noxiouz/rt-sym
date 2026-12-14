@@ -148,6 +148,29 @@ export function sharedOccurrences(document, definitionId, budget = { instances: 
   return { found, truncated: false };
 }
 
+export function findOutputs(document, query, budget = limits) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const start = resolveTarget(document, { kind: "graph", path: [] });
+  if (!start) return { found: [], truncated: false };
+  const found = [];
+  let instancesLeft = budget.instances;
+  let portsLeft = budget.ports;
+  for (const { occurrence, definition } of walkOccurrences(document, start, [])) {
+    if (instancesLeft-- <= 0) return { found, truncated: true };
+    if (!definition?.outputs.length) continue;
+    const path = occurrenceLabel(occurrence);
+    for (const port of portNames(definition, "outputs")) {
+      if (portsLeft-- <= 0) return { found, truncated: true };
+      const label = `${path} / ${identifierLabel(port)}`;
+      const haystack = `${label} ${occurrence.join(" / ")} / ${port}`.toLowerCase();
+      if (!terms.every(term => haystack.includes(term))) continue;
+      if (found.length >= budget.results) return { found, truncated: true };
+      found.push({ source: { path: occurrence, port }, label });
+    }
+  }
+  return { found, truncated: false };
+}
+
 export function findTargets(document, query, root = [], budget = limits) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const found = [];
