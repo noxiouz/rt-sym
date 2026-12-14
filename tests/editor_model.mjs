@@ -423,6 +423,7 @@ test("browser materializes all shipped starters and enforces counted options wit
   assert.deepEqual(catalog.starters.map(({ id }) => id), [
     "constant", "step", "sine", "signed_sum", "gain", "saturation", "dead_zone", "pid", "transport_delay",
     "unit_delay", "integrator", "differentiator", "mux", "demux", "scope",
+    "logic_and", "logic_or", "logic_not", "comparison", "switch",
   ]);
   for (const entry of catalog.starters) {
     const definition = materializeStarter(catalog, entry.id);

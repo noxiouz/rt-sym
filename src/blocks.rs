@@ -1,6 +1,7 @@
 //! Scalar block evaluation for the pilot.
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
+use crate::logic::{self, BinaryGate, Relation};
 use crate::pid;
 use crate::project_variables::resolved_overrides;
 use crate::sampled_signal::{self, Table};
@@ -136,6 +137,10 @@ pub(crate) enum Operation {
     Demux,
     Integrator,
     Differentiator,
+    LogicBinary(BinaryGate),
+    LogicNot,
+    Comparison,
+    Switch,
     Scope,
 }
 
@@ -150,6 +155,10 @@ impl BuiltIn {
 
     pub(crate) fn sampled_signal(&self) -> Option<&Arc<Table>> {
         self.sampled_signal.as_ref()
+    }
+
+    pub(crate) fn comparison_relation(&self) -> Relation {
+        Relation::from_code(self.parameters["relation"]).expect("validated comparison relation")
     }
 
     /// Resolve the instance's definition and apply its overrides.
@@ -181,6 +190,11 @@ impl BuiltIn {
             "demux" => Operation::Demux,
             "integrator" => Operation::Integrator,
             "differentiator" => Operation::Differentiator,
+            "logic_and" => Operation::LogicBinary(BinaryGate::And),
+            "logic_or" => Operation::LogicBinary(BinaryGate::Or),
+            "logic_not" => Operation::LogicNot,
+            "comparison" => Operation::Comparison,
+            "switch" => Operation::Switch,
             "scope" => Operation::Scope,
             _ => {
                 return Err(error(format_args!(
@@ -248,6 +262,18 @@ impl BuiltIn {
             }
             Operation::Pid => validate_pid_tau(parameters["tau"])?,
             Operation::Sine => validate_sine_frequency(parameters["frequency"])?,
+            Operation::Comparison => {
+                for (kind, code) in [
+                    ("default", definition.parameters["relation"]),
+                    ("effective", parameters["relation"]),
+                ] {
+                    if Relation::from_code(code).is_none() {
+                        return Err(error(format_args!(
+                            "comparison {kind} relation requires an integer code from 0 to 5, received {code}"
+                        )));
+                    }
+                }
+            }
             _ => {}
         }
         let output_inputs = match kind {
@@ -255,6 +281,10 @@ impl BuiltIn {
             | Operation::Gain
             | Operation::Saturation
             | Operation::DeadZone
+            | Operation::LogicBinary(_)
+            | Operation::LogicNot
+            | Operation::Comparison
+            | Operation::Switch
             | Operation::Pid
             | Operation::Differentiator => definition.inputs.clone(),
             Operation::TransferFunction
@@ -476,6 +506,25 @@ impl BlockEvaluator for BuiltIn {
                 let input = value(values.inputs, "input", "u")?;
                 input - input.clamp(self.parameters["lower"], self.parameters["upper"])
             }
+            Operation::LogicBinary(gate) => gate
+                .evaluate(
+                    value(values.inputs, "input", "a")?,
+                    value(values.inputs, "input", "b")?,
+                )
+                .map_err(error)?,
+            Operation::LogicNot => {
+                logic::not(value(values.inputs, "input", "u")?).map_err(error)?
+            }
+            Operation::Comparison => self.comparison_relation().evaluate(
+                value(values.inputs, "input", "a")?,
+                value(values.inputs, "input", "b")?,
+            ),
+            Operation::Switch => logic::select(
+                value(values.inputs, "input", "control")?,
+                value(values.inputs, "input", "off")?,
+                value(values.inputs, "input", "on")?,
+            )
+            .map_err(error)?,
             Operation::TransportDelay => self.delay_output(finite_time(values.time)?)?,
             Operation::UnitDelay => {
                 self.unit_delay_output(finite_time(values.time)?, self.last_sample)?
@@ -592,6 +641,10 @@ impl Operation {
             Self::Pid => (&["u"], &["kd", "ki", "kp", "tau"], &["filter", "integral"]),
             Self::Integrator => (&["u"], &[], &["x"]),
             Self::Differentiator => (&["u"], &[], &[]),
+            Self::LogicBinary(_) => (&["a", "b"], &[], &[]),
+            Self::LogicNot => (&["u"], &[], &[]),
+            Self::Comparison => (&["a", "b"], &["relation"], &[]),
+            Self::Switch => (&["control", "off", "on"], &[], &[]),
             Self::Scope => (&[], &[], &[]),
         };
         let outputs: &[&str] = if matches!(self, Self::Scope) {

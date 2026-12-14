@@ -760,6 +760,7 @@ impl Compiler<'_> {
                     Operation::UnitDelay => ParameterRule::Fixed("unit_delay"),
                     Operation::TransferFunction => ParameterRule::Fixed("transfer_function"),
                     Operation::SampledSignal => ParameterRule::Fixed("sampled_signal"),
+                    Operation::Comparison => ParameterRule::Fixed("comparison"),
                     Operation::Pid => ParameterRule::Pid,
                     Operation::Sine => ParameterRule::Sine,
                     operation => match operation.ordered_limits_name() {

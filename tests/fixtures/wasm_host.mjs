@@ -83,6 +83,19 @@ for (const solver of ["euler", "rk4"]) {
     const z = solver === "euler" ? .125 : (.5 + Math.sqrt(2)) / 24;
     assert(Math.abs(value("state", "z") - z) <= 1e-12);
   }
+  if (name === "logic_switch") {
+    assert.deepEqual(observed.map(row => row.status), [0, 0, 0, 0]);
+    assert.deepEqual(observed.map(row => row.time), [0, .25, .5, .75]);
+    assert.deepEqual(observed.map(row => read(row, "signal", ["Choose"], "y")), [-3, -3, 7, 7]);
+  }
+  if (name === "logic_switch_rollback") {
+    assert.deepEqual(observed.map(row => row.status), [0, 3, 0]);
+    assert.deepEqual({ ...observed[1], status: 0 }, observed[0]);
+    assert.deepEqual([observed[0], observed[2]], trace(bundle, solver, schedule.slice(1)));
+    assert.equal(observed[2].time, .125);
+    assert.equal(read(observed[2], "signal", ["Choose"], "y"), -3);
+    assert(Math.abs(read(observed[2], "state", ["Memory"], "x") + .375) <= 1e-12);
+  }
   if (name === "motor") {
     assert.deepEqual(observed.map(value => value.time), [0, 0.375, 1.5, 3]);
     const speed = read(observed[2], "signal", ["DC Motor"], "speed");

@@ -10,7 +10,7 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 The editor opens on an empty diagram. Choose a starter in the **Block library** above the workspace, then click where it should go on the diagram. With the keyboard, press Enter or Space on the library button and then Enter on the diagram. Press Escape to cancel before placing. Drag a block header to move it. **Save JSON** records the arranged positions for the root diagram and its shared subsystem definitions. **Open JSON** restores usable positions and automatically arranges blocks that lack them.
 
-Use **Section** to browse **Basic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. Basic holds the placement starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled. Use **Find** above the canvas to locate an instance already placed in the diagram.
+Use **Section** to browse **Basic**, **Logic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. The Basic and Logic sections contain starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled. Use **Find** above the canvas to locate an instance already placed in the diagram.
 
 Place a starter to create a fresh definition. Place a document definition to reuse its existing parameters, source, or subsystem graph. Use **Section** beside a definition to assign it to an existing section or type a new one, even when the definition has no instances. Section names are one line and up to 48 characters after trimming. A blank section or **Document definitions** clears the assignment. The optional `library_section` field survives a Python round trip. Changing it takes one Undo step, and leaves the retained Scope and pinned signals in place.
 
@@ -192,6 +192,14 @@ The keys in `root` are exact root instance IDs. In `subsystems`, each outer key 
 The editor rebuilds wire routes from the connections, block positions, rendered ports, and viewport. At the same viewing geometry, the routes reopen in the same shape. Changes in viewport size or port placement can change the bends while wires follow their named endpoints. A placement records its nondefault sides in `appearance.port_sides`, using separate `inputs` and `outputs` maps keyed by exact port name. The editor ignores unknown sides and missing port names. Copying or grouping a block preserves its side choices.
 
 Python preserves layout metadata through [model file edits](python-client.md#author-a-model). The [HTTP API](http-api.md#create-a-run) can return it with the uploaded model. The typed Rust `Document` reads and writes the executable fields, which also drive [native export](standalone-export.md).
+
+## Switch between two signals
+
+Open **Logic** in the Block library for **Comparison**, **AND**, **OR**, **NOT** and **Switch**. Comparison reads `a` and `b` and emits 0 or 1. Set the definition relation or the instance override in the draft inspector. **Use default** clears the override. The diagram shows the effective operator, and the run inspector shows it read-only.
+
+To switch between two values at a threshold, wire a **Step** to Comparison's `a` and a **Constant** of 1 to its `b`. Keep the default `a ≥ b` relation. Set the Step's time to 0.5 s with values 0 before and 1 after. Wire Comparison `y` to Switch `control`, and connect constants −3 and 7 to `off` and `on`. Wire Switch `y` to Scope. With a 0.25 s fixed step, the first four accepted readings are −3, −3, 7 and 7 at 0, 0.25, 0.5 and 0.75 s.
+
+Switch always requires both data inputs. A Boolean input must be 0 or 1. Use Comparison to turn a continuous value into a decision before wiring it to a Boolean port. [Logic and comparison rules](design.md#starter-block-declarations)
 
 ## Author an equation block
 

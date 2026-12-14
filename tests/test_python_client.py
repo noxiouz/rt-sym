@@ -87,12 +87,17 @@ class TestBlockLibrary(unittest.TestCase):
         diagram = Diagram()
         self.assertIsInstance(diagram.library, BlockLibrary)
         self.assertEqual(diagram.library.sections(),
-                         ("Basic", "Electrical", "Hydraulics", "Servers", "Document definitions"))
+                         ("Basic", "Logic", "Electrical", "Hydraulics", "Servers", "Document definitions"))
         self.assertEqual(diagram.library.entries(section="hydraulics"), ())
         self.assertEqual(diagram.library.entries(kind="definition"), ())
         catalog = json.loads(resources.files("rt_sym").joinpath("block_library.json").read_text(encoding="utf-8"))
-        entries = diagram.library.entries(section=" BASIC ", kind="starter")
-        self.assertEqual(len(entries), 15)
+        self.assertEqual(len(diagram.library.entries(section=" BASIC ", kind="starter")), 15)
+        self.assertEqual(
+            [entry.id for entry in diagram.library.entries(section=" logic ", kind="starter")],
+            ["logic_and", "logic_or", "logic_not", "comparison", "switch"],
+        )
+        entries = diagram.library.entries(kind="starter")
+        self.assertEqual(len(entries), 20)
         self.assertEqual([entry.id for entry in entries], [entry["id"] for entry in catalog["starters"]])
         for row, entry in zip(catalog["starters"], entries):
             self.assertIsInstance(entry, LibraryEntry)

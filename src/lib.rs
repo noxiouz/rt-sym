@@ -5,6 +5,7 @@ mod delay;
 pub mod diagram;
 mod equation_functions;
 pub mod equations;
+mod logic;
 mod pid;
 mod project_variables;
 pub mod run;

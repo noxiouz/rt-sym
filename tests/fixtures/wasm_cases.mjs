@@ -14,6 +14,8 @@ export const cases = {
   subsystem_parameters: unequalSteps,
   equation_functions: [[1, 0.5]],
   equation_function_rollback: [[1, 1], [1, 0.25]],
+  logic_switch: [[1, .25], [1, .25], [1, .25]],
+  logic_switch_rollback: [[1, .25], [1, .125]],
 };
 
 function status(error) {

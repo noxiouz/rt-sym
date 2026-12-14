@@ -1,6 +1,7 @@
 {
   "sections": [
     "Basic",
+    "Logic",
     "Electrical",
     "Hydraulics",
     "Servers",
@@ -322,6 +323,98 @@
         "option": "channels",
         "side": "inputs",
         "prefix": "in"
+      }
+    },
+    {
+      "id": "logic_and",
+      "label": "AND",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "logic_and",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "logic_or",
+      "label": "OR",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "logic_or",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "logic_not",
+      "label": "NOT",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "logic_not",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "comparison",
+      "label": "Comparison",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "comparison",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "relation": 4
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "switch",
+      "label": "Switch",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "switch",
+        "inputs": [
+          "control",
+          "off",
+          "on"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {},
+        "initial_state": {}
       }
     }
   ]

@@ -102,6 +102,11 @@ An executable version-1 built-in definition names one of the operations below. E
 | `gain` | `u` | `gain` | None | `gain * u` |
 | `saturation` | `u` | `lower`, `upper` | None | Limit `u` to the closed interval `[lower, upper]` |
 | `dead_zone` | `u` | `lower`, `upper` | None | `u - lower` below `lower`, zero inside the closed interval, and `u - upper` above `upper` |
+| `logic_and` | `a`, `b` | None | None | 1 when both inputs are true and 0 otherwise |
+| `logic_or` | `a`, `b` | None | None | 1 when either input is true and 0 otherwise |
+| `logic_not` | `u` | None | None | 1 when the input is false and 0 otherwise |
+| `comparison` | `a`, `b` | `relation` | None | 1 when the relation holds and 0 otherwise |
+| `switch` | `control`, `off`, `on` | None | None | `off` for false and `on` for true |
 | `integrator` | `u` | None | `x` | Current state `x`, with state derivative `x' = u` |
 | `differentiator` | `u` | None | None | Backward difference over accepted samples |
 | `transport_delay` | `u` | `delay`, `initial` | None | Interpolate accepted inputs at model time `t - delay` |
@@ -117,6 +122,10 @@ The signed sum, gain, saturation, dead zone, and differentiator declare their cu
 The Saturation and Dead Zone starters supply `lower = -1` and `upper = 1`. Their executable defaults and each instance's effective limits must be finite with `lower <= upper`. Each paused edit checks the resulting pair against the instance's current effective limits before updating the live observation. [Saturation block](../tasks/0028-saturation-block.md)
 
 Equal limits `c` give the constant output `c` for Saturation and the shifted signal `u - c` for Dead Zone, with zero at `u = c`. A Dead Zone subtraction that produces a non-finite output rejects the candidate evaluation. [Dead Zone block](../tasks/0029-dead-zone-block.md)
+
+AND, OR, NOT and Switch accept 0 or 1 on Boolean ports. Either signed zero is false. AND and OR check both operands, and Switch requires and evaluates both scalar data arms. These blocks and Comparison depend on all their inputs at the current time. A failed evaluation keeps the prior accepted boundary. Disabled zero supplies zero without evaluating the block, and NOT supports the usual scalar bypass.
+
+Comparison uses exact binary64 comparisons. Codes 0 through 5 for `relation` mean `<`, `<=`, `==`, `!=`, `>=` and `>` respectively. The default is 4. Compilation validates both the default and effective relation, including for disabled placements. An active Comparison's relation is fixed for the run even when supplied by a project variable or exposed subsystem parameter. Native and WebAssembly exports use the same scalar rules and report numerical failures through the existing ABI. [Logic and Switch](../tasks/0069-logic-switch-blocks.md)
 
 ### Sine generator
 

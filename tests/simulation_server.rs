@@ -365,6 +365,89 @@ fn equation_functions_match_all_solvers_and_reject_paused_edits_atomically() {
 }
 
 #[test]
+fn switch_trace_matches_all_server_solvers_and_comparison_relation_is_fixed() {
+    let server = Server::launch();
+    let model: Value = serde_json::from_str(include_str!("fixtures/logic_switch.json")).unwrap();
+    for solver in ["euler", "rk4", "dopri5"] {
+        let mut request = json!({"model":model,"step_size":0.25,"solver":solver});
+        if solver == "dopri5" {
+            request["adaptive"] = json!({"min_step":0.25,"max_step":0.25});
+        }
+        let run = server.create_request(request);
+        let edit = json!({"instance":["Compare"],"member":"relation","value":5,"generation":0});
+        let failure = server.control(&run, "parameter", Some(edit), 422);
+        assert!(failure["error"]
+            .as_str()
+            .unwrap()
+            .contains("fixed for this run"));
+        server.control(&run, "start", Some(json!({"steps":3})), 202);
+        let last = server.wait_snapshot(&run, |snapshot| snapshot["mode"] == "paused");
+        assert_eq!(last["sample_count"], 4);
+        let page = server.read(&run, "samples");
+        for (row, (time, value)) in page["samples"].as_array().unwrap().iter().zip([
+            (0.0, -3.0),
+            (0.25, -3.0),
+            (0.5, 7.0),
+            (0.75, 7.0),
+        ]) {
+            assert_eq!(row["time"], time);
+            assert_eq!(signal(row, "Choose"), value);
+        }
+    }
+}
+
+#[test]
+fn direct_project_and_exposed_comparison_binding_values_are_frozen_at_compile_time() {
+    let server = Server::launch();
+    let mut model: Value =
+        serde_json::from_str(include_str!("fixtures/logic_switch.json")).unwrap();
+    model["version"] = json!(2);
+    model["required_features"] = json!(["project_variables"]);
+    model["project_variables"] = json!({"Mode / Ω":0});
+    model["root"]["instances"]["Compare"]["parameter_refs"] = json!({"relation":"Mode / Ω"});
+    let run = server.create(model.clone(), 0.25);
+    let prior = server.read(&run, "snapshot");
+    assert_eq!(signal(&prior, "Compare"), 1.0);
+    let failure = server.control(
+        &run,
+        "project-variable",
+        Some(json!({"name":"Mode / Ω","value":4,"generation":0})),
+        422,
+    );
+    assert!(failure["error"]
+        .as_str()
+        .unwrap()
+        .contains("compile-fixed parameter"));
+    assert_eq!(server.read(&run, "snapshot"), prior);
+
+    model.as_object_mut().unwrap().remove("project_variables");
+    model["required_features"] = json!(["subsystem_parameters"]);
+    model["definitions"]["bounded comparator"] = json!({
+        "kind":"subsystem","inputs":["a","b"],"outputs":["y"],
+        "parameters":{"mode":0},"initial_state":{},
+        "graph":{"instances":{"inner / β":{"definition":"comparison","parameters":{},"initial_state":{}}},"connections":[]},
+        "bindings":{"inputs":{"a":[{"instance":"inner / β","port":"a"}],"b":[{"instance":"inner / β","port":"b"}]},
+            "outputs":{"y":{"instance":"inner / β","port":"y"}},
+            "parameters":{"mode":[{"instance":"inner / β","member":"relation"}]}}
+    });
+    model["root"]["instances"]["Compare"] =
+        json!({"definition":"bounded comparator","parameters":{},"initial_state":{}});
+    let run = server.create(model, 0.25);
+    let prior = server.read(&run, "snapshot");
+    let failure = server.control(
+        &run,
+        "parameter",
+        Some(json!({"instance":["Compare"],"member":"mode","value":4,"generation":0})),
+        422,
+    );
+    assert!(failure["error"]
+        .as_str()
+        .unwrap()
+        .contains("compile-fixed parameter"));
+    assert_eq!(server.read(&run, "snapshot"), prior);
+}
+
+#[test]
 fn function_error_at_a_fixed_trial_or_endpoint_keeps_the_last_simulation_sample() {
     let server = Server::launch();
     let model: Value =

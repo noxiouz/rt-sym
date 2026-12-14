@@ -2,6 +2,7 @@ import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
+  comparisonRelation, comparisonRelations, isComparison,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, defaultPortEdge, portEdge, portEdges, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
@@ -370,6 +371,7 @@ function modifyProjectVariables(name, value, adding) {
   else delete draft.project_variables;
   recordDraftEdit(before, value === undefined ? "delete project variable" : adding ? "add project variable" : "edit project variable",
     { topologyChanged: false });
+  updateComparisonCards();
   renderInspector();
 }
 
@@ -2950,6 +2952,10 @@ const blockMarks = new Map([
   ["gain", { path: "M4 4L20 11 4 18Z" }],
   ["saturation", { path: "M2 18H7L17 4H22" }],
   ["dead_zone", { path: "M2 18L8 11H16L22 4" }],
+  ["logic_and", { text: "∧", label: "AND" }],
+  ["logic_or", { text: "∨", label: "OR" }],
+  ["logic_not", { text: "¬", label: "NOT" }],
+  ["switch", { path: "M2 5H7M2 17H7M9 5a1 1 0 1 0-2 0a1 1 0 1 0 2 0M9 17a1 1 0 1 0-2 0a1 1 0 1 0 2 0M9 7L18 11H23", label: "Switch" }],
   ["pid", { path: "M2 19H22M2 19V3M5 16H7C9 16 9 5 12 5C14 5 14 14 17 13C18 12 19 11 22 11" }],
   ["mux", { path: "M2 4H7L14 11H22M2 11H14M2 18H7L14 11" }],
   ["demux", { path: "M2 11H10L17 4H22M10 11H22M10 11L17 18H22" }],
@@ -2975,9 +2981,12 @@ const equipmentStateMarks = {
   Stale: "M20 13.5V17.5L23 19M16.5 17.5a3.5 3.5 0 1 1 7 0a3.5 3.5 0 1 1-7 0",
 };
 
-function blockIcon(definition, compact = false) {
+function blockIcon(definition, compact = false, relation) {
   const symbol = compact ? equipmentSymbol(definition) : "";
-  const mark = equipmentMarks[symbol] || (definition.kind === "built_in" && blockMarks.get(definition.operation))
+  const comparison = !symbol && isComparison(definition);
+  const mark = equipmentMarks[symbol] || (comparison
+    ? { text: relation ?? comparisonRelation(definition.parameters.relation)?.[0] ?? "?" }
+    : definition.kind === "built_in" && blockMarks.get(definition.operation))
     || (compact ? { path: "M3 5H21V17H3ZM8 11H16" } : null);
   if (!mark) return null;
   const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
@@ -2993,6 +3002,7 @@ function blockIcon(definition, compact = false) {
   else {
     const text = svg("text", { x: 12, y: 15, class: mark.compact ? "compact" : "" });
     text.textContent = mark.text;
+    if (comparison) text.classList.add("comparison-glyph");
     icon.append(text);
   }
   if (symbol) {
@@ -3002,17 +3012,36 @@ function blockIcon(definition, compact = false) {
   return icon;
 }
 
-function blockType(definition, id) {
+const comparisonExpression = (symbol) => symbol === "?" ? "Comparison · invalid relation" : `Comparison · a ${symbol} b`;
+
+function blockType(definition, id, relation) {
   const width = routingWidth(definition);
   const starter = width && starterCatalog.starters.find(entry => entry.id === definition.operation);
-  const label = definition.kind === "built_in"
+  const label = relation ? comparisonExpression(relation) : definition.kind === "built_in"
     ? (width ? `${starter?.label ?? definition.operation} · ${width} ${width === 1 ? "lane" : "lanes"}`
-      : definition.operation.replaceAll("_", " ")) : `${definition.kind} · ${id}`;
+      : blockMarks.get(definition.operation)?.label ?? definition.operation.replaceAll("_", " ")) : `${definition.kind} · ${id}`;
   const row = element("p", undefined, "block-type");
-  const icon = blockIcon(definition);
+  const icon = blockIcon(definition, false, relation);
   if (icon) row.append(icon);
-  row.append(element("span", label));
+  row.append(element("span", label, relation ? "comparison-expression" : undefined));
   return row;
+}
+
+function comparisonReading(path) {
+  const confirmed = run?.parameterReadings.get(observationKey(path, "relation"));
+  return confirmed ?? draftParameterReading(draft, path, "relation");
+}
+
+function updateComparisonCards() {
+  for (const block of byId("blocks").querySelectorAll("[data-comparison]")) {
+    const value = comparisonReading([...scope, block.dataset.instance])?.value;
+    const symbol = comparisonRelation(value)?.[0] ?? "?";
+    if (block.dataset.comparison === symbol) continue;
+    block.dataset.comparison = symbol;
+    for (const glyph of block.querySelectorAll(".comparison-glyph")) glyph.textContent = symbol;
+    const expression = block.querySelector(".comparison-expression");
+    if (expression) expression.textContent = comparisonExpression(symbol);
+  }
 }
 
 function bindingAvailable(definitionId, binding) {
@@ -3143,7 +3172,7 @@ function showBlockAppearance(block, id, instance, definition, status = equipment
     const symbol = equipmentSymbol(definition);
     const icon = name.querySelector(".block-icon");
     if (!icon || (icon.dataset.equipmentSymbol ?? "") !== symbol) {
-      const replacement = blockIcon(definition, true);
+      const replacement = blockIcon(definition, true, block.dataset.comparison);
       if (icon) icon.replaceWith(replacement);
       else name.prepend(replacement);
     }
@@ -3157,6 +3186,11 @@ function blockElement(id, instance, position, preview) {
   const definition = preview?.definition ?? draft.definitions[instance.definition];
   const block = element("article", undefined, "block");
   block.dataset.instance = id;
+  if (isComparison(definition)) {
+    const value = preview ? (effectiveParameters(instance, draft.project_variables ?? {}).relation ?? definition.parameters.relation)
+      : comparisonReading([...scope, id])?.value;
+    block.dataset.comparison = comparisonRelation(value)?.[0] ?? "?";
+  }
   const disabled = !preview && blockDisabled([...scope, id]);
   if (disabled) block.dataset.disabled = disabledLabel(disabled);
   if (position) moveBlock(block, position);
@@ -3221,7 +3255,7 @@ function blockElement(id, instance, position, preview) {
     block.append(top);
   }
   block.append(header);
-  if (!compact) block.append(blockType(definition, instance.definition));
+  if (!compact) block.append(blockType(definition, instance.definition, block.dataset.comparison));
   block.append(ports);
   if (bottom.childElementCount) block.append(bottom);
   if (preview) showBlockAppearance(block, id, instance, definition, equipmentSymbol(definition) ? "Unknown" : "");
@@ -3651,6 +3685,7 @@ function variableBindings(path, instance, definition) {
     const before = beforeDraftEdit();
     setParameterReference(instance, member, name, variables);
     recordDraftEdit(before, name === undefined ? "detach project variable" : "bind project variable", { topologyChanged: false });
+    updateComparisonCards();
     renderInspector();
     byId(panel.id).open = true;
     byId("bind-parameter-member").value = member;
@@ -3719,6 +3754,13 @@ function showObservedParameter(path, member, record, units) {
 
 function updateBoundParameters() {
   if (!run) return;
+  if (run.parameterReadings.size) updateComparisonCards();
+  const comparison = byId("runtime-comparison-relation");
+  if (comparison) {
+    const path = [...scope, singleSelection()];
+    const text = comparisonCaption(comparisonReading(path)?.value);
+    if (comparison.textContent !== text) comparison.textContent = text;
+  }
   for (const field of inspector.querySelectorAll("[data-parameter-observation]")) {
     const record = run.parameterReadings.get(field.dataset.parameterObservation);
     if (!record) continue;
@@ -3744,6 +3786,62 @@ function updateBoundParameters() {
       status.hidden = !text;
     }
   }
+}
+
+function comparisonCaption(code) {
+  const relation = comparisonRelation(code);
+  return relation ? `${relation[0]} · ${relation[1]}` : "Invalid relation";
+}
+
+function comparisonFields(path, instance, definition) {
+  const reading = comparisonReading(path);
+  const defaults = definition.parameters;
+  if (run) {
+    const label = element("label", "Relation", "inspect-value");
+    const output = element("output", comparisonCaption(reading?.value));
+    output.id = "runtime-comparison-relation";
+    label.append(output);
+    inspector.append(label, element("p", "The comparison relation is fixed for this run."));
+    if (reading?.owner) labelBoundField(output, reading.owner);
+    return;
+  }
+  const addChoice = (caption, id, table, optional, owner) => {
+    const label = element("label", caption, "inspect-value comparison-choice");
+    const select = element("select");
+    select.id = id;
+    const value = owner ? reading.value : table.relation;
+    const option = (caption, value) => {
+      const item = element("option", caption);
+      item.value = value;
+      select.append(item);
+    };
+    if (optional && !owner) option(`Use default (${comparisonRelation(defaults.relation)?.[0] ?? "?"})`, "");
+    for (const [code] of comparisonRelations.entries()) option(comparisonCaption(code), code);
+    if ((!optional || owner || value !== undefined) && !comparisonRelation(value)) {
+      option("Invalid relation", "invalid");
+      select.lastElementChild.disabled = true;
+    }
+    select.value = comparisonRelation(value) ? String(value) : value === undefined && optional && !owner ? "" : "invalid";
+    select.disabled = Boolean(owner);
+    select.addEventListener("change", () => {
+      if (!canEdit() || owner) return;
+      const next = select.value === "" ? undefined : Number(select.value);
+      if ((next !== undefined && !comparisonRelation(next)) || next === table.relation) return;
+      const before = beforeDraftEdit();
+      if (next === undefined) delete table.relation;
+      else table.relation = next;
+      recordDraftEdit(before, optional ? "edit instance relation" : "edit default relation", { topologyChanged: false });
+      updateComparisonCards();
+      renderInspector();
+      byId(id).focus({ preventScroll: true });
+      message("Updated the comparison relation.");
+    });
+    label.append(select);
+    inspector.append(label);
+    if (owner) labelBoundField(select, owner);
+  };
+  addChoice("Instance relation", "instance-comparison-relation", instance.parameters, true, reading?.owner);
+  addChoice("Definition relation", "default-comparison-relation", defaults, false, null);
 }
 
 function driver(path, id, port) {
@@ -4193,6 +4291,10 @@ function renderInspector() {
   }
   if (sampled) {
     showSampledSignalSummary(path, instance, definition);
+    return;
+  }
+  if (isComparison(definition)) {
+    comparisonFields(path, instance, definition);
     return;
   }
   const parameters = transfer

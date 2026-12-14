@@ -183,6 +183,35 @@ fn native_equation_functions_match_compiled_outputs_and_retry_after_failure() {
     }
 }
 
+#[test]
+fn native_switch_preserves_the_boundary_after_an_invalid_control() {
+    let model = include_str!("fixtures/logic_switch_rollback.json");
+    for solver in ["euler", "rk4"] {
+        let root = Scratch::new();
+        let library =
+            export_native(&Document::from_json(model).unwrap(), root.0.join("export")).unwrap();
+        let transcript = run_moved_artifact(
+            &root.0,
+            &library,
+            "tests/fixtures/native_wasm_host.c",
+            &[solver, "1:0.25", "1:0.125"],
+        );
+        let reports: Vec<Value> = transcript
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(reports.len(), 3);
+        assert_eq!(reports[0]["status"], 0);
+        assert_eq!(reports[0]["time"], 0.0);
+        let mut expected_failure = reports[0].clone();
+        expected_failure["status"] = json!(3);
+        assert_eq!(reports[1], expected_failure);
+        assert_eq!(reports[2]["status"], 0);
+        assert_eq!(reports[2]["time"], 0.125);
+        assert!((reports[2]["state"][0][2].as_f64().unwrap() + 0.375).abs() < 1e-12);
+    }
+}
+
 fn dc_motor_check<S: Stepper>(solver_name: &str, solver: S) {
     let document = Document::from_json(include_str!("../examples/dc_motor.json")).unwrap();
     let root = Scratch::new();
@@ -1337,6 +1366,14 @@ fn wasm_target_matches_moved_native_and_node_hosts() {
         (
             "equation_function_rollback",
             Document::from_json(include_str!("fixtures/equation_function_rollback.json")).unwrap(),
+        ),
+        (
+            "logic_switch",
+            Document::from_json(include_str!("fixtures/logic_switch.json")).unwrap(),
+        ),
+        (
+            "logic_switch_rollback",
+            Document::from_json(include_str!("fixtures/logic_switch_rollback.json")).unwrap(),
         ),
     ];
     let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());

@@ -17,6 +17,18 @@ export const endpointKey = ({ instance, port }) => JSON.stringify([instance, por
 export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
 
+export const comparisonRelations = [
+  ["<", "Less than"], ["≤", "Less than or equal to"], ["=", "Equal to"],
+  ["≠", "Not equal to"], ["≥", "Greater than or equal to"], [">", "Greater than"],
+];
+
+export const isComparison = (definition) =>
+  definition?.kind === "built_in" && definition.operation === "comparison";
+
+export function comparisonRelation(code) {
+  return Number.isInteger(code) ? comparisonRelations[code] : undefined;
+}
+
 function* savedGraphs(document) {
   yield [null, document.root];
   for (const [key, definition] of Object.entries(document.definitions ?? {})) {

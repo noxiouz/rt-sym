@@ -228,6 +228,9 @@ fn generate(diagram: &CompiledDiagram) -> String {
     source.push_str("\n#[allow(dead_code)]\nmod equation_functions {\n");
     source.push_str(include_str!("../equation_functions.rs"));
     source.push_str("}\n");
+    source.push_str("\n#[allow(dead_code)]\nmod logic {\n");
+    source.push_str(include_str!("../logic.rs"));
+    source.push_str("}\n");
     for (name, values) in [
         ("INITIAL_STATE", diagram.initial_state.as_slice()),
         ("PARAMETERS", diagram.parameters.as_slice()),
@@ -410,6 +413,18 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
                 "    {destination} = {{ let input = endpoint.signals[{input}]; finite(input - input.clamp(PARAMETERS[{lower}], PARAMETERS[{upper}]))? }};"
             )
             .unwrap();
+        }
+        NumericOp::LogicBinary { gate, a, b } => {
+            writeln!(source, "    {destination} = logic::BinaryGate::{gate:?}.evaluate(endpoint.signals[{a}], endpoint.signals[{b}]).map_err(|_| NUMERICAL_ERROR)?;").unwrap();
+        }
+        NumericOp::LogicNot(input) => {
+            writeln!(source, "    {destination} = logic::not(endpoint.signals[{input}]).map_err(|_| NUMERICAL_ERROR)?;").unwrap();
+        }
+        NumericOp::Comparison { relation, a, b } => {
+            writeln!(source, "    {destination} = logic::Relation::{relation:?}.evaluate(endpoint.signals[{a}], endpoint.signals[{b}]);").unwrap();
+        }
+        NumericOp::Switch { control, off, on } => {
+            writeln!(source, "    {destination} = logic::select(endpoint.signals[{control}], endpoint.signals[{off}], endpoint.signals[{on}]).map_err(|_| NUMERICAL_ERROR)?;").unwrap();
         }
         NumericOp::Sum(terms) => {
             source.push_str("    let mut sum = 0.0_f64;\n");

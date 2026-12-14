@@ -9,6 +9,7 @@ use crate::blocks::{finite_result, BlockError, Operation};
 use crate::delay::{DelayHistory, Sample, SamplePhase};
 use crate::equation_functions::Function;
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
+use crate::logic::{self, BinaryGate, Relation};
 use crate::pid;
 use crate::sampled_signal::{self, Table};
 use crate::sine;
@@ -100,6 +101,22 @@ pub(super) enum NumericOp {
         input: usize,
         lower: usize,
         upper: usize,
+    },
+    LogicBinary {
+        gate: BinaryGate,
+        a: usize,
+        b: usize,
+    },
+    LogicNot(usize),
+    Comparison {
+        relation: Relation,
+        a: usize,
+        b: usize,
+    },
+    Switch {
+        control: usize,
+        off: usize,
+        on: usize,
     },
     Sum(Box<[(usize, usize)]>),
     Linear(Box<[(f64, Value)]>),
@@ -206,6 +223,22 @@ impl Plan {
                         input: output.inputs["u"],
                         lower: parameter_slots["lower"],
                         upper: parameter_slots["upper"],
+                    },
+                    Operation::LogicBinary(gate) => NumericOp::LogicBinary {
+                        gate,
+                        a: output.inputs["a"],
+                        b: output.inputs["b"],
+                    },
+                    Operation::LogicNot => NumericOp::LogicNot(output.inputs["u"]),
+                    Operation::Comparison => NumericOp::Comparison {
+                        relation: block.comparison_relation(),
+                        a: output.inputs["a"],
+                        b: output.inputs["b"],
+                    },
+                    Operation::Switch => NumericOp::Switch {
+                        control: output.inputs["control"],
+                        off: output.inputs["off"],
+                        on: output.inputs["on"],
                     },
                     Operation::Integrator => NumericOp::Read(Value::State(leaf.states["x"])),
                     Operation::Differentiator => {
@@ -588,6 +621,20 @@ impl Assignment {
                 let input = frame.signals[*input];
                 finite_result(input - input.clamp(parameters[*lower], parameters[*upper]))
             }
+            NumericOp::LogicBinary { gate, a, b } => gate
+                .evaluate(frame.signals[*a], frame.signals[*b])
+                .map_err(|error| BlockError::new(error.to_string())),
+            NumericOp::LogicNot(input) => logic::not(frame.signals[*input])
+                .map_err(|error| BlockError::new(error.to_string())),
+            NumericOp::Comparison { relation, a, b } => {
+                Ok(relation.evaluate(frame.signals[*a], frame.signals[*b]))
+            }
+            NumericOp::Switch { control, off, on } => logic::select(
+                frame.signals[*control],
+                frame.signals[*off],
+                frame.signals[*on],
+            )
+            .map_err(|error| BlockError::new(error.to_string())),
             NumericOp::Sum(terms) => {
                 let mut sum = 0.0;
                 for &(parameter, input) in terms {

@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "definitions": {
+    "step": {
+      "kind": "built_in",
+      "operation": "step",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "time": 0,
+        "before": 0,
+        "after": 1
+      },
+      "initial_state": {}
+    },
+    "constant": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 1
+      },
+      "initial_state": {}
+    },
+    "comparison": {
+      "kind": "built_in",
+      "operation": "comparison",
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "relation": 4
+      },
+      "initial_state": {}
+    },
+    "switch": {
+      "kind": "built_in",
+      "operation": "switch",
+      "inputs": [
+        "control",
+        "off",
+        "on"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "scope": {
+      "kind": "built_in",
+      "operation": "scope",
+      "inputs": [
+        "in1",
+        "in2"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {}
+    }
+  },
+  "root": {
+    "instances": {
+      "Step": {
+        "definition": "step",
+        "parameters": {
+          "time": 0.5
+        },
+        "initial_state": {}
+      },
+      "Threshold": {
+        "definition": "constant",
+        "parameters": {
+          "value": 1
+        },
+        "initial_state": {}
+      },
+      "Below": {
+        "definition": "constant",
+        "parameters": {
+          "value": -3
+        },
+        "initial_state": {}
+      },
+      "Above": {
+        "definition": "constant",
+        "parameters": {
+          "value": 7
+        },
+        "initial_state": {}
+      },
+      "Compare": {
+        "definition": "comparison",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Choose": {
+        "definition": "switch",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Scope": {
+        "definition": "scope",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "Step",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Compare",
+          "port": "a"
+        }
+      },
+      {
+        "source": {
+          "instance": "Threshold",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Compare",
+          "port": "b"
+        }
+      },
+      {
+        "source": {
+          "instance": "Compare",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Choose",
+          "port": "control"
+        }
+      },
+      {
+        "source": {
+          "instance": "Below",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Choose",
+          "port": "off"
+        }
+      },
+      {
+        "source": {
+          "instance": "Above",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Choose",
+          "port": "on"
+        }
+      },
+      {
+        "source": {
+          "instance": "Choose",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Scope",
+          "port": "in1"
+        }
+      }
+    ]
+  },
+  "layout": {
+    "root": {
+      "Step": {
+        "x": 36,
+        "y": 31
+      },
+      "Threshold": {
+        "x": 36,
+        "y": 146
+      },
+      "Below": {
+        "x": 305,
+        "y": 161
+      },
+      "Above": {
+        "x": 305,
+        "y": 278
+      },
+      "Compare": {
+        "x": 305,
+        "y": 29
+      },
+      "Choose": {
+        "x": 594,
+        "y": 130
+      },
+      "Scope": {
+        "x": 873,
+        "y": 137
+      }
+    },
+    "subsystems": {}
+  }
+}
