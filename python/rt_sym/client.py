@@ -71,6 +71,7 @@ class Snapshot:
     states: Mapping[QualifiedName, float]
     signals: Mapping[QualifiedName, float]
     solver: str = "euler"
+    frozen_paths: tuple[tuple[str, ...], ...] = ()
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -90,6 +91,7 @@ class Snapshot:
             states=_named_values(payload["state"]),
             signals=_named_values(payload["signals"]),
             solver=payload.get("solver", "euler"),
+            frozen_paths=tuple(tuple(path) for path in payload.get("frozen_paths", ())),
         )
 
 
@@ -330,6 +332,12 @@ class Controller(Observer):
     def edit_parameter(self, path: Path, member: str, value: float) -> Snapshot:
         return self._control(
             "parameter", {"instance": _segments(path), "member": member, "value": value}
+        )
+
+    def set_frozen(self, path: Path, frozen: bool, *, generation: int) -> Snapshot:
+        """Freeze or release one placed block at the current accepted boundary."""
+        return self._control(
+            "freeze", {"instance": _segments(path), "frozen": frozen, "generation": generation}
         )
 
     def restart(self) -> Snapshot:

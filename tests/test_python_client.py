@@ -403,6 +403,24 @@ class TestSavedDefinitionImport(unittest.TestCase):
 
 
 class PythonClientTests(unittest.TestCase):
+    def test_freeze_is_controller_only_live_state_and_preserves_accepted_rows(self):
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(build_pilot(), 0.125, solver="rk4")
+            before = run.advance(2)
+            held = run.set_frozen("plant", True, generation=before.generation)
+            self.assertEqual(held.frozen_paths, (("plant",),))
+            self.assertEqual(held.time, before.time)
+            after = run.advance(2)
+            self.assertEqual(after.frozen_paths, held.frozen_paths)
+            self.assertEqual(after.state("plant", "q"), held.state("plant", "q"))
+            self.assertEqual(run.observer().snapshot().frozen_paths, held.frozen_paths)
+            self.assertEqual(run.observer().sample(after.sample_count - 1).signal("plant", "q"),
+                             held.signal("plant", "q"))
+            released = run.set_frozen(("plant",), False, generation=after.generation)
+            self.assertEqual(released.frozen_paths, ())
+            self.assertEqual(released.sample_count, after.sample_count)
+
     def test_sampled_signal_authoring_round_trips_numeric_indices_and_overrides(self):
         model = Diagram()
         model.add_sampled_signal("command", ((index - 3, index * -7) for index in range(13)), interpolation="hold")

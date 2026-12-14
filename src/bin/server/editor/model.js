@@ -584,6 +584,20 @@ export function prepareBranchInsertion(context, candidate) {
   return { id, instance, definition, definitionId, graph: next, targets, shape };
 }
 
+export function canFreezeDefinition(definitions, id) {
+  const pending = new Set([id]);
+  for (const key of pending) {
+    if (!owns(definitions, key)) continue;
+    const definition = definitions[key];
+    if (definition.kind === "subsystem") {
+      for (const { definition: child } of Object.values(definition.graph.instances)) pending.add(child);
+    } else if (definition.kind !== "built_in" || definition.operation !== "scope") {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function wouldRecurse(definitions, candidate, enclosingId) {
   if (enclosingId === null) return false;
   const seen = new Set();

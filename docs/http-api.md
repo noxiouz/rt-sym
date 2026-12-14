@@ -147,11 +147,12 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
 | `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller","proportional"],"member":"gain","value":3}`. The run must be paused. |
-| `POST /restart` | Controller | HTTP 200 with the new generation at time zero, using the current runtime parameters and configured initial state. A successful restart cancels any active budget and leaves the run paused. The request has no body. |
+| `POST /freeze` | Controller | HTTP 200 with the acknowledged observation. The body is `{"instance":["controller","integral"],"frozen":true,"generation":0}`. Use `false` to unfreeze. The command works during a batch or while paused. |
+| `POST /restart` | Controller | HTTP 200 with the new generation at time zero, using the current runtime parameters and configured initial state. A successful restart cancels any active budget, clears freezes, and leaves the run paused. The request has no body. |
 
 Each path segment inside `instance` is one exact instance identifier. A name such as `"axis.left"` stays in one segment. Parameter edits target a leaf instance.
 
-The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including time zero, `remaining_steps`, `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its run's solver.
+The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including time zero, `remaining_steps`, `frozen_paths` (exact instance path arrays for direct holds), `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its solver and the frozen paths at completion.
 
 Each step accepts one endpoint using the elapsed interval represented by its floating-point start and end times. RK4 evaluates trial rates at the start, twice at the midpoint, and at the endpoint. Trials leave sampled history untouched. A Step block supplies its after value for any trial at or after the switch time. The solver takes no extra steps at discontinuities.
 
@@ -169,6 +170,12 @@ curl -fsS "$base/v1/runs/$run_id/start" \
 curl -fsS "$base/v1/runs/$run_id/snapshot" \
   -H "Authorization: Bearer $observer"
 ```
+
+### Freeze a block
+
+Choose an exact executable instance or a subsystem containing executable blocks. Freezing a subsystem applies to every executable block inside that occurrence. The observation lists the subsystem once. The request must match the current trace generation. A stale generation returns HTTP 409. Unknown paths, Scope-only targets, overlapping ancestor or descendant holds, and a numerical error during thaw return HTTP 422. A repeat matching the current direct freeze state succeeds without changing the boundary.
+
+Freeze and unfreeze leave the batch budget, generation, and accepted samples intact. Unfreezing resumes each leaf's local clock and computes live outputs from the current inputs without recording a sample. If this evaluation fails, the old freeze and readings stay in place. A paused parameter edit inside a held subtree returns HTTP 422. An edit elsewhere uses the usual paused parameter rules and can change active outputs while frozen outputs remain held.
 
 ### Track a batch
 

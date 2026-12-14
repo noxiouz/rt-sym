@@ -97,6 +97,18 @@ label { font-size: .84rem; font-weight: 600; }
 .block-head .block-name { cursor: grab; border: 0; background: none; width: 100%; padding: 6px 7px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; touch-action: none; }
 .block-head .block-name:active { cursor: grabbing; }
 .run-mode .block-head .block-name { cursor: pointer; }
+.run-mode .block[data-frozen] { border-color: #36837a; }
+.run-mode .block[data-frozen] .block-head { position: relative; }
+.run-mode .block[data-frozen] .block-name { padding-right: 20px; }
+.run-mode .compact-diagram .block[data-frozen] .block-name { padding-right: 0; }
+.run-mode .block[data-frozen] .block-head::after {
+  position: absolute; content: ""; top: 7px; right: 8px; width: 8px; height: 9px;
+  border-inline: 2px solid #176b61; pointer-events: none;
+}
+.run-mode .compact-diagram .block[data-frozen] .block-head::after { right: -10px; }
+.freeze-actions { margin-block: 5px; }
+.freeze-actions p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.freeze-status:empty { display: none; }
 .block-head input { margin: 0 8px 0 0; accent-color: var(--accent); }
 .block-type { padding: 3px 7px; color: var(--muted); font-size: .71rem; display: flex; align-items: center; gap: 5px; }
 .block-type span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

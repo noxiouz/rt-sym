@@ -1,8 +1,9 @@
 //! Synchronous run controls and accepted signal traces.
 
 use crate::blocks::BlockError;
+use crate::diagram::freeze::{AllActive, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot, QualifiedName, SlotNames, Snapshot};
-use crate::solver::{advance_numeric, step_endpoint, Stepper};
+use crate::solver::{advance_clocked, advance_numeric, step_endpoint, Stepper};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub struct Run<S, T: ?Sized = Snapshot> {
     generation: u64,
     trace: Vec<TraceSample<T>>,
     record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
+    read_signal: fn(&T, &QualifiedName, usize) -> f64,
+    freeze: Option<Box<FreezeOverlay>>,
 }
 
 /// A run that records only physical output slots, with shared names for observation.
@@ -47,9 +50,13 @@ pub type CompactRun<S> = Run<S, Vec<f64>>;
 impl<S: Stepper> Run<S> {
     /// Start in running mode and accept the configured initial state at time zero.
     pub fn new(diagram: CompiledDiagram, stepper: S, step_size: f64) -> Result<Self, BlockError> {
-        Self::initialize(diagram, stepper, step_size, |diagram, snapshot| {
-            Arc::new(diagram.named_snapshot(snapshot))
-        })
+        Self::initialize(
+            diagram,
+            stepper,
+            step_size,
+            |diagram, snapshot| Arc::new(diagram.named_snapshot(snapshot)),
+            |snapshot, name, _| snapshot.signals[name],
+        )
     }
 }
 
@@ -60,9 +67,13 @@ impl<S: Stepper> CompactRun<S> {
         stepper: S,
         step_size: f64,
     ) -> Result<Self, BlockError> {
-        Self::initialize(diagram, stepper, step_size, |_, snapshot| {
-            Arc::new(snapshot.signals)
-        })
+        Self::initialize(
+            diagram,
+            stepper,
+            step_size,
+            |_, snapshot| Arc::new(snapshot.signals),
+            |signals, _, slot| signals[slot],
+        )
     }
 
     /// Shared names for the numeric state and output slots of this run.
@@ -77,6 +88,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         stepper: S,
         step_size: f64,
         record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
+        read_signal: fn(&T, &QualifiedName, usize) -> f64,
     ) -> Result<Self, BlockError> {
         step_endpoint(0.0, step_size)?;
         diagram.check_delay_step(step_size)?;
@@ -98,6 +110,8 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
             generation: 0,
             trace,
             record,
+            read_signal,
+            freeze: None,
         })
     }
 
@@ -154,18 +168,76 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         self.mode = RunMode::Running;
     }
 
+    /// Exact paths with their own freeze, excluding inherited holds.
+    pub fn frozen_paths(&self) -> &[Vec<String>] {
+        self.freeze.as_ref().map_or(&[], |overlay| overlay.paths())
+    }
+
+    /// Hold or release one executable subtree at the current accepted boundary.
+    /// This updates the live observation without recording a sample.
+    pub fn set_frozen(&mut self, path: &[String], frozen: bool) -> Result<(), BlockError> {
+        let leaves = self.diagram.freeze_target(path)?;
+        let mut directly_frozen = false;
+        for target in self.frozen_paths() {
+            if target == path {
+                directly_frozen = true;
+            } else if target.starts_with(path) || path.starts_with(target) {
+                return Err(BlockError::new(format!(
+                    "block {path:?} overlaps frozen instance {target:?}. Unfreeze that instance first"
+                )));
+            }
+        }
+        if directly_frozen == frozen {
+            return Ok(());
+        }
+        if !self.stepper.supports_block_clocks() {
+            return Err(BlockError::new(
+                "this stepper does not support frozen blocks",
+            ));
+        }
+        let mut candidate = self
+            .freeze
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| self.diagram.new_freeze_overlay());
+        candidate.set(path, &leaves, frozen, self.time);
+        if frozen {
+            self.diagram
+                .capture_held_outputs(&mut candidate, |name, slot| {
+                    (self.read_signal)(&self.live, name, slot)
+                });
+        }
+        let snapshot = self
+            .diagram
+            .refresh_freeze(self.time, &self.state, &candidate)?;
+        self.live = (self.record)(&self.diagram, snapshot);
+        self.freeze = candidate.has_effect().then(|| Box::new(candidate));
+        Ok(())
+    }
+
     /// Advance one accepted step and append its snapshot to the trace.
     pub fn step(&mut self) -> Result<&TraceSample<T>, BlockError> {
         if self.mode == RunMode::Paused {
             return Err(BlockError::new("cannot advance a paused run"));
         }
-        let (time, state, snapshot) = advance_numeric(
-            &mut self.diagram,
-            &self.stepper,
-            self.time,
-            &self.state,
-            self.step_size,
-        )?;
+        let (time, state, snapshot) = if let Some(overlay) = self.freeze.as_deref_mut() {
+            advance_clocked(
+                &mut self.diagram,
+                &self.stepper,
+                self.time,
+                &self.state,
+                self.step_size,
+                overlay,
+            )?
+        } else {
+            advance_numeric(
+                &mut self.diagram,
+                &self.stepper,
+                self.time,
+                &self.state,
+                self.step_size,
+            )?
+        };
         self.time = time;
         self.state = state;
         self.live = (self.record)(&self.diagram, snapshot);
@@ -185,9 +257,13 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         if self.mode != RunMode::Paused {
             return Err(BlockError::new("parameter edits require a paused run"));
         }
-        let snapshot = self
-            .diagram
-            .edit_parameter(parameter, value, self.time, &self.state)?;
+        let snapshot = if let Some(overlay) = self.freeze.as_deref() {
+            self.diagram
+                .edit_parameter(parameter, value, self.time, &self.state, overlay)?
+        } else {
+            self.diagram
+                .edit_parameter(parameter, value, self.time, &self.state, AllActive)?
+        };
         self.live = (self.record)(&self.diagram, snapshot);
         Ok(())
     }
@@ -204,6 +280,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         self.state = state;
         self.live = (self.record)(&self.diagram, snapshot);
         self.generation = generation;
+        self.freeze = None;
         self.trace.clear();
         self.trace.push(TraceSample {
             time: 0.0,

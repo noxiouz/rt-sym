@@ -1436,3 +1436,123 @@ mod unix_transport {
         assert_eq!(entry.ino(), inode);
     }
 }
+
+#[test]
+fn owner_freezes_during_a_batch_and_acknowledges_the_exact_accepted_boundary() {
+    let server = Server::launch();
+    let run = server.create_request(json!({
+        "model": integrator_model(), "solver": "rk4", "step_size": 0.25
+    }));
+    let freeze = |path, frozen, generation| {
+        json!({
+            "instance": [path], "frozen": frozen, "generation": generation
+        })
+    };
+    let hold = freeze("integral", true, 0);
+    let (status, _) = server.request(
+        "POST",
+        &format!("{}/freeze", run.path),
+        Some(&run.observer),
+        Some(hold.clone()),
+    );
+    assert_eq!(status, 403);
+    assert!(
+        server.control(&run, "freeze", Some(freeze("source", true, 0)), 422)["error"]
+            .as_str()
+            .unwrap()
+            .contains("no executable block")
+    );
+    assert!(
+        server.control(&run, "freeze", Some(freeze("integral", true, 1)), 409)["error"]
+            .as_str()
+            .unwrap()
+            .contains("generation changed")
+    );
+    for malformed in [
+        json!([["integral"], true, 0]),
+        json!({"instance":"integral","frozen":true,"generation":0}),
+        json!({"instance":["integral"],"frozen":1,"generation":0}),
+    ] {
+        server.control(&run, "freeze", Some(malformed), 422);
+    }
+
+    let started = server.control(&run, "start", Some(json!({"steps":10000})), 202);
+    let held = server.control(&run, "freeze", Some(hold), 200);
+    assert_eq!(held["mode"], "running");
+    assert_eq!(held["generation"], 0);
+    assert_eq!(held["frozen_paths"], json!([["integral"]]));
+    let count = held["sample_count"].as_u64().unwrap();
+    assert_eq!(held["remaining_steps"].as_u64().unwrap() + count, 10001);
+    let observed = server.read(&run, "snapshot");
+    assert_eq!(observed["frozen_paths"], held["frozen_paths"]);
+    let finished = server.wait_snapshot(&run, |snapshot| snapshot["mode"] == "paused");
+    assert_eq!(finished["sample_count"], 10001);
+    assert_eq!(signal(&finished, "integral"), signal(&held, "integral"));
+    let receipt = server.read(
+        &run,
+        &format!(
+            "batches/{}?run_scope={}",
+            started["batch_id"],
+            started["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(receipt["status"], "completed");
+    assert_eq!(receipt["endpoint"], finished);
+
+    let (status,page) = server.request("POST",&format!("{}/samples/query",run.path),Some(&run.observer),
+        Some(json!({"index":count-1,"limit":2,"generation":0,"signals":[{"instance":["integral"],"member":"y"}]})));
+    assert_eq!(status, 200);
+    assert_eq!(page["samples"][0]["time"], held["time"]);
+    assert_eq!(
+        signal(&page["samples"][0], "integral"),
+        signal(&held, "integral")
+    );
+    assert_eq!(
+        signal(&page["samples"][1], "integral"),
+        signal(&held, "integral")
+    );
+
+    assert_eq!(
+        server.control(&run, "freeze", Some(freeze("integral", true, 0)), 200),
+        finished
+    );
+    let thawed = server.control(&run, "freeze", Some(freeze("integral", false, 0)), 200);
+    assert_eq!(thawed["sample_count"], finished["sample_count"]);
+    assert_eq!(thawed["frozen_paths"], json!([]));
+    assert_eq!(finished["time"], thawed["time"]);
+    assert_eq!(
+        server.read(
+            &run,
+            &format!(
+                "batches/{}?run_scope={}",
+                started["batch_id"],
+                started["run_scope"].as_str().unwrap()
+            )
+        ),
+        receipt
+    );
+    server.control(
+        &run,
+        "freeze",
+        Some(freeze("source.with.dot", true, 0)),
+        200,
+    );
+    let rejected = server.control(
+        &run,
+        "parameter",
+        Some(json!({
+            "instance":["source.with.dot"],"member":"value","value":3
+        })),
+        422,
+    );
+    assert!(rejected["error"].as_str().unwrap().contains("unfreeze"));
+    let restarted = server.control(&run, "restart", None, 200);
+    assert_eq!(restarted["frozen_paths"], json!([]));
+    assert_eq!(restarted["generation"], 1);
+    server.control(
+        &run,
+        "freeze",
+        Some(freeze("source.with.dot", true, 0)),
+        409,
+    );
+}

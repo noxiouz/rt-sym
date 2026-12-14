@@ -56,8 +56,24 @@ pub(super) fn candidate<E>(
     mut evaluate: impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,
     invalid: impl Fn(Invalid) -> E,
 ) -> Result<Vec<f64>, E> {
-    let mut rates = |stage, time, trial: &[f64]| {
-        let result = evaluate(time, trial)?;
+    let midpoint = time + elapsed / 2.0;
+    let times = [time, midpoint, midpoint, endpoint];
+    candidate_with_widths(
+        state,
+        |stage, trial| evaluate(times[usize::from(stage) - 1], trial),
+        |_| elapsed,
+        invalid,
+    )
+}
+
+pub(super) fn candidate_with_widths<E>(
+    state: &[f64],
+    mut evaluate: impl FnMut(u8, &[f64]) -> Result<Vec<f64>, E>,
+    width: impl Fn(usize) -> f64,
+    invalid: impl Fn(Invalid) -> E,
+) -> Result<Vec<f64>, E> {
+    let mut rates = |stage, trial: &[f64]| {
+        let result = evaluate(stage, trial)?;
         if result.len() != state.len() {
             return Err(invalid(Invalid::RateCount {
                 stage,
@@ -70,9 +86,10 @@ pub(super) fn candidate<E>(
         }
         Ok(result)
     };
-    let prepare = |stage, width: f64, rates: &[f64], trial: &mut [f64]| {
+    let prepare = |stage, fraction: f64, rates: &[f64], trial: &mut [f64]| {
         for (slot, ((value, rate), target)) in state.iter().zip(rates).zip(trial).enumerate() {
-            let proposed = value + width * rate;
+            let elapsed = width(slot) * fraction;
+            let proposed = value + elapsed * rate;
             if !proposed.is_finite() {
                 return Err(invalid(Invalid::TrialState { stage, slot }));
             }
@@ -80,19 +97,17 @@ pub(super) fn candidate<E>(
         }
         Ok(())
     };
-    let half = elapsed / 2.0;
-    let midpoint = time + half;
-    let k1 = rates(1, time, state)?;
+    let k1 = rates(1, state)?;
     let mut trial = vec![0.0; state.len()];
-    prepare(2, half, &k1, &mut trial)?;
-    let k2 = rates(2, midpoint, &trial)?;
-    prepare(3, half, &k2, &mut trial)?;
-    let k3 = rates(3, midpoint, &trial)?;
-    prepare(4, elapsed, &k3, &mut trial)?;
-    let k4 = rates(4, endpoint, &trial)?;
+    prepare(2, 0.5, &k1, &mut trial)?;
+    let k2 = rates(2, &trial)?;
+    prepare(3, 0.5, &k2, &mut trial)?;
+    let k3 = rates(3, &trial)?;
+    prepare(4, 1.0, &k3, &mut trial)?;
+    let k4 = rates(4, &trial)?;
     for slot in 0..state.len() {
         let weighted = k1[slot] + 2.0 * k2[slot] + 2.0 * k3[slot] + k4[slot];
-        trial[slot] = state[slot] + elapsed * weighted / 6.0;
+        trial[slot] = state[slot] + width(slot) * weighted / 6.0;
         if !trial[slot].is_finite() {
             return Err(invalid(Invalid::Candidate { slot }));
         }

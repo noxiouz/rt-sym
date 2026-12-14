@@ -12,8 +12,10 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+pub(crate) mod freeze;
 mod plan;
-use plan::Plan;
+use freeze::{Activity, AllActive, ClockStep, FreezeOverlay};
+use plan::{Input, Plan};
 
 #[path = "standalone/export.rs"]
 pub mod standalone;
@@ -67,6 +69,8 @@ pub struct CompiledDiagram {
 
 #[derive(Debug)]
 struct ParameterGroup {
+    leaf: usize,
+    executable: bool,
     slots: BTreeMap<String, usize>,
     rule: ParameterRule,
 }
@@ -289,6 +293,7 @@ impl CompiledDiagram {
         value: f64,
         time: f64,
         state: &[f64],
+        activity: impl Activity,
     ) -> Result<NumericSnapshot, BlockError> {
         let group = self
             .parameter_slots
@@ -296,6 +301,11 @@ impl CompiledDiagram {
             .ok_or_else(|| {
                 BlockError::new(format!("unknown executable leaf {:?}", parameter.instance))
             })?;
+        if activity.held(group.leaf) {
+            return Err(BlockError::new(format!(
+                "parameter {parameter}: unfreeze the block before editing its parameters"
+            )));
+        }
         let slot = (|| {
             if !value.is_finite() {
                 return Err(BlockError::new(format!(
@@ -342,12 +352,95 @@ impl CompiledDiagram {
         .map_err(|error| at(format_args!("parameter {parameter}"), error))?;
         let previous = std::mem::replace(&mut self.parameters[slot], value);
         let result = self
-            .evaluate_numeric(time, state, false, SamplePhase::Endpoint)
+            .evaluate_with_activity(time, state, false, SamplePhase::Endpoint, activity)
             .map(|(snapshot, _)| snapshot);
         if result.is_err() {
             self.parameters[slot] = previous;
         }
         result.map_err(|error| at(format_args!("parameter {parameter}"), error))
+    }
+
+    pub(crate) fn freeze_target(&self, path: &[String]) -> Result<Vec<usize>, BlockError> {
+        let leaves: Vec<_> = self
+            .parameter_slots
+            .iter()
+            .filter(|(candidate, group)| {
+                !path.is_empty() && group.executable && candidate.starts_with(path)
+            })
+            .map(|(_, group)| group.leaf)
+            .collect();
+        if leaves.is_empty() {
+            return Err(BlockError::new(format!(
+                "no executable block or subsystem at {path:?}"
+            )));
+        }
+        Ok(leaves)
+    }
+
+    pub(crate) fn new_freeze_overlay(&self) -> FreezeOverlay {
+        FreezeOverlay::new(self.parameter_slots.len(), self.plan.outputs.len())
+    }
+
+    pub(crate) fn capture_held_outputs(
+        &self,
+        overlay: &mut FreezeOverlay,
+        read: impl Fn(&QualifiedName, usize) -> f64,
+    ) {
+        for output in &self.plan.outputs {
+            if (&*overlay).held(output.leaf) {
+                overlay.hold_output(output.slot, read(&output.name, output.slot));
+            }
+        }
+    }
+
+    pub(crate) fn refresh_freeze(
+        &self,
+        time: f64,
+        state: &[f64],
+        overlay: &FreezeOverlay,
+    ) -> Result<NumericSnapshot, BlockError> {
+        self.evaluate_with_activity(time, state, false, SamplePhase::Endpoint, overlay)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    pub(crate) fn frozen_step(
+        &self,
+        overlay: &FreezeOverlay,
+        start: f64,
+        end: f64,
+        requested: f64,
+    ) -> Result<ClockStep, BlockError> {
+        overlay
+            .step(start, end, requested)
+            .map_err(|(leaf, error)| {
+                let (path, _) = self
+                    .parameter_slots
+                    .iter()
+                    .find(|(_, group)| group.leaf == leaf)
+                    .expect("clock has a qualified leaf");
+                at(format_args!("local clock of {path:?}"), error)
+            })
+    }
+
+    pub(crate) fn state_widths(&self, overlay: &FreezeOverlay, step: &ClockStep) -> Vec<f64> {
+        let mut widths = vec![0.0; self.initial_state.len()];
+        for derivative in &self.plan.derivatives {
+            widths[derivative.slot] = step.width(overlay, derivative.leaf);
+        }
+        widths
+    }
+
+    pub(crate) fn restore_held_states(
+        &self,
+        overlay: &FreezeOverlay,
+        prior: &[f64],
+        candidate: &mut [f64],
+    ) {
+        for derivative in &self.plan.derivatives {
+            if overlay.held(derivative.leaf) {
+                candidate[derivative.slot] = prior[derivative.slot];
+            }
+        }
     }
 
     /// Preview the output at the supplied timestamp without changing sampled history.
@@ -387,6 +480,17 @@ impl CompiledDiagram {
         Ok(snapshot.derivatives)
     }
 
+    pub(crate) fn clocked_derivatives(
+        &self,
+        time: f64,
+        state: &[f64],
+        activity: impl Activity,
+    ) -> Result<Vec<f64>, BlockError> {
+        let (snapshot, _) =
+            self.evaluate_with_activity(time, state, false, SamplePhase::Trial, activity)?;
+        Ok(snapshot.derivatives)
+    }
+
     pub(crate) fn check_delay_step(&self, requested: f64) -> Result<(), BlockError> {
         if let Some((delay, name)) = &self.delay_limit {
             if requested > *delay {
@@ -417,15 +521,31 @@ impl CompiledDiagram {
         } else {
             return Ok(());
         };
-        match accepted {
-            Some(accepted) if accepted == time => Ok(()),
-            Some(accepted) => Err(BlockError::new(format!(
-                "output {name}: step start {time} must equal the last accepted delay time {accepted}"
-            ))),
-            None => Err(BlockError::new(format!(
-                "output {name}: initialize {operation} with restart or sample acceptance before advancing"
-            ))),
+        require_sample_start(name, accepted, operation, time)
+    }
+
+    pub(crate) fn check_local_sample_starts(
+        &self,
+        global: f64,
+        overlay: &FreezeOverlay,
+    ) -> Result<(), BlockError> {
+        for (capture, history) in self.plan.delays.iter().zip(&self.delay_history) {
+            require_sample_start(
+                &capture.name,
+                history.latest_time(),
+                "transport delay",
+                overlay.time(capture.leaf, global),
+            )?;
         }
+        for capture in &self.plan.units {
+            require_sample_start(
+                &capture.name,
+                self.history[capture.history].map(|sample| sample.time),
+                "unit delay",
+                overlay.time(capture.leaf, global),
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn commit(
@@ -434,14 +554,29 @@ impl CompiledDiagram {
         state: &[f64],
         restart: bool,
     ) -> Result<NumericSnapshot, BlockError> {
+        self.commit_with_activity(time, state, restart, AllActive)
+    }
+
+    pub(crate) fn commit_with_activity(
+        &mut self,
+        time: f64,
+        state: &[f64],
+        restart: bool,
+        activity: impl Activity,
+    ) -> Result<NumericSnapshot, BlockError> {
         let (snapshot, history) =
-            self.evaluate_numeric(time, state, restart, SamplePhase::Endpoint)?;
+            self.evaluate_with_activity(time, state, restart, SamplePhase::Endpoint, activity)?;
         if !self.plan.delays.is_empty() {
             if restart || self.delay_history.is_empty() {
                 let mut fresh = histories(self.plan.delays.len())
                     .map_err(|error| BlockError::new(error.to_string()))?;
-                self.plan
-                    .accept_delays(&mut fresh, time, &self.parameters, &snapshot.signals)?;
+                self.plan.accept_delays(
+                    &mut fresh,
+                    time,
+                    &self.parameters,
+                    &snapshot.signals,
+                    activity,
+                )?;
                 self.delay_history = fresh;
             } else {
                 self.plan.accept_delays(
@@ -449,6 +584,7 @@ impl CompiledDiagram {
                     time,
                     &self.parameters,
                     &snapshot.signals,
+                    activity,
                 )?;
             }
         }
@@ -462,6 +598,17 @@ impl CompiledDiagram {
         state: &[f64],
         restart: bool,
         phase: SamplePhase,
+    ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
+        self.evaluate_with_activity(time, state, restart, phase, AllActive)
+    }
+
+    fn evaluate_with_activity(
+        &self,
+        time: f64,
+        state: &[f64],
+        restart: bool,
+        phase: SamplePhase,
+        activity: impl Activity,
     ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
         if !time.is_finite() {
             return Err(BlockError::new("non-finite diagram evaluation time"));
@@ -485,13 +632,33 @@ impl CompiledDiagram {
             )));
         }
         self.plan.evaluate(
-            time,
-            state,
-            &self.parameters,
-            (!restart).then_some(self.history.as_slice()),
-            if restart { &[] } else { &self.delay_history },
-            phase,
+            Input {
+                time,
+                state,
+                parameters: &self.parameters,
+                previous: (!restart).then_some(self.history.as_slice()),
+                delays: if restart { &[] } else { &self.delay_history },
+                phase,
+            },
+            activity,
         )
+    }
+}
+
+fn require_sample_start(
+    name: &QualifiedName,
+    accepted: Option<f64>,
+    operation: &str,
+    time: f64,
+) -> Result<(), BlockError> {
+    match accepted {
+        Some(accepted) if accepted == time => Ok(()),
+        Some(accepted) => Err(BlockError::new(format!(
+            "output {name}: step start {time} must equal the last accepted delay time {accepted}"
+        ))),
+        None => Err(BlockError::new(format!(
+            "output {name}: initialize {operation} with restart or sample acceptance before advancing"
+        ))),
     }
 }
 
@@ -545,7 +712,7 @@ impl Compiler<'_> {
         }
         let mut parameters = Vec::new();
         let mut groups = BTreeMap::new();
-        for leaf in &self.leaves {
+        for (index, leaf) in self.leaves.iter().enumerate() {
             for state in leaf.states.keys() {
                 leaf.block.validate_derivative_inputs(leaf, state)?;
             }
@@ -579,7 +746,17 @@ impl Compiler<'_> {
                 },
                 Executable::Equation(_) => ParameterRule::Finite,
             };
-            groups.insert(leaf.path.clone(), ParameterGroup { slots, rule });
+            let executable = !matches!(&leaf.block, Executable::BuiltIn(block)
+                if matches!(block.resolved_operation().0, Operation::Scope));
+            groups.insert(
+                leaf.path.clone(),
+                ParameterGroup {
+                    leaf: index,
+                    executable,
+                    slots,
+                    rule,
+                },
+            );
         }
         let order = output_order(&self.outputs)?;
         let plan = Plan::lower(&self.leaves, &self.outputs, order, &self.names, &groups)?;

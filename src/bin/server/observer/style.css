@@ -163,3 +163,7 @@ td { font-variant-numeric: tabular-nums; }
 @media (max-width: 360px) {
   .measurement-dataset th:first-child { width: 32%; }
 }
+
+#frozen-observation { padding: 5px 8px; border: 1px solid var(--edge); border-radius: 6px; }
+#frozen-observation summary { color: var(--accent); cursor: pointer; }
+#frozen-paths { max-height: 6.5rem; margin: 4px 0; overflow: auto; overflow-wrap: anywhere; }

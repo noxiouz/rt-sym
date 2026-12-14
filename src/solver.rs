@@ -1,12 +1,24 @@
 //! Replaceable numerical steps over a compiled diagram.
 
 use crate::blocks::BlockError;
+use crate::diagram::freeze::FreezeOverlay;
 use crate::diagram::{CompiledDiagram, NumericSnapshot, Snapshot};
 
 mod rk4;
 
 /// A read-only evaluator for derivatives at a trial time and continuous state.
 pub type DerivativeEvaluator<'a> = dyn Fn(f64, &[f64]) -> Result<Vec<f64>, BlockError> + 'a;
+
+/// Relative time of a derivative trial for a run with independent block clocks.
+#[derive(Debug, Clone, Copy)]
+pub enum ClockStage {
+    Start,
+    Midpoint,
+    Endpoint,
+}
+
+/// The evaluator chooses each leaf's representable time at the requested stage.
+pub type ClockedEvaluator<'a> = dyn Fn(ClockStage, &[f64]) -> Result<Vec<f64>, BlockError> + 'a;
 
 /// A stepping algorithm that proposes the continuous state after the realized elapsed time.
 pub trait Stepper {
@@ -28,6 +40,24 @@ pub trait Stepper {
         _endpoint: f64,
     ) -> Result<Vec<f64>, BlockError> {
         self.step(derivatives, time, state, elapsed)
+    }
+
+    /// Whether this solver can integrate with a distinct elapsed interval per state.
+    fn supports_block_clocks(&self) -> bool {
+        false
+    }
+
+    /// Propose a step using per-state elapsed widths and trial stages.
+    /// A zero width holds the corresponding state.
+    fn step_with_clocks(
+        &self,
+        _derivatives: &ClockedEvaluator<'_>,
+        _state: &[f64],
+        _widths: &[f64],
+    ) -> Result<Vec<f64>, BlockError> {
+        Err(BlockError::new(
+            "this stepper does not support frozen blocks",
+        ))
     }
 }
 
@@ -55,6 +85,33 @@ impl Stepper for ForwardEuler {
             .iter()
             .zip(rates)
             .map(|(&value, rate)| value + elapsed * rate)
+            .collect())
+    }
+
+    fn supports_block_clocks(&self) -> bool {
+        true
+    }
+
+    fn step_with_clocks(
+        &self,
+        derivatives: &ClockedEvaluator<'_>,
+        state: &[f64],
+        widths: &[f64],
+    ) -> Result<Vec<f64>, BlockError> {
+        validate_widths(widths, state.len())?;
+        let rates = derivatives(ClockStage::Start, state)?;
+        if rates.len() != state.len() {
+            return Err(BlockError::new(format!(
+                "expected {} derivatives, received {}",
+                state.len(),
+                rates.len()
+            )));
+        }
+        Ok(state
+            .iter()
+            .zip(rates)
+            .zip(widths)
+            .map(|((&value, rate), &width)| value + width * rate)
             .collect())
     }
 }
@@ -97,6 +154,31 @@ impl Stepper for RungeKutta4 {
         rk4::candidate(time, endpoint, elapsed, state, derivatives, |error| {
             BlockError::new(error.to_string())
         })
+    }
+
+    fn supports_block_clocks(&self) -> bool {
+        true
+    }
+
+    fn step_with_clocks(
+        &self,
+        derivatives: &ClockedEvaluator<'_>,
+        state: &[f64],
+        widths: &[f64],
+    ) -> Result<Vec<f64>, BlockError> {
+        validate_widths(widths, state.len())?;
+        let stages = [
+            ClockStage::Start,
+            ClockStage::Midpoint,
+            ClockStage::Midpoint,
+            ClockStage::Endpoint,
+        ];
+        rk4::candidate_with_widths(
+            state,
+            |stage, trial| derivatives(stages[usize::from(stage) - 1], trial),
+            |slot| widths[slot],
+            |error| BlockError::new(error.to_string()),
+        )
     }
 }
 
@@ -155,6 +237,42 @@ pub(crate) fn advance_numeric(
     Ok((end_time, candidate, snapshot))
 }
 
+pub(crate) fn advance_clocked(
+    diagram: &mut CompiledDiagram,
+    stepper: &dyn Stepper,
+    time: f64,
+    state: &[f64],
+    step_size: f64,
+    overlay: &mut FreezeOverlay,
+) -> Result<(f64, Vec<f64>, NumericSnapshot), BlockError> {
+    let (end, _) = step_endpoint(time, step_size)?;
+    diagram.check_delay_step(step_size)?;
+    diagram.check_local_sample_starts(time, overlay)?;
+    let state_len = diagram.initial_state().len();
+    validate_state("current", state, state_len)?;
+    let step = diagram.frozen_step(overlay, time, end, step_size)?;
+    let widths = diagram.state_widths(overlay, &step);
+    let mut candidate = stepper.step_with_clocks(
+        &|stage, trial| {
+            diagram.clocked_derivatives(step.time(stage), trial, step.activity(overlay, stage))
+        },
+        state,
+        &widths,
+    )?;
+    if candidate.len() == state_len {
+        diagram.restore_held_states(overlay, state, &mut candidate);
+    }
+    validate_state("candidate", &candidate, state_len)?;
+    let snapshot = diagram.commit_with_activity(
+        end,
+        &candidate,
+        false,
+        step.activity(overlay, ClockStage::Endpoint),
+    )?;
+    overlay.accept(step);
+    Ok((end, candidate, snapshot))
+}
+
 pub(crate) fn step_endpoint(time: f64, step_size: f64) -> Result<(f64, f64), BlockError> {
     if !time.is_finite() {
         return Err(BlockError::new("step start time must be finite"));
@@ -172,7 +290,20 @@ pub(crate) fn step_endpoint(time: f64, step_size: f64) -> Result<(f64, f64), Blo
     Ok((end_time, elapsed))
 }
 
-fn validate_state(kind: &str, state: &[f64], expected: usize) -> Result<(), BlockError> {
+fn validate_widths(widths: &[f64], expected: usize) -> Result<(), BlockError> {
+    if widths.len() != expected
+        || widths
+            .iter()
+            .any(|width| !width.is_finite() || *width < 0.0)
+    {
+        return Err(BlockError::new(
+            "block clocks require one finite nonnegative width per state",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_state(kind: &str, state: &[f64], expected: usize) -> Result<(), BlockError> {
     if state.len() != expected {
         return Err(BlockError::new(format!(
             "expected {expected} {kind} state values, received {}",

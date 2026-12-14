@@ -52,6 +52,7 @@ function detach() {
   active = null;
   byId("observation").hidden = true;
   byId("trace-status").textContent = "";
+  showFrozenPaths([]);
   signalList.replaceChildren();
 }
 
@@ -208,6 +209,7 @@ function setGeneration(session, generation) {
   session.inspectedIndex = 0;
   slider.value = "0";
   byId("generation").textContent = generation;
+  showFrozenPaths([]);
   if (session.scoped) render(session);
   else byId("observation").hidden = true;
 }
@@ -289,6 +291,20 @@ async function poll(session, projection) {
   session.timer = setTimeout(() => poll(session, projection), 250);
 }
 
+function showFrozenPaths(paths) {
+  const panel = byId("frozen-observation");
+  const key = JSON.stringify(paths);
+  if (panel.dataset.paths === key) return;
+  panel.dataset.paths = key;
+  panel.hidden = !paths.length;
+  byId("frozen-count").textContent = `${paths.length} frozen ${paths.length === 1 ? "block" : "blocks"}`;
+  byId("frozen-paths").replaceChildren(...paths.map((path) => {
+    const item = document.createElement("li");
+    item.textContent = path.map(identifierLabel).join(" / ");
+    return item;
+  }));
+}
+
 function showSnapshot(session, snapshot) {
   session.snapshotReady = true;
   session.live = valuesOf(snapshot.signals);
@@ -297,6 +313,7 @@ function showSnapshot(session, snapshot) {
   byId("generation").textContent = snapshot.generation;
   byId("solver").textContent = snapshot.solver === "rk4" ? "Runge–Kutta 4" : "Forward Euler";
   byId("model-time").textContent = displayNumber(snapshot.time);
+  showFrozenPaths(snapshot.frozen_paths ?? []);
   const failure = byId("run-failure");
   failure.hidden = !snapshot.failure;
   failure.textContent = snapshot.failure || "";

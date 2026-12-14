@@ -1,5 +1,5 @@
 import {
-  applyDefinitionImport, availableName, branchInsertionContext, canBindEquipment, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
+  applyDefinitionImport, availableName, branchInsertionContext, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
@@ -1395,7 +1395,7 @@ const focusedIdentity = (target) => {
 function showIdentity(control = identityTarget) {
   identityTarget = control;
   if (!control || !surface.contains(control)
-      || (presentation !== "compact" && !control.closest(".block")?.matches("[data-equipment-tag], [data-equipment-status]"))) {
+      || (presentation !== "compact" && !control.closest(".block")?.matches("[data-equipment-tag], [data-equipment-status], [data-frozen]"))) {
     identity.hidden = true;
     return;
   }
@@ -2184,8 +2184,8 @@ document.addEventListener("pointercancel", (event) => {
   if (wireDrag?.pointerId === event.pointerId) wireDrag = null;
 });
 
-const equipmentDescription = ({ equipmentTag: tag, equipmentStatus: status }) =>
-  `${tag ? `, tag ${tag}` : ""}${status ? `, ${status}` : ""}`;
+const equipmentDescription = ({ equipmentTag: tag, equipmentStatus: status, frozen }) =>
+  `${tag ? `, tag ${tag}` : ""}${status ? `, ${status}` : ""}${frozen ? ", frozen" : ""}`;
 
 function describePort(control) {
   const { instance, port, shapeDetail, edge } = control.dataset;
@@ -2919,6 +2919,70 @@ function equipmentStatus(definitionId, path) {
   return equipmentReading(symbol, run.readings?.[binding.kind].get(observationKey(path, binding.member)));
 }
 
+const pathStartsWith = (path, prefix) =>
+  prefix.length <= path.length && prefix.every((part, index) => part === path[index]);
+
+function freezeMembership(path) {
+  let descendant = null;
+  for (const target of run?.snapshot.frozen_paths ?? []) {
+    if (pathStartsWith(path, target)) {
+      return { kind: path.length === target.length ? "direct" : "inherited", target };
+    }
+    if (!descendant && pathStartsWith(target, path)) descendant = target;
+  }
+  return descendant ? { kind: "contains", target: descendant } : null;
+}
+
+function updateFrozenCards() {
+  for (const block of byId("blocks").children) {
+    const kind = freezeMembership([...scope, block.dataset.instance])?.kind;
+    const frozen = kind === "direct" || kind === "inherited" ? kind : "";
+    if (frozen === (block.dataset.frozen ?? "")) continue;
+    if (frozen) block.dataset.frozen = frozen;
+    else delete block.dataset.frozen;
+    showEquipmentState(block, block.dataset.equipmentStatus ?? "", true);
+  }
+  if (identityTarget) showIdentity();
+}
+
+function freezeFields(path) {
+  const control = button("Freeze", () => {
+    if (!run || busy || singleSelection() !== path.at(-1) || !samePath(scope, path.slice(0, -1))) return;
+    const membership = freezeMembership(path);
+    if (membership && membership.kind !== "direct") return;
+    const frozen = !membership;
+    command("freeze", { instance: path, generation: run.snapshot.generation, frozen }, (snapshot) =>
+      message(`${frozen ? "Froze" : "Unfroze"} ${namePath(path)} at ${numericText(snapshot.time)} s.`));
+  });
+  control.id = "freeze-block";
+  control.setAttribute("aria-describedby", "freeze-block-status");
+  control.addEventListener("keydown", protectDialogKeys);
+  const status = element("p", undefined, "freeze-status");
+  status.id = "freeze-block-status";
+  status.setAttribute("role", "status");
+  const field = element("div", undefined, "actions freeze-actions");
+  field.append(control, status);
+  inspector.append(field);
+}
+
+function updateFreezeFields() {
+  const choice = singleSelection();
+  const membership = run && choice !== null ? freezeMembership([...scope, choice]) : null;
+  const control = byId("freeze-block");
+  if (control && run) {
+    const kind = membership?.kind;
+    const caption = kind === "direct" ? "Unfreeze" : "Freeze";
+    if (control.textContent !== caption) control.textContent = caption;
+    control.disabled = busy || kind === "inherited" || kind === "contains";
+    const label = kind === "inherited" ? `Frozen by ${namePath(membership.target)}.`
+      : kind === "contains" ? `Unfreeze ${namePath(membership.target)} first.`
+      : kind === "direct" ? "Frozen at an accepted boundary." : "";
+    const status = byId("freeze-block-status");
+    if (status.textContent !== label) status.textContent = label;
+  }
+  return membership;
+}
+
 function showEquipmentState(block, status, appearanceChanged = false) {
   if (status === (block.dataset.equipmentStatus ?? "") && !appearanceChanged) return;
   if (status) block.dataset.equipmentStatus = status;
@@ -3343,6 +3407,7 @@ function render() {
   }
   sizeSurface();
   drawWires();
+  updateFrozenCards();
   updateTools();
   renderInspector();
 }
@@ -3762,6 +3827,8 @@ function renderInspector() {
     }
     inspector.append(actions);
   }
+  if (run && canFreezeDefinition(draft.definitions, instance.definition)) freezeFields(path);
+  updateFreezeFields();
   appearanceFields(chosen, instance, definition);
   if (run) {
     const live = element("dl", undefined, "live-values");
@@ -3783,7 +3850,9 @@ function renderInspector() {
       const help = fixed
         ? "Return to the draft and create a new run to change these values."
         : "Pause to edit this instance.";
-      inspector.append(element("h3", "Runtime parameters"), element("p", help));
+      const instruction = element("p", help);
+      if (!fixed) instruction.id = "runtime-parameter-help";
+      inspector.append(element("h3", "Runtime parameters"), instruction);
       for (const [name, value] of parameters) {
         const effectiveDraft = Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value;
         if (fixed) {
@@ -3796,7 +3865,8 @@ function renderInspector() {
         const visible = () => Array.from(inspector.querySelectorAll(".runtime-parameter"))
           .some((input) => input.dataset.parameterKey === key);
         const field = numberField(inspector, "Runtime parameter", name, unconfirmed ? undefined : effective, undefined, (number, control) => {
-          if (number === undefined || run.snapshot.mode !== "paused" || busy) return false;
+          if (number === undefined || run.snapshot.mode !== "paused" || busy
+              || freezeMembership(path)) return false;
           const thisRun = run;
           return command("parameter", { instance: path, member: name, value: number }, () => {
             thisRun.parameters.set(key, number);
@@ -3945,9 +4015,15 @@ function updateRunControls() {
   byId("return-draft").disabled = busy;
   byId("create-run").querySelector("button").disabled = busy;
   checkDiagramButton.disabled = !canEdit();
+  const membership = updateFreezeFields();
+  const held = membership?.kind === "direct" || membership?.kind === "inherited";
   inspector.querySelectorAll(".runtime-parameter").forEach((field) => {
-    field.disabled = busy || mode !== "paused";
+    field.disabled = busy || mode !== "paused" || held;
   });
+  const instruction = byId("runtime-parameter-help");
+  const text = membership?.kind === "inherited" ? `Unfreeze ${namePath(membership.target)} to edit this instance.`
+    : held ? "Unfreeze this block to edit its parameters." : "Pause to edit this instance.";
+  if (instruction && instruction.textContent !== text) instruction.textContent = text;
 }
 
 function markEquipmentStale(current) {
@@ -3978,7 +4054,12 @@ function confirmEquipment(current, snapshot) {
 
 function updateSnapshot(snapshot) {
   const restarted = run.snapshot.generation !== snapshot.generation;
+  const before = run.snapshot.frozen_paths ?? [];
+  const after = snapshot.frozen_paths ?? [];
   run.snapshot = snapshot;
+  if (before.length !== after.length || !before.every((path, index) => samePath(path, after[index]))) {
+    updateFrozenCards();
+  }
   if (restarted) {
     monitorSession();
     sendScopeWindows();

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  applyDefinitionImport, branchInsertionContext, canBindEquipment, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemPorts, copyBlocks, documentLibrarySection,
+  applyDefinitionImport, branchInsertionContext, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemPorts, copyBlocks, documentLibrarySection,
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
@@ -2219,4 +2219,21 @@ test("large mixed-side routes stay finite when the bounded search falls back", (
     assert(segments.length > 0);
     assert(segments.every(({ at, lo, hi }) => [at, lo, hi].every(Number.isFinite)));
   }
+});
+
+
+test("freeze eligibility follows executable leaves in reused subsystem definitions", () => {
+  const definitions = {
+    scope: scopeDefinition(1),
+    empty: subsystem({}, {}, {}),
+    first: subsystem({ view: instance("scope"), empty: instance("empty") }, {}, {}),
+    second: subsystem({ a: instance("first"), b: instance("first") }, {}, {}),
+    executable: subsystem({ a: instance("second"), b: instance("gain") }, {}, {}),
+    gain: starters.gain,
+  };
+  for (const id of ["empty", "scope", "first", "second", "__proto__"]) {
+    assert.equal(canFreezeDefinition(definitions, id), false);
+  }
+  assert.equal(canFreezeDefinition(definitions, "executable"), true);
+  assert.equal(canFreezeDefinition(definitions, "gain"), true);
 });

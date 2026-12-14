@@ -1,5 +1,6 @@
 //! Slot bindings shared by the interpreter and native exporter.
 
+use super::freeze::Activity;
 use super::{
     at, qualify, Executable, Leaf, NumericSnapshot, Output, ParameterGroup, QualifiedName,
     SlotNames,
@@ -26,6 +27,7 @@ pub(super) struct Plan {
 
 #[derive(Debug)]
 pub(super) struct DelayCapture {
+    pub leaf: usize,
     pub input: usize,
     pub output: usize,
     pub delay: usize,
@@ -34,6 +36,7 @@ pub(super) struct DelayCapture {
 
 #[derive(Debug)]
 pub(super) struct UnitCapture {
+    pub leaf: usize,
     pub history: usize,
     pub input: usize,
     pub output: usize,
@@ -43,7 +46,8 @@ pub(super) struct UnitCapture {
 #[derive(Debug)]
 pub(super) struct Assignment {
     pub slot: usize,
-    name: Arc<QualifiedName>,
+    pub leaf: usize,
+    pub name: Arc<QualifiedName>,
     pub operation: NumericOp,
 }
 
@@ -207,6 +211,7 @@ impl Plan {
                         let history = plan.delays.len();
                         let delay = parameter_slots["delay"];
                         plan.delays.push(DelayCapture {
+                            leaf: output.leaf,
                             input: leaf.require_input("u")?,
                             output: slot,
                             delay,
@@ -222,6 +227,7 @@ impl Plan {
                         let history = plan.history_count;
                         plan.history_count += 1;
                         plan.units.push(UnitCapture {
+                            leaf: output.leaf,
                             history,
                             input: leaf.require_input("u")?,
                             output: slot,
@@ -262,12 +268,13 @@ impl Plan {
                 )?,
             };
             plan.outputs.push(Assignment {
+                leaf: output.leaf,
                 slot,
                 name: Arc::clone(&output.name),
                 operation,
             });
         }
-        for leaf in leaves {
+        for (leaf_index, leaf) in leaves.iter().enumerate() {
             let parameters = &parameters[&leaf.path].slots;
             for (state, &slot) in &leaf.states {
                 let operation = match &leaf.block {
@@ -300,6 +307,7 @@ impl Plan {
                     .get_key_value(&qualify(&leaf.path, state))
                     .expect("continuous state was assigned a name");
                 plan.derivatives.push(Assignment {
+                    leaf: leaf_index,
                     slot,
                     name: Arc::clone(name),
                     operation,
@@ -347,15 +355,19 @@ impl Plan {
         })
     }
 
-    pub fn evaluate(
+    pub fn evaluate<A: Activity>(
         &self,
-        time: f64,
-        state: &[f64],
-        parameters: &[f64],
-        previous: Option<&[Option<Sample>]>,
-        delays: &[DelayHistory],
-        phase: SamplePhase,
+        input: Input<'_>,
+        activity: A,
     ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
+        let Input {
+            time,
+            state,
+            parameters,
+            previous,
+            delays,
+            phase,
+        } = input;
         let mut evaluation = Evaluation {
             time,
             state,
@@ -364,22 +376,39 @@ impl Plan {
             delays,
             phase,
             signals: vec![0.0; self.outputs.len()],
-            staged: vec![None; self.history_count],
+            staged: if A::RETAIN_HELD_HISTORY && phase == SamplePhase::Endpoint {
+                previous
+                    .expect("activity is applied to an initialized run")
+                    .to_vec()
+            } else {
+                vec![None; self.history_count]
+            },
             stack: Vec::with_capacity(self.stack_size),
         };
         for output in &self.outputs {
-            evaluation.signals[output.slot] = output.evaluate(&mut evaluation, Target::Output)?;
+            evaluation.signals[output.slot] = if activity.held(output.leaf) {
+                activity.output(output.slot)
+            } else {
+                evaluation.time = activity.time(output.leaf, time);
+                output.evaluate(&mut evaluation, Target::Output)?
+            };
         }
         let mut derivatives = vec![0.0; state.len()];
         for derivative in &self.derivatives {
-            derivatives[derivative.slot] =
-                derivative.evaluate(&mut evaluation, Target::Derivative)?;
+            if !activity.held(derivative.leaf) {
+                evaluation.time = activity.time(derivative.leaf, time);
+                derivatives[derivative.slot] =
+                    derivative.evaluate(&mut evaluation, Target::Derivative)?;
+            }
         }
         if phase == SamplePhase::Endpoint {
             for capture in &self.units {
+                if activity.held(capture.leaf) {
+                    continue;
+                }
                 evaluation.staged[capture.history] = Some(Sample::capture(
                     previous.and_then(|samples| samples[capture.history]),
-                    time,
+                    activity.time(capture.leaf, time),
                     evaluation.signals[capture.input],
                     evaluation.signals[capture.output],
                 ));
@@ -400,10 +429,14 @@ impl Plan {
         time: f64,
         parameters: &[f64],
         signals: &[f64],
+        activity: impl Activity,
     ) -> Result<(), BlockError> {
         for (capture, history) in self.delays.iter().zip(delays.iter_mut()) {
+            if activity.held(capture.leaf) {
+                continue;
+            }
             history
-                .reserve(time, signals[capture.input])
+                .reserve(activity.time(capture.leaf, time), signals[capture.input])
                 .map_err(|error| {
                     at(
                         format_args!("output {}", capture.name),
@@ -412,8 +445,11 @@ impl Plan {
                 })?;
         }
         for (capture, history) in self.delays.iter().zip(delays) {
+            if activity.held(capture.leaf) {
+                continue;
+            }
             history.accept(
-                time,
+                activity.time(capture.leaf, time),
                 signals[capture.input],
                 signals[capture.output],
                 parameters[capture.delay],
@@ -437,6 +473,15 @@ fn bind_linear<'a>(leaf: &Leaf, terms: impl Iterator<Item = Term<'a>>) -> Numeri
             })
             .collect(),
     )
+}
+
+pub(super) struct Input<'a> {
+    pub time: f64,
+    pub state: &'a [f64],
+    pub parameters: &'a [f64],
+    pub previous: Option<&'a [Option<Sample>]>,
+    pub delays: &'a [DelayHistory],
+    pub phase: SamplePhase,
 }
 
 struct Evaluation<'a> {

@@ -232,6 +232,12 @@ The trace panel uses the read-only observer for accepted samples. Select signals
 
 **Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
 
+### Freeze a block
+
+Select an executable block or subsystem in the running editor and choose **Freeze** in the inspector. The hold takes effect at the acknowledged accepted time while other blocks continue. The card shows a pause mark. Inside a frozen subsystem, the inspector shows which ancestor holds the child. Release that ancestor before changing a child's freeze or editing its runtime parameters.
+
+Choose **Unfreeze** on the held placement to resume its local clock. Live outputs may change immediately as the block evaluates its current inputs. Scope keeps its accepted trace and any pinned baseline. The next accepted sample records the released block's new values. A failed unfreeze keeps the existing hold. Pausing the run preserves freezes. A successful **Restart** clears them. Saved diagrams and draft history contain the model and layout.
+
 ## Plot signals with Scope
 
 Choose **Scope** in the block library and place it on the schematic. It starts with inputs `in1` and `in2`. Set **Scope channels** before choosing the starter to create a different number of inputs. A saved Scope definition keeps its existing ports. Any input can remain unwired.

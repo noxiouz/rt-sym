@@ -9,7 +9,7 @@ use rt_sym::blocks::{validate_transfer_function, BlockError, DiagramDiagnostic};
 use rt_sym::diagram::{CompiledDiagram, QualifiedName, SlotNames};
 use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
-use rt_sym::solver::{DerivativeEvaluator, ForwardEuler, RungeKutta4, Stepper};
+use rt_sym::solver::{ClockedEvaluator, DerivativeEvaluator, ForwardEuler, RungeKutta4, Stepper};
 use rt_sym::Document;
 use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -55,6 +55,7 @@ fn router() -> Router {
         .route("/v1/runs/{id}/batches/{batch}", get(batch_receipt))
         .route("/v1/runs/{id}/pause", post(pause))
         .route("/v1/runs/{id}/parameter", post(edit))
+        .route("/v1/runs/{id}/freeze", post(freeze))
         .route("/v1/runs/{id}/restart", post(restart))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "unknown route") })
         .method_not_allowed_fallback(|| async {
@@ -108,6 +109,7 @@ struct BatchEndpoint {
     sample_count: usize,
     state: Vec<f64>,
     signals: Arc<Vec<f64>>,
+    frozen_paths: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -273,6 +275,20 @@ impl Stepper for Solver {
     ) -> Result<Vec<f64>, BlockError> {
         self.algorithm()
             .step_to(derivatives, time, state, elapsed, endpoint)
+    }
+
+    fn supports_block_clocks(&self) -> bool {
+        true
+    }
+
+    fn step_with_clocks(
+        &self,
+        derivatives: &ClockedEvaluator<'_>,
+        state: &[f64],
+        widths: &[f64],
+    ) -> Result<Vec<f64>, BlockError> {
+        self.algorithm()
+            .step_with_clocks(derivatives, state, widths)
     }
 }
 
@@ -552,6 +568,35 @@ async fn edit(
     Ok(execution.response(StatusCode::OK))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Freeze {
+    instance: Vec<String>,
+    frozen: bool,
+    generation: u64,
+}
+
+async fn freeze(
+    State(server): State<Server>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    request: Result<Json<JsonObject<Freeze>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let run = server.authorized_run(&id, &headers, Role::Controller)?;
+    let Json(JsonObject(request)) = request.map_err(ApiError::json)?;
+    let mut execution = run.execution.lock().unwrap();
+    if request.generation != execution.run.trace_generation() {
+        return Err(ApiError::conflict(
+            "trace generation changed. Read the current snapshot before changing a freeze",
+        ));
+    }
+    execution
+        .run
+        .set_frozen(&request.instance, request.frozen)
+        .map_err(ApiError::invalid)?;
+    Ok(execution.response(StatusCode::OK))
+}
+
 async fn restart(
     State(server): State<Server>,
     Path(id): Path<String>,
@@ -765,6 +810,7 @@ struct Observation<'a> {
     generation: u64,
     sample_count: usize,
     remaining_steps: usize,
+    frozen_paths: &'a [Vec<String>],
     failure: Option<&'a str>,
     state: Vec<NamedValue<'a>>,
     signals: Vec<NamedValue<'a>>,
@@ -783,10 +829,11 @@ impl BatchEndpoint {
             sample_count: run.trace().len(),
             state: run.state().to_vec(),
             signals: Arc::clone(&sample.snapshot),
+            frozen_paths: run.frozen_paths().to_vec(),
         }
     }
 
-    fn observation<'a>(&self, names: &'a SlotNames) -> Observation<'a> {
+    fn observation<'a>(&'a self, names: &'a SlotNames) -> Observation<'a> {
         Observation {
             time: self.time,
             solver: self.solver,
@@ -794,6 +841,7 @@ impl BatchEndpoint {
             generation: self.generation,
             sample_count: self.sample_count,
             remaining_steps: 0,
+            frozen_paths: &self.frozen_paths,
             failure: None,
             state: named_values(&names.states, &self.state),
             signals: named_values(&names.signals, &self.signals),
@@ -834,6 +882,7 @@ impl Execution {
             generation: self.run.trace_generation(),
             sample_count: self.run.trace().len(),
             remaining_steps: self.remaining_steps(),
+            frozen_paths: self.run.frozen_paths(),
             failure,
             state: self
                 .run

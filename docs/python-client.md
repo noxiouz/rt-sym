@@ -158,6 +158,8 @@ Open `speed-controller.json` in the editor or run it with `Client.create_run`. W
 
 ## Control and observe a run
 
+Continue with the `diagram` from [Author a model](#author-a-model).
+
 ```python
 from rt_sym import Client
 
@@ -173,9 +175,11 @@ position = later.signal("left.axis", "position")
 integral_state = later.state(("left.axis", "integral"), "x")
 ```
 
-A string instance name is one path segment, so `"left.axis"` keeps the dot. A tuple or list specifies multiple segments. Each snapshot includes model time, mode, trace generation, recorded sample count, remaining step budget, any stepping failure, and named states and signals.
+A string instance name is one path segment, so `"left.axis"` keeps the dot. A tuple or list specifies multiple segments. Each snapshot includes model time, mode, trace generation, recorded sample count, remaining step budget, any stepping failure, named states and signals, and `frozen_paths` as a tuple of exact path tuples.
 
 To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram, step_size=0.001, solver="rk4")`. Omitting `solver` uses forward Euler. `Snapshot.solver` reports `"euler"` or `"rk4"` on controller and observer reads, including completed batch endpoints. Older server observations without a solver field decode as Euler. The choice stays with the run across continuation and restart. Saved diagrams use the same format for either solver.
+
+Read the generation with `snapshot = run.snapshot()`. Then call `run.set_frozen(("left.axis", "integral"), True, generation=snapshot.generation)` to hold the integrator inside `left.axis`. Pass `False` to release it. The returned snapshot gives the acknowledged boundary. Freeze works during a batch or while paused. A successful restart clears all holds. Read the same `frozen_paths` through the observer or a completed batch receipt. [Freeze request rules](http-api.md#freeze-a-block)
 
 `start(steps)` schedules work and returns a `Batch` with an ID, its issuing run's scope, and the observation at scheduling time. Pass that acknowledgement to `wait`, or call `advance` to start and wait. A reattached controller can wait for the same batch over either listener of the issuing server. A successful wait returns the snapshot captured when that batch completed. One deadline covers polling, reading, and decoding responses. The wait raises `TimeoutError` when its deadline passes, `RunFailed` when that batch's step fails, and `BatchInterrupted` when the run is paused before it completes. Starting a newer batch or successfully restarting the run supersedes the previous receipt, so waiting for it raises `BatchSuperseded`.
 
