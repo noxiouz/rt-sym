@@ -22,7 +22,7 @@ impl fmt::Display for InvalidBoolean {
     }
 }
 
-fn boolean(port: &'static str, value: f64) -> Result<bool, InvalidBoolean> {
+pub(crate) fn boolean(port: &'static str, value: f64) -> Result<bool, InvalidBoolean> {
     match value {
         0.0 => Ok(false),
         1.0 => Ok(true),

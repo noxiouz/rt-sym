@@ -2,6 +2,7 @@
 
 use super::plan::{NumericInstruction, NumericOp, PidOutput, Value};
 use super::{CompiledDiagram, QualifiedName};
+use crate::discrete::Rule;
 use crate::equations::Binary;
 use crate::Document;
 use std::collections::BTreeMap;
@@ -231,6 +232,9 @@ fn generate(diagram: &CompiledDiagram) -> String {
     source.push_str("\n#[allow(dead_code)]\nmod logic {\n");
     source.push_str(include_str!("../logic.rs"));
     source.push_str("}\n");
+    source.push_str("\n#[allow(dead_code)]\nmod discrete {\n");
+    source.push_str(include_str!("../discrete.rs"));
+    source.push_str("}\n");
     for (name, values) in [
         ("INITIAL_STATE", diagram.initial_state.as_slice()),
         ("PARAMETERS", diagram.parameters.as_slice()),
@@ -275,6 +279,31 @@ fn generate(diagram: &CompiledDiagram) -> String {
         )
         .unwrap();
     }
+    source.push_str("];\nconst CONTROL_CAPTURES: &[ControlCapture] = &[\n");
+    for capture in &diagram.plan.controls {
+        let rule = match capture.rule {
+            Rule::Relay {
+                lower,
+                upper,
+                initial,
+            } => format!(
+                "discrete::Rule::Relay {{ lower: {}, upper: {}, initial: {initial} }}",
+                literal(lower),
+                literal(upper),
+            ),
+            Rule::Latch { initial } => format!("discrete::Rule::Latch {{ initial: {initial} }}"),
+            Rule::Timer { duration } => format!(
+                "discrete::Rule::Timer {{ duration: {} }}",
+                literal(duration)
+            ),
+        };
+        writeln!(
+            source,
+            "    ControlCapture {{ inputs: {:?}, rule: {rule} }},",
+            capture.inputs
+        )
+        .unwrap();
+    }
     source.push_str("];\n");
     writeln!(
         source,
@@ -291,15 +320,28 @@ fn generate(diagram: &CompiledDiagram) -> String {
     )
     .unwrap();
 
-    source.push_str(
-        "#[allow(unused_variables)]\nfn evaluate_model(time: f64, state: &[f64], \
-         history: &[Option<Sample>], delays: &[DelayHistory], phase: SamplePhase, endpoint: &mut Endpoint) -> Result<(), i32> {\n",
-    );
+    const FRAME: &str = "(time: f64, state: &[f64], history: &[Option<Sample>], \
+        controls: &[Option<Memory>], delays: &[DelayHistory], phase: SamplePhase, \
+        endpoint: &mut Endpoint) -> Result<(), i32> {\n";
+    source.push_str("#[allow(unused_variables)]\nfn evaluate_preview");
+    source.push_str(FRAME);
+    for preview in &diagram.plan.control_preview {
+        let output = &diagram.plan.outputs[preview.index];
+        write_assignment(
+            &mut source,
+            &format!("endpoint.signals[{}]", output.slot),
+            &output.operation,
+            false,
+        );
+    }
+    source.push_str("    Ok(())\n}\n#[allow(unused_variables)]\nfn evaluate_model");
+    source.push_str(FRAME);
     for output in &diagram.plan.outputs {
         write_assignment(
             &mut source,
             &format!("endpoint.signals[{}]", output.slot),
             &output.operation,
+            true,
         );
     }
     for derivative in &diagram.plan.derivatives {
@@ -307,6 +349,7 @@ fn generate(diagram: &CompiledDiagram) -> String {
             &mut source,
             &format!("endpoint.rates[{}]", derivative.slot),
             &derivative.operation,
+            true,
         );
     }
     source.push_str("    Ok(())\n}\n");
@@ -339,7 +382,12 @@ fn write_names(source: &mut String, table: &str, names: &BTreeMap<Arc<QualifiedN
     source.push_str("];\n");
 }
 
-fn write_assignment(source: &mut String, destination: &str, operation: &NumericOp) {
+fn write_assignment(
+    source: &mut String,
+    destination: &str,
+    operation: &NumericOp,
+    record_samples: bool,
+) {
     match operation {
         NumericOp::Zero => writeln!(source, "    {destination} = 0.0;").unwrap(),
         NumericOp::Read(value) => {
@@ -477,7 +525,10 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
             writeln!(source, "    {destination} = finite(pid::filter_rate(endpoint.signals[{input}], PARAMETERS[{kd}], PARAMETERS[{tau}], || Ok::<_, i32>(state[{filter}]))?)?;").unwrap();
         }
         NumericOp::Differentiator { input, history } => {
-            writeln!(source, "    let sample = sample_at(time, endpoint.signals[{input}], history[{history}])?;\n    {destination} = sample.output;\n    endpoint.history[{history}] = Some(sample);").unwrap();
+            writeln!(source, "    let sample = sample_at(time, endpoint.signals[{input}], history[{history}])?;\n    {destination} = sample.output;").unwrap();
+            if record_samples {
+                writeln!(source, "    endpoint.history[{history}] = Some(sample);").unwrap();
+            }
         }
         NumericOp::TransportDelay {
             history,
@@ -488,6 +539,9 @@ fn write_assignment(source: &mut String, destination: &str, operation: &NumericO
         }
         NumericOp::UnitDelay { history, initial } => {
             writeln!(source, "    {destination} = Sample::unit_delay_output(history[{history}], time, PARAMETERS[{initial}], phase).map_err(|_| NUMERICAL_ERROR)?;").unwrap();
+        }
+        NumericOp::Control { history, initial } => {
+            writeln!(source, "    {destination} = controls.get({history}).copied().flatten().map_or({}, Memory::output);", literal(*initial)).unwrap();
         }
         NumericOp::Expression { instructions, .. } => {
             write_expression(source, instructions, destination)

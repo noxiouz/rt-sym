@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "definitions": {
+    "constant": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 1
+      },
+      "initial_state": {}
+    },
+    "hysteresis_relay": {
+      "kind": "built_in",
+      "operation": "hysteresis_relay",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "lower": 0,
+        "upper": 1,
+        "initial": 0
+      },
+      "initial_state": {}
+    },
+    "unit_delay": {
+      "kind": "built_in",
+      "operation": "unit_delay",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "initial": 0
+      },
+      "initial_state": {}
+    },
+    "sr_latch": {
+      "kind": "built_in",
+      "operation": "sr_latch",
+      "inputs": [
+        "set",
+        "reset"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "initial": 0
+      },
+      "initial_state": {}
+    },
+    "on_delay_timer": {
+      "kind": "built_in",
+      "operation": "on_delay_timer",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "duration": 1
+      },
+      "initial_state": {}
+    },
+    "differentiator": {
+      "kind": "built_in",
+      "operation": "differentiator",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "transport_delay": {
+      "kind": "built_in",
+      "operation": "transport_delay",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "delay": 1,
+        "initial": 0
+      },
+      "initial_state": {}
+    }
+  },
+  "root": {
+    "instances": {
+      "One": {
+        "definition": "constant",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Zero": {
+        "definition": "constant",
+        "parameters": {
+          "value": 0
+        },
+        "initial_state": {}
+      },
+      "Relay": {
+        "definition": "hysteresis_relay",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Delay": {
+        "definition": "unit_delay",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Latch": {
+        "definition": "sr_latch",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Timer": {
+        "definition": "on_delay_timer",
+        "parameters": {
+          "duration": 0.5
+        },
+        "initial_state": {}
+      },
+      "Derivative": {
+        "definition": "differentiator",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Transport": {
+        "definition": "transport_delay",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "One",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Relay",
+          "port": "u"
+        }
+      },
+      {
+        "source": {
+          "instance": "Relay",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Delay",
+          "port": "u"
+        }
+      },
+      {
+        "source": {
+          "instance": "Delay",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Latch",
+          "port": "set"
+        }
+      },
+      {
+        "source": {
+          "instance": "Zero",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Latch",
+          "port": "reset"
+        }
+      },
+      {
+        "source": {
+          "instance": "Relay",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Timer",
+          "port": "u"
+        }
+      },
+      {
+        "source": {
+          "instance": "Relay",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Derivative",
+          "port": "u"
+        }
+      },
+      {
+        "source": {
+          "instance": "Relay",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Transport",
+          "port": "u"
+        }
+      }
+    ]
+  }
+}

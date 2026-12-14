@@ -4,6 +4,7 @@
 use std::mem;
 use std::slice;
 use delay::{histories, DelayHistory, Sample, SamplePhase};
+use discrete::{Memory, Rule};
 
 const OK: i32 = 0;
 const INVALID_ARGUMENT: i32 = 1;
@@ -48,6 +49,7 @@ struct Endpoint {
     signals: Vec<f64>,
     rates: Vec<f64>,
     history: Vec<Option<Sample>>,
+    controls: Vec<Option<Memory>>,
 }
 
 struct DelayCapture {
@@ -60,6 +62,11 @@ struct UnitCapture {
     history: usize,
     input: usize,
     output: usize,
+}
+
+struct ControlCapture {
+    inputs: [usize; 2],
+    rule: Rule,
 }
 
 pub struct Model {
@@ -103,6 +110,7 @@ fn evaluate(
     time: f64,
     state: &[f64],
     history: &[Option<Sample>],
+    controls: &[Option<Memory>],
     delays: &[DelayHistory],
     phase: SamplePhase,
 ) -> Result<Endpoint, i32> {
@@ -110,8 +118,21 @@ fn evaluate(
         signals: vec![0.0; SIGNAL_COUNT],
         rates: vec![0.0; INITIAL_STATE.len()],
         history: vec![None; HISTORY_COUNT],
+        controls: Vec::new(),
     };
-    evaluate_model(time, state, history, delays, phase, &mut endpoint)?;
+    let staged = if phase == SamplePhase::Endpoint && !CONTROL_CAPTURES.is_empty() {
+        evaluate_preview(time, state, history, controls, delays, phase, &mut endpoint)?;
+        CONTROL_CAPTURES.iter().enumerate().map(|(index, capture)| {
+            let previous = controls.get(index).copied().flatten();
+            let inputs = capture.inputs.map(|slot| endpoint.signals[slot]);
+            capture.rule.transition(previous, time, inputs).map(Some).map_err(|_| NUMERICAL_ERROR)
+        }).collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
+    let visible_controls = if staged.is_empty() { controls } else { &staged };
+    evaluate_model(time, state, history, visible_controls, delays, phase, &mut endpoint)?;
+    endpoint.controls = staged;
     if phase == SamplePhase::Endpoint {
         for capture in UNIT_CAPTURES {
             endpoint.history[capture.history] = Some(Sample::capture(
@@ -158,7 +179,7 @@ pub unsafe extern "C" fn rt_sym_create_with_solver(solver: u32, out: *mut *mut M
     }
     let time = 0.0;
     let state = INITIAL_STATE.to_vec();
-    let endpoint = match evaluate(time, &state, &vec![None; HISTORY_COUNT], &[], SamplePhase::Endpoint) {
+    let endpoint = match evaluate(time, &state, &vec![None; HISTORY_COUNT], &[], &[], SamplePhase::Endpoint) {
         Ok(endpoint) => endpoint,
         Err(status) => return status,
     };
@@ -209,7 +230,7 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
         SOLVER_RK4 => rk4::candidate(
             model.time, time, elapsed, &model.state,
             |trial_time, trial_state| {
-                evaluate(trial_time, trial_state, &model.endpoint.history, &model.delays, SamplePhase::Trial)
+                evaluate(trial_time, trial_state, &model.endpoint.history, &model.endpoint.controls, &model.delays, SamplePhase::Trial)
                     .map(|trial| trial.rates)
             },
             |_| NUMERICAL_ERROR,
@@ -223,7 +244,7 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
     for &slot in DORMANT_STATES {
         state[slot] = model.state[slot];
     }
-    let endpoint = match evaluate(time, &state, &model.endpoint.history, &model.delays, SamplePhase::Endpoint) {
+    let endpoint = match evaluate(time, &state, &model.endpoint.history, &model.endpoint.controls, &model.delays, SamplePhase::Endpoint) {
         Ok(endpoint) => endpoint,
         Err(status) => return status,
     };

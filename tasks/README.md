@@ -4,7 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-- [0070 · Add hysteresis relays, latches and timers](0070-discrete-control-blocks.md)
 - [0071 · Locate threshold crossings between accepted steps](0071-localize-threshold-events.md)
 - [0072 · Run until a model time or signal condition](0072-run-until.md)
 - [0073 · Add reusable hydraulic library blocks](0073-hydraulic-block-library.md)
@@ -89,6 +88,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0067 · Plot phase portraits in Scope](0067-scope-phase-plot.md)
 - [0068 · Add scalar functions to equation blocks](0068-equation-functions.md)
 - [0069 · Add logic, comparison and Switch blocks](0069-logic-switch-blocks.md)
+- [0070 · Add hysteresis relays, latches and timers](0070-discrete-control-blocks.md)
 
 ## Writing a task
 

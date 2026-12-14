@@ -201,6 +201,14 @@ To switch between two values at a threshold, wire a **Step** to Comparison's `a`
 
 Switch always requires both data inputs. A Boolean input must be 0 or 1. Use Comparison to turn a continuous value into a decision before wiring it to a Boolean port. [Logic and comparison rules](design.md#starter-block-declarations)
 
+## Hold a decision or delay a start
+
+Choose **Hysteresis relay**, **Set/reset latch**, or **On-delay timer** in the **Logic** section. Set their thresholds, initial values, or duration in the draft inspector. Relay thresholds must be ordered, and the timer duration is positive and measured in local model seconds. A latch or timer input uses 0 or 1. Reset wins over set, and a false timer input cancels its wait. Return to the draft to edit these settings after creating a run.
+
+Wire a Step to a relay's `u`, the relay to a latch's `set`, and a constant 0 to the latch's `reset`. Wire the latch output to the timer's `u`. Set the Step to change from 0 to 1 at 0.25 s and the timer duration to 0.5 s. With quarter-second steps and the default relay and latch settings, the relay turns on at 0.25 s, the latch at 0.5 s, and the timer at 1.25 s. Each control samples the previously accepted output of another control. Scope joins successive accepted samples with lines. Use its sample slider and table to read the exact accepted boundary of each Boolean change.
+
+Pausing and editing another block changes its live value without sampling the controls. On the next accepted boundary the controls sample again. **Freeze** holds their values and stops the local timer clock until you unfreeze. **Restart** restores the configured initial state and samples against the current inputs. [Sampled control rules](design.md#sampled-control-blocks)
+
 ## Author an equation block
 
 In the **Block library**, choose **New equation block**. Enter a unique definition ID, then add the inputs, outputs, parameter defaults, and continuous-state initial values the block needs. **Add input**, **Add output**, **Add parameter**, and **Add state** focus the new row. Write one assignment per output and one derivative assignment per state in **Equation source**.

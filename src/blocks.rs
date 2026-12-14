@@ -1,6 +1,7 @@
 //! Scalar block evaluation for the pilot.
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
+use crate::discrete::{Kind as ControlKind, Memory, Rule};
 use crate::logic::{self, BinaryGate, Relation};
 use crate::pid;
 use crate::project_variables::resolved_overrides;
@@ -113,7 +114,7 @@ pub struct BuiltIn {
     parameters: Values,
     initial_state: Values,
     output_inputs: BTreeSet<String>,
-    last_sample: Option<Sample>,
+    history: BlockHistory,
     delay_history: DelayHistory,
     transfer: Option<Box<TransferFunction>>,
     sampled_signal: Option<Arc<Table>>,
@@ -141,7 +142,31 @@ pub(crate) enum Operation {
     LogicNot,
     Comparison,
     Switch,
+    Discrete(ControlKind),
     Scope,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum BlockHistory {
+    Empty,
+    Input(Sample),
+    Control(Memory),
+}
+
+impl BlockHistory {
+    fn input(self) -> Option<Sample> {
+        match self {
+            Self::Input(sample) => Some(sample),
+            _ => None,
+        }
+    }
+
+    fn control(self) -> Option<Memory> {
+        match self {
+            Self::Control(memory) => Some(memory),
+            _ => None,
+        }
+    }
 }
 
 impl BuiltIn {
@@ -159,6 +184,10 @@ impl BuiltIn {
 
     pub(crate) fn comparison_relation(&self) -> Relation {
         Relation::from_code(self.parameters["relation"]).expect("validated comparison relation")
+    }
+
+    pub(crate) fn control_rule(&self, kind: ControlKind) -> Rule {
+        control_rule(kind, &self.parameters).expect("validated sampled control")
     }
 
     /// Resolve the instance's definition and apply its overrides.
@@ -195,6 +224,9 @@ impl BuiltIn {
             "logic_not" => Operation::LogicNot,
             "comparison" => Operation::Comparison,
             "switch" => Operation::Switch,
+            "hysteresis_relay" => Operation::Discrete(ControlKind::Relay),
+            "sr_latch" => Operation::Discrete(ControlKind::Latch),
+            "on_delay_timer" => Operation::Discrete(ControlKind::Timer),
             "scope" => Operation::Scope,
             _ => {
                 return Err(error(format_args!(
@@ -274,6 +306,11 @@ impl BuiltIn {
                     }
                 }
             }
+            Operation::Discrete(kind) => {
+                control_rule(kind, &definition.parameters)
+                    .map_err(|error| error.in_context("default"))?;
+                control_rule(kind, &parameters).map_err(|error| error.in_context("effective"))?;
+            }
             _ => {}
         }
         let output_inputs = match kind {
@@ -299,7 +336,7 @@ impl BuiltIn {
             parameters,
             initial_state,
             output_inputs,
-            last_sample: None,
+            history: BlockHistory::Empty,
             delay_history: DelayHistory::default(),
             transfer,
             sampled_signal,
@@ -314,6 +351,9 @@ impl BuiltIn {
     /// Commit the sampled behavior of this instance at an accepted timestamp.
     /// Repeated calls at that timestamp leave the committed sample unchanged.
     pub fn accept_sample(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
+        if let Operation::Discrete(kind) = self.operation {
+            return self.sample_control(kind, values, self.history.control());
+        }
         if matches!(self.operation, Operation::TransportDelay) {
             let time = finite_time(values.time)?;
             if self.delay_history.latest_time() == Some(time) {
@@ -335,6 +375,9 @@ impl BuiltIn {
     /// Seed sampled block history from the current input at a new run's start time.
     /// Continuous state is initialized separately by the caller.
     pub fn restart(&mut self, values: &Evaluation<'_>) -> Result<(), BlockError> {
+        if let Operation::Discrete(kind) = self.operation {
+            return self.sample_control(kind, values, None);
+        }
         if matches!(self.operation, Operation::TransportDelay) {
             let time = finite_time(values.time)?;
             let input = value(values.inputs, "input", "u")?;
@@ -370,7 +413,28 @@ impl BuiltIn {
     }
 
     fn commit_sample(&mut self, sample: Sample) {
-        self.last_sample = Some(sample);
+        self.history = BlockHistory::Input(sample);
+    }
+
+    fn sample_control(
+        &mut self,
+        kind: ControlKind,
+        values: &Evaluation<'_>,
+        previous: Option<Memory>,
+    ) -> Result<(), BlockError> {
+        let time = finite_time(values.time)?;
+        if Memory::needs_sample(previous, time).map_err(error)? {
+            let mut inputs = [0.0; 2];
+            for (target, name) in inputs.iter_mut().zip(kind.inputs()) {
+                *target = value(values.inputs, "input", name)?;
+            }
+            let next = self
+                .control_rule(kind)
+                .transition(previous, time, inputs)
+                .map_err(error)?;
+            self.history = BlockHistory::Control(next);
+        }
+        Ok(())
     }
 
     fn stage_sample(
@@ -378,7 +442,7 @@ impl BuiltIn {
         values: &Evaluation<'_>,
         restart: bool,
     ) -> Result<Option<Sample>, BlockError> {
-        let previous = if restart { None } else { self.last_sample };
+        let previous = if restart { None } else { self.history.input() };
         match self.operation {
             Operation::Differentiator => {
                 let time = finite_time(values.time)?;
@@ -525,9 +589,14 @@ impl BlockEvaluator for BuiltIn {
                 value(values.inputs, "input", "on")?,
             )
             .map_err(error)?,
+            Operation::Discrete(kind) => {
+                let memory = self.history.control();
+                Memory::needs_sample(memory, finite_time(values.time)?).map_err(error)?;
+                memory.map_or_else(|| self.control_rule(kind).initial_output(), Memory::output)
+            }
             Operation::TransportDelay => self.delay_output(finite_time(values.time)?)?,
             Operation::UnitDelay => {
-                self.unit_delay_output(finite_time(values.time)?, self.last_sample)?
+                self.unit_delay_output(finite_time(values.time)?, self.history.input())?
             }
             Operation::TransferFunction => evaluate_terms(
                 self.transfer
@@ -645,6 +714,9 @@ impl Operation {
             Self::LogicNot => (&["u"], &[], &[]),
             Self::Comparison => (&["a", "b"], &["relation"], &[]),
             Self::Switch => (&["control", "off", "on"], &[], &[]),
+            Self::Discrete(ControlKind::Relay) => (&["u"], &["initial", "lower", "upper"], &[]),
+            Self::Discrete(ControlKind::Latch) => (&["reset", "set"], &["initial"], &[]),
+            Self::Discrete(ControlKind::Timer) => (&["u"], &["duration"], &[]),
             Self::Scope => (&[], &[], &[]),
         };
         let outputs: &[&str] = if matches!(self, Self::Scope) {
@@ -682,6 +754,45 @@ impl Operation {
             }
         }
         Ok(())
+    }
+}
+
+fn control_rule(kind: ControlKind, parameters: &Values) -> Result<Rule, BlockError> {
+    let initial = || match parameters["initial"] {
+        0.0 => Ok(false),
+        1.0 => Ok(true),
+        value => Err(error(format_args!(
+            "{} initial requires 0 or 1, received {value}",
+            kind.name()
+        ))),
+    };
+    match kind {
+        ControlKind::Relay => {
+            let lower = parameters["lower"];
+            let upper = parameters["upper"];
+            if lower >= upper {
+                return Err(error(format_args!(
+                    "hysteresis_relay requires lower < upper, received lower={lower} and upper={upper}"
+                )));
+            }
+            Ok(Rule::Relay {
+                lower,
+                upper,
+                initial: initial()?,
+            })
+        }
+        ControlKind::Latch => Ok(Rule::Latch {
+            initial: initial()?,
+        }),
+        ControlKind::Timer => {
+            let duration = parameters["duration"];
+            if duration <= 0.0 {
+                return Err(error(format_args!(
+                    "on_delay_timer requires a positive duration, received {duration}"
+                )));
+            }
+            Ok(Rule::Timer { duration })
+        }
     }
 }
 

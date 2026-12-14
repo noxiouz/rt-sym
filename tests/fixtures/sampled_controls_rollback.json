@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "definitions": {
+    "step": {
+      "kind": "built_in",
+      "operation": "step",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "time": 0,
+        "before": 0,
+        "after": 1
+      },
+      "initial_state": {}
+    },
+    "constant": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 1
+      },
+      "initial_state": {}
+    },
+    "sr_latch": {
+      "kind": "built_in",
+      "operation": "sr_latch",
+      "inputs": [
+        "set",
+        "reset"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "initial": 0
+      },
+      "initial_state": {}
+    },
+    "on_delay_timer": {
+      "kind": "built_in",
+      "operation": "on_delay_timer",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "duration": 1
+      },
+      "initial_state": {}
+    },
+    "guard": {
+      "kind": "equation",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "source": "y = 1/(1-u)"
+    },
+    "integrator": {
+      "kind": "built_in",
+      "operation": "integrator",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {
+        "x": 0
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "Set": {
+        "definition": "step",
+        "parameters": {
+          "time": 0.25
+        },
+        "initial_state": {}
+      },
+      "Zero": {
+        "definition": "constant",
+        "parameters": {
+          "value": 0
+        },
+        "initial_state": {}
+      },
+      "Latch": {
+        "definition": "sr_latch",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Timer": {
+        "definition": "on_delay_timer",
+        "parameters": {
+          "duration": 0.125
+        },
+        "initial_state": {}
+      },
+      "Guard": {
+        "definition": "guard",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Integral": {
+        "definition": "integrator",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "Set",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Latch",
+          "port": "set"
+        }
+      },
+      {
+        "source": {
+          "instance": "Zero",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Latch",
+          "port": "reset"
+        }
+      },
+      {
+        "source": {
+          "instance": "Set",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Timer",
+          "port": "u"
+        }
+      },
+      {
+        "source": {
+          "instance": "Latch",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Guard",
+          "port": "u"
+        }
+      },
+      {
+        "source": {
+          "instance": "Guard",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Integral",
+          "port": "u"
+        }
+      }
+    ]
+  }
+}

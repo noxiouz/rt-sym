@@ -7,6 +7,7 @@ use std::fmt;
 pub(crate) enum SamplePhase {
     Trial,
     Endpoint,
+    Refresh,
 }
 
 #[derive(Debug, Clone, Copy)]

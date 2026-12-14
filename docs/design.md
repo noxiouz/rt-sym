@@ -107,6 +107,9 @@ An executable version-1 built-in definition names one of the operations below. E
 | `logic_not` | `u` | None | None | 1 when the input is false and 0 otherwise |
 | `comparison` | `a`, `b` | `relation` | None | 1 when the relation holds and 0 otherwise |
 | `switch` | `control`, `off`, `on` | None | None | `off` for false and `on` for true |
+| `hysteresis_relay` | `u` | `lower`, `upper`, `initial` | None | 1 at or above `upper`, 0 at or below `lower`, or the held value between |
+| `sr_latch` | `set`, `reset` | `initial` | None | 0 when reset is true, 1 when only set is true, or the held value |
+| `on_delay_timer` | `u` | `duration` | None | 1 after the input has held true through its sampled deadline |
 | `integrator` | `u` | None | `x` | Current state `x`, with state derivative `x' = u` |
 | `differentiator` | `u` | None | None | Backward difference over accepted samples |
 | `transport_delay` | `u` | `delay`, `initial` | None | Interpolate accepted inputs at model time `t - delay` |
@@ -188,6 +191,14 @@ The block records its input after the full graph accepts a sample, and restart s
 ### Unit Delay
 
 Unit Delay outputs its configured `initial` value at startup and restart, and then the input from the preceding accepted sample. Its output is held through every solver rate trial of a step, including the RK4 trial at the endpoint. The final accepted endpoint publishes the next output and captures the input for the following step. The starter uses `initial = 0`. The initial value is fixed for the run. [Unit Delay block](../tasks/0031-unit-delay-block.md)
+
+### Sampled control blocks
+
+Hysteresis relay defaults to `lower = 0`, `upper = 1` and `initial = 0`. Its finite thresholds require `lower < upper`. Set/reset latch defaults to `initial = 0` and gives reset priority over set. Both initial values and the latch inputs are Boolean. On-delay timer starts off. A sampled true input arms it for `duration` local seconds, with a default duration of 1 s. A sampled false input clears it even at the deadline. A positive finite duration must produce a finite deadline strictly later than the arming time.
+
+Each placement holds its own private memory. At startup and later candidate endpoints, the compiler's input schedule reads the sampled controls against their previous outputs, with the configured initial outputs used before the first sample. The final graph sees the simultaneous transitions and uses them to record the accepted outputs and capture the usual delay histories. A new value from one of these controls can affect a second control at its next accepted boundary. Unit Delay supplies its usual next-output preview before capturing the final input. Rate trials, live edits, freeze and thaw preserve sampled memory. Freeze also holds the local clock, and Restart starts with fresh memory.
+
+The parameters stay fixed during the run, including when supplied through exposed or project parameter bindings. A failed transition or final evaluation preserves the prior accepted boundary. C and WebAssembly use the same rules and ordinary numerical error status. [Sampled control blocks](../tasks/0070-discrete-control-blocks.md)
 
 ## Running an experiment
 

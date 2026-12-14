@@ -455,7 +455,7 @@ impl CompiledDiagram {
                     .map_err(|error| at(format_args!("parameter {}", edit.parameter), error))?;
             }
             // This is a preview of the accepted boundary. Do not commit its staged history.
-            self.evaluate_with_activity(time, state, false, SamplePhase::Endpoint, activity)
+            self.evaluate_with_activity(time, state, false, SamplePhase::Refresh, activity)
                 .map(|(snapshot, _)| snapshot)
                 .map_err(refresh_error)
         })();

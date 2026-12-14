@@ -16,6 +16,9 @@ export const cases = {
   equation_function_rollback: [[1, 1], [1, 0.25]],
   logic_switch: [[1, .25], [1, .25], [1, .25]],
   logic_switch_rollback: [[1, .25], [1, .125]],
+  sampled_controls: Array.from({ length: 5 }, () => [1, .25]),
+  sampled_controls_mixed: [[1, 1], [1, 1]],
+  sampled_controls_rollback: [[1, .25], [1, .125]],
 };
 
 function status(error) {

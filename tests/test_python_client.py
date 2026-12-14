@@ -94,10 +94,11 @@ class TestBlockLibrary(unittest.TestCase):
         self.assertEqual(len(diagram.library.entries(section=" BASIC ", kind="starter")), 15)
         self.assertEqual(
             [entry.id for entry in diagram.library.entries(section=" logic ", kind="starter")],
-            ["logic_and", "logic_or", "logic_not", "comparison", "switch"],
+            ["logic_and", "logic_or", "logic_not", "comparison", "switch",
+             "hysteresis_relay", "sr_latch", "on_delay_timer"],
         )
         entries = diagram.library.entries(kind="starter")
-        self.assertEqual(len(entries), 20)
+        self.assertEqual(len(entries), 23)
         self.assertEqual([entry.id for entry in entries], [entry["id"] for entry in catalog["starters"]])
         for row, entry in zip(catalog["starters"], entries):
             self.assertIsInstance(entry, LibraryEntry)

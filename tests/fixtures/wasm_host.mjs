@@ -96,6 +96,28 @@ for (const solver of ["euler", "rk4"]) {
     assert.equal(read(observed[2], "signal", ["Choose"], "y"), -3);
     assert(Math.abs(read(observed[2], "state", ["Memory"], "x") + .375) <= 1e-12);
   }
+  if (name === "sampled_controls") {
+    const readings = id => observed.map(row => read(row, "signal", [id], "y"));
+    assert.deepEqual(readings("Relay"), [0, 1, 1, 0, 0, 1]);
+    assert.deepEqual(readings("Other relay"), [1, 1, 1, 0, 0, 1]);
+    assert.deepEqual(readings("Latch"), [0, 0, 1, 1, 1, 0]);
+    assert.deepEqual(readings("Timer"), [0, 0, 0, 1, 0, 0]);
+    assert(Math.abs(read(observed[4], "state", ["Integral"], "x") - .25) < 1e-12);
+  }
+  if (name === "sampled_controls_mixed") {
+    const ids = ["Relay", "Delay", "Latch", "Timer", "Derivative", "Transport"];
+    assert.deepEqual(observed.map(row => ids.map(id => read(row, "signal", [id], "y"))), [
+      [1, 0, 0, 0, 0, 0], [1, 1, 1, 0, 0, 1], [1, 1, 1, 1, 0, 1],
+    ]);
+  }
+  if (name === "sampled_controls_rollback") {
+    assert.deepEqual(observed.map(row => row.status), [0, 3, 0]);
+    assert.deepEqual({ ...observed[1], status: 0 }, observed[0]);
+    assert.deepEqual([observed[0], observed[2]], trace(bundle, solver, schedule.slice(1)));
+    assert.equal(observed[2].time, .125);
+    assert.equal(read(observed[2], "signal", ["Latch"], "y"), 0);
+    assert.equal(read(observed[2], "state", ["Integral"], "x"), .125);
+  }
   if (name === "motor") {
     assert.deepEqual(observed.map(value => value.time), [0, 0.375, 1.5, 3]);
     const speed = read(observed[2], "signal", ["DC Motor"], "speed");

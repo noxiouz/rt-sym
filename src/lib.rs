@@ -3,6 +3,7 @@
 pub mod blocks;
 mod delay;
 pub mod diagram;
+mod discrete;
 mod equation_functions;
 pub mod equations;
 mod logic;

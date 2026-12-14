@@ -7,6 +7,7 @@ use super::{
 };
 use crate::blocks::{finite_result, BlockError, Operation};
 use crate::delay::{DelayHistory, Sample, SamplePhase};
+use crate::discrete::{Kind as ControlKind, Memory, Rule};
 use crate::equation_functions::Function;
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
 use crate::logic::{self, BinaryGate, Relation};
@@ -24,6 +25,8 @@ pub(super) struct Plan {
     pub history_count: usize,
     pub delays: Vec<DelayCapture>,
     pub units: Vec<UnitCapture>,
+    pub controls: Vec<ControlCapture>,
+    pub control_preview: Vec<PreviewAssignment>,
     pub dormant_states: Vec<usize>,
     stack_size: usize,
 }
@@ -44,6 +47,25 @@ pub(super) struct UnitCapture {
     pub input: usize,
     pub output: usize,
     pub name: Arc<QualifiedName>,
+}
+
+#[derive(Debug)]
+pub(super) struct ControlCapture {
+    pub leaf: usize,
+    pub inputs: [usize; 2],
+    pub rule: Rule,
+    pub name: Arc<QualifiedName>,
+}
+
+#[derive(Debug)]
+pub(super) struct PreviewAssignment {
+    pub index: usize,
+    inputs: Box<[usize]>,
+}
+
+pub(super) struct StagedHistory {
+    pub samples: Vec<Option<Sample>>,
+    pub controls: Vec<Option<Memory>>,
 }
 
 #[derive(Debug)]
@@ -144,6 +166,10 @@ pub(super) enum NumericOp {
         history: usize,
         initial: usize,
     },
+    Control {
+        history: usize,
+        initial: f64,
+    },
     Expression {
         definition: Arc<str>,
         line: usize,
@@ -174,6 +200,8 @@ impl Plan {
             history_count: 0,
             delays: Vec::new(),
             units: Vec::new(),
+            controls: Vec::new(),
+            control_preview: Vec::new(),
             dormant_states: Vec::new(),
             stack_size: 0,
         };
@@ -280,6 +308,26 @@ impl Plan {
                             initial: parameter_slots["initial"],
                         }
                     }
+                    Operation::Discrete(kind) => {
+                        let first = leaf.require_input(kind.inputs()[0])?;
+                        let second = if matches!(kind, ControlKind::Latch) {
+                            leaf.require_input(kind.inputs()[1])?
+                        } else {
+                            first
+                        };
+                        let rule = block.control_rule(kind);
+                        let history = plan.controls.len();
+                        plan.controls.push(ControlCapture {
+                            leaf: output.leaf,
+                            inputs: [first, second],
+                            rule,
+                            name: Arc::clone(&output.name),
+                        });
+                        NumericOp::Control {
+                            history,
+                            initial: rule.initial_output(),
+                        }
+                    }
                     Operation::TransferFunction => bind_linear(
                         leaf,
                         block
@@ -316,6 +364,7 @@ impl Plan {
                 operation,
             });
         }
+        plan.control_preview = plan.control_preview(outputs);
         for (leaf_index, leaf) in leaves.iter().enumerate() {
             let Some(block) = &leaf.block else {
                 plan.dormant_states.extend(leaf.states.values().copied());
@@ -403,16 +452,99 @@ impl Plan {
         })
     }
 
+    fn control_preview(&self, outputs: &[Output]) -> Vec<PreviewAssignment> {
+        if self.controls.is_empty() {
+            return Vec::new();
+        }
+        let mut needed = vec![false; outputs.len()];
+        for capture in &self.controls {
+            for slot in capture.inputs {
+                needed[slot] = true;
+            }
+        }
+        let mut preview = Vec::new();
+        for (index, assignment) in self.outputs.iter().enumerate().rev() {
+            if needed[assignment.slot] {
+                let inputs: Box<[_]> = outputs[assignment.slot].inputs.values().copied().collect();
+                for &input in &inputs {
+                    needed[input] = true;
+                }
+                preview.push(PreviewAssignment { index, inputs });
+            }
+        }
+        preview.reverse();
+        preview
+    }
+
+    fn sample_controls<A: Activity>(
+        &self,
+        evaluation: &mut Evaluation<'_>,
+        time: f64,
+        activity: A,
+    ) -> Result<Vec<Option<Memory>>, BlockError> {
+        let mut due = Vec::new();
+        for (index, capture) in self.controls.iter().enumerate() {
+            if activity.held(capture.leaf) {
+                continue;
+            }
+            let local = activity.time(capture.leaf, time);
+            let previous = evaluation.controls.get(index).copied().flatten();
+            if Memory::needs_sample(previous, local).map_err(|error| capture.error(error))? {
+                due.push((index, local));
+            }
+        }
+        if due.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut needed = vec![false; self.outputs.len()];
+        for &(index, _) in &due {
+            for slot in self.controls[index].inputs {
+                needed[slot] = true;
+            }
+        }
+        // A frozen output stands in for its whole input dependency chain.
+        for preview in self.control_preview.iter().rev() {
+            let assignment = &self.outputs[preview.index];
+            if needed[assignment.slot] && !activity.held(assignment.leaf) {
+                for &input in &preview.inputs {
+                    needed[input] = true;
+                }
+            }
+        }
+        evaluation.record_samples = false;
+        for preview in &self.control_preview {
+            let assignment = &self.outputs[preview.index];
+            if needed[assignment.slot] {
+                evaluation.output(assignment, time, activity)?;
+            }
+        }
+        evaluation.record_samples = true;
+        let mut staged = evaluation.controls.to_vec();
+        staged.resize(self.controls.len(), None);
+        for (index, local) in due {
+            let capture = &self.controls[index];
+            let inputs = capture.inputs.map(|slot| evaluation.signals[slot]);
+            staged[index] = Some(
+                capture
+                    .rule
+                    .transition(staged[index], local, inputs)
+                    .map_err(|error| capture.error(error))?,
+            );
+        }
+        Ok(staged)
+    }
+
     pub fn evaluate<A: Activity>(
         &self,
         input: Input<'_>,
         activity: A,
-    ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
+    ) -> Result<(NumericSnapshot, StagedHistory), BlockError> {
         let Input {
             time,
             state,
             parameters,
             previous,
+            controls,
             delays,
             phase,
         } = input;
@@ -421,10 +553,11 @@ impl Plan {
             state,
             parameters,
             previous,
+            controls,
             delays,
             phase,
             signals: vec![0.0; self.outputs.len()],
-            staged: if A::RETAIN_HELD_HISTORY && phase == SamplePhase::Endpoint {
+            staged: if A::RETAIN_HELD_HISTORY && phase != SamplePhase::Trial {
                 previous
                     .expect("activity is applied to an initialized run")
                     .to_vec()
@@ -432,14 +565,18 @@ impl Plan {
                 vec![None; self.history_count]
             },
             stack: Vec::with_capacity(self.stack_size),
+            record_samples: true,
         };
+        let staged_controls = if phase == SamplePhase::Endpoint && !self.controls.is_empty() {
+            self.sample_controls(&mut evaluation, time, activity)?
+        } else {
+            Vec::new()
+        };
+        if !staged_controls.is_empty() {
+            evaluation.controls = &staged_controls;
+        }
         for output in &self.outputs {
-            evaluation.signals[output.slot] = if activity.held(output.leaf) {
-                activity.output(output.slot)
-            } else {
-                evaluation.time = activity.time(output.leaf, time);
-                output.evaluate(&mut evaluation, Target::Output)?
-            };
+            evaluation.output(output, time, activity)?;
         }
         let mut derivatives = vec![0.0; state.len()];
         for derivative in &self.derivatives {
@@ -449,7 +586,7 @@ impl Plan {
                     derivative.evaluate(&mut evaluation, Target::Derivative)?;
             }
         }
-        if phase == SamplePhase::Endpoint {
+        if phase != SamplePhase::Trial {
             for capture in &self.units {
                 if activity.held(capture.leaf) {
                     continue;
@@ -467,7 +604,10 @@ impl Plan {
                 signals: evaluation.signals,
                 derivatives,
             },
-            evaluation.staged,
+            StagedHistory {
+                samples: evaluation.staged,
+                controls: staged_controls,
+            },
         ))
     }
 
@@ -507,6 +647,15 @@ impl Plan {
     }
 }
 
+impl ControlCapture {
+    fn error(&self, error: crate::discrete::TransitionError) -> BlockError {
+        at(
+            format_args!("output {}", self.name),
+            BlockError::new(error.to_string()),
+        )
+    }
+}
+
 fn bind_linear<'a>(leaf: &Leaf, terms: impl Iterator<Item = Term<'a>>) -> NumericOp {
     NumericOp::Linear(
         terms
@@ -528,6 +677,7 @@ pub(super) struct Input<'a> {
     pub state: &'a [f64],
     pub parameters: &'a [f64],
     pub previous: Option<&'a [Option<Sample>]>,
+    pub controls: &'a [Option<Memory>],
     pub delays: &'a [DelayHistory],
     pub phase: SamplePhase,
 }
@@ -537,14 +687,31 @@ struct Evaluation<'a> {
     state: &'a [f64],
     parameters: &'a [f64],
     previous: Option<&'a [Option<Sample>]>,
+    controls: &'a [Option<Memory>],
     delays: &'a [DelayHistory],
     phase: SamplePhase,
     signals: Vec<f64>,
     staged: Vec<Option<Sample>>,
     stack: Vec<f64>,
+    record_samples: bool,
 }
 
 impl Evaluation<'_> {
+    fn output(
+        &mut self,
+        output: &Assignment,
+        time: f64,
+        activity: impl Activity,
+    ) -> Result<(), BlockError> {
+        self.signals[output.slot] = if activity.held(output.leaf) {
+            activity.output(output.slot)
+        } else {
+            self.time = activity.time(output.leaf, time);
+            output.evaluate(self, Target::Output)?
+        };
+        Ok(())
+    }
+
     fn read(&self, value: Value) -> f64 {
         match value {
             Value::Signal(slot) => self.signals[slot],
@@ -682,7 +849,9 @@ impl Assignment {
                 || Ok(frame.signals[*input]),
             )
             .map(|sample| {
-                frame.staged[*history] = Some(sample);
+                if frame.record_samples {
+                    frame.staged[*history] = Some(sample);
+                }
                 sample.output
             }),
             NumericOp::TransportDelay {
@@ -705,6 +874,12 @@ impl Assignment {
                 frame.phase,
             )
             .map_err(|error| BlockError::new(error.to_string()).terminal_trial()),
+            NumericOp::Control { history, initial } => Ok(frame
+                .controls
+                .get(*history)
+                .copied()
+                .flatten()
+                .map_or(*initial, Memory::output)),
             NumericOp::Expression {
                 definition,
                 line,

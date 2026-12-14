@@ -416,6 +416,66 @@
         "parameters": {},
         "initial_state": {}
       }
+    },
+    {
+      "id": "hysteresis_relay",
+      "label": "Hysteresis relay",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "hysteresis_relay",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "lower": 0,
+          "upper": 1,
+          "initial": 0
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "sr_latch",
+      "label": "Set/reset latch",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "sr_latch",
+        "inputs": [
+          "set",
+          "reset"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "initial": 0
+        },
+        "initial_state": {}
+      }
+    },
+    {
+      "id": "on_delay_timer",
+      "label": "On-delay timer",
+      "section": "Logic",
+      "definition": {
+        "kind": "built_in",
+        "operation": "on_delay_timer",
+        "inputs": [
+          "u"
+        ],
+        "outputs": [
+          "y"
+        ],
+        "parameters": {
+          "duration": 1
+        },
+        "initial_state": {}
+      }
     }
   ]
 }

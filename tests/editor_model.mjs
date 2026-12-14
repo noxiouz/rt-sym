@@ -424,6 +424,7 @@ test("browser materializes all shipped starters and enforces counted options wit
     "constant", "step", "sine", "signed_sum", "gain", "saturation", "dead_zone", "pid", "transport_delay",
     "unit_delay", "integrator", "differentiator", "mux", "demux", "scope",
     "logic_and", "logic_or", "logic_not", "comparison", "switch",
+    "hysteresis_relay", "sr_latch", "on_delay_timer",
   ]);
   for (const entry of catalog.starters) {
     const definition = materializeStarter(catalog, entry.id);

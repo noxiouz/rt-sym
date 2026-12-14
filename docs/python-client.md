@@ -130,6 +130,28 @@ Open `meter-diagram.json` in the browser. The meter uses its instance gain of 3.
 
 List the decision blocks with `diagram.library.entries(section="Logic", kind="starter")`. Create definitions with `diagram.add_starter("decision", "comparison", parameters={"relation": 4})` and `diagram.add_starter("route", "switch")`. Wire `a` and `b` to the comparison, then its `y` to the switch's `control` and connect both data arms. AND, OR and NOT use starter IDs `logic_and`, `logic_or` and `logic_not`. The server validates comparison codes and effective settings when compiling a run. Set the relation in the draft before creating the run. [Switch walkthrough](graphical-editor.md#switch-between-two-signals)
 
+The same section contains `hysteresis_relay`, `sr_latch` and `on_delay_timer`. This example creates a chain that remembers a demand and delays the final output.
+
+```python
+from rt_sym import Diagram
+
+diagram = Diagram()
+diagram.add_starter("demand", "step", parameters={"time": 0.25})
+diagram.add_starter("reset", "constant", parameters={"value": 0})
+diagram.add_starter("relay", "hysteresis_relay")
+diagram.add_starter("latch", "sr_latch")
+diagram.add_starter("timer", "on_delay_timer", parameters={"duration": 0.5})
+for name in ("demand", "reset", "relay", "latch", "timer"):
+    diagram.root.add_instance(name, name)
+diagram.root.connect(("demand", "y"), ("relay", "u"))
+diagram.root.connect(("relay", "y"), ("latch", "set"))
+diagram.root.connect(("reset", "y"), ("latch", "reset"))
+diagram.root.connect(("latch", "y"), ("timer", "u"))
+diagram.save("delayed-demand.json")
+```
+
+Run with a step of 0.25 s to read the timer output turn on at 1.25 s. The relay and latch initial values and the timer duration are fixed after creating the run. [Sampled controls walkthrough](graphical-editor.md#hold-a-decision-or-delay-a-start)
+
 ### Reuse a saved definition
 
 Use `diagram.to_dict()["definitions"]` to find exact definition IDs in a saved diagram. Pass one of those IDs to `add_instance` to reuse the definition within the same document. For the [DC motor example](dc-motor.md), start the server as shown above and run this from the repository root.

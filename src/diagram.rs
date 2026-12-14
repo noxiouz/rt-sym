@@ -5,6 +5,7 @@ use crate::blocks::{
     Values,
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
+use crate::discrete::Memory;
 use crate::equations::{CompiledEquation, EquationInstance};
 use crate::{
     Definition, DefinitionKind, DisabledMode, Document, Endpoint, Graph, Instance,
@@ -26,7 +27,7 @@ pub use parameters::{
     ParameterOwner, ParameterReading, ParameterSetting, ProjectVariableBlocker,
     ProjectVariableBlockerReason,
 };
-use plan::{Input, Plan};
+use plan::{Input, Plan, StagedHistory};
 
 #[path = "standalone/export.rs"]
 pub mod standalone;
@@ -82,6 +83,7 @@ pub struct CompiledDiagram {
     parameters: Vec<f64>,
     parameter_registry: ParameterRegistry,
     history: Vec<Option<Sample>>,
+    control_history: Vec<Option<Memory>>,
     delay_history: Vec<DelayHistory>,
     delay_limit: Option<(f64, Arc<QualifiedName>)>,
     disabled_paths: Vec<DisabledPlacement>,
@@ -377,7 +379,7 @@ impl CompiledDiagram {
         state: &[f64],
         overlay: &FreezeOverlay,
     ) -> Result<NumericSnapshot, BlockError> {
-        self.evaluate_with_activity(time, state, false, SamplePhase::Endpoint, overlay)
+        self.evaluate_with_activity(time, state, false, SamplePhase::Refresh, overlay)
             .map(|(snapshot, _)| snapshot)
     }
 
@@ -510,7 +512,7 @@ impl CompiledDiagram {
     }
 
     pub(crate) fn check_sample_start(&self, time: f64) -> Result<(), BlockError> {
-        // Both delay histories advance at the same accepted boundary.
+        // Without a freeze overlay, all sampled histories share the same boundary.
         let (name, accepted, operation) = if let Some((_, name)) = &self.delay_limit {
             (
                 name,
@@ -524,6 +526,16 @@ impl CompiledDiagram {
                 &capture.name,
                 self.history[capture.history].map(|sample| sample.time),
                 "unit delay",
+            )
+        } else if let Some(capture) = self.plan.controls.first() {
+            (
+                &capture.name,
+                self.control_history
+                    .first()
+                    .copied()
+                    .flatten()
+                    .map(|sample| sample.time),
+                "sampled control",
             )
         } else {
             return Ok(());
@@ -549,6 +561,18 @@ impl CompiledDiagram {
                 &capture.name,
                 self.history[capture.history].map(|sample| sample.time),
                 "unit delay",
+                overlay.time(capture.leaf, global),
+            )?;
+        }
+        for (index, capture) in self.plan.controls.iter().enumerate() {
+            require_sample_start(
+                &capture.name,
+                self.control_history
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|sample| sample.time),
+                "sampled control",
                 overlay.time(capture.leaf, global),
             )?;
         }
@@ -595,7 +619,10 @@ impl CompiledDiagram {
                 )?;
             }
         }
-        self.history = history;
+        self.history = history.samples;
+        if !history.controls.is_empty() {
+            self.control_history = history.controls;
+        }
         Ok(snapshot)
     }
 
@@ -605,7 +632,7 @@ impl CompiledDiagram {
         state: &[f64],
         restart: bool,
         phase: SamplePhase,
-    ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
+    ) -> Result<(NumericSnapshot, StagedHistory), BlockError> {
         self.evaluate_with_activity(time, state, restart, phase, AllActive)
     }
 
@@ -616,7 +643,7 @@ impl CompiledDiagram {
         restart: bool,
         phase: SamplePhase,
         activity: impl Activity,
-    ) -> Result<(NumericSnapshot, Vec<Option<Sample>>), BlockError> {
+    ) -> Result<(NumericSnapshot, StagedHistory), BlockError> {
         if !time.is_finite() {
             return Err(BlockError::new("non-finite diagram evaluation time"));
         }
@@ -644,6 +671,7 @@ impl CompiledDiagram {
                 state,
                 parameters: &self.parameters,
                 previous: (!restart).then_some(self.history.as_slice()),
+                controls: if restart { &[] } else { &self.control_history },
                 delays: if restart { &[] } else { &self.delay_history },
                 phase,
             },
@@ -658,10 +686,15 @@ fn require_sample_start(
     operation: &str,
     time: f64,
 ) -> Result<(), BlockError> {
+    let boundary = if operation == "sampled control" {
+        "sampled control"
+    } else {
+        "delay"
+    };
     match accepted {
         Some(accepted) if accepted == time => Ok(()),
         Some(accepted) => Err(BlockError::new(format!(
-            "output {name}: step start {time} must equal the last accepted delay time {accepted}"
+            "output {name}: step start {time} must equal the last accepted {boundary} time {accepted}"
         ))),
         None => Err(BlockError::new(format!(
             "output {name}: initialize {operation} with restart or sample acceptance before advancing"
@@ -761,6 +794,7 @@ impl Compiler<'_> {
                     Operation::TransferFunction => ParameterRule::Fixed("transfer_function"),
                     Operation::SampledSignal => ParameterRule::Fixed("sampled_signal"),
                     Operation::Comparison => ParameterRule::Fixed("comparison"),
+                    Operation::Discrete(kind) => ParameterRule::Fixed(kind.name()),
                     Operation::Pid => ParameterRule::Pid,
                     Operation::Sine => ParameterRule::Sine,
                     operation => match operation.ordered_limits_name() {
@@ -803,6 +837,7 @@ impl Compiler<'_> {
             parameter_registry: self.parameter_registry,
             parameters,
             history,
+            control_history: Vec::new(),
             delay_history: Vec::new(),
             delay_limit,
             disabled_paths: self.disabled_paths,

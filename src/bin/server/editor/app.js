@@ -2956,6 +2956,9 @@ const blockMarks = new Map([
   ["logic_or", { text: "∨", label: "OR" }],
   ["logic_not", { text: "¬", label: "NOT" }],
   ["switch", { path: "M2 5H7M2 17H7M9 5a1 1 0 1 0-2 0a1 1 0 1 0 2 0M9 17a1 1 0 1 0-2 0a1 1 0 1 0 2 0M9 7L18 11H23", label: "Switch" }],
+  ["hysteresis_relay", { path: "M2 17H16V5H22M2 17H8V5H22M6 13L8 11L10 13M14 9L16 11L18 9", label: "Hysteresis relay" }],
+  ["sr_latch", { text: "SR", compact: true, label: "Set/reset latch" }],
+  ["on_delay_timer", { path: "M12 3a8 8 0 1 1 0 16a8 8 0 1 1 0-16M12 6V11L16 13", label: "On-delay timer" }],
   ["pid", { path: "M2 19H22M2 19V3M5 16H7C9 16 9 5 12 5C14 5 14 14 17 13C18 12 19 11 22 11" }],
   ["mux", { path: "M2 4H7L14 11H22M2 11H14M2 18H7L14 11" }],
   ["demux", { path: "M2 11H10L17 4H22M10 11H22M10 11L17 18H22" }],
@@ -3576,6 +3579,8 @@ function renderDiagram() {
 const samePath = (a, b) => a.length === b.length && a.every((part, index) => part === b[index]);
 
 const sineUnits = new Map([["frequency", "Hz"], ["phase", "rad"]]);
+const timerUnits = new Map([["duration", "s"]]);
+const draftOnlyParameters = new Set(["transport_delay", "unit_delay", "hysteresis_relay", "sr_latch", "on_delay_timer"]);
 
 function numberField(parent, path, name, start, placeholder, change, unit) {
   const member = identifierLabel(name);
@@ -4257,7 +4262,9 @@ function renderInspector() {
   const disabled = blockDisabled(path);
   const sampled = isSampledSignal(definition);
   const transfer = isTransferFunction(definition);
-  const units = definition.kind === "built_in" && definition.operation === "sine" ? sineUnits : undefined;
+  const units = definition.kind !== "built_in" ? undefined
+    : definition.operation === "sine" ? sineUnits
+      : definition.operation === "on_delay_timer" ? timerUnits : undefined;
   inspector.append(element("h3", namePath(path)), element("p", `Definition ${identifierLabel(instance.definition)}`));
   if (definition.kind === "subsystem") {
     const actions = element("div", undefined, "actions subsystem-actions");
@@ -4302,8 +4309,7 @@ function renderInspector() {
     : entries(definition.parameters);
   if (run) {
     if (parameters.length) {
-      const fixed = transfer || (definition.kind === "built_in"
-        && ["transport_delay", "unit_delay"].includes(definition.operation));
+      const fixed = transfer || (definition.kind === "built_in" && draftOnlyParameters.has(definition.operation));
       const known = parameters.map(([name]) => run.parameterReadings.get(observationKey(path, name)));
       const hasOrdinary = known.some(record => !record);
       const hasOwn = known.some(record => record && ownedParameter(record.owner, path, record.member));
@@ -4329,7 +4335,7 @@ function renderInspector() {
           continue;
         }
         if (fixed || disabled) {
-          numberField(inspector, "Runtime parameter", name, effectiveDraft);
+          numberField(inspector, "Runtime parameter", name, effectiveDraft, undefined, undefined, units?.get(name));
           continue;
         }
         const unconfirmed = run.unconfirmed.has(key);
