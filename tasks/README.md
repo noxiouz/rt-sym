@@ -2,6 +2,18 @@
 
 Each task has a Markdown record with its scope, status and acceptance checks.
 
+## Planned work
+
+- [0068 · Add scalar functions to equation blocks](0068-equation-functions.md)
+- [0069 · Add logic, comparison and Switch blocks](0069-logic-switch-blocks.md)
+- [0070 · Add hysteresis relays, latches and timers](0070-discrete-control-blocks.md)
+- [0071 · Locate threshold crossings between accepted steps](0071-localize-threshold-events.md)
+- [0072 · Run until a model time or signal condition](0072-run-until.md)
+- [0073 · Add reusable hydraulic library blocks](0073-hydraulic-block-library.md)
+- [0074 · Schedule experimental settings and modeled faults](0074-experiment-schedule.md)
+- [0075 · Show an event and alarm journal](0075-event-alarm-journal.md)
+- [0076 · Demonstrate automatic standby in a pumping station](0076-pumping-station-demo.md)
+
 ## Model and solver
 
 - [0001 · Agree on the pilot scope](0001-agree-pilot-scope.md)
