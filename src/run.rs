@@ -4,6 +4,7 @@ use crate::blocks::BlockError;
 pub use crate::diagram::events::{SignalGuard, SignalRelation};
 use crate::diagram::freeze::{AllActive, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot, QualifiedName, SlotNames, Snapshot};
+use crate::experiment::{ExperimentPlan, ExperimentProgress, RuntimeExperiment};
 use crate::solver::{
     advance_clocked, advance_events, advance_numeric, step_endpoint, AdaptiveOptions,
     AdaptiveState, AdaptiveStatus, StepLimit, StepRequest, Stepper,
@@ -47,6 +48,7 @@ pub struct Run<S, T: ?Sized = Snapshot> {
     read_signal: fn(&T, &QualifiedName, usize) -> f64,
     freeze: Option<Box<FreezeOverlay>>,
     adaptive: Option<Box<AdaptiveState>>,
+    experiment: Option<Box<RuntimeExperiment>>,
 }
 
 /// A run that records only physical output slots, with shared names for observation.
@@ -59,6 +61,7 @@ impl<S: Stepper> Run<S> {
             diagram,
             stepper,
             step_size,
+            None,
             None,
             |diagram, snapshot| Arc::new(diagram.named_snapshot(snapshot)),
             |snapshot, name, _| snapshot.signals[name],
@@ -77,6 +80,7 @@ impl<S: Stepper> CompactRun<S> {
             diagram,
             stepper,
             step_size,
+            None,
             None,
             |_, snapshot| Arc::new(snapshot.signals),
             |signals, _, slot| signals[slot],
@@ -97,6 +101,7 @@ impl<S: Stepper> CompactRun<S> {
             stepper,
             initial_step,
             Some(adaptive),
+            None,
             |_, snapshot| Arc::new(snapshot.signals),
             |signals, _, slot| signals[slot],
         )
@@ -115,6 +120,30 @@ impl<S: Stepper> CompactRun<S> {
         } else {
             Self::new_compact(diagram, stepper, step_size)
         }
+    }
+
+    /// Start an event-aware run with a verified immutable schedule and optional adaptive integration.
+    pub fn new_experiment_compact(
+        mut diagram: CompiledDiagram,
+        stepper: S,
+        step_size: f64,
+        options: Option<AdaptiveOptions>,
+        plan: ExperimentPlan,
+    ) -> Result<Self, BlockError> {
+        diagram.enable_events();
+        let adaptive = options
+            .map(|options| AdaptiveState::new(step_size, options, &diagram).map(Box::new))
+            .transpose()?;
+        let experiment = Box::new(RuntimeExperiment::new(plan, &diagram)?);
+        Self::initialize(
+            diagram,
+            stepper,
+            step_size,
+            adaptive,
+            Some(experiment),
+            |_, snapshot| Arc::new(snapshot.signals),
+            |signals, _, slot| signals[slot],
+        )
     }
 
     /// Resolve an exact scalar output slot, including aliases and individual lanes.
@@ -198,6 +227,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         stepper: S,
         step_size: f64,
         adaptive: Option<Box<AdaptiveState>>,
+        mut experiment: Option<Box<RuntimeExperiment>>,
         record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
         read_signal: fn(&T, &QualifiedName, usize) -> f64,
     ) -> Result<Self, BlockError> {
@@ -206,7 +236,20 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
             diagram.check_delay_step(step_size)?;
         }
         let state = diagram.initial_state().to_vec();
-        let initial = diagram.commit(0.0, &state, true)?;
+        let initial = if let Some(experiment) = experiment.as_deref_mut() {
+            let (snapshot, _) = diagram.commit_experiment(
+                &experiment.initial_settings(),
+                0.0,
+                &state,
+                true,
+                AllActive,
+                &[],
+            )?;
+            experiment.restarted(0);
+            snapshot
+        } else {
+            diagram.commit(0.0, &state, true)?
+        };
         let live = record(&diagram, initial);
         let trace = vec![TraceSample {
             time: 0.0,
@@ -226,6 +269,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
             read_signal,
             freeze: None,
             adaptive,
+            experiment,
         })
     }
 
@@ -255,6 +299,18 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
     /// Whether this run locates supported events between accepted steps.
     pub fn events(&self) -> bool {
         self.diagram.event_mode()
+    }
+
+    /// Confirmed progress and newest applied group for this experiment run.
+    pub fn experiment_progress(&self) -> Option<ExperimentProgress> {
+        self.experiment.as_deref().map(RuntimeExperiment::progress)
+    }
+
+    /// Number of writes applied in this generation, without copying experiment observations.
+    pub fn experiment_applied(&self) -> usize {
+        self.experiment
+            .as_deref()
+            .map_or(0, RuntimeExperiment::applied)
     }
 
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
@@ -380,7 +436,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
             self.trace.try_reserve(1).map_err(|error| {
                 BlockError::new(format!("could not reserve an accepted trace row: {error}"))
             })?;
-            advance_events(
+            let accepted = advance_events(
                 &mut self.diagram,
                 &self.stepper,
                 self.time,
@@ -390,8 +446,19 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
                 StepRequest {
                     nominal: self.step_size,
                     limit,
+                    writes: self
+                        .experiment
+                        .as_deref()
+                        .map_or(&[], RuntimeExperiment::next),
                 },
-            )?
+            )?;
+            if let Some(previous) = accepted.experiment_previous {
+                self.experiment
+                    .as_deref_mut()
+                    .expect("accepted experiment")
+                    .accept(self.generation, self.trace.len(), accepted.time, previous);
+            }
+            (accepted.time, accepted.state, accepted.snapshot)
         } else if let Some(adaptive) = self.adaptive.as_deref_mut() {
             self.trace.try_reserve(1).map_err(|error| {
                 BlockError::new(format!("could not reserve an accepted trace row: {error}"))
@@ -501,7 +568,20 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
             .checked_add(1)
             .ok_or_else(|| BlockError::new("trace generation overflow"))?;
         let state = self.diagram.initial_state().to_vec();
-        let snapshot = self.diagram.commit(0.0, &state, true)?;
+        let snapshot = if let Some(experiment) = self.experiment.as_deref_mut() {
+            let (snapshot, _) = self.diagram.commit_experiment(
+                &experiment.initial_settings(),
+                0.0,
+                &state,
+                true,
+                AllActive,
+                &[],
+            )?;
+            experiment.restarted(generation);
+            snapshot
+        } else {
+            self.diagram.commit(0.0, &state, true)?
+        };
         self.time = 0.0;
         self.state = state;
         self.live = (self.record)(&self.diagram, snapshot);

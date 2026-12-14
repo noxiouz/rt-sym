@@ -5,8 +5,9 @@ use super::{
 };
 use crate::blocks::BlockError;
 use crate::diagram::events::{Closing, KnownEvent, Schedule, SignalGuard};
-use crate::diagram::freeze::{AllActive, ClockStep, FreezeOverlay};
+use crate::diagram::freeze::{Activity, AllActive, ClockStep, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot, PreparedEndpoint};
+use crate::experiment::ExperimentWrite;
 
 const MAX_SOLVES: usize = 64;
 const LOCALIZATION_TOLERANCE: f64 = 1e-9;
@@ -22,6 +23,14 @@ pub(crate) enum StepLimit<'a> {
 pub(crate) struct StepRequest<'a> {
     pub nominal: f64,
     pub limit: StepLimit<'a>,
+    pub writes: &'a [ExperimentWrite],
+}
+
+pub(crate) struct EventStep {
+    pub time: f64,
+    pub state: Vec<f64>,
+    pub snapshot: NumericSnapshot,
+    pub experiment_previous: Option<Vec<f64>>,
 }
 
 struct Endpoint {
@@ -57,6 +66,7 @@ struct Search<'a> {
     options: Option<AdaptiveOptions>,
     schedule: &'a Schedule,
     limit: StepLimit<'a>,
+    time_cap: Option<f64>,
     solves: &'a mut usize,
 }
 
@@ -96,7 +106,7 @@ impl<'a> Search<'a> {
 
     fn propose(&self, requested: f64) -> Result<Endpoint, BlockError> {
         let known = self.schedule.next(requested);
-        if let StepLimit::Time(time) = self.limit {
+        if let Some(time) = self.time_cap {
             if let Some(width) = self.schedule.time_limit(time, requested) {
                 if known.as_ref().is_none_or(|event| time < event.end) {
                     let event = self.schedule.at_endpoint(time, width, requested);
@@ -394,6 +404,33 @@ impl<'a> Search<'a> {
     }
 }
 
+fn accept_boundary(
+    diagram: &mut CompiledDiagram,
+    end: f64,
+    state: &[f64],
+    activity: impl Activity,
+    frozen: &[Vec<String>],
+    prepared: Option<PreparedEndpoint>,
+    scheduled: &[ExperimentWrite],
+) -> Result<(NumericSnapshot, Option<Vec<f64>>), BlockError> {
+    if scheduled.first().is_some_and(|write| write.time == end) {
+        let settings: Vec<_> = scheduled
+            .iter()
+            .map(|write| (&write.target, write.value))
+            .collect();
+        diagram
+            .commit_experiment(&settings, end, state, false, activity, frozen)
+            .map(|(snapshot, previous)| (snapshot, Some(previous)))
+    } else {
+        let snapshot = if let Some(prepared) = prepared {
+            diagram.accept_endpoint(end, false, activity, prepared)
+        } else {
+            diagram.commit_with_activity(end, state, false, activity)
+        }?;
+        Ok((snapshot, None))
+    }
+}
+
 pub(crate) fn advance_events(
     diagram: &mut CompiledDiagram,
     stepper: &dyn Stepper,
@@ -402,8 +439,19 @@ pub(crate) fn advance_events(
     overlay: Option<&mut FreezeOverlay>,
     mut adaptive: Option<&mut AdaptiveState>,
     request: StepRequest<'_>,
-) -> Result<(f64, Vec<f64>, NumericSnapshot), BlockError> {
-    let StepRequest { nominal, limit } = request;
+) -> Result<EventStep, BlockError> {
+    let StepRequest {
+        nominal,
+        limit,
+        writes,
+    } = request;
+    let experiment_time = writes.first().map(|write| write.time);
+    let time_cap = match limit {
+        StepLimit::Time(time) => {
+            Some(experiment_time.map_or(time, |scheduled| time.min(scheduled)))
+        }
+        _ => experiment_time,
+    };
     validate_state("current", state, diagram.initial_state().len())?;
     if let Some(clocks) = overlay.as_deref() {
         diagram.check_local_sample_starts(start, clocks)?;
@@ -448,6 +496,7 @@ pub(crate) fn advance_events(
             options,
             schedule: &schedule,
             limit,
+            time_cap,
             solves: &mut solves,
         };
         let mut endpoint = match search.propose(requested) {
@@ -501,19 +550,20 @@ pub(crate) fn advance_events(
                 let accepted = if let Some((overlay, clocks)) =
                     overlay.as_deref().zip(endpoint.clocks.as_ref())
                 {
-                    let activity = clocks.activity(overlay, ClockStage::Endpoint);
-                    if let Some(prepared) = prepared {
-                        diagram.accept_endpoint(end, false, activity, prepared)
-                    } else {
-                        diagram.commit_with_activity(end, &state, false, activity)
-                    }
-                } else if let Some(prepared) = prepared {
-                    diagram.accept_endpoint(end, false, AllActive, prepared)
+                    accept_boundary(
+                        diagram,
+                        end,
+                        &state,
+                        clocks.activity(overlay, ClockStage::Endpoint),
+                        overlay.paths(),
+                        prepared,
+                        writes,
+                    )
                 } else {
-                    diagram.commit(end, &state, false)
+                    accept_boundary(diagram, end, &state, AllActive, &[], prepared, writes)
                 };
                 match accepted {
-                    Ok(snapshot) => {
+                    Ok((snapshot, experiment_previous)) => {
                         if let Some((overlay, clocks)) = overlay.zip(endpoint.clocks) {
                             overlay.accept(clocks);
                         }
@@ -529,7 +579,12 @@ pub(crate) fn advance_events(
                                 attempt > 0,
                             );
                         }
-                        return Ok((end, state, snapshot));
+                        return Ok(EventStep {
+                            time: end,
+                            state,
+                            snapshot,
+                            experiment_previous,
+                        });
                     }
                     Err(error) if adaptive.is_some() && error.may_retry_trial() => (
                         Rejection::Numerical(error),

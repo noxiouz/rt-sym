@@ -486,3 +486,20 @@ label { font-size: .84rem; font-weight: 600; }
 @media (max-width: 480px) {
   #run-until-signal-fields > label { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 }
+
+
+#experiment-attachment { font-size: .82rem; color: var(--muted); }
+#experiment-progress { flex-basis: 100%; min-width: 0; padding: 6px 9px; border-radius: 6px; background: #eef7f5; font-size: .85rem; overflow-wrap: anywhere; }
+#experiment-dialog { width: min(560px, calc(100% - 24px)); max-height: 90dvh; color: var(--ink); border: 1px solid var(--edge); border-radius: 12px; overflow-wrap: anywhere; }
+#experiment-dialog::backdrop { background: #14292e75; }
+#experiment-dialog h2, #experiment-dialog p, #experiment-dialog .actions { margin-bottom: 6px; }
+.experiment-help, #experiment-search-hint { font-size: .83rem; color: var(--muted); }
+#experiment-dialog-status[data-error] { color: #a73727; }
+#experiment-writes, #experiment-preview { max-height: min(27dvh, 210px); overflow: auto; padding: 4px 4px 4px 23px; margin: 6px 0; }
+#experiment-writes li { margin-bottom: 6px; }
+#experiment-writes li > span { display: block; font-size: .86rem; }
+#experiment-writes li > button { margin: 3px 5px 0 0; min-height: 28px; }
+#experiment-row, #experiment-review { padding: 8px 10px; margin: 8px 0; border: 1px solid var(--edge); border-radius: 7px; }
+#experiment-row label { display: grid; gap: 3px; margin-bottom: 5px; }
+#experiment-row label :is(input, select) { width: 100%; min-width: 0; max-width: 100%; }
+#experiment-selected-owner { font-size: .83rem; }

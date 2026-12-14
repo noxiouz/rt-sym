@@ -21,13 +21,14 @@ from .client import (
     StopReason,
     TraceResetError,
 )
+from .experiment import AppliedExperimentWrite, ExperimentPlan, ExperimentProgress, ExperimentStamp
 from .library import BlockLibrary, LibraryEntry, StarterCount
 from .model import Diagram, Endpoint, Graph, ParameterTarget
 from .transport import ClientError, ProtocolError, ServerError, TransportError
 
 __all__ = [
-    "AdaptiveStatus", "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
-    "Controller", "Cursor", "Diagram", "Endpoint", "Graph",
+    "AdaptiveStatus", "AppliedExperimentWrite", "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
+    "Controller", "Cursor", "Diagram", "Endpoint", "ExperimentPlan", "ExperimentProgress", "ExperimentStamp", "Graph",
     "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",
     "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "RunUntilResult", "Sample",
     "SamplePage", "ServerError", "Snapshot", "StarterCount", "StopReason", "TraceResetError", "TransportError",

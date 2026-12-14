@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Sequence, Union
 from urllib.parse import urlencode
 
+from .experiment import ExperimentPlan, ExperimentProgress
 from .model import Diagram
 from .transport import ClientError, ProtocolError, TransportError, _Transport
 
@@ -145,6 +146,7 @@ class Snapshot:
     parameters: Mapping[QualifiedName, ParameterReading] = field(default_factory=dict)
     adaptive: Optional[AdaptiveStatus] = None
     events: bool = False
+    experiment: Optional[ExperimentProgress] = None
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -159,6 +161,7 @@ class Snapshot:
     @classmethod
     def _parse(cls, payload: dict) -> Snapshot:
         adaptive = payload.get("adaptive")
+        experiment = payload.get("experiment")
         return cls(
             time=payload["time"],
             mode=payload["mode"],
@@ -183,6 +186,7 @@ class Snapshot:
             }),
             adaptive=None if adaptive is None else AdaptiveStatus._parse(adaptive),
             events=payload.get("events", False),
+            experiment=None if experiment is None else ExperimentProgress._parse(experiment),
         )
 
 
@@ -282,12 +286,18 @@ class Client:
         self, diagram: Diagram, step_size: float, *, solver: Optional[str] = None,
         min_step: Optional[float] = None, max_step: Optional[float] = None,
         abs_tol: Optional[float] = None, rel_tol: Optional[float] = None,
-        events: bool = False,
+        events: bool = False, experiment: Optional[ExperimentPlan] = None,
     ) -> Controller:
         """Create a fixed or adaptive run, optionally locating switching events."""
         if type(events) is not bool:
             raise ValueError("events must be a bool")
         data = {"model": diagram.to_dict(), "step_size": step_size}
+        if experiment is not None:
+            if not isinstance(experiment, ExperimentPlan):
+                raise ValueError("experiment must be an ExperimentPlan")
+            if not events:
+                raise ValueError("experiment requires events=True")
+            data["experiment"] = experiment.to_dict()
         if events:
             data["events"] = True
         if solver is not None:
@@ -297,7 +307,10 @@ class Client:
         ) if value is not None}
         if adaptive:
             data["adaptive"] = adaptive
-        result = self._transport.request("POST", "/v1/runs", data=data)
+        if experiment is not None:
+            result = self._transport.request("POST", "/v1/runs", data=data, compact_json=True)
+        else:
+            result = self._transport.request("POST", "/v1/runs", data=data)
         return _decode(
             lambda data: Controller(
                 self._transport, data["run_id"], data["controller"], data["observer"]

@@ -8,6 +8,7 @@ use crate::blocks::{
     validate_ordered_limits, validate_pid_tau, validate_sign, validate_sine_frequency, BlockError,
     Values,
 };
+use crate::experiment::ExperimentTarget;
 use crate::{Definition, Instance, SubsystemBindings};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -424,6 +425,18 @@ impl CompiledDiagram {
         activity: impl Activity,
         refresh_error: impl FnOnce(BlockError) -> BlockError,
     ) -> Result<NumericSnapshot, BlockError> {
+        self.stage_slots(edits, |diagram| {
+            diagram
+                .refresh(time, state, activity)
+                .map_err(refresh_error)
+        })
+    }
+
+    fn stage_slots<T>(
+        &mut self,
+        edits: &[SlotEdit<'_>],
+        accepted: impl FnOnce(&mut Self) -> Result<T, BlockError>,
+    ) -> Result<T, BlockError> {
         // Stage every slot before checking coupled constraints such as the two limits.
         let previous: Vec<_> = edits
             .iter()
@@ -453,7 +466,7 @@ impl CompiledDiagram {
                 validate
                     .map_err(|error| at(format_args!("parameter {}", edit.parameter), error))?;
             }
-            self.refresh(time, state, activity).map_err(refresh_error)
+            accepted(self)
         })();
         if result.is_err() {
             for (slot, value) in previous.into_iter().rev() {
@@ -461,6 +474,119 @@ impl CompiledDiagram {
             }
         }
         result
+    }
+
+    pub(crate) fn experiment_setting(
+        &self,
+        target: &ExperimentTarget,
+        frozen: &[Vec<String>],
+    ) -> Result<f64, BlockError> {
+        let reading = match target {
+            ExperimentTarget::ProjectVariable { name } => self
+                .project_variable_setting(name, frozen)
+                .ok_or_else(|| BlockError::new(format!("unknown project variable {name:?}")))?,
+            ExperimentTarget::Parameter { .. } => {
+                let parameter = target.parameter().expect("parameter target");
+                self.require_enabled(&parameter.instance)?;
+                if let Some(member) = self.parameter_registry.members.get(&parameter) {
+                    if !member.exposed
+                        || member.owner != ParameterOwner::SubsystemParameter(parameter.clone())
+                    {
+                        return Err(BlockError::new(format!(
+                            "{target} is bound to {}",
+                            member.owner
+                        )));
+                    }
+                }
+                self.parameter_setting(&parameter, frozen)
+                    .ok_or_else(|| BlockError::new(format!("unknown writable {target}")))?
+            }
+        };
+        if let Some(blocker) = reading.blocker {
+            return Err(BlockError::new(format!("{target}: {blocker}")));
+        }
+        Ok(reading.value)
+    }
+
+    pub(crate) fn commit_experiment(
+        &mut self,
+        settings: &[(&ExperimentTarget, f64)],
+        time: f64,
+        state: &[f64],
+        restart: bool,
+        activity: impl Activity,
+        frozen: &[Vec<String>],
+    ) -> Result<(NumericSnapshot, Vec<f64>), BlockError> {
+        let mut previous = Vec::with_capacity(settings.len());
+        let mut owners = Vec::new();
+        let mut targets = Vec::new();
+        for &(target, value) in settings {
+            previous.push(self.experiment_setting(target, frozen).map_err(|error| {
+                at(format_args!("experiment write at {time} s"), error).terminal_trial()
+            })?);
+            let owner = match target {
+                ExperimentTarget::ProjectVariable { name } => {
+                    ParameterOwner::ProjectVariable { name: name.clone() }
+                }
+                ExperimentTarget::Parameter { .. } => {
+                    let parameter = target.parameter().expect("parameter target");
+                    if !self.parameter_registry.members.contains_key(&parameter) {
+                        let group = &self.parameter_slots[&parameter.instance];
+                        let slot = Slot {
+                            index: group.slots[&parameter.member],
+                            rule: group.rule,
+                        };
+                        targets.push((parameter, slot, value));
+                        continue;
+                    }
+                    ParameterOwner::SubsystemParameter(parameter)
+                }
+            };
+            if let Some(bindings) = self.parameter_registry.bindings.get(&owner) {
+                targets.extend(bindings.iter().filter_map(|binding| {
+                    binding
+                        .target
+                        .map(|slot| (binding.source.clone(), slot, value))
+                }));
+            }
+            owners.push((owner, value));
+        }
+        let edits: Vec<_> = targets
+            .iter()
+            .map(|(parameter, target, value)| SlotEdit {
+                parameter,
+                target: *target,
+                value: *value,
+            })
+            .collect();
+        let snapshot = self
+            .stage_slots(&edits, |diagram| {
+                diagram.commit_with_activity(time, state, restart, activity)
+            })
+            .map_err(|error| {
+                let owners = settings
+                    .iter()
+                    .map(|(target, _)| target.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                at(
+                    format_args!("experiment write at {time} s for {owners}"),
+                    error,
+                )
+                .terminal_trial()
+            })?;
+        for (owner, value) in owners {
+            let reading = match &owner {
+                ParameterOwner::ProjectVariable { name } => {
+                    self.parameter_registry.project_values.get_mut(name)
+                }
+                ParameterOwner::SubsystemParameter(parameter) => {
+                    self.parameter_registry.subsystem_values.get_mut(parameter)
+                }
+            };
+            *reading.expect("experiment owner was preflighted") = value;
+        }
+        Ok((snapshot, previous))
     }
 
     pub(crate) fn edit_parameter(

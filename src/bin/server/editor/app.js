@@ -30,6 +30,7 @@ import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
 import { createRunUntil } from "./run-until.js";
+import { createExperimentEditor, reflectScheduledParameters } from "./experiment.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -91,10 +92,11 @@ const sampledDialog = byId("sampled-dialog");
 const projectVariablesDialog = byId("project-variables-dialog");
 const subsystemParameterDialog = byId("subsystem-parameter-dialog");
 const instrumentDialog = byId("instrument-dialog");
+const experimentDialog = byId("experiment-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
   || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open || projectVariablesDialog.open
-  || subsystemParameterDialog.open || instrumentDialog.open;
+  || subsystemParameterDialog.open || instrumentDialog.open || experimentDialog.open;
 
 let draft = emptyDocument();
 let panelVisible = false;
@@ -129,6 +131,13 @@ let retainedObserver = null;
 const scopeWindows = new Map();
 const invalidatedScopeWindows = new WeakSet();
 let busy = false;
+const experiment = createExperimentEditor({
+  context: () => ({ draft, canEdit: canEdit() }), protectKeys: protectDialogKeys, refresh: updateRunControls,
+});
+byId("draft-experiment").addEventListener("keydown", protectDialogKeys);
+byId("draft-experiment").addEventListener("click", () => {
+  if (draftControlsAvailable() && !canvasGestureActive() && !insertion) experiment.open();
+});
 const runUntil = createRunUntil({
   start: (settings, acknowledged) => command("start", settings, acknowledged),
   readReceipt: (session, ack, signal) => {
@@ -307,6 +316,7 @@ function setScope(path, view) {
 }
 
 function setDocument({ layout, ...document }, name) {
+  experiment.replaced();
   cancelBlockDrag();
   cancelMarquee();
   draftChanged(true, true);
@@ -3946,6 +3956,7 @@ function invalidateScope(child) {
 
 function draftChanged(modelChanged, topologyChanged) {
   draftRevision += 1;
+  if (modelChanged) experiment.draftChanged();
   clearDiagramCheck();
   if (topologyChanged) clearPin();
   if (!modelChanged) return;
@@ -4375,6 +4386,8 @@ function renderInspector() {
         }, units?.get(name));
         field.classList.add("runtime-parameter");
         field.dataset.parameterKey = key;
+        field.dataset.savedParameter = Object.is(effectiveDraft, -0) ? "-0" : String(effectiveDraft);
+        field.dataset.parameterConfirmed = field.value;
         if (unconfirmed) {
           field.placeholder = "Unconfirmed";
           const help = element("p", "Enter a value while paused to confirm this parameter.");
@@ -4674,7 +4687,8 @@ function updateRunControls() {
   byId("restart-run").disabled = busy;
   byId("return-draft").disabled = busy;
   byId("create-run").querySelector("button").disabled = busy;
-  byId("locate-events").disabled = busy;
+  byId("locate-events").disabled = busy || experiment.attached();
+  experiment.update(run, busy);
   checkDiagramButton.disabled = !canEdit();
   // Native modals already make the toolbar inert and restore focus on close.
   byId("draft-project-variables").disabled = !canEdit();
@@ -4723,11 +4737,32 @@ function confirmEquipment(current, snapshot) {
   updateEquipmentStates();
 }
 
+function showScheduledParameters(confirmed) {
+  if (!confirmed) return;
+  for (const field of inspector.querySelectorAll(".runtime-parameter")) {
+    const key = field.dataset.parameterKey;
+    if (!confirmed.has(key)) continue;
+    const value = confirmed.get(key);
+    const text = value === undefined ? field.dataset.savedParameter : Object.is(value, -0) ? "-0" : String(value);
+    const typing = field === document.activeElement
+      && (field.value !== field.dataset.parameterConfirmed || field.validity.badInput);
+    field.dataset.parameterConfirmed = text;
+    if (!typing) field.value = text;
+    if (field.placeholder === "Unconfirmed") {
+      byId(field.getAttribute("aria-describedby"))?.remove();
+      field.removeAttribute("aria-describedby");
+      field.placeholder = "";
+    }
+  }
+}
+
 function updateSnapshot(snapshot) {
   const restarted = run.snapshot.generation !== snapshot.generation;
   const before = run.snapshot.frozen_paths ?? [];
   const after = snapshot.frozen_paths ?? [];
+  const confirmedSchedule = reflectScheduledParameters(run, snapshot);
   run.snapshot = snapshot;
+  showScheduledParameters(confirmedSchedule);
   run.parameterReadings = new Map((snapshot.parameters ?? []).map(record => [observationKey(record.instance, record.member), record]));
   if (before.length !== after.length || !before.every((path, index) => samePath(path, after[index]))) {
     updateFrozenCards();
@@ -4823,7 +4858,9 @@ byId("create-run").addEventListener("submit", async (event) => {
     if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
     const solver = byId("solver").value;
     const configuration = { model: modelWithFeatures(draft), step_size: stepSize, solver };
-    if (byId("locate-events").checked) configuration.events = true;
+    const plan = experiment.runPlan();
+    if (byId("locate-events").checked || plan) configuration.events = true;
+    if (plan) configuration.experiment = plan;
     if (solver === "dopri5") {
       configuration.adaptive = configuredAdaptive(stepSize);
       if (!configuration.adaptive) return;
@@ -4833,6 +4870,7 @@ byId("create-run").addEventListener("submit", async (event) => {
       id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
       snapshot: null, revision: 0, parameters: new Map(), parameterReadings: new Map(), unconfirmed: new Set(), timer: null,
       readings: null, equipmentTimer: null, equipmentStale: false, restartPending: false,
+      experimentPlan: plan, experimentApplied: 0,
     };
     current.snapshot = await runRequest(current, "snapshot");
     retainedObserver = null;

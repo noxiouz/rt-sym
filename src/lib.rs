@@ -6,6 +6,7 @@ pub mod diagram;
 mod discrete;
 mod equation_functions;
 pub mod equations;
+pub mod experiment;
 mod logic;
 mod pid;
 mod project_variables;

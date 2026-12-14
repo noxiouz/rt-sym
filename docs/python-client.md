@@ -301,6 +301,10 @@ for sample in located.observer().samples().samples:
 
 The rows are `(0, 0)`, `(0.375, 1)` and `(1.375, 1)`. Use the recorded times when analyzing the run. [Event-aware integration](design.md#event-aware-server-runs)
 
+### Schedule an experiment
+
+Use `ExperimentPlan.from_dict`, `to_dict`, `save` and `load` to work with a schedule offline. Pass it to `Client.create_run(..., events=True, experiment=plan)`. `Snapshot.experiment` reports the count of applied groups, the next time and the most recent application stamp. Restart restores the uploaded values of scheduled owners before applying any time-zero writes. Unscheduled owners retain their confirmed settings. [Runnable example and file details](experiments.md)
+
 ### Run to a target
 
 Use `Controller.run_until` with an absolute `time` or a `signal` pair of exact path and member plus a `threshold`. The result contains an immutable `endpoint` snapshot and a `stop_reason`. This example continues with the `located` run above at 1.375 s.

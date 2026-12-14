@@ -135,6 +135,7 @@ class _Transport:
         credential: Optional[str] = None,
         data: Optional[dict] = None,
         deadline: Optional[float] = None,
+        compact_json: bool = False,
     ) -> dict:
         request_timeout = _bounded_timeout(self._timeout, deadline)
         connection = (
@@ -148,7 +149,8 @@ class _Transport:
             headers["Authorization"] = f"Bearer {credential}"
         if data is not None:
             headers["Content-Type"] = "application/json"
-            body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            separators = (",", ":") if compact_json else None
+            body = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=separators).encode("utf-8")
 
         try:
             if deadline is not None:

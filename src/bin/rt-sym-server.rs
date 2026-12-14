@@ -11,6 +11,7 @@ use rt_sym::diagram::{
     SlotNames,
 };
 use rt_sym::equations::CompiledEquation;
+use rt_sym::experiment::{ExperimentPlan, ExperimentProgress};
 use rt_sym::run::{CompactRun, RunMode};
 use rt_sym::solver::{
     AdaptiveOptions, AdaptiveStatus, ClockedEvaluator, DerivativeEvaluator, ForwardEuler,
@@ -121,7 +122,7 @@ struct Batch {
 
 enum BatchStatus {
     Active { remaining: usize },
-    Completed(BatchEndpoint),
+    Completed(Box<BatchEndpoint>),
     Interrupted,
     Failed(String),
 }
@@ -129,6 +130,7 @@ enum BatchStatus {
 struct BatchEndpoint {
     time: f64,
     reason: Option<StopReason>,
+    experiment: Option<Box<ExperimentProgress>>,
     solver: Solver,
     adaptive: Option<AdaptiveStatus>,
     events: bool,
@@ -262,6 +264,14 @@ struct Create {
     adaptive: Option<AdaptiveOptions>,
     #[serde(default, deserialize_with = "present_bool")]
     events: Option<bool>,
+    #[serde(default, deserialize_with = "present_experiment")]
+    experiment: Option<Box<RawValue>>,
+}
+
+fn present_experiment<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Box<RawValue>>, D::Error> {
+    Box::<RawValue>::deserialize(deserializer).map(Some)
 }
 
 fn present_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
@@ -290,7 +300,7 @@ impl<'de> Deserialize<'de> for CreateRequest {
 
             fn visit_seq<S: SeqAccess<'de>>(self, seq: S) -> Result<Self::Value, S::Error> {
                 let request = Create::deserialize(SeqAccessDeserializer::new(seq))?;
-                if request.events.is_some() {
+                if request.events.is_some() || request.experiment.is_some() {
                     return Err(serde::de::Error::custom(
                         "event-aware run creation requires named JSON fields",
                     ));
@@ -396,6 +406,16 @@ async fn create(
     request: Result<Json<CreateRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Json(CreateRequest(request)) = request.map_err(ApiError::json)?;
+    let experiment = if let Some(plan) = &request.experiment {
+        if request.events != Some(true) {
+            return Err(ApiError::invalid(
+                "an experiment plan requires explicit events: true",
+            ));
+        }
+        Some(ExperimentPlan::from_json(plan.get()).map_err(ApiError::invalid)?)
+    } else {
+        None
+    };
     let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
     let diagram = CompiledDiagram::compile(&document).map_err(ApiError::invalid)?;
     if !matches!(request.solver, Solver::Dopri5) && request.adaptive.is_some() {
@@ -403,20 +423,30 @@ async fn create(
             "adaptive settings require the dopri5 solver",
         ));
     }
-    let mut run = match (request.events.unwrap_or(false), request.solver) {
-        (true, solver) => CompactRun::new_event_compact(
-            diagram,
-            solver,
-            request.step_size,
-            matches!(solver, Solver::Dopri5).then(|| request.adaptive.unwrap_or_default()),
-        ),
-        (false, Solver::Dopri5) => CompactRun::new_adaptive_compact(
+    let mut run = if let Some(plan) = experiment {
+        CompactRun::new_experiment_compact(
             diagram,
             request.solver,
             request.step_size,
-            request.adaptive.unwrap_or_default(),
-        ),
-        (false, _) => CompactRun::new_compact(diagram, request.solver, request.step_size),
+            matches!(request.solver, Solver::Dopri5).then(|| request.adaptive.unwrap_or_default()),
+            plan,
+        )
+    } else {
+        match (request.events.unwrap_or(false), request.solver) {
+            (true, solver) => CompactRun::new_event_compact(
+                diagram,
+                solver,
+                request.step_size,
+                matches!(solver, Solver::Dopri5).then(|| request.adaptive.unwrap_or_default()),
+            ),
+            (false, Solver::Dopri5) => CompactRun::new_adaptive_compact(
+                diagram,
+                request.solver,
+                request.step_size,
+                request.adaptive.unwrap_or_default(),
+            ),
+            (false, _) => CompactRun::new_compact(diagram, request.solver, request.step_size),
+        }
     }
     .map_err(ApiError::invalid)?;
     run.pause();
@@ -649,7 +679,12 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
     loop {
         for _ in 0..STEPS_PER_TURN {
             let mut execution = run.execution.lock().unwrap();
-            let Execution { run, batch, .. } = &mut *execution;
+            let Execution {
+                run,
+                batch,
+                panel_controls,
+                ..
+            } = &mut *execution;
             let Some(Batch {
                 id,
                 status: BatchStatus::Active { remaining },
@@ -662,10 +697,16 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
                 return;
             }
             let remaining = *remaining - 1;
+            let before_experiment = run.experiment_applied();
             let result = match until.as_deref() {
                 Some(until) => until.step(run),
                 None => run.step().map(|_| ()),
             };
+            if run.experiment_applied() != before_experiment {
+                if let Some(panel) = panel_controls {
+                    panel.revise();
+                }
+            }
             let status = match result {
                 Err(error) => BatchStatus::Failed(error.to_string()),
                 Ok(()) => {
@@ -1046,6 +1087,8 @@ struct Observation<'a> {
     adaptive: Option<AdaptiveStatus>,
     #[serde(skip_serializing_if = "is_false")]
     events: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    experiment: Option<std::borrow::Cow<'a, ExperimentProgress>>,
     mode: &'static str,
     generation: u64,
     sample_count: usize,
@@ -1061,14 +1104,15 @@ struct Observation<'a> {
 }
 
 impl BatchEndpoint {
-    fn capture(run: &CompactRun<Solver>, reason: Option<StopReason>) -> Self {
+    fn capture(run: &CompactRun<Solver>, reason: Option<StopReason>) -> Box<Self> {
         let sample = run
             .trace()
             .last()
             .expect("completed batch has an accepted sample");
-        Self {
+        Box::new(Self {
             time: sample.time,
             reason,
+            experiment: run.experiment_progress().map(Box::new),
             solver: *run.stepper(),
             adaptive: run.adaptive_status(),
             events: run.events(),
@@ -1084,7 +1128,7 @@ impl BatchEndpoint {
             project_variables: run.project_variables().clone(),
             project_variable_blockers: run.project_variable_blockers(),
             parameters: run.parameter_readings(),
-        }
+        })
     }
 
     fn observation<'a>(
@@ -1097,6 +1141,7 @@ impl BatchEndpoint {
             solver: self.solver,
             adaptive: self.adaptive,
             events: self.events,
+            experiment: self.experiment.as_deref().map(std::borrow::Cow::Borrowed),
             mode: "paused",
             generation: self.generation,
             sample_count: self.sample_count,
@@ -1151,6 +1196,7 @@ impl Execution {
             solver: *self.run.stepper(),
             adaptive: self.run.adaptive_status(),
             events: self.run.events(),
+            experiment: self.run.experiment_progress().map(std::borrow::Cow::Owned),
             mode,
             generation: self.run.trace_generation(),
             sample_count: self.run.trace().len(),

@@ -93,6 +93,14 @@ jq -n --slurpfile model /tmp/rt-sym-integrator.json \
   -H 'Content-Type: application/json' -d @-
 ```
 
+### Attach an experiment plan
+
+A named run creation request can include `experiment` together with explicit `"events": true`. Its object contains `kind: "rt-sym-experiment"`, `version: 1` and `writes`. Each row contains finite nonnegative `time`, finite `value`, an exact `target` and an optional `label` of at most 160 UTF-8 bytes. Targets use `{"kind":"project_variable","name":"primary available"}` or `{"kind":"parameter","path":["station","primary"],"member":"available"}`. Use the underlying owner for a bound member. The plan is limited to 1,024 writes and 256 KiB of encoded UTF-8 JSON. The clients use compact UTF-8 JSON for upload. Either signed zero is stored as positive zero for scheduled times and values. Application stamps preserve the sign of previous readings. Time order is stable for ties, and repeated writes to the same owner at the same time are invalid.
+
+The server resolves the writable owners before run creation. At each scheduled time it stages the whole group and commits one right-side sample with the new settings. A failed group leaves the previous accepted row and the group pending for retry. Restart restores uploaded values for scheduled owners, applies time-zero writes, and keeps confirmed settings for unscheduled owners. The uploaded model returned from `GET /model` remains the diagram.
+
+Snapshots and successful batch endpoints for scheduled runs include `experiment` with `total_writes`, `applied_writes`, `applied_groups`, `next_time` and `latest`. The most recent group stamp has `generation`, zero-based `group_index`, accepted sample `index`, `time` and `writes`. Each applied write contains its exact `target`, `previous` value, new `value` and optional `label`. The next time is null after the final group. Each group applied during stepping advances the panel revision once and preserves the last acknowledged panel receipt. The panel starts at revision zero in each generation, including when a group applied at time zero. [Experiment workflow](experiments.md)
+
 ## Check a diagram
 
 Send `POST /v1/diagrams/check` with `Content-Type: application/json` and a JSON object containing the `model`. The route needs no run credential. It validates and compiles the draft and returns HTTP 200 with `{"valid":true}`. It performs no startup evaluation, step-size checks, run registration, or sample acceptance.

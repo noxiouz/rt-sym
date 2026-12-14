@@ -2687,3 +2687,325 @@ fn run_until_can_use_existing_relay_midpoints_that_bracket_an_excursion() {
     assert_eq!(signal(&stop["endpoint"], "relay"), 0.);
     assert_eq!(sample_times(&server, &run), [0., 0.25]);
 }
+
+fn experiment_plan(writes: Value) -> Value {
+    json!({"kind":"rt-sym-experiment", "version":1, "writes":writes})
+}
+
+fn scheduled_parameter(time: f64, path: &[&str], member: &str, value: f64) -> Value {
+    json!({"time":time, "target":{"kind":"parameter", "path":path, "member":member}, "value":value})
+}
+
+#[test]
+fn experiment_caps_all_solvers_and_replays_from_uploaded_owner_values() {
+    let server = Server::launch();
+    for solver in ["euler", "rk4", "dopri5"] {
+        let mut model = integrator_model();
+        model["root"]["instances"]["unscheduled"] =
+            json!({"definition":"source","parameters":{"value":7},"initial_state":{}});
+        let plan = experiment_plan(json!([
+            scheduled_parameter(0.75, &["source.with.dot"], "value", 2.),
+            scheduled_parameter(0.375, &["source.with.dot"], "value", 0.),
+        ]));
+        let mut request =
+            json!({"model":model,"experiment":plan,"events":true,"solver":solver,"step_size":1});
+        if solver == "dopri5" {
+            request["adaptive"] = json!({"min_step":1,"max_step":1,"abs_tol":1e-6,"rel_tol":0});
+        }
+        let run = server.create_request(request);
+        assert_eq!(server.read(&run, "model"), model);
+        let complete = begin_until(&server, &run, 3, json!({"time":1}));
+        assert_eq!(complete["stop_reason"]["kind"], "time_reached");
+        assert_eq!(complete["endpoint"]["experiment"]["applied_groups"], 2);
+        let stamp = &complete["endpoint"]["experiment"]["latest"];
+        assert_eq!(stamp["time"], 0.75);
+        assert_eq!(stamp["group_index"], 1);
+        assert_eq!(stamp["index"], 2);
+        assert_eq!(stamp["writes"][0]["previous"], 0.);
+        assert_eq!(stamp["writes"][0]["value"], 2.);
+        assert_eq!(sample_times(&server, &run), [0., 0.375, 0.75, 1.]);
+        let rows = server.read(&run, "samples");
+        for (index, (expected, rate)) in
+            [(0.75, 0.), (0.75, 2.), (1.25, 2.)].into_iter().enumerate()
+        {
+            let row = &rows["samples"][index + 1];
+            assert!((signal(row, "integral") - expected).abs() < 1e-12);
+            assert_eq!(signal(row, "source.with.dot"), rate);
+        }
+        for (instance, value) in [("source.with.dot", 11), ("unscheduled", 13)] {
+            server.control(
+                &run,
+                "parameter",
+                Some(json!({"instance":[instance],"member":"value","value":value})),
+                200,
+            );
+        }
+        let restart = server.control(&run, "restart", None, 200);
+        assert_eq!(signal(&restart, "source.with.dot"), 2.);
+        assert_eq!(signal(&restart, "unscheduled"), 13.);
+        assert_eq!(restart["experiment"]["applied_groups"], 0);
+        assert_eq!(restart["experiment"]["next_time"], 0.375);
+        assert!(restart["experiment"]["latest"].is_null());
+    }
+}
+
+#[test]
+fn experiment_applies_coupled_settings_on_exact_time_and_keeps_pending_group_through_freeze() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["source"]["parameters"]["value"] = json!(0);
+    model["definitions"]["limit"] = json!({"kind":"built_in","operation":"saturation",
+        "inputs":["u"],"outputs":["y"],"parameters":{"lower":-1,"upper":1},"initial_state":{}});
+    model["root"]["instances"]["limit"] =
+        json!({"definition":"limit","parameters":{},"initial_state":{}});
+    model["root"]["connections"].as_array_mut().unwrap().push(json!({
+        "source":{"instance":"source.with.dot","port":"y"},"destination":{"instance":"limit","port":"u"}
+    }));
+    let plan = experiment_plan(json!([
+        scheduled_parameter(0.11, &["limit"], "lower", 2.),
+        scheduled_parameter(0.11, &["limit"], "upper", 3.),
+    ]));
+    let run = server.create_request(
+        json!({"model":model,"experiment":plan,"events":true,"solver":"rk4","step_size":0.5}),
+    );
+    begin_until(&server, &run, 1, json!({"time":0.04}));
+    let history = server.read(&run, "samples");
+    server.control(
+        &run,
+        "freeze",
+        Some(json!({"instance":["limit"],"frozen":true,"generation":0})),
+        200,
+    );
+    let rejected = begin_until(&server, &run, 1, json!({"time":0.11}));
+    assert_eq!(rejected["status"], "failed");
+    let failure = rejected["failure"].as_str().unwrap();
+    assert!(
+        failure.contains("0.11") && failure.contains("limit") && failure.contains("frozen"),
+        "{failure}"
+    );
+    assert_eq!(server.read(&run, "samples"), history);
+    let snapshot = server.read(&run, "snapshot");
+    assert_eq!(snapshot["experiment"]["applied_writes"], 0);
+    assert_eq!(snapshot["experiment"]["next_time"], 0.11);
+    server.control(
+        &run,
+        "freeze",
+        Some(json!({"instance":["limit"],"frozen":false,"generation":0})),
+        200,
+    );
+    let completed = begin_until(&server, &run, 1, json!({"time":0.11}));
+    let endpoint = &completed["endpoint"];
+    assert_eq!(endpoint["time"], 0.11);
+    assert_eq!(signal(endpoint, "limit"), 2.);
+    assert_eq!(sample_times(&server, &run), [0., 0.04, 0.11]);
+    let progress = &endpoint["experiment"];
+    assert_eq!(progress["applied_groups"], 1);
+    assert_eq!(progress["applied_writes"], 2);
+    assert_eq!(progress["latest"]["writes"][0]["previous"], -1.);
+    assert_eq!(progress["latest"]["writes"][1]["previous"], 1.);
+}
+
+#[test]
+fn experiment_right_side_cancels_due_timer_and_zero_time_runs_before_seeding() {
+    let server = Server::launch();
+    let model = json!({"version":2,"required_features":["project_variables"],"project_variables":{"available":0},
+        "definitions":{
+            "const":{"kind":"built_in","operation":"constant","inputs":[],"outputs":["y"],"parameters":{"value":0},"initial_state":{}},
+            "not":{"kind":"built_in","operation":"logic_not","inputs":["u"],"outputs":["y"],"parameters":{},"initial_state":{}},
+            "timer":{"kind":"built_in","operation":"on_delay_timer","inputs":["u"],"outputs":["y"],"parameters":{"duration":0.5},"initial_state":{}},
+            "latch":{"kind":"built_in","operation":"sr_latch","inputs":["set","reset"],"outputs":["y"],"parameters":{"initial":0},"initial_state":{}}
+        },
+        "root":{"instances":{
+            "primary":{"definition":"const","parameters":{},"initial_state":{},"parameter_refs":{"value":"available"}},
+            "reset":{"definition":"const","parameters":{},"initial_state":{}},
+            "not":{"definition":"not","parameters":{},"initial_state":{}},
+            "timer":{"definition":"timer","parameters":{},"initial_state":{}},
+            "standby":{"definition":"latch","parameters":{},"initial_state":{}}
+        },"connections":([
+            ("primary","not","u"),("not","timer","u"),("timer","standby","set"),("reset","standby","reset")
+        ].map(|(source,destination,input)| json!({"source":{"instance":source,"port":"y"},
+            "destination":{"instance":destination,"port":input}})))}
+    });
+    let plan = experiment_plan(
+        json!([{"time":0.5,"target":{"kind":"project_variable","name":"available"},"value":1,"label":"Primary restored"}]),
+    );
+    let run = server.create_request(
+        json!({"model":model,"experiment":plan,"events":true,"step_size":1,"solver":"rk4"}),
+    );
+    let completed = begin_until(&server, &run, 1, json!({"time":0.5}));
+    assert_eq!(completed["endpoint"]["time"], 0.5);
+    assert_eq!(signal(&completed["endpoint"], "timer"), 0.);
+    assert_eq!(signal(&completed["endpoint"], "standby"), 0.);
+    assert_eq!(
+        completed["endpoint"]["experiment"]["latest"]["writes"][0]["label"],
+        "Primary restored"
+    );
+    let at_zero = experiment_plan(
+        json!([{"time":0,"target":{"kind":"project_variable","name":"available"},"value":1}]),
+    );
+    let run = server
+        .create_request(json!({"model":model,"experiment":at_zero,"events":true,"step_size":1}));
+    let snapshot = server.read(&run, "snapshot");
+    assert_eq!(signal(&snapshot, "primary"), 1.);
+    assert_eq!(snapshot["experiment"]["latest"]["index"], 0);
+    assert_eq!(
+        snapshot["experiment"]["latest"]["writes"][0]["previous"],
+        0.
+    );
+    let restart = server.control(&run, "restart", None, 200);
+    assert_eq!(restart["experiment"]["latest"]["generation"], 1);
+    assert_eq!(restart["experiment"]["latest"]["writes"][0]["previous"], 0.);
+}
+
+#[test]
+fn experiment_rejects_alternate_shapes_and_keeps_panel_receipts_after_a_scheduled_write() {
+    let server = Server::launch();
+    let model = saved_operator_panel();
+    let plan = experiment_plan(json!([scheduled_parameter(
+        0.125,
+        &["Amplifier"],
+        "Gain",
+        3.
+    )]));
+    for target in [
+        json!(["parameter", ["Amplifier"], "Gain"]),
+        json!(["project_variable", "command"]),
+        json!({"kind":"parameter","path":[],"member":"Gain"}),
+    ] {
+        let invalid = experiment_plan(json!([{"time":0,"target":target,"value":2}]));
+        let request = json!({"model":model,"experiment":invalid,"events":true,"step_size":0.125});
+        assert_eq!(
+            server.request("POST", "/v1/runs", None, Some(request)).0,
+            422
+        );
+    }
+    for events in [json!(false), json!(null)] {
+        let request = json!({"model":model,"experiment":plan,"events":events,"step_size":0.125});
+        assert_eq!(
+            server.request("POST", "/v1/runs", None, Some(request)).0,
+            422
+        );
+    }
+    let run = server
+        .create_request(json!({"model":model,"experiment":plan,"events":true,"step_size":0.125}));
+    let control = panel_write(
+        "command-switch",
+        0,
+        0,
+        "pre-schedule",
+        json!({"position":"on"}),
+    );
+    let old = server.control(&run, "panel/controls", Some(control.clone()), 200);
+    let complete = begin_until(&server, &run, 1, json!({"time":0.125}));
+    assert_eq!(
+        complete["endpoint"]["experiment"]["latest"]["writes"][0]["value"],
+        3.
+    );
+    assert_eq!(panel_read_owner(&server, &run)["revision"], 2);
+    assert_eq!(
+        server.control(&run, "panel/controls", Some(control), 200),
+        old
+    );
+    assert_eq!(panel_read_owner(&server, &run)["receipt"], old);
+    let stale = panel_write(
+        "command-switch",
+        0,
+        1,
+        "stale-after-schedule",
+        json!({"position":"off"}),
+    );
+    server.control(&run, "panel/controls", Some(stale), 409);
+}
+
+#[test]
+fn experiment_numerical_rejection_keeps_all_settings_and_can_retry_after_a_live_edit() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["reciprocal"] = json!({"kind":"equation","inputs":["u"],"outputs":["y"],
+        "source":"y = 1/(u + bias)","parameters":{"bias":0},"initial_state":{}});
+    model["root"]["instances"]["guard"] =
+        json!({"definition":"reciprocal","parameters":{},"initial_state":{}});
+    model["root"]["instances"]["other"] =
+        json!({"definition":"source","parameters":{},"initial_state":{}});
+    model["root"]["connections"].as_array_mut().unwrap().push(json!({
+        "source":{"instance":"source.with.dot","port":"y"},"destination":{"instance":"guard","port":"u"}
+    }));
+    let plan = experiment_plan(json!([
+        scheduled_parameter(0.375, &["other"], "value", 7.),
+        scheduled_parameter(0.375, &["source.with.dot"], "value", 0.),
+    ]));
+    let run = server.create_request(
+        json!({"model":model,"experiment":plan,"events":true,"solver":"dopri5","adaptive":{
+        "min_step":0.5,"max_step":0.5
+    },"step_size":0.5}),
+    );
+    let before = server.read(&run, "samples");
+    let failed = begin_until(&server, &run, 1, json!({"time":0.375}));
+    assert_eq!(failed["status"], "failed");
+    let text = failed["failure"].as_str().unwrap();
+    assert!(
+        text.contains("0.375") && text.contains("division by zero") && text.contains("guard"),
+        "{text}"
+    );
+    assert_eq!(server.read(&run, "samples"), before);
+    let live = server.read(&run, "snapshot");
+    assert_eq!(signal(&live, "other"), 2.);
+    assert_eq!(signal(&live, "source.with.dot"), 2.);
+    assert_eq!(live["experiment"]["applied_groups"], 0);
+    assert_eq!(live["experiment"]["next_time"], 0.375);
+    server.control(
+        &run,
+        "parameter",
+        Some(json!({"instance":["guard"],"member":"bias","value":1})),
+        200,
+    );
+    let done = begin_until(&server, &run, 1, json!({"time":0.375}));
+    let live = &done["endpoint"];
+    assert_eq!(signal(live, "other"), 7.);
+    assert_eq!(signal(live, "source.with.dot"), 0.);
+    assert_eq!(live["experiment"]["applied_groups"], 1);
+    assert_eq!(sample_times(&server, &run), [0., 0.375]);
+}
+
+#[test]
+fn experiment_canonicalizes_scheduled_zero_but_preserves_signed_previous_values() {
+    let server = Server::launch();
+    let model = json!({"version":1,"definitions":{"source":{
+        "kind":"equation","inputs":[],"outputs":["y"],"parameters":{"rate":-0.0},
+        "initial_state":{},"source":"y = sqrt(rate)"
+    }},"root":{"instances":{
+        "at_zero":{"definition":"source","parameters":{},"initial_state":{}},
+        "later":{"definition":"source","parameters":{},"initial_state":{}}
+    },"connections":[]}});
+    let plan = experiment_plan(json!([
+        scheduled_parameter(-0.0, &["at_zero"], "rate", -0.0),
+        scheduled_parameter(0.375, &["later"], "rate", -0.0),
+    ]));
+    let run =
+        server.create_request(json!({"model":model,"experiment":plan,"events":true,"step_size":1}));
+    let initial = server.read(&run, "snapshot");
+    assert_eq!(signal(&initial, "at_zero").to_bits(), 0.0_f64.to_bits());
+    assert_eq!(signal(&initial, "later").to_bits(), (-0.0_f64).to_bits());
+    let first = &initial["experiment"]["latest"];
+    assert_eq!(first["time"].as_f64().unwrap().to_bits(), 0.0_f64.to_bits());
+    assert_eq!(
+        first["writes"][0]["previous"].as_f64().unwrap().to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(
+        first["writes"][0]["value"].as_f64().unwrap().to_bits(),
+        0.0_f64.to_bits()
+    );
+    let completed = begin_until(&server, &run, 1, json!({"time":0.375}));
+    let endpoint = &completed["endpoint"];
+    assert_eq!(signal(endpoint, "later").to_bits(), 0.0_f64.to_bits());
+    let write = &endpoint["experiment"]["latest"]["writes"][0];
+    assert_eq!(
+        write["previous"].as_f64().unwrap().to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(
+        write["value"].as_f64().unwrap().to_bits(),
+        0.0_f64.to_bits()
+    );
+}

@@ -1895,3 +1895,68 @@ class TestAdaptiveIntegration(unittest.TestCase):
                                 for sample in trace.samples), 1e-6)
             self.assertIsNone(run.restart().adaptive.last_step)
             self.assertIsNone(client.create_run(model, 0.5).snapshot().adaptive)
+
+
+class TestExperimentPlan(unittest.TestCase):
+    def test_compact_unicode_plan_replays_and_rejects_invalid_target_shapes(self):
+        from rt_sym import ExperimentPlan
+
+        name = "valve / μ"
+        target = {"kind": "parameter", "path": [name], "member": "value"}
+        diagram = Diagram()
+        diagram.add_starter("source", "constant", parameters={"value": 2})
+        diagram.root.add_instance(name, "source")
+        data = {"kind": "rt-sym-experiment", "version": 1, "writes": [
+            {"time": (i + 1) / 1024, "target": target, "value": 2.0 * (i % 2), "label": "💧" * 35}
+            for i in reversed(range(1024))
+        ]}
+        plan = ExperimentPlan.from_dict(data)
+        self.assertEqual(plan.to_dict()["writes"][0]["time"], 1 / 1024)
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "experiment.json"
+            plan.save(path)
+            self.assertLessEqual(path.stat().st_size, 256 * 1024)
+            self.assertEqual(ExperimentPlan.load(path).to_dict(), plan.to_dict())
+        for invalid in [[], ["parameter", [name], "value"], {"kind": "parameter", "path": [], "member": "value"}]:
+            with self.assertRaises(ValueError):
+                ExperimentPlan.from_dict({**data, "writes": [{"time": 0, "target": invalid, "value": 0}]})
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(diagram, 1, events=True, experiment=plan)
+            result = run.run_until(time=1, max_steps=1024)
+            self.assertEqual(result.endpoint.sample_count, 1025)
+            progress = result.endpoint.experiment
+            self.assertEqual(progress.applied_groups, 1024)
+            self.assertEqual(progress.latest.index, 1024)
+            self.assertEqual(progress.latest.writes[0].previous, 0)
+            self.assertEqual(progress.latest.writes[0].value, 2)
+            self.assertEqual(progress.latest.writes[0].label, "💧" * 35)
+
+    def test_signed_zeros_are_canonical_in_plan_and_replay_only(self):
+        from rt_sym import ExperimentPlan
+
+        target = {"kind": "parameter", "path": ["source"], "member": "rate"}
+        plan = ExperimentPlan.from_dict({
+            "kind": "rt-sym-experiment", "version": 1,
+            "writes": [{"time": -0.0, "target": target, "value": -0.0}],
+        })
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "plan.json"
+            plan.save(path)
+            loaded = ExperimentPlan.load(path)
+            for candidate in (plan, loaded):
+                row = candidate.to_dict()["writes"][0]
+                self.assertEqual(math.copysign(1, row["time"]), 1)
+                self.assertEqual(math.copysign(1, row["value"]), 1)
+        model = Diagram()
+        model.add_equation("source", "y = sqrt(rate)", outputs=["y"], parameters={"rate": -0.0})
+        model.root.add_instance("source", "source")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            ordinary = client.create_run(model, 1).snapshot()
+            self.assertEqual(math.copysign(1, ordinary.signal("source", "y")), -1)
+            snapshot = client.create_run(model, 1, events=True, experiment=loaded).snapshot()
+            self.assertEqual(math.copysign(1, snapshot.signal("source", "y")), 1)
+            write, = snapshot.experiment.latest.writes
+            self.assertEqual(math.copysign(1, write.previous), -1)
+            self.assertEqual(math.copysign(1, write.value), 1)

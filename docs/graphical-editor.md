@@ -302,6 +302,10 @@ The trace panel uses the read-only observer for accepted samples. Select signals
 
 **Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
 
+### Schedule settings and modeled faults
+
+Use **Experiment plan** to add timed writes or open a separate plan file. Choose **Review attachment**, check the exact owners, then choose **Attach to draft**. Attachment selects **Locate events**. New or Open diagram detaches the plan. Ownership changes require another review, including after Undo or Redo. Numeric values and layout edits keep the attachment. [Experiment walkthrough](experiments.md)
+
 ### Run until a time or condition
 
 While paused, choose **Run until** in the run toolbar. Set **Steps** to the maximum number of new accepted samples. Choose an absolute **Model time** or a **Signal condition**, then select **Advance to target**. The same toolbar works while viewing the Diagram or Operator panel. **Start / continue** uses the Steps budget without a stop target.

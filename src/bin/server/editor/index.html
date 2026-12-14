@@ -25,6 +25,8 @@
         </div>
         <button type="button" id="check-diagram" aria-controls="diagram-check">Check diagram</button>
         <button type="button" id="draft-project-variables" aria-haspopup="dialog">Project variables</button>
+        <button type="button" id="draft-experiment" aria-haspopup="dialog">Experiment plan</button>
+        <span id="experiment-attachment" role="status">No experiment attached</span>
       </div>
       <form id="create-run" class="actions" method="post">
         <label for="step-size" id="step-size-label">Step (s)</label>
@@ -105,6 +107,7 @@
         <p id="run-until-error" role="alert" hidden></p>
       </form>
       <p id="run-until-status" role="status" hidden></p>
+      <p id="experiment-progress" role="status" hidden></p>
     </section>
     <div id="workspace-view" class="panel-view-switch" role="group" aria-label="Workspace view">
       <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">Diagram</button>
@@ -454,6 +457,41 @@
         <button type="submit" class="primary">Save section</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="experiment-dialog" aria-labelledby="experiment-title">
+    <h2 id="experiment-title">Experiment plan</h2>
+    <p class="experiment-help">Schedule settings at model times. Plans are saved separately from the diagram.</p>
+    <div class="actions">
+      <label class="button file-button">Open plan<input id="open-experiment" type="file" accept=".json,application/json"></label>
+      <button id="save-experiment" type="button" disabled>Save plan</button>
+      <button id="experiment-add" type="button">Add write</button>
+    </div>
+    <ol id="experiment-writes" aria-label="Scheduled writes" hidden></ol>
+    <form id="experiment-row" hidden novalidate aria-label="Scheduled write">
+      <label>Time (s)<input id="experiment-time" type="number" min="0" step="any" required></label>
+      <label>Value<input id="experiment-value" type="number" step="any" required></label>
+      <label>Label (optional)<input id="experiment-label" type="text"></label>
+      <label>Find a parameter owner<input id="experiment-query" type="search" autocomplete="off" spellcheck="false"></label>
+      <label>Parameter owner<select id="experiment-owner" aria-describedby="experiment-selected-owner"></select></label>
+      <p id="experiment-selected-owner"></p>
+      <p id="experiment-search-hint"></p>
+      <div class="actions">
+        <button id="cancel-experiment-row" type="button">Cancel write</button>
+        <button id="save-experiment-row" type="submit" class="primary">Save write</button>
+      </div>
+    </form>
+    <section id="experiment-review" aria-label="Review experiment" hidden>
+      <h3>Review these parameter owners</h3>
+      <ul id="experiment-preview"></ul>
+      <p class="experiment-help">The run will locate events and apply these writes at their scheduled times.</p>
+      <button id="attach-experiment" class="primary" type="button">Attach to draft</button>
+    </section>
+    <p id="experiment-dialog-status" role="status"></p>
+    <div class="actions">
+      <button id="review-experiment" type="button" disabled>Review attachment</button>
+      <button id="detach-experiment" type="button" disabled>Detach plan</button>
+      <button id="close-experiment" type="button">Close</button>
+    </div>
   </dialog>
   <dialog id="equation-dialog" aria-labelledby="equation-title">
     <form id="equation-form" method="dialog" novalidate>

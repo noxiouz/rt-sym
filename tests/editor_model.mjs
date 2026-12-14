@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { experimentPlan, experimentOwnerSignature } from "../src/bin/server/editor/experiment.js";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -2435,4 +2436,31 @@ test("group forwards parent parameters, copy refuses external owners, and delete
 
   const copied = copyBlocks(model.definitions, model.root, new Map([["arm",{x:10,y:10}]]),new Set(["arm"]));
   assert.equal(copied.blocks[0].instance.parameters["P / exposed Ω[2]"],5);
+});
+
+
+test("experiment plan uses exact owner/time identity and structural signatures ignore values", () => {
+  const target = { kind: "parameter", path: ["pump / β"], member: "rate" };
+  const write = (time, value, label) => ({ time, target, value, label });
+  const plan = rows => ({ kind: "rt-sym-experiment", version: 1, writes: rows });
+  const stamp = experimentPlan(plan([write(0.75, 2, "Restore"), write(0.375, 0, "Lost")]));
+  assert.deepEqual(stamp.writes.map(row => row.time), [0.375, 0.75]);
+  const zero = experimentPlan(plan([write(-0, -0, "")])).writes[0];
+  assert(Object.is(zero.time, 0));
+  assert(Object.is(zero.value, 0));
+  assert.throws(() => experimentPlan(plan([write(-0, 2, ""), write(0, 0, "")])), /Duplicate write/);
+  assert.throws(() => experimentPlan(plan([write(0, 2, "💧".repeat(41))])), /160 bytes/);
+  assert.throws(() => experimentPlan(plan([{...write(0, 2, ""), target: ["parameter", [], "rate"]}])), /exact/);
+
+  const model = emptyDocument();
+  model.definitions.rate = { ...starters.constant, parameters: { rate: 2 } };
+  model.root.instances["pump / β"] = { definition: "rate", parameters: {}, initial_state: {} };
+  const baseline = experimentOwnerSignature(model);
+  model.definitions.rate.parameters.rate = 5;
+  model.root.instances["pump / β"].parameters.rate = 7;
+  model.root.instances["pump / β"].appearance = { tag: "Pump" };
+  assert.equal(experimentOwnerSignature(model), baseline);
+  model.project_variables = { "shared / rate": 6 };
+  model.root.instances["pump / β"].parameter_refs = { rate: "shared / rate" };
+  assert.notEqual(experimentOwnerSignature(model), baseline);
 });
