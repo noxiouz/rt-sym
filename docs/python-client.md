@@ -152,6 +152,8 @@ diagram.save("delayed-demand.json")
 
 Run with a step of 0.25 s to read the timer output turn on at 1.25 s. The relay and latch initial values and the timer duration are fixed after creating the run. [Sampled controls walkthrough](graphical-editor.md#hold-a-decision-or-delay-a-start)
 
+Discover the four editable hydraulic templates with `diagram.library.entries(section="Hydraulics", kind="starter")`. Create definitions with `add_starter` and wire them like other equations. No server is needed to save the model. [Hydraulic units and runnable tank loop](hydraulics.md)
+
 ### Reuse a saved definition
 
 Use `diagram.to_dict()["definitions"]` to find exact definition IDs in a saved diagram. Pass one of those IDs to `add_instance` to reuse the definition within the same document. For the [DC motor example](dc-motor.md), start the server as shown above and run this from the repository root.

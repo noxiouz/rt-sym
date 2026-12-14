@@ -532,7 +532,7 @@ function libraryButton(kind, key, definition, label, detail) {
   control.disabled = !canEdit();
   control.dataset.kind = kind;
   control.dataset.key = key;
-  const mark = blockIcon(definition);
+  const mark = blockIcon(definition, false, undefined, kind === "starter" ? key : undefined);
   if (mark) control.append(mark);
   const text = element("span", label);
   if (detail) text.append(element("small", detail));
@@ -2983,6 +2983,13 @@ const equipmentMarks = {
   gate_valve: { path: "M1 11H4M20 11H23M4 6L20 16V6L4 16ZM12 11V2M8.5 2H15.5" },
 };
 
+const hydraulicStarterMarks = new Map([
+  ["hydraulic_tank", { path: "M4 3V18H20V3M5 11C7 8 10 8 12 11C14 14 17 14 19 11" }],
+  ["hydraulic_pump", equipmentMarks.pump],
+  ["hydraulic_valve", equipmentMarks.gate_valve],
+  ["hydraulic_resistance", { path: "M2 11H5L7 6L10 16L13 6L16 16L19 11H22" }],
+]);
+
 const equipmentStateMarks = {
   Open: "M17 17L19.5 19.5L23.5 14.5",
   Closed: "M17.5 14.5L22.5 19.5M22.5 14.5L17.5 19.5",
@@ -2993,10 +3000,10 @@ const equipmentStateMarks = {
   Stale: "M20 13.5V17.5L23 19M16.5 17.5a3.5 3.5 0 1 1 7 0a3.5 3.5 0 1 1-7 0",
 };
 
-function blockIcon(definition, compact = false, relation) {
+function blockIcon(definition, compact = false, relation, starter) {
   const symbol = compact ? equipmentSymbol(definition) : "";
   const comparison = !symbol && isComparison(definition);
-  const mark = equipmentMarks[symbol] || (comparison
+  const mark = equipmentMarks[symbol] || hydraulicStarterMarks.get(starter) || (comparison
     ? { text: relation ?? comparisonRelation(definition.parameters.relation)?.[0] ?? "?" }
     : definition.kind === "built_in" && blockMarks.get(definition.operation))
     || (compact ? { path: "M3 5H21V17H3ZM8 11H16" } : null);

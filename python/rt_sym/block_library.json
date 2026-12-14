@@ -476,6 +476,92 @@
         },
         "initial_state": {}
       }
+    },
+    {
+      "id": "hydraulic_tank",
+      "label": "Tank",
+      "section": "Hydraulics",
+      "definition": {
+        "kind": "equation",
+        "inputs": [
+          "qin",
+          "qout"
+        ],
+        "outputs": [
+          "h"
+        ],
+        "parameters": {
+          "area": 1
+        },
+        "initial_state": {
+          "h": 0.5
+        },
+        "source": "h' = (qin - qout) / area\nh = h",
+        "library_section": "Hydraulics"
+      }
+    },
+    {
+      "id": "hydraulic_pump",
+      "label": "Pump",
+      "section": "Hydraulics",
+      "definition": {
+        "kind": "equation",
+        "inputs": [
+          "command",
+          "head_rise"
+        ],
+        "outputs": [
+          "q"
+        ],
+        "parameters": {
+          "shutoff_head": 3,
+          "r": 1
+        },
+        "initial_state": {},
+        "source": "q = min(1, max(0, command)) * max(0, shutoff_head - max(0, head_rise)) / r",
+        "library_section": "Hydraulics"
+      }
+    },
+    {
+      "id": "hydraulic_valve",
+      "label": "Adjustable valve",
+      "section": "Hydraulics",
+      "definition": {
+        "kind": "equation",
+        "inputs": [
+          "opening",
+          "head_drop"
+        ],
+        "outputs": [
+          "q"
+        ],
+        "parameters": {
+          "r": 2
+        },
+        "initial_state": {},
+        "source": "q = min(1, max(0, opening)) * max(0, head_drop) / r",
+        "library_section": "Hydraulics"
+      }
+    },
+    {
+      "id": "hydraulic_resistance",
+      "label": "Linear resistance",
+      "section": "Hydraulics",
+      "definition": {
+        "kind": "equation",
+        "inputs": [
+          "head_drop"
+        ],
+        "outputs": [
+          "q"
+        ],
+        "parameters": {
+          "r": 2
+        },
+        "initial_state": {},
+        "source": "q = head_drop / r",
+        "library_section": "Hydraulics"
+      }
     }
   ]
 }

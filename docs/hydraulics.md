@@ -1,0 +1,44 @@
+# Hydraulic starter blocks
+
+Choose **Hydraulics** in the editor's Block library. Place **Tank**, **Pump**, **Adjustable valve**, or **Linear resistance**. Each starter creates an editable equation definition and keeps it in the Hydraulics section. Use **Edit definition** to inspect the source, or set a parameter or initial-state override for one placement in the inspector. [Graphical editor](graphical-editor.md#use-hydraulic-blocks)
+
+| Starter ID | Inputs | Output | Defaults |
+| --- | --- | --- | --- |
+| `hydraulic_tank` | Inlet flow `qin` and outlet flow `qout`, both in m³/s | Liquid level `h` in m | Surface `area` of 1 m² and initial `h` of 0.5 m |
+| `hydraulic_pump` | Dimensionless `command` and `head_rise` in m | Forward flow `q` in m³/s | `shutoff_head` of 3 m and linear resistance `r` of 1 s/m² |
+| `hydraulic_valve` | Dimensionless `opening` and `head_drop` in m | Forward flow `q` in m³/s | Linear resistance `r` of 2 s/m² |
+| `hydraulic_resistance` | Signed `head_drop` in m | Signed flow `q` in m³/s | Linear resistance `r` of 2 s/m² |
+
+Tank integrates the difference between inlet and outlet flow divided by the surface area. Use a positive area and a physically meaningful initial level. Keep the level within the tank's operating range. The ideal storage equation has no empty-tank or overflow clamp.
+
+Pump scales its linear flow curve by `command` clamped to 0–1. It treats negative head rise as zero and delivers zero flow at or above shutoff head. Use positive resistance and nonnegative shutoff head. The adjustable valve clamps its opening to 0–1 and closes against reverse head. Linear resistance allows reverse flow. Both use positive resistance. Connect scalar heads and flows explicitly. The library does not solve a pressure or flow network. A direct instantaneous loop of flow blocks fails **Check diagram**. A tank breaks this feedback through its stored level. A zero area or resistance causes the ordinary qualified equation error.
+
+## Fill and drain a tank
+
+Place one tank, pump and adjustable valve. Use the tank level as both the pump's head rise and the valve's head drop, relative to the tank bottom. Set command and opening to 1. Connect pump flow to the tank inlet and valve flow to its outlet. Set the tank's area to 2 m² and its initial level to 1 m. Wire the level `h` to Scope.
+
+For levels between 0 and 3 m, this model has `qin = 3 - h` and `qout = h/2`. Its steady level is 2 m, where both flows are 1 m³/s. Starting at level 1 m, the continuous solution is `h(t) = 2 - exp(-0.75*t)`. A single Runge–Kutta 4 step of 0.5 s gives approximately 1.31265 m. Use a smaller step and more samples for a smoother trace.
+
+The public Python library can create the same model offline. The following example saves a version-1 model that you can open in the editor or export for a fixed-step host. [Python block library](python-client.md#browse-the-block-library)
+
+```python
+from rt_sym import Diagram
+
+model = Diagram()
+model.add_starter("tank", "hydraulic_tank", parameters={"area": 2}, initial_state={"h": 1})
+model.add_starter("pump", "hydraulic_pump")
+model.add_starter("valve", "hydraulic_valve")
+model.add_starter("one", "constant")
+model.add_starter("scope", "scope", channels=1)
+for block in ("tank", "pump", "valve", "one", "scope"):
+    model.root.add_instance(block, block)
+
+model.root.connect(("one", "y"), ("pump", "command"))
+model.root.connect(("one", "y"), ("valve", "opening"))
+model.root.connect(("tank", "h"), ("pump", "head_rise"))
+model.root.connect(("tank", "h"), ("valve", "head_drop"))
+model.root.connect(("pump", "q"), ("tank", "qin"))
+model.root.connect(("valve", "q"), ("tank", "qout"))
+model.root.connect(("tank", "h"), ("scope", "in1"))
+model.save("tank-loop.json")
+```

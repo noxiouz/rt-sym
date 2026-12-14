@@ -419,12 +419,35 @@ test("definition import compares JSON numbers in binary64 and scopes finite meta
   assert.deepEqual(decisions(importPlan(source, destination, layouts, "Pump / 配管")), [["Pump / 配管", "reuse"]]);
 });
 
+test("Hydraulics starters round-trip as editable v1 equations in their saved section", () => {
+  const ids = ["hydraulic_tank", "hydraulic_pump", "hydraulic_valve", "hydraulic_resistance"];
+  assert.deepEqual(catalog.starters.filter(entry => entry.section === "Hydraulics").map(entry => entry.id), ids);
+  const document = emptyDocument();
+  for (const id of ids) {
+    const definition = materializeStarter(catalog, id);
+    assert.equal(definition.kind, "equation");
+    assert.equal(definition.library_section, "Hydraulics");
+    assert(!Object.hasOwn(definition, "operation"));
+    document.definitions[id] = definition;
+  }
+  const tank = document.definitions.hydraulic_tank;
+  assert.deepEqual(tank.inputs, ["qin", "qout"]);
+  assert.deepEqual(tank.outputs, ["h"]);
+  assert.deepEqual(tank.parameters, { area: 1 });
+  assert.deepEqual(tank.initial_state, { h: .5 });
+  assert.equal(tank.source, "h' = (qin - qout) / area\nh = h");
+  document.definitions.hydraulic_pump.parameters.r = 4;
+  assert.deepEqual(readDocument(JSON.stringify(document)).definitions, document.definitions);
+  assert.equal(materializeStarter(catalog, "hydraulic_pump").parameters.r, 1);
+});
+
 test("browser materializes all shipped starters and enforces counted options without mutating the catalog", () => {
   assert.deepEqual(catalog.starters.map(({ id }) => id), [
     "constant", "step", "sine", "signed_sum", "gain", "saturation", "dead_zone", "pid", "transport_delay",
     "unit_delay", "integrator", "differentiator", "mux", "demux", "scope",
     "logic_and", "logic_or", "logic_not", "comparison", "switch",
     "hysteresis_relay", "sr_latch", "on_delay_timer",
+    "hydraulic_tank", "hydraulic_pump", "hydraulic_valve", "hydraulic_resistance",
   ]);
   for (const entry of catalog.starters) {
     const definition = materializeStarter(catalog, entry.id);

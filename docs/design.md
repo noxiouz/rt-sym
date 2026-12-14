@@ -154,6 +154,10 @@ The scalar functions `sin`, `sqrt`, `abs`, and `exp` take one expression. The fu
 
 Compilation resolves names and records the current inputs used by each output, including every argument of a function. Instances share the compiled expressions and resolve their own parameters and initial state. An output that uses only state and parameters is available before inputs used by other outputs or derivatives. The numeric evaluator and standalone C and WebAssembly exports share the function rules. A failed evaluation leaves the previous accepted boundary in place. The source remains in the ordinary model format, and older engines reject function syntax when compiling it.
 
+### Hydraulic equation templates
+
+The shared Hydraulics catalog supplies an ideal tank, a linear pump curve, a one-way adjustable valve, and a signed linear resistance. They are ordinary version-1 equations with editable declarations and source. The tank publishes its stored level before its derivative reads the inlet and outlet flows. A feedback loop can use that level to drive the flow equations. Direct flow-to-flow algebraic loops still fail compilation. Positive area and resistance, nonnegative shutoff head, and a level in the tank's operating range are modeling assumptions. There is no automatic pressure network solve or enforced empty and overflow behavior. [Units and tank example](hydraulics.md) · [Hydraulic starters](../tasks/0073-hydraulic-block-library.md)
+
 ### Transfer Function
 
 Enter real numerator and denominator coefficients in descending powers of `s`, for example numerator `[1]` and denominator `[1, 1]` for `1/(s + 1)`. The denominator must have a nonzero leading coefficient. The numerator can be zero or have degree up to the denominator's degree. The version-1 definition stores the entered coefficients as scalar parameters indexed by exponent, such as `a1 = 1`, `a0 = 1` and `b0 = 1` in this example. [Transfer Function block](../tasks/0032-transfer-function-block.md)
