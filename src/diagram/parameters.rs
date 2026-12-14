@@ -8,7 +8,6 @@ use crate::blocks::{
     validate_ordered_limits, validate_pid_tau, validate_sign, validate_sine_frequency, BlockError,
     Values,
 };
-use crate::delay::SamplePhase;
 use crate::{Definition, Instance, SubsystemBindings};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -454,10 +453,7 @@ impl CompiledDiagram {
                 validate
                     .map_err(|error| at(format_args!("parameter {}", edit.parameter), error))?;
             }
-            // This is a preview of the accepted boundary. Do not commit its staged history.
-            self.evaluate_with_activity(time, state, false, SamplePhase::Refresh, activity)
-                .map(|(snapshot, _)| snapshot)
-                .map_err(refresh_error)
+            self.refresh(time, state, activity).map_err(refresh_error)
         })();
         if result.is_err() {
             for (slot, value) in previous.into_iter().rev() {

@@ -474,7 +474,8 @@ function showSnapshot(session, snapshot) {
   byId("mode").textContent = snapshot.mode === "running" ? "Running" : "Paused";
   byId("generation").textContent = snapshot.generation;
   const solver = snapshot.solver;
-  byId("solver").textContent = solver === "dopri5" ? "Dormand–Prince 5(4)" : solver === "rk4" ? "Runge–Kutta 4" : "Forward Euler";
+  const solverName = solver === "dopri5" ? "Dormand–Prince 5(4)" : solver === "rk4" ? "Runge–Kutta 4" : "Forward Euler";
+  byId("solver").textContent = snapshot.events ? `${solverName} · Locate events` : solverName;
   const adaptive = snapshot.adaptive;
   byId("last-adaptive-step").hidden = byId("rejected-adaptive-steps").hidden = !adaptive;
   if (adaptive) {

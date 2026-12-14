@@ -281,6 +281,24 @@ A string instance name is one path segment, so `"left.axis"` keeps the dot. A tu
 
 To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram, step_size=0.001, solver="rk4")`. Omitting `solver` uses forward Euler. `Snapshot.solver` reports `"euler"`, `"rk4"`, or `"dopri5"` on controller and observer reads, including completed batch endpoints. Older server observations without a solver field decode as Euler. The choice stays with the run across continuation and restart. Solver settings belong to the run, independent of the saved diagram.
 
+Use `events=True` on `Client.create_run` to locate supported switching events. The controller and observer expose the confirmed choice as `Snapshot.events`. The following code creates and samples a new event-aware run after connecting `client` to the server.
+
+```python
+diagram = Diagram()
+diagram.add_equation("ramp", "x' = 1\ny = x", outputs=["y"], initial_state={"x": 0})
+diagram.add_starter("relay", "hysteresis_relay", parameters={"lower": -1, "upper": 0.375})
+for name in ("ramp", "relay"):
+    diagram.root.add_instance(name, name)
+diagram.root.connect(("ramp", "y"), ("relay", "u"))
+
+located = client.create_run(diagram, 1.0, solver="rk4", events=True)
+located.advance(2)
+for sample in located.observer().samples().samples:
+    print(sample.time, sample.signal("relay", "y"))
+```
+
+The rows are `(0, 0)`, `(0.375, 1)` and `(1.375, 1)`. Use the recorded times when analyzing the run. [Event-aware integration](design.md#event-aware-server-runs)
+
 For adaptive Dormand–Prince 5(4), use `solver="dopri5"` and pass the requested initial width as `step_size`. Optional keyword arguments `min_step`, `max_step`, `abs_tol`, and `rel_tol` default to `1e-6`, `0.1`, `1e-6`, and `1e-3`. The `Snapshot.adaptive` value is an `AdaptiveStatus` with those settings, `initial_step`, `last_step`, and `rejected_steps`. Fixed runs return `None`. A Restart clears the last width and rejected count. The `advance` budget counts accepted steps. Use each sample's actual `time` when analyzing an adaptive trace.
 
 ```python

@@ -40,14 +40,14 @@ pub(crate) enum Rule {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
     Off,
     On,
     Armed { deadline: f64 },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Memory {
     pub(crate) time: f64,
     mode: Mode,
@@ -105,6 +105,24 @@ impl Rule {
 
     pub(crate) fn initial_output(self) -> f64 {
         f64::from(u8::from(matches!(self.initial(), Mode::On)))
+    }
+
+    pub(crate) fn crossed(self, memory: Option<Memory>, input: f64) -> bool {
+        let Self::Relay { lower, upper, .. } = self else {
+            return false;
+        };
+        if memory.map_or_else(|| self.initial_output(), Memory::output) == 1.0 {
+            input <= lower
+        } else {
+            input >= upper
+        }
+    }
+
+    pub(crate) fn deadline(self, memory: Option<Memory>) -> Option<f64> {
+        match (self, memory?.mode) {
+            (Self::Timer { .. }, Mode::Armed { deadline }) => Some(deadline),
+            _ => None,
+        }
     }
 
     pub(crate) fn transition(

@@ -18,6 +18,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 mod disable;
+pub(crate) mod events;
 pub(crate) mod freeze;
 mod parameters;
 mod plan;
@@ -84,6 +85,7 @@ pub struct CompiledDiagram {
     parameter_registry: ParameterRegistry,
     history: Vec<Option<Sample>>,
     control_history: Vec<Option<Memory>>,
+    events: Option<Box<events::EventPlan>>,
     delay_history: Vec<DelayHistory>,
     delay_limit: Option<(f64, Arc<QualifiedName>)>,
     disabled_paths: Vec<DisabledPlacement>,
@@ -374,13 +376,26 @@ impl CompiledDiagram {
     }
 
     pub(crate) fn refresh_freeze(
-        &self,
+        &mut self,
         time: f64,
         state: &[f64],
         overlay: &FreezeOverlay,
     ) -> Result<NumericSnapshot, BlockError> {
-        self.evaluate_with_activity(time, state, false, SamplePhase::Refresh, overlay)
-            .map(|(snapshot, _)| snapshot)
+        self.refresh(time, state, overlay)
+    }
+
+    fn refresh(
+        &mut self,
+        time: f64,
+        state: &[f64],
+        activity: impl Activity,
+    ) -> Result<NumericSnapshot, BlockError> {
+        let (snapshot, staged) =
+            self.evaluate_with_activity(time, state, false, SamplePhase::Refresh, activity)?;
+        if !staged.controls.is_empty() {
+            self.control_history = staged.controls;
+        }
+        Ok(snapshot)
     }
 
     pub(crate) fn frozen_step(
@@ -676,6 +691,7 @@ impl CompiledDiagram {
                 phase,
             },
             activity,
+            self.event_mode(),
         )
     }
 }
@@ -838,6 +854,7 @@ impl Compiler<'_> {
             parameters,
             history,
             control_history: Vec::new(),
+            events: None,
             delay_history: Vec::new(),
             delay_limit,
             disabled_paths: self.disabled_paths,

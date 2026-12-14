@@ -125,6 +125,7 @@ struct BatchEndpoint {
     time: f64,
     solver: Solver,
     adaptive: Option<AdaptiveStatus>,
+    events: bool,
     generation: u64,
     sample_count: usize,
     state: Vec<f64>,
@@ -253,6 +254,16 @@ struct Create {
     solver: Solver,
     #[serde(default, deserialize_with = "present_object")]
     adaptive: Option<AdaptiveOptions>,
+    #[serde(default, deserialize_with = "present_bool")]
+    events: Option<bool>,
+}
+
+fn present_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(deserializer).map(Some)
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 struct CreateRequest(Create);
@@ -273,6 +284,11 @@ impl<'de> Deserialize<'de> for CreateRequest {
 
             fn visit_seq<S: SeqAccess<'de>>(self, seq: S) -> Result<Self::Value, S::Error> {
                 let request = Create::deserialize(SeqAccessDeserializer::new(seq))?;
+                if request.events.is_some() {
+                    return Err(serde::de::Error::custom(
+                        "event-aware run creation requires named JSON fields",
+                    ));
+                }
                 if matches!(request.solver, Solver::Dopri5) || request.adaptive.is_some() {
                     return Err(serde::de::Error::custom(
                         "adaptive run creation requires named JSON fields",
@@ -376,19 +392,25 @@ async fn create(
     let Json(CreateRequest(request)) = request.map_err(ApiError::json)?;
     let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
     let diagram = CompiledDiagram::compile(&document).map_err(ApiError::invalid)?;
-    let mut run = match request.solver {
-        Solver::Dopri5 => CompactRun::new_adaptive_compact(
+    if !matches!(request.solver, Solver::Dopri5) && request.adaptive.is_some() {
+        return Err(ApiError::invalid(
+            "adaptive settings require the dopri5 solver",
+        ));
+    }
+    let mut run = match (request.events.unwrap_or(false), request.solver) {
+        (true, solver) => CompactRun::new_event_compact(
+            diagram,
+            solver,
+            request.step_size,
+            matches!(solver, Solver::Dopri5).then(|| request.adaptive.unwrap_or_default()),
+        ),
+        (false, Solver::Dopri5) => CompactRun::new_adaptive_compact(
             diagram,
             request.solver,
             request.step_size,
             request.adaptive.unwrap_or_default(),
         ),
-        _ if request.adaptive.is_some() => {
-            return Err(ApiError::invalid(
-                "adaptive settings require the dopri5 solver",
-            ))
-        }
-        _ => CompactRun::new_compact(diagram, request.solver, request.step_size),
+        (false, _) => CompactRun::new_compact(diagram, request.solver, request.step_size),
     }
     .map_err(ApiError::invalid)?;
     run.pause();
@@ -957,6 +979,8 @@ struct Observation<'a> {
     solver: Solver,
     #[serde(skip_serializing_if = "Option::is_none")]
     adaptive: Option<AdaptiveStatus>,
+    #[serde(skip_serializing_if = "is_false")]
+    events: bool,
     mode: &'static str,
     generation: u64,
     sample_count: usize,
@@ -981,6 +1005,7 @@ impl BatchEndpoint {
             time: sample.time,
             solver: *run.stepper(),
             adaptive: run.adaptive_status(),
+            events: run.events(),
             generation: run.trace_generation(),
             sample_count: run.trace().len(),
             state: run.state().to_vec(),
@@ -1001,6 +1026,7 @@ impl BatchEndpoint {
             time: self.time,
             solver: self.solver,
             adaptive: self.adaptive,
+            events: self.events,
             mode: "paused",
             generation: self.generation,
             sample_count: self.sample_count,
@@ -1053,6 +1079,7 @@ impl Execution {
             time: self.run.time(),
             solver: *self.run.stepper(),
             adaptive: self.run.adaptive_status(),
+            events: self.run.events(),
             mode,
             generation: self.run.trace_generation(),
             sample_count: self.run.trace().len(),

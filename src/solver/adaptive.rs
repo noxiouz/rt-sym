@@ -6,15 +6,15 @@ use crate::diagram::freeze::{ClockStep, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot};
 use serde::{Deserialize, Serialize};
 
-const MAX_ATTEMPTS: usize = 16;
+pub(super) const MAX_ATTEMPTS: usize = 16;
 
-enum Rejection {
+pub(super) enum Rejection {
     Tolerance(f64),
     Numerical(BlockError),
 }
 
 impl Rejection {
-    fn cause(self) -> BlockError {
+    pub(super) fn cause(self) -> BlockError {
         match self {
             Self::Tolerance(error) => BlockError::new(format!(
                 "embedded error ratio {error:.5e} is above the tolerance limit"
@@ -23,7 +23,7 @@ impl Rejection {
         }
     }
 
-    fn at_floor(self, time: f64, floor: f64, minimum: f64) -> BlockError {
+    pub(super) fn at_floor(self, time: f64, floor: f64, minimum: f64) -> BlockError {
         if floor > minimum {
             return self.cause().in_context(format_args!(
                 "adaptive clocks cannot take a smaller representable step at time {time}"
@@ -118,6 +118,31 @@ impl AdaptiveState {
         self.status.last_step = None;
         self.status.rejected_steps = 0;
         self.proposal = self.status.initial_step;
+    }
+
+    pub(super) fn proposal(&self) -> f64 {
+        self.proposal
+    }
+
+    pub(super) fn reject(&mut self) {
+        self.status.rejected_steps += 1;
+    }
+
+    pub(super) fn record_event_step(
+        &mut self,
+        requested: f64,
+        elapsed: f64,
+        error: f64,
+        retried: bool,
+    ) {
+        let factor = if retried {
+            growth(error).min(1.0)
+        } else {
+            growth(error)
+        };
+        let options = self.status.options;
+        self.proposal = (requested * factor).clamp(options.min_step, options.max_step);
+        self.status.last_step = Some(elapsed);
     }
 
     pub fn advance(
@@ -280,7 +305,7 @@ pub(crate) fn fraction_time(start: f64, end: f64, fraction: f64) -> f64 {
     }
 }
 
-fn growth(error: f64) -> f64 {
+pub(super) fn growth(error: f64) -> f64 {
     if error == 0.0 {
         5.0
     } else {
@@ -327,7 +352,7 @@ const ERROR: [f64; 7] = [
     -1.0 / 40.0,
 ];
 
-fn candidate(
+pub(super) fn candidate(
     state: &[f64],
     widths: &[f64],
     options: AdaptiveOptions,

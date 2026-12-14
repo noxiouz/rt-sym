@@ -103,3 +103,12 @@ pub(crate) fn evaluate(time: f64, knots: &[(f64, f64)], interpolation: Interpola
         }
     }
 }
+
+pub(crate) fn evaluate_left(time: f64, knots: &[(f64, f64)], interpolation: Interpolation) -> f64 {
+    if matches!(interpolation, Interpolation::Hold) {
+        let index = knots.partition_point(|(knot, _)| *knot < time);
+        knots[index.saturating_sub(1)].1
+    } else {
+        evaluate(time, knots, interpolation)
+    }
+}

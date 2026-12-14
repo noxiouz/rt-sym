@@ -4657,6 +4657,7 @@ function updateRunControls() {
   byId("restart-run").disabled = busy;
   byId("return-draft").disabled = busy;
   byId("create-run").querySelector("button").disabled = busy;
+  byId("locate-events").disabled = busy;
   checkDiagramButton.disabled = !canEdit();
   // Native modals already make the toolbar inert and restore focus on close.
   byId("draft-project-variables").disabled = !canEdit();
@@ -4721,7 +4722,7 @@ function updateSnapshot(snapshot) {
   const solver = [...byId("solver").options].find((option) =>
     option.value === (snapshot.solver ?? "euler"))?.text ?? snapshot.solver;
   byId("run-summary").textContent =
-    `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation} · ${solver}`;
+    `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation} · ${solver}${snapshot.events ? " · Locate events" : ""}`;
   const summary = byId("run-adaptive-summary");
   const adaptive = snapshot.adaptive;
   summary.hidden = !adaptive;
@@ -4805,6 +4806,7 @@ byId("create-run").addEventListener("submit", async (event) => {
     if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
     const solver = byId("solver").value;
     const configuration = { model: modelWithFeatures(draft), step_size: stepSize, solver };
+    if (byId("locate-events").checked) configuration.events = true;
     if (solver === "dopri5") {
       configuration.adaptive = configuredAdaptive(stepSize);
       if (!configuration.adaptive) return;

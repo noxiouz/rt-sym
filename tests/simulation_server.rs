@@ -2233,3 +2233,60 @@ fn adaptive_configuration_is_named_and_completed_receipts_keep_adaptive_status()
     assert!(receipt["endpoint"].is_null());
     assert_eq!(receipt["failure"], failed_snapshot["failure"]);
 }
+
+#[test]
+fn event_configuration_is_named_opt_in_and_stays_with_receipts_and_restart() {
+    let server = Server::launch();
+    let model = json!({
+        "version":1,"definitions":{"jump":{"kind":"built_in","operation":"step",
+            "inputs":[],"outputs":["y"],"parameters":{"time":0.375,"before":0,"after":2},"initial_state":{}}},
+        "root":{"instances":{"jump":{"definition":"jump","parameters":{},"initial_state":{}}},"connections":[]}
+    });
+    for events in [json!(null), json!(1), json!("true"), json!({}), json!([])] {
+        let request = json!({"model":model,"step_size":1,"events":events});
+        assert_eq!(
+            server.request("POST", "/v1/runs", None, Some(request)).0,
+            422
+        );
+    }
+    for events in [true, false] {
+        let request = json!([model, 1, "rk4", {}, events]);
+        assert_eq!(
+            server.request("POST", "/v1/runs", None, Some(request)).0,
+            422
+        );
+    }
+    for request in [
+        json!([model, 1, "rk4"]),
+        json!({"model":model,"step_size":1,"events":false}),
+    ] {
+        let run = server.create_request(request);
+        assert!(server.read(&run, "snapshot").get("events").is_none());
+        server.control(&run, "start", Some(json!({"steps":1})), 202);
+        let latest = server.wait_snapshot(&run, |snap| snap["sample_count"] == 2);
+        assert_eq!(latest["time"], 1.);
+    }
+    let run = server.create_request(json!({"model":model,"step_size":1,"events":true}));
+    assert_eq!(server.read(&run, "snapshot")["events"], true);
+    assert_eq!(server.read(&run, "model"), model);
+    let start = server.control(&run, "start", Some(json!({"steps":1})), 202);
+    let latest = server.wait_snapshot(&run, |snap| {
+        snap["sample_count"] == 2 && snap["mode"] == "paused"
+    });
+    assert_eq!(latest["time"], 0.375);
+    assert_eq!(latest["signals"][0]["value"], 2.);
+    let receipt = server.read(
+        &run,
+        &format!(
+            "batches/{}?run_scope={}",
+            start["batch_id"],
+            start["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(receipt["endpoint"], latest);
+    let restarted = server.control(&run, "restart", None, 200);
+    assert_eq!(restarted["events"], true);
+    assert_eq!(restarted["generation"], 1);
+    assert_eq!(restarted["sample_count"], 1);
+    assert_eq!(restarted["signals"][0]["value"], 0.);
+}

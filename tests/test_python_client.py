@@ -1801,6 +1801,35 @@ class TestSubsystemParameters(unittest.TestCase):
 
 
 class TestAdaptiveIntegration(unittest.TestCase):
+    def test_event_run_observation_and_restart_are_generation_scoped(self):
+        diagram = Diagram()
+        diagram.add_equation("ramp", "x' = 1\ny = x", outputs=["y"], initial_state={"x": 0})
+        diagram.add_starter("relay", "hysteresis_relay", parameters={"lower": -1, "upper": 0.375})
+        for name in ("ramp", "relay"):
+            diagram.root.add_instance(name, name)
+        diagram.root.connect(("ramp", "y"), ("relay", "u"))
+
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(diagram, 1, solver="rk4", events=True)
+            observer = run.observer()
+            self.assertTrue(observer.snapshot().events)
+            self.assertEqual(run.advance(1).time, 0.375)
+            trace = observer.samples()
+            self.assertEqual([(row.time, row.signal("relay", "y")) for row in trace.samples],
+                             [(0, 0), (0.375, 1)])
+            restarted = run.restart()
+            self.assertTrue(restarted.events)
+            self.assertEqual(restarted.sample_count, 1)
+            self.assertEqual(restarted.generation, 1)
+            self.assertEqual(restarted.signal("relay", "y"), 0)
+            self.assertEqual(run.advance(1).time, 0.375)
+            legacy = client.create_run(diagram, 1)
+            self.assertFalse(legacy.snapshot().events)
+            self.assertEqual(legacy.advance(1).time, 1)
+            with self.assertRaisesRegex(ValueError, "events"):
+                client.create_run(diagram, 1, events=1)
+
     def test_adaptive_status_and_actual_sample_times_survive_python_observation(self):
         from rt_sym import AdaptiveStatus
 

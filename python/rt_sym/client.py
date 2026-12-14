@@ -144,6 +144,7 @@ class Snapshot:
     project_variable_blockers: Mapping[str, ProjectVariableBlocker] = field(default_factory=dict)
     parameters: Mapping[QualifiedName, ParameterReading] = field(default_factory=dict)
     adaptive: Optional[AdaptiveStatus] = None
+    events: bool = False
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -181,6 +182,7 @@ class Snapshot:
                 for record in payload.get("parameters", ())
             }),
             adaptive=None if adaptive is None else AdaptiveStatus._parse(adaptive),
+            events=payload.get("events", False),
         )
 
 
@@ -257,9 +259,14 @@ class Client:
         self, diagram: Diagram, step_size: float, *, solver: Optional[str] = None,
         min_step: Optional[float] = None, max_step: Optional[float] = None,
         abs_tol: Optional[float] = None, rel_tol: Optional[float] = None,
+        events: bool = False,
     ) -> Controller:
-        """Create a run with a fixed solver or an adaptive solver and its optional bounds."""
+        """Create a fixed or adaptive run, optionally locating switching events."""
+        if type(events) is not bool:
+            raise ValueError("events must be a bool")
         data = {"model": diagram.to_dict(), "step_size": step_size}
+        if events:
+            data["events"] = True
         if solver is not None:
             data["solver"] = solver
         adaptive = {name: value for name, value in (

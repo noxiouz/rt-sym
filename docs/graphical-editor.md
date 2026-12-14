@@ -207,7 +207,13 @@ Choose **Hysteresis relay**, **Set/reset latch**, or **On-delay timer** in the *
 
 Wire a Step to a relay's `u`, the relay to a latch's `set`, and a constant 0 to the latch's `reset`. Wire the latch output to the timer's `u`. Set the Step to change from 0 to 1 at 0.25 s and the timer duration to 0.5 s. With quarter-second steps and the default relay and latch settings, the relay turns on at 0.25 s, the latch at 0.5 s, and the timer at 1.25 s. Each control samples the previously accepted output of another control. Scope joins successive accepted samples with lines. Use its sample slider and table to read the exact accepted boundary of each Boolean change.
 
-Pausing and editing another block changes its live value without sampling the controls. On the next accepted boundary the controls sample again. **Freeze** holds their values and stops the local timer clock until you unfreeze. **Restart** restores the configured initial state and samples against the current inputs. [Sampled control rules](design.md#sampled-control-blocks)
+By default, pausing and editing another block changes its live value without sampling the controls. On the next accepted boundary the controls sample again. **Freeze** holds their values and stops the local timer clock until you unfreeze. **Restart** restores the configured initial state and samples against the current inputs. [Sampled control rules](design.md#sampled-control-blocks)
+
+### Locate switching events
+
+Create an equation block with output `y`, state `x` initially 0, and equations `x' = 1` and `y = x`. Wire `y` to a **Hysteresis relay** set to lower −1 and upper 0.375. Wire the relay to an **Integrator** and connect all three outputs to a three-channel **Scope**. With **Runge–Kutta 4**, a 1 s step and **Locate events** checked, create a run and advance two steps. Inspect index 1 in Scope to see the relay turn on at 0.375 s while the integral is still 0. Index 2 is at 1.375 s with an integral of 1. A run created with the box unchecked first samples the crossing at 1 s.
+
+Known Step and Hold-table changes and timer deadlines also get their own boundary. The solver can locate a relay crossing only when its trial endpoints bracket the threshold. If the input crosses and returns between those endpoints, choose a shorter nominal step or adaptive maximum. Fixed steps resume at their configured size after a split. Scope shows the actual accepted times, and **Restart** keeps the run option while starting a new trace at time zero. [Event-aware integration](design.md#event-aware-server-runs)
 
 ## Author an equation block
 

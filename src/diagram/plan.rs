@@ -481,7 +481,8 @@ impl Plan {
         evaluation: &mut Evaluation<'_>,
         time: f64,
         activity: A,
-    ) -> Result<Vec<Option<Memory>>, BlockError> {
+        settle: bool,
+    ) -> Result<(), BlockError> {
         let mut due = Vec::new();
         for (index, capture) in self.controls.iter().enumerate() {
             if activity.held(capture.leaf) {
@@ -489,17 +490,63 @@ impl Plan {
             }
             let local = activity.time(capture.leaf, time);
             let previous = evaluation.controls.get(index).copied().flatten();
-            if Memory::needs_sample(previous, local).map_err(|error| capture.error(error))? {
+            if Memory::needs_sample(previous, local).map_err(|error| capture.error(error))?
+                || settle
+            {
                 due.push((index, local));
             }
         }
         if due.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
+        let needed = self.preview_inputs(due.iter().map(|&(index, _)| index), activity);
+        let mut staged = evaluation.controls.to_vec();
+        staged.resize(self.controls.len(), None);
+        evaluation.record_samples = false;
+        for _ in 0..if settle { 32 } else { 1 } {
+            self.evaluate_preview(evaluation, time, activity, &needed)?;
+            for &(index, local) in &due {
+                let capture = &self.controls[index];
+                let prior = evaluation.controls.get(index).copied().flatten();
+                let inputs = capture.inputs.map(|slot| evaluation.signals[slot]);
+                staged[index] = Some(
+                    capture
+                        .rule
+                        .transition(prior, local, inputs)
+                        .map_err(|error| capture.error(error))?,
+                );
+            }
+            if !settle || evaluation.pending_controls == staged {
+                evaluation.pending_controls = staged;
+                evaluation.record_samples = true;
+                return Ok(());
+            }
+            // Each proposal is based on the same accepted memory, including an
+            // armed deadline. Only the signals read by the proposal are provisional.
+            std::mem::swap(&mut staged, &mut evaluation.pending_controls);
+            if staged.is_empty() {
+                staged = evaluation.controls.to_vec();
+                staged.resize(self.controls.len(), None);
+            }
+        }
+        Err(
+            BlockError::new("event chatter: sampled controls did not settle within 32 rounds")
+                .terminal_trial(),
+        )
+    }
+
+    fn preview_inputs(
+        &self,
+        controls: impl IntoIterator<Item = usize>,
+        activity: impl Activity,
+    ) -> Vec<bool> {
         let mut needed = vec![false; self.outputs.len()];
-        for &(index, _) in &due {
-            for slot in self.controls[index].inputs {
-                needed[slot] = true;
+        for index in controls {
+            let capture = &self.controls[index];
+            if !activity.held(capture.leaf) {
+                for slot in capture.inputs {
+                    needed[slot] = true;
+                }
             }
         }
         // A frozen output stands in for its whole input dependency chain.
@@ -511,69 +558,72 @@ impl Plan {
                 }
             }
         }
-        evaluation.record_samples = false;
+        needed
+    }
+
+    fn evaluate_preview(
+        &self,
+        evaluation: &mut Evaluation<'_>,
+        time: f64,
+        activity: impl Activity,
+        needed: &[bool],
+    ) -> Result<(), BlockError> {
         for preview in &self.control_preview {
             let assignment = &self.outputs[preview.index];
             if needed[assignment.slot] {
                 evaluation.output(assignment, time, activity)?;
             }
         }
-        evaluation.record_samples = true;
-        let mut staged = evaluation.controls.to_vec();
-        staged.resize(self.controls.len(), None);
-        for (index, local) in due {
-            let capture = &self.controls[index];
-            let inputs = capture.inputs.map(|slot| evaluation.signals[slot]);
-            staged[index] = Some(
-                capture
-                    .rule
-                    .transition(staged[index], local, inputs)
-                    .map_err(|error| capture.error(error))?,
-            );
-        }
-        Ok(staged)
+        Ok(())
+    }
+
+    pub(super) fn relay_guards(
+        &self,
+        input: Input<'_>,
+        relays: &[usize],
+        activity: impl Activity,
+    ) -> Result<Vec<bool>, BlockError> {
+        let needed = self.preview_inputs(relays.iter().copied(), activity);
+        let mut evaluation = self.frame(input, Vec::new(), false);
+        self.evaluate_preview(&mut evaluation, input.time, activity, &needed)?;
+        Ok(relays
+            .iter()
+            .map(|&index| {
+                let capture = &self.controls[index];
+                !activity.held(capture.leaf)
+                    && capture.rule.crossed(
+                        input.controls.get(index).copied().flatten(),
+                        evaluation.signals[capture.inputs[0]],
+                    )
+            })
+            .collect())
     }
 
     pub fn evaluate<A: Activity>(
         &self,
         input: Input<'_>,
         activity: A,
+        settle: bool,
     ) -> Result<(NumericSnapshot, StagedHistory), BlockError> {
         let Input {
             time,
             state,
-            parameters,
             previous,
-            controls,
-            delays,
             phase,
+            ..
         } = input;
-        let mut evaluation = Evaluation {
-            time,
-            state,
-            parameters,
-            previous,
-            controls,
-            delays,
-            phase,
-            signals: vec![0.0; self.outputs.len()],
-            staged: if A::RETAIN_HELD_HISTORY && phase != SamplePhase::Trial {
-                previous
-                    .expect("activity is applied to an initialized run")
-                    .to_vec()
-            } else {
-                vec![None; self.history_count]
-            },
-            stack: Vec::with_capacity(self.stack_size),
-            record_samples: true,
-        };
-        let staged_controls = if phase == SamplePhase::Endpoint && !self.controls.is_empty() {
-            self.sample_controls(&mut evaluation, time, activity)?
+        let samples = if A::RETAIN_HELD_HISTORY && phase != SamplePhase::Trial {
+            previous
+                .expect("activity is applied to an initialized run")
+                .to_vec()
         } else {
-            Vec::new()
+            vec![None; self.history_count]
         };
-        if !staged_controls.is_empty() {
-            evaluation.controls = &staged_controls;
+        let mut evaluation = self.frame(input, samples, true);
+        if !self.controls.is_empty()
+            && (phase == SamplePhase::Endpoint || (phase == SamplePhase::Refresh && settle))
+        {
+            self.sample_controls(&mut evaluation, time, activity, settle)?;
         }
         for output in &self.outputs {
             evaluation.output(output, time, activity)?;
@@ -606,9 +656,32 @@ impl Plan {
             },
             StagedHistory {
                 samples: evaluation.staged,
-                controls: staged_controls,
+                controls: evaluation.pending_controls,
             },
         ))
+    }
+
+    fn frame<'a>(
+        &self,
+        input: Input<'a>,
+        staged: Vec<Option<Sample>>,
+        record_samples: bool,
+    ) -> Evaluation<'a> {
+        Evaluation {
+            time: input.time,
+            state: input.state,
+            parameters: input.parameters,
+            previous: input.previous,
+            controls: input.controls,
+            delays: input.delays,
+            phase: input.phase,
+            signals: vec![0.0; self.outputs.len()],
+            staged,
+            pending_controls: Vec::new(),
+            stack: Vec::with_capacity(self.stack_size),
+            record_samples,
+            left_limit: false,
+        }
     }
 
     pub fn accept_delays(
@@ -672,6 +745,7 @@ fn bind_linear<'a>(leaf: &Leaf, terms: impl Iterator<Item = Term<'a>>) -> Numeri
     )
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
     pub time: f64,
     pub state: &'a [f64],
@@ -688,12 +762,14 @@ struct Evaluation<'a> {
     parameters: &'a [f64],
     previous: Option<&'a [Option<Sample>]>,
     controls: &'a [Option<Memory>],
+    pending_controls: Vec<Option<Memory>>,
     delays: &'a [DelayHistory],
     phase: SamplePhase,
     signals: Vec<f64>,
     staged: Vec<Option<Sample>>,
     stack: Vec<f64>,
     record_samples: bool,
+    left_limit: bool,
 }
 
 impl Evaluation<'_> {
@@ -707,6 +783,7 @@ impl Evaluation<'_> {
             activity.output(output.slot)
         } else {
             self.time = activity.time(output.leaf, time);
+            self.left_limit = activity.left_limit(output.leaf, self.time);
             output.evaluate(self, Target::Output)?
         };
         Ok(())
@@ -749,11 +826,15 @@ impl Assignment {
                 time,
                 before,
                 after,
-            } => Ok(if frame.time < parameters[*time] {
-                parameters[*before]
-            } else {
-                parameters[*after]
-            }),
+            } => Ok(
+                if frame.time < parameters[*time]
+                    || (frame.left_limit && frame.time == parameters[*time])
+                {
+                    parameters[*before]
+                } else {
+                    parameters[*after]
+                },
+            ),
             NumericOp::Sine {
                 amplitude,
                 frequency,
@@ -767,11 +848,14 @@ impl Assignment {
                 parameters[*offset],
             )
             .map_err(|error| BlockError::new(error.to_string())),
-            NumericOp::SampledSignal(table) => Ok(sampled_signal::evaluate(
-                frame.time,
-                &table.knots,
-                table.interpolation,
-            )),
+            NumericOp::SampledSignal(table) => {
+                let evaluate = if frame.left_limit {
+                    sampled_signal::evaluate_left
+                } else {
+                    sampled_signal::evaluate
+                };
+                Ok(evaluate(frame.time, &table.knots, table.interpolation))
+            }
             NumericOp::Gain { factor, input } => {
                 finite_result(parameters[*factor] * frame.signals[*input])
             }
@@ -875,8 +959,9 @@ impl Assignment {
             )
             .map_err(|error| BlockError::new(error.to_string()).terminal_trial()),
             NumericOp::Control { history, initial } => Ok(frame
-                .controls
+                .pending_controls
                 .get(*history)
+                .or_else(|| frame.controls.get(*history))
                 .copied()
                 .flatten()
                 .map_or(*initial, Memory::output)),

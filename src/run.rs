@@ -4,8 +4,8 @@ use crate::blocks::BlockError;
 use crate::diagram::freeze::{AllActive, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot, QualifiedName, SlotNames, Snapshot};
 use crate::solver::{
-    advance_clocked, advance_numeric, step_endpoint, AdaptiveOptions, AdaptiveState,
-    AdaptiveStatus, Stepper,
+    advance_clocked, advance_events, advance_numeric, step_endpoint, AdaptiveOptions,
+    AdaptiveState, AdaptiveStatus, Stepper,
 };
 use std::sync::Arc;
 
@@ -99,6 +99,21 @@ impl<S: Stepper> CompactRun<S> {
             |_, snapshot| Arc::new(snapshot.signals),
             |signals, _, slot| signals[slot],
         )
+    }
+
+    /// Start a compact run that locates supported events between accepted steps.
+    pub fn new_event_compact(
+        mut diagram: CompiledDiagram,
+        stepper: S,
+        step_size: f64,
+        adaptive: Option<AdaptiveOptions>,
+    ) -> Result<Self, BlockError> {
+        diagram.enable_events();
+        if let Some(options) = adaptive {
+            Self::new_adaptive_compact(diagram, stepper, step_size, options)
+        } else {
+            Self::new_compact(diagram, stepper, step_size)
+        }
     }
 
     /// Shared names for the numeric state and output slots of this run.
@@ -198,6 +213,11 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
     /// Adaptive settings and counters, when this run uses error-controlled steps.
     pub fn adaptive_status(&self) -> Option<AdaptiveStatus> {
         self.adaptive.as_deref().map(AdaptiveState::status)
+    }
+
+    /// Whether this run locates supported events between accepted steps.
+    pub fn events(&self) -> bool {
+        self.diagram.event_mode()
     }
 
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
@@ -315,7 +335,20 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         if self.mode == RunMode::Paused {
             return Err(BlockError::new("cannot advance a paused run"));
         }
-        let (time, state, snapshot) = if let Some(adaptive) = self.adaptive.as_deref_mut() {
+        let (time, state, snapshot) = if self.events() {
+            self.trace.try_reserve(1).map_err(|error| {
+                BlockError::new(format!("could not reserve an accepted trace row: {error}"))
+            })?;
+            advance_events(
+                &mut self.diagram,
+                &self.stepper,
+                self.time,
+                &self.state,
+                self.step_size,
+                self.freeze.as_deref_mut(),
+                self.adaptive.as_deref_mut(),
+            )?
+        } else if let Some(adaptive) = self.adaptive.as_deref_mut() {
             self.trace.try_reserve(1).map_err(|error| {
                 BlockError::new(format!("could not reserve an accepted trace row: {error}"))
             })?;

@@ -20,6 +20,11 @@ pub(crate) trait Activity: Copy {
     fn output(&self, _slot: usize) -> f64 {
         unreachable!("an active leaf has no held output")
     }
+
+    #[inline]
+    fn left_limit(&self, _leaf: usize, _local_time: f64) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +137,13 @@ impl FreezeOverlay {
             })
             .fold(clock_floor(global), f64::max)
     }
+
+    pub(crate) fn shifted_time(&self, leaf: usize) -> Option<f64> {
+        match self.clocks[leaf] {
+            Clock::Shifted(time) => Some(time),
+            Clock::Global | Clock::Held(_) => None,
+        }
+    }
 }
 
 /// Evaluate the current boundary, without advancing a clock.
@@ -151,6 +163,7 @@ impl Activity for &FreezeOverlay {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct ClockStep {
     endpoints: Vec<Option<f64>>,
     start: f64,
@@ -158,6 +171,11 @@ pub(crate) struct ClockStep {
 }
 
 impl ClockStep {
+    pub(crate) fn set_local_endpoint(&mut self, leaf: usize, local: f64) {
+        if let Some(endpoint) = &mut self.endpoints[leaf] {
+            *endpoint = local;
+        }
+    }
     pub fn earlier_than(&self, previous: &Self) -> bool {
         self.endpoints
             .iter()
