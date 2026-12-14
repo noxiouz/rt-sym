@@ -208,6 +208,8 @@ v = v
 
 Choose **Save definition** to check the declarations and source on the server. Correct any reported error in the dialog and save again. Once validated, the new definition is listed under **Document definitions**. Choose its placement button, then click the diagram or press Enter to place it. In the pilot, wire `force / y` to `plant / F` and `plant / q` to `error / q`. For a second plant, place the same definition again and wire it to the same force. Set `m` to 2 in its instance inspector.
 
+Use functions in either an output or a derivative. For example, `y = min(2, abs(u))` limits the magnitude of an input to 2. Write full expressions as arguments, separated by commas. The source help lists the supported functions. The server points to syntax errors when saving and reports invalid inputs or nonfinite results when running. A failed step or paused parameter edit preserves accepted samples. [Scalar function rules](design.md#equation-block-source)
+
 Use **Edit definition** beside the library entry or in an equation instance's inspector. The edit applies to every instance that shares the definition, including ones inside subsystems. Keep declarations that existing wires, bindings, or instance overrides reference. Use the diagram and inspector to update those references before removing the declaration. **Cancel** or Escape closes the dialog. Use **Save JSON** to save the diagram and its equation definitions for the editor, server, or Python client.
 
 ## Select and edit blocks

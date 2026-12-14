@@ -65,6 +65,19 @@ diagram = Diagram.load("model.json")
 
 `add_subsystem` stores a copy of the supplied graph. Use `diagram.subsystem_graph("axis")` to edit the saved internal graph. An input can bind to multiple internal endpoints. Use `add_instance`, `set_parameter`, and `set_initial_state` to set instance overrides. `from_dict` and `to_dict` exchange detached model objects. Saving atomically replaces the previous file after the complete UTF-8 model has been written. It preserves an existing file's mode and follows symbolic links to the file to update. The server checks model references and executable definitions when creating a run.
 
+An equation block can call scalar functions such as `abs` and `min`. Continue with the diagram above to add a reusable magnitude limiter. With the example's input command of 2, this output is 1.5.
+
+```python
+diagram.add_equation(
+    "magnitude_limit", "y = min(limit, abs(u))",
+    inputs=["u"], outputs=["y"], parameters={"limit": 1.5},
+)
+diagram.root.add_instance("limited_command", "magnitude_limit")
+diagram.root.connect(("command", "y"), ("limited_command", "u"))
+```
+
+Python preserves the equation source when saving and loading, and the simulation server evaluates it. [Scalar function rules](design.md#equation-block-source)
+
 Loading and saving a browser-authored diagram preserves its optional [layout metadata](graphical-editor.md#saved-layout), including when you edit parameters or save under a new filename.
 
 It also preserves the optional saved operator panel. Load the model with `Diagram.load`, create a run, and attach the read-only browser observer to see the saved instruments. [Browser observer](browser-observer.md)

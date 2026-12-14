@@ -303,6 +303,101 @@ fn editor_phase_example_produces_the_oscillator_reference() {
 }
 
 #[test]
+fn equation_functions_match_all_solvers_and_reject_paused_edits_atomically() {
+    let server = Server::launch();
+    let model: Value =
+        serde_json::from_str(include_str!("fixtures/equation_functions.json")).unwrap();
+    for solver in ["euler", "rk4", "dopri5"] {
+        let mut request = json!({"model": model, "step_size": 0.5, "solver": solver});
+        if solver == "dopri5" {
+            request["adaptive"] = json!({"min_step":0.5,"max_step":0.5});
+        }
+        let run = server.create_request(request);
+        let initial = server.read(&run, "snapshot");
+        let trace = server.read(&run, "samples");
+        let reading = |snapshot: &Value, instance: &str, member: &str| {
+            snapshot["signals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|signal| {
+                    signal["instance"] == json!([instance]) && signal["member"] == member
+                })
+                .unwrap()["value"]
+                .as_f64()
+                .unwrap()
+        };
+        for id in ["left / β", "right #2"] {
+            assert_eq!(reading(&initial, id, "y"), -4.0);
+            assert!((reading(&initial, id, "peak") - 1.0).abs() < 1e-12);
+        }
+        for (member, value, diagnostic) in [
+            ("radicand", -1, "sqrt: expected a nonnegative argument"),
+            ("exponent", 1000, "exp: non-finite result"),
+        ] {
+            let result = server.control(
+                &run,
+                "parameter",
+                Some(json!({"instance":["left / β"],"member":member,"value":value})),
+                422,
+            );
+            let error = result["error"].as_str().unwrap();
+            assert!(
+                error.contains("left / β")
+                    && error.contains("Real functions Ω")
+                    && error.ends_with(diagnostic),
+                "{error}"
+            );
+            assert_eq!(server.read(&run, "snapshot"), initial);
+            assert_eq!(server.read(&run, "samples"), trace);
+        }
+        server.control(&run, "start", Some(json!({"steps":1})), 202);
+        let accepted = server.wait_snapshot(&run, |snapshot| snapshot["mode"] == "paused");
+        assert_eq!(accepted["time"], 0.5);
+        assert_eq!(accepted["sample_count"], 2);
+        for id in ["left / β", "right #2"] {
+            assert!((reading(&accepted, id, "y") + 3.0).abs() < 1e-12);
+            assert_eq!(reading(&accepted, id, "root"), 2.0);
+        }
+        assert!((reading(&accepted, "left / β", "growth") - std::f64::consts::E).abs() < 1e-12);
+        assert_eq!(reading(&accepted, "right #2", "growth"), 1.0);
+    }
+}
+
+#[test]
+fn function_error_at_a_fixed_trial_or_endpoint_keeps_the_last_simulation_sample() {
+    let server = Server::launch();
+    let model: Value =
+        serde_json::from_str(include_str!("fixtures/equation_function_rollback.json")).unwrap();
+    for (solver, expected_z) in [("euler", 0.125), ("rk4", (0.5 + 2.0_f64.sqrt()) / 24.0)] {
+        let failed = server.create_request(json!({"model":model,"step_size":1.0,"solver":solver}));
+        let trace = server.read(&failed, "samples");
+        let before = server.read(&failed, "snapshot");
+        server.control(&failed, "start", Some(json!({"steps":1})), 202);
+        let after = server.wait_snapshot(&failed, |snapshot| snapshot["mode"] == "paused");
+        let error = after["failure"].as_str().unwrap();
+        assert!(
+            error.contains("plant / β") && error.ends_with("sqrt: expected a nonnegative argument"),
+            "{error}"
+        );
+        for field in ["time", "state", "signals", "sample_count"] {
+            assert_eq!(after[field], before[field]);
+        }
+        assert_eq!(server.read(&failed, "samples"), trace);
+        let short = server.create_request(json!({"model":model,"step_size":0.25,"solver":solver}));
+        server.control(&short, "start", Some(json!({"steps":1})), 202);
+        let accepted = server.wait_snapshot(&short, |snapshot| snapshot["mode"] == "paused");
+        assert_eq!(accepted["time"], 0.25);
+        assert_eq!(signal(&accepted, "plant / β"), 0.0);
+        let state = accepted["state"].as_array().unwrap();
+        assert_eq!(state[0]["member"], "x");
+        assert_eq!(state[0]["value"], 0.25);
+        assert_eq!(state[1]["member"], "z");
+        assert!((state[1]["value"].as_f64().unwrap() - expected_z).abs() < 1e-12);
+    }
+}
+
+#[test]
 fn uploaded_layout_round_trips_without_affecting_accepted_samples() {
     let server = Server::launch();
     let model = integrator_model();

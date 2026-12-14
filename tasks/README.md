@@ -4,7 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-- [0068 · Add scalar functions to equation blocks](0068-equation-functions.md)
 - [0069 · Add logic, comparison and Switch blocks](0069-logic-switch-blocks.md)
 - [0070 · Add hysteresis relays, latches and timers](0070-discrete-control-blocks.md)
 - [0071 · Locate threshold crossings between accepted steps](0071-localize-threshold-events.md)
@@ -89,6 +88,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0065 · Adjust a running model from the operator panel](0065-operator-controls.md)
 - [0066 · Add optional adaptive integration](0066-adaptive-integration.md)
 - [0067 · Plot phase portraits in Scope](0067-scope-phase-plot.md)
+- [0068 · Add scalar functions to equation blocks](0068-equation-functions.md)
 
 ## Writing a task
 

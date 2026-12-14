@@ -1,6 +1,7 @@
 //! Compilation and evaluation of first-order equation blocks.
 
 use crate::blocks::{resolve_values, value, BlockError, BlockEvaluator, Evaluation, Values};
+use crate::equation_functions::Function;
 use crate::project_variables::resolved_overrides;
 use crate::{Definition, DefinitionKind, Document, Instance};
 use std::collections::{BTreeMap, BTreeSet};
@@ -228,6 +229,7 @@ pub(crate) enum Instruction {
     Read(Operand, String),
     Negate,
     Binary(Binary),
+    Call(Function),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -266,6 +268,7 @@ impl Expression {
                     let left = stack.pop().expect("left operand");
                     operator.apply(left, right)?
                 }
+                Instruction::Call(function) => function.evaluate(&mut stack)?,
             };
             stack.push(result);
         }
@@ -294,6 +297,19 @@ impl Binary {
         } else {
             Err(BlockError::new("non-finite arithmetic result"))
         }
+    }
+}
+
+impl Function {
+    pub(crate) fn evaluate(self, stack: &mut Vec<f64>) -> Result<f64, BlockError> {
+        let right = if self.arity() == 2 {
+            stack.pop().expect("second argument")
+        } else {
+            0.0
+        };
+        let left = stack.pop().expect("first argument");
+        self.apply(left, right)
+            .map_err(|reason| BlockError::new(format!("{}: {reason}", self.name())))
     }
 }
 
@@ -369,6 +385,7 @@ fn compile_line(
     let mut parser = Parser {
         line,
         position: 0,
+        function: None,
         symbols,
         expression: Expression {
             line: line_number,
@@ -408,12 +425,13 @@ fn compile_line(
     Ok(())
 }
 
-// This bound applies to unary signs and parentheses. Flat operator chains are iterative.
+// Unary signs, parentheses and calls share the bound. Flat operator chains are iterative.
 const MAX_NESTING: usize = 128;
 
 struct Parser<'a> {
     line: &'a str,
     position: usize,
+    function: Option<&'a str>,
     symbols: &'a BTreeMap<&'a str, Operand>,
     expression: Expression,
 }
@@ -459,10 +477,12 @@ impl<'a> Parser<'a> {
             Some(byte) if identifier_start(byte) => {
                 let start = self.position;
                 let name = self.identifier()?;
-                let operand = self
-                    .symbols
-                    .get(name)
-                    .ok_or_else(|| error_at(start, format_args!("unknown operand {name:?}")))?;
+                if self.take(b'(') {
+                    return self.call(name, start, depth);
+                }
+                let operand = self.symbols.get(name).ok_or_else(|| {
+                    self.error_at(start, format_args!("unknown operand {name:?}"))
+                })?;
                 if let Operand::Input = operand {
                     self.expression.inputs.insert(name.into());
                 }
@@ -479,6 +499,44 @@ impl<'a> Parser<'a> {
             _ => return Err(self.error("expected an operand")),
         }
         Ok(())
+    }
+
+    fn call(&mut self, name: &'a str, start: usize, depth: usize) -> Result<(), BlockError> {
+        let function = Function::from_name(name)
+            .ok_or_else(|| error_at(start, format_args!("unknown function {name:?}")))?;
+        let enclosing = self.function.replace(name);
+        let arguments = self.arguments(depth + 1);
+        self.function = enclosing;
+        let arguments = arguments?;
+        if arguments != function.arity() {
+            let arity = function.arity();
+            let noun = if arity == 1 { "argument" } else { "arguments" };
+            return Err(error_at(
+                start,
+                format_args!("function {name:?} expects {arity} {noun}, got {arguments}"),
+            ));
+        }
+        self.expression
+            .instructions
+            .push(Instruction::Call(function));
+        Ok(())
+    }
+
+    fn arguments(&mut self, depth: usize) -> Result<usize, BlockError> {
+        let mut count = 0;
+        if !self.take(b')') {
+            loop {
+                self.parse_expression(1, depth)?;
+                count += 1;
+                if self.take(b')') {
+                    break;
+                }
+                if !self.take(b',') {
+                    return Err(self.error("expected ',' or ')' after argument"));
+                }
+            }
+        }
+        Ok(count)
     }
 
     fn binary_operator(&mut self) -> Option<Binary> {
@@ -518,7 +576,7 @@ impl<'a> Parser<'a> {
         let literal = &self.line[start..self.position];
         match literal.parse::<f64>() {
             Ok(number) if number.is_finite() => Ok(number),
-            _ => Err(error_at(
+            _ => Err(self.error_at(
                 start,
                 format_args!("invalid finite decimal literal {literal:?}"),
             )),
@@ -558,7 +616,14 @@ impl<'a> Parser<'a> {
     }
 
     fn error(&self, message: impl fmt::Display) -> BlockError {
-        error_at(self.position, message)
+        self.error_at(self.position, message)
+    }
+
+    fn error_at(&self, position: usize, message: impl fmt::Display) -> BlockError {
+        match self.function {
+            Some(function) => error_at(position, format_args!("function {function:?}: {message}")),
+            None => error_at(position, message),
+        }
     }
 }
 

@@ -54,6 +54,35 @@ for (const solver of ["euler", "rk4"]) {
   assert.equal(observed.length, expected.length);
   for (let i = 0; i < observed.length; i++) equalRow(expected[i], observed[i]);
   if (name === "startup") assert.deepEqual(observed, [{ status: 3 }]);
+  if (name === "equation_functions") {
+    for (const [path, growth] of [["left / β", Math.E], ["right #2", 1]]) {
+      const signal = (rows, index, member) => read(rows[index], "signal", [path], member);
+      assert.equal(signal(observed, 0, "y"), -4);
+      assert.equal(signal(observed, 1, "y"), -3);
+      assert(Math.abs(signal(observed, 0, "peak") - 1) <= 1e-12);
+      assert(Math.abs(signal(observed, 0, "growth") - growth) <= 1e-12);
+      for (const rows of [expected, observed]) {
+        for (const member of ["zero_sin", "zero_sqrt", "min_left", "min_right"]) {
+          assert(Object.is(signal(rows, 0, member), -0), member);
+        }
+        for (const member of ["zero_abs", "max_left", "max_right", "tiny"]) {
+          assert(Object.is(signal(rows, 0, member), 0), member);
+        }
+        assert.equal(signal(rows, 0, "pow_zero"), 1);
+      }
+    }
+  }
+  if (name === "equation_function_rollback") {
+    assert.deepEqual(observed.map(row => row.status), [0, 3, 0]);
+    assert.deepEqual({ ...observed[1], status: 0 }, observed[0]);
+    assert.deepEqual([observed[0], observed[2]], trace(bundle, solver, schedule.slice(1)));
+    assert.equal(observed[2].time, .25);
+    const value = (kind, member) => read(observed[2], kind, ["plant / β"], member);
+    assert.equal(value("signal", "y"), 0);
+    assert.equal(value("state", "x"), .25);
+    const z = solver === "euler" ? .125 : (.5 + Math.sqrt(2)) / 24;
+    assert(Math.abs(value("state", "z") - z) <= 1e-12);
+  }
   if (name === "motor") {
     assert.deepEqual(observed.map(value => value.time), [0, 0.375, 1.5, 3]);
     const speed = read(observed[2], "signal", ["DC Motor"], "speed");

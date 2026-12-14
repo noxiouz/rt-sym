@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "definitions": {
+    "Guarded integral Ω": {
+      "kind": "equation",
+      "source": "x' = 1\nz' = sqrt(0.25-x)\ny = sqrt(0.25-x)",
+      "inputs": [],
+      "outputs": ["y"],
+      "parameters": {},
+      "initial_state": { "x": 0, "z": 0 }
+    }
+  },
+  "root": {
+    "instances": {
+      "plant / β": { "definition": "Guarded integral Ω", "parameters": {}, "initial_state": {} }
+    },
+    "connections": []
+  }
+}

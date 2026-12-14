@@ -109,6 +109,80 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
         .collect()
 }
 
+#[test]
+fn native_equation_functions_match_compiled_outputs_and_retry_after_failure() {
+    let ordinary = include_str!("fixtures/equation_functions.json");
+    let rollback = include_str!("fixtures/equation_function_rollback.json");
+    for (name, solver) in [
+        ("euler", &ForwardEuler as &dyn Stepper),
+        ("rk4", &RungeKutta4),
+    ] {
+        for (model, fail) in [(ordinary, false), (rollback, true)] {
+            let root = Scratch::new();
+            let document = Document::from_json(model).unwrap();
+            let library = export_native(&document, root.0.join("export")).unwrap();
+            let steps = if fail {
+                &[name, "1:1", "1:0.25"][..]
+            } else {
+                &[name, "1:0.5"][..]
+            };
+            let transcript = run_moved_artifact(
+                &root.0,
+                &library,
+                "tests/fixtures/native_wasm_host.c",
+                steps,
+            );
+            let records: Vec<Value> = transcript
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(records.len(), if fail { 3 } else { 2 });
+            let mut diagram = CompiledDiagram::compile(&document).unwrap();
+            let state = diagram.initial_state().to_vec();
+            let initial = diagram.restart(0.0, &state).unwrap();
+            if fail {
+                let mut expected_failure = records[0].clone();
+                expected_failure["status"] = json!(3);
+                assert_eq!(records[1], expected_failure);
+            }
+            let accepted = advance(
+                &mut diagram,
+                solver,
+                0.0,
+                &state,
+                if fail { 0.25 } else { 0.5 },
+            )
+            .unwrap();
+            for (report, time, values, snapshot) in [
+                (&records[0], 0.0, &state, &initial),
+                (
+                    records.last().unwrap(),
+                    accepted.time,
+                    &accepted.state,
+                    &accepted.snapshot,
+                ),
+            ] {
+                assert_eq!(report["status"], 0);
+                assert_eq!(report["time"], time);
+                for (kind, expected) in [
+                    (
+                        "signal",
+                        snapshot.signals.values().copied().collect::<Vec<_>>(),
+                    ),
+                    ("state", values.clone()),
+                ] {
+                    let readings = report[kind].as_array().unwrap();
+                    assert_eq!(readings.len(), expected.len());
+                    for (reading, expected) in readings.iter().zip(expected) {
+                        let actual = reading[2].as_f64().unwrap();
+                        assert!((actual - expected).abs() < 1e-12, "{reading}: {expected}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn dc_motor_check<S: Stepper>(solver_name: &str, solver: S) {
     let document = Document::from_json(include_str!("../examples/dc_motor.json")).unwrap();
     let root = Scratch::new();
@@ -1255,6 +1329,14 @@ fn wasm_target_matches_moved_native_and_node_hosts() {
         (
             "subsystem_parameters",
             Document::from_json(include_str!("fixtures/subsystem_parameters.json")).unwrap(),
+        ),
+        (
+            "equation_functions",
+            Document::from_json(include_str!("fixtures/equation_functions.json")).unwrap(),
+        ),
+        (
+            "equation_function_rollback",
+            Document::from_json(include_str!("fixtures/equation_function_rollback.json")).unwrap(),
         ),
     ];
     let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());

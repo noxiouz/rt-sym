@@ -225,6 +225,9 @@ fn generate(diagram: &CompiledDiagram) -> String {
     source.push_str("\n#[allow(dead_code)]\nmod sampled_signal {\n");
     source.push_str(include_str!("../sampled_signal.rs"));
     source.push_str("}\n");
+    source.push_str("\n#[allow(dead_code)]\nmod equation_functions {\n");
+    source.push_str(include_str!("../equation_functions.rs"));
+    source.push_str("}\n");
     for (name, values) in [
         ("INITIAL_STATE", diagram.initial_state.as_slice()),
         ("PARAMETERS", diagram.parameters.as_slice()),
@@ -497,6 +500,17 @@ fn write_expression(source: &mut String, instructions: &[NumericInstruction], de
                     Binary::Divide => '/',
                 };
                 format!("finite({left} {operator} {right})?")
+            }
+            NumericInstruction::Call(function) => {
+                let right = if function.arity() == 2 {
+                    stack.pop().expect("compiled second argument")
+                } else {
+                    "0.0".into()
+                };
+                let left = stack.pop().expect("compiled first argument");
+                format!(
+                    "equation_functions::Function::{function:?}.apply({left}, {right}).map_err(|_| NUMERICAL_ERROR)?"
+                )
             }
         };
         let slot = format!("value_{index}");

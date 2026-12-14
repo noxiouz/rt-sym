@@ -7,6 +7,7 @@ use super::{
 };
 use crate::blocks::{finite_result, BlockError, Operation};
 use crate::delay::{DelayHistory, Sample, SamplePhase};
+use crate::equation_functions::Function;
 use crate::equations::{Binary, EquationInstance, Instruction, Operand, Target};
 use crate::pid;
 use crate::sampled_signal::{self, Table};
@@ -139,6 +140,7 @@ pub(super) enum NumericInstruction {
     Read(Value),
     Negate,
     Binary(Binary),
+    Call(Function),
 }
 
 impl Plan {
@@ -343,6 +345,7 @@ impl Plan {
             .map(|instruction| {
                 match instruction {
                     Instruction::Binary(_) => depth -= 1,
+                    Instruction::Call(function) => depth -= function.arity() - 1,
                     Instruction::Negate => {}
                     _ => depth += 1,
                 }
@@ -356,6 +359,7 @@ impl Plan {
                     }),
                     Instruction::Negate => NumericInstruction::Negate,
                     Instruction::Binary(op) => NumericInstruction::Binary(*op),
+                    Instruction::Call(function) => NumericInstruction::Call(*function),
                 }
             })
             .collect();
@@ -527,6 +531,7 @@ impl Evaluation<'_> {
                     let left = self.stack.pop().expect("compiled left operand");
                     operator.apply(left, right)?
                 }
+                NumericInstruction::Call(function) => function.evaluate(&mut self.stack)?,
             };
             self.stack.push(value);
         }

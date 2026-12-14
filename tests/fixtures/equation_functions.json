@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "definitions": {
+    "Real functions Ω": {
+      "kind": "equation",
+      "source": "x' = sqrt(4)\ny = sin(0) + abs(-2) + min(3,1) + max(-4,0) + exp(0) + pow(-2,3) + x\npeak = sin(1.5707963267948966)\ngrowth = exp(exponent)\nroot = sqrt(radicand)\nzero_sin = sin(-0)\nzero_sqrt = sqrt(-0)\nzero_abs = abs(-0)\nmin_left = min(-0,0)\nmin_right = min(0,-0)\nmax_left = max(-0,0)\nmax_right = max(0,-0)\npow_zero = pow(-0,0)\ntiny = exp(-1000)",
+      "inputs": [],
+      "outputs": ["y", "peak", "growth", "root", "zero_sin", "zero_sqrt", "zero_abs", "min_left", "min_right", "max_left", "max_right", "pow_zero", "tiny"],
+      "parameters": { "exponent": 1, "radicand": 4 },
+      "initial_state": { "x": 0 }
+    }
+  },
+  "root": {
+    "instances": {
+      "left / β": { "definition": "Real functions Ω", "parameters": {}, "initial_state": {} },
+      "right #2": { "definition": "Real functions Ω", "parameters": { "exponent": 0 }, "initial_state": {} }
+    },
+    "connections": []
+  }
+}
