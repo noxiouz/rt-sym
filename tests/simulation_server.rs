@@ -895,7 +895,7 @@ fn retrieve_the_exact_3000th_step_after_server_driven_completion() {
 fn reject_cross_run_credentials_and_invalid_commands() {
     let server = Server::launch();
     let mut unsupported = integrator_model();
-    unsupported["version"] = json!(2);
+    unsupported["version"] = json!(3);
     let rejected = server.request(
         "POST",
         "/v1/runs",
@@ -906,7 +906,7 @@ fn reject_cross_run_credentials_and_invalid_commands() {
     assert!(rejected.1["error"]
         .as_str()
         .unwrap()
-        .contains("unsupported model format version"));
+        .contains("unsupported model format version 3"));
     let first = server.create(integrator_model(), 0.001);
     let second = server.create(integrator_model(), 0.001);
     let path = format!("{}/snapshot", first.path);
@@ -1555,4 +1555,46 @@ fn owner_freezes_during_a_batch_and_acknowledges_the_exact_accepted_boundary() {
         Some(freeze("source.with.dot", true, 0)),
         409,
     );
+}
+
+#[test]
+fn disabled_paths_are_read_only_in_observations_and_batch_receipts() {
+    let server = Server::launch();
+    let model: Value = serde_json::from_str(include_str!("fixtures/disabled_branch.json")).unwrap();
+    let run = server.create_request(json!({"model": model, "step_size":0.25, "solver":"rk4"}));
+    let disabled = json!([
+        {"path":["Shell","Bypass"],"mode":"bypass"},
+        {"path":["Shell","Delay"],"mode":"zero"}
+    ]);
+    let before = server.read(&run, "snapshot");
+    assert_eq!(before["disabled_paths"], disabled);
+    let refusal = server.control(
+        &run,
+        "freeze",
+        Some(json!({"instance":["Shell","Bypass"],"frozen":true,"generation":0})),
+        422,
+    );
+    assert!(refusal["error"].as_str().unwrap().contains("disabled"));
+    let refusal = server.control(
+        &run,
+        "parameter",
+        Some(json!({"instance":["Shell","Delay"],"member":"initial","value":9})),
+        422,
+    );
+    assert!(refusal["error"].as_str().unwrap().contains("disabled"));
+    assert_eq!(server.read(&run, "snapshot"), before);
+
+    let start = server.control(&run, "start", Some(json!({"steps":2})), 202);
+    let end = server.wait_snapshot(&run, |snapshot| snapshot["sample_count"] == 3);
+    assert_eq!(end["time"], 0.5);
+    assert_eq!(end["disabled_paths"], disabled);
+    let receipt = server.read(
+        &run,
+        &format!(
+            "batches/{}?run_scope={}",
+            start["batch_id"],
+            start["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(receipt["endpoint"]["disabled_paths"], disabled);
 }

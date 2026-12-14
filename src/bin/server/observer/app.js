@@ -1,4 +1,4 @@
-import { identifierLabel } from "/editor/model.js";
+import { disabledMembership, identifierLabel } from "/editor/model.js";
 import { baselineLimit, baselineSize, captureBaseline, nearestSampleIndex } from "./baseline.js";
 import { createMeasurements } from "./measurements.js";
 import { axisValue, selectedRange, validPlotRange } from "./plot.js";
@@ -53,10 +53,12 @@ function detach() {
   byId("observation").hidden = true;
   byId("trace-status").textContent = "";
   showFrozenPaths([]);
+  showDisabledPaths([]);
+  byId("scope-inactive").hidden = true;
   signalList.replaceChildren();
 }
 
-function attach(runId, token, channels = null, generation = null) {
+function attach(runId, token, channels = null, generation = null, scopePath = []) {
   if (active?.runId === runId && active.token === token && generation !== null) {
     if (active.generation === null || generation > active.generation) {
       setGeneration(active, generation);
@@ -67,9 +69,10 @@ function attach(runId, token, channels = null, generation = null) {
   const previous = active;
   detach();
   const session = {
-    runId, token, scoped: channels !== null, projection: null, timer: null,
+    runId, token, scoped: channels !== null, projection: null, timer: null, scopePath,
     generation, samples: [], signalInfo: new Map(), sourceColors: new Map(), selected: new Set(),
     live: new Map(), available: 0, followLatest: true, inspectedIndex: 0, snapshotReady: false,
+    disabledKey: "[]",
   };
   active = session;
   if (channels) {
@@ -137,7 +140,7 @@ if (scopeWindow) {
         status.textContent = config.status;
         status.hidden = !config.status;
         if (/^[1-9][0-9]*$/.test(String(config.runId)) && typeof config.credential === "string") {
-          attach(String(config.runId), config.credential, config.channels, config.generation);
+          attach(String(config.runId), config.credential, config.channels, config.generation, config.scopePath);
         } else {
           detach();
           render(null);
@@ -305,6 +308,39 @@ function showFrozenPaths(paths) {
   }));
 }
 
+function showDisabledPaths(paths) {
+  const panel = byId("disabled-observation");
+  const key = JSON.stringify(paths);
+  if (panel.dataset.paths === key) return;
+  panel.dataset.paths = key;
+  panel.hidden = !paths.length;
+  byId("disabled-count").textContent = `${paths.length} disabled ${paths.length === 1 ? "placement" : "placements"}`;
+  byId("disabled-paths").replaceChildren(...paths.map(({ path, mode }) => {
+    const item = document.createElement("li");
+    item.textContent = `${path.map(identifierLabel).join(" / ")} · ${mode === "zero" ? "Zero outputs" : "Bypass"}`;
+    return item;
+  }));
+}
+
+function describeDisabledSeries(session, paths) {
+  const key = JSON.stringify(paths);
+  if (key === session.disabledKey) return;
+  session.disabledKey = key;
+  const scope = disabledMembership(paths, session.scopePath);
+  const notice = byId("scope-inactive");
+  notice.hidden = !scope;
+  notice.textContent = scope
+    ? `Inactive Scope inside ${scope.path.map(identifierLabel).join(" / ")}. The readings show its connected sources.`
+    : "";
+  for (const info of session.signalInfo.values()) {
+    const source = disabledMembership(paths, info.selector.instance);
+    const suffix = scope || (source && !source.direct) ? " · Inactive"
+      : source ? (source.mode === "bypass" ? " · Bypass output" : " · Zero output") : "";
+    info.name = info.title + suffix;
+    info.label.textContent = info.name;
+  }
+}
+
 function showSnapshot(session, snapshot) {
   session.snapshotReady = true;
   session.live = valuesOf(snapshot.signals);
@@ -324,13 +360,21 @@ function showSnapshot(session, snapshot) {
     byId("accepted-plot").hidden = !hasSignals;
     byId("accepted-values").hidden = !hasSignals;
   }
-  renderState(snapshot.state);
+  const disabled = snapshot.disabled_paths ?? [];
+  showDisabledPaths(disabled);
+  renderState(snapshot.state, disabled);
+  let newSeries = false;
   if (!session.scoped) {
     for (const signal of snapshot.signals) {
       const key = keyOf(signal);
-      if (!session.signalInfo.has(key)) addSeries(session, key, labelOf(signal), signal, false);
+      if (!session.signalInfo.has(key)) {
+        addSeries(session, key, labelOf(signal), signal, false);
+        newSeries = true;
+      }
     }
   }
+  if (newSeries && disabled.length) session.disabledKey = null;
+  describeDisabledSeries(session, disabled);
   byId("observation").hidden = false;
 }
 
@@ -354,7 +398,7 @@ function addSeries(session, key, title, source, checked) {
     session.sourceColors.set(sourceKey, session.sourceColors.size % colors.length);
   }
   session.signalInfo.set(key, {
-    channel: key, name: title, swatch, source: sourceKey, selector: { instance, member },
+    channel: key, title, name: title, label: name, swatch, source: sourceKey, selector: { instance, member },
     color: session.sourceColors.get(sourceKey),
   });
   checkbox.addEventListener("change", () => {

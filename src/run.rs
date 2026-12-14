@@ -173,6 +173,11 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         self.freeze.as_ref().map_or(&[], |overlay| overlay.paths())
     }
 
+    /// Explicitly disabled placements in this run's saved configuration.
+    pub fn disabled_paths(&self) -> &[crate::diagram::DisabledPlacement] {
+        self.diagram.disabled_paths()
+    }
+
     /// Hold or release one executable subtree at the current accepted boundary.
     /// This updates the live observation without recording a sample.
     pub fn set_frozen(&mut self, path: &[String], frozen: bool) -> Result<(), BlockError> {

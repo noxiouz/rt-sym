@@ -216,10 +216,13 @@ pub unsafe extern "C" fn rt_sym_step(model: *mut Model, step: f64) -> i32 {
         ),
         _ => unreachable!("native solver was validated at creation"),
     };
-    let state = match state {
+    let mut state = match state {
         Ok(state) => state,
         Err(status) => return status,
     };
+    for &slot in DORMANT_STATES {
+        state[slot] = model.state[slot];
+    }
     let endpoint = match evaluate(time, &state, &model.endpoint.history, &model.delays, SamplePhase::Endpoint) {
         Ok(endpoint) => endpoint,
         Err(status) => return status,

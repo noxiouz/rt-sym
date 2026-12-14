@@ -20,7 +20,7 @@ The equation, Transfer Function, and Sampled Signal authoring buttons stay avail
 
 ### Import a saved definition
 
-Choose **Import definition** in the Block library, pick a local version-1 diagram, and select the exact definition. The preview shows its inputs, outputs, and which definitions will be added or reused. A conflict identifies the definition and whether its declaration, Full layout, or Compact layout differs. Choose **Import** to add the definitions to the library, then place them normally. For an example, import **Speed control** from the [DC motor model](../examples/dc_motor.json).
+Choose **Import definition** in the Block library, pick a local saved diagram, and select the exact definition. The preview shows its inputs, outputs, and which definitions will be added or reused. A conflict identifies the definition and whether its declaration, Full layout, or Compact layout differs. Choose **Import** to add the definitions to the library, then place them normally. For an example, import **Speed control** from the [DC motor model](../examples/dc_motor.json).
 
 The import copies the selected subsystem and its dependencies, including their internal wiring, instance overrides, appearance, and saved positions. The resulting diagram is independent of the source file. Import takes one Undo step and preserves the current diagram view, retained Scope, and pinned signal. Cancelling, encountering a conflict, or selecting a set of definitions already present leaves draft history intact.
 
@@ -140,7 +140,7 @@ History is available in draft view, including after **Return to draft**. Run con
 
 ## Saved layout
 
-A version-1 model file can include a top-level `layout` member alongside its executable fields.
+A model file can include a top-level `layout` member alongside its executable fields.
 
 ```json
 {
@@ -237,6 +237,14 @@ The trace panel uses the read-only observer for accepted samples. Select signals
 Select an executable block or subsystem in the running editor and choose **Freeze** in the inspector. The hold takes effect at the acknowledged accepted time while other blocks continue. The card shows a pause mark. Inside a frozen subsystem, the inspector shows which ancestor holds the child. Release that ancestor before changing a child's freeze or editing its runtime parameters.
 
 Choose **Unfreeze** on the held placement to resume its local clock. Live outputs may change immediately as the block evaluates its current inputs. Scope keeps its accepted trace and any pinned baseline. The next accepted sample records the released block's new values. A failed unfreeze keeps the existing hold. Pausing the run preserves freezes. A successful **Restart** clears them. Saved diagrams and draft history contain the model and layout.
+
+### Disable a block in the draft
+
+Select a block or subsystem and choose **Disable** in the inspector. **Zero outputs** is the default. Choose **Bypass** in **Disabled behavior** to forward the current input through a single input and output of the same concrete shape. A width-one vector is distinct from a scalar. A flexible input cannot be bypassed. Use **Check diagram** to find an unwired bypass or an instantaneous loop it introduces.
+
+A dashed card and slashed mark identify disabled placements. Inside a disabled subsystem the inspector shows which ancestor disabled it. It reports internal outputs as inactive zero placeholders and continuous states at their configured initial values. A Scope inside the subtree labels its channels inactive. Outside the subtree, Scope can plot the effective boundary outputs. A disabled placement cannot be frozen or tuned during a run. An active ancestor can still hold its bypass outputs with **Freeze**.
+
+Choose **Re-enable** in the draft to restore execution from the configured initial values on the next run. Each mode change keeps the positions, overrides and wiring, takes one Undo step and clears the retained Scope and signal pin. **Save JSON** writes version 2 as long as any saved subsystem or the root contains a disabled placement. Saving a mode-free draft writes version 1 again. Older releases require a mode-free file.
 
 ## Plot signals with Scope
 

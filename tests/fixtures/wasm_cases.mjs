@@ -1,3 +1,5 @@
+const disabledSteps = [[1, 0.25], [1, 0.125], [1, 0.5]];
+
 export const cases = {
   motor: [[384, 1/1024], [1152, 1/1024], [1536, 1/1024]],
   vector: [[1, 0.25], [1, 0.125], [1, 0.5]],
@@ -5,6 +7,9 @@ export const cases = {
   guard: [[1, 1], [1, 2], [1, 0.25], [1, 0.125], [1, 0.5]],
   transport: [[1, 1.125], [1, 1], [1, 0.5], [1, 0.5], [1, 0.5], [1, 0.5]],
   startup: [],
+  disabled: disabledSteps,
+  disabled_zero: disabledSteps,
+  disabled_enabled: disabledSteps,
 };
 
 function status(error) {

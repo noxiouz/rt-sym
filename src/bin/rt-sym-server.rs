@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use rt_sym::blocks::{validate_transfer_function, BlockError, DiagramDiagnostic};
-use rt_sym::diagram::{CompiledDiagram, QualifiedName, SlotNames};
+use rt_sym::diagram::{CompiledDiagram, DisabledPlacement, QualifiedName, SlotNames};
 use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
 use rt_sym::solver::{ClockedEvaluator, DerivativeEvaluator, ForwardEuler, RungeKutta4, Stepper};
@@ -477,9 +477,11 @@ async fn batch_receipt(
         .filter(|batch| batch.id == batch_id);
     let (status, endpoint, failure) = match current.map(|batch| &batch.status) {
         Some(BatchStatus::Active { .. }) => ("active", None, None),
-        Some(BatchStatus::Completed(endpoint)) => {
-            ("completed", Some(endpoint.observation(&run.names)), None)
-        }
+        Some(BatchStatus::Completed(endpoint)) => (
+            "completed",
+            Some(endpoint.observation(&run.names, execution.run.disabled_paths())),
+            None,
+        ),
         Some(BatchStatus::Interrupted) => ("interrupted", None, None),
         Some(BatchStatus::Failed(error)) => ("failed", None, Some(error.as_str())),
         None => ("superseded", None, None),
@@ -811,6 +813,7 @@ struct Observation<'a> {
     sample_count: usize,
     remaining_steps: usize,
     frozen_paths: &'a [Vec<String>],
+    disabled_paths: &'a [DisabledPlacement],
     failure: Option<&'a str>,
     state: Vec<NamedValue<'a>>,
     signals: Vec<NamedValue<'a>>,
@@ -833,7 +836,11 @@ impl BatchEndpoint {
         }
     }
 
-    fn observation<'a>(&'a self, names: &'a SlotNames) -> Observation<'a> {
+    fn observation<'a>(
+        &'a self,
+        names: &'a SlotNames,
+        disabled_paths: &'a [DisabledPlacement],
+    ) -> Observation<'a> {
         Observation {
             time: self.time,
             solver: self.solver,
@@ -842,6 +849,7 @@ impl BatchEndpoint {
             sample_count: self.sample_count,
             remaining_steps: 0,
             frozen_paths: &self.frozen_paths,
+            disabled_paths,
             failure: None,
             state: named_values(&names.states, &self.state),
             signals: named_values(&names.signals, &self.signals),
@@ -883,6 +891,7 @@ impl Execution {
             sample_count: self.run.trace().len(),
             remaining_steps: self.remaining_steps(),
             frozen_paths: self.run.frozen_paths(),
+            disabled_paths: self.run.disabled_paths(),
             failure,
             state: self
                 .run

@@ -225,13 +225,16 @@ pub(crate) fn advance_numeric(
     diagram.check_sample_start(time)?;
     let state_len = diagram.initial_state().len();
     validate_state("current", state, state_len)?;
-    let candidate = stepper.step_to(
+    let mut candidate = stepper.step_to(
         &|trial_time, trial_state| diagram.derivatives(trial_time, trial_state),
         time,
         state,
         elapsed,
         end_time,
     )?;
+    if candidate.len() == state_len {
+        diagram.restore_dormant_states(state, &mut candidate);
+    }
     validate_state("candidate", &candidate, state_len)?;
     let snapshot = diagram.commit(end_time, &candidate, false)?;
     Ok((end_time, candidate, snapshot))
@@ -261,6 +264,7 @@ pub(crate) fn advance_clocked(
     )?;
     if candidate.len() == state_len {
         diagram.restore_held_states(overlay, state, &mut candidate);
+        diagram.restore_dormant_states(state, &mut candidate);
     }
     validate_state("candidate", &candidate, state_len)?;
     let snapshot = diagram.commit_with_activity(

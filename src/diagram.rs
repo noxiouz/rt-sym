@@ -6,12 +6,17 @@ use crate::blocks::{
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
 use crate::equations::{CompiledEquation, EquationInstance};
-use crate::{Definition, DefinitionKind, Document, Endpoint, Graph, Instance, SubsystemBindings};
+use crate::{
+    Definition, DefinitionKind, DisabledMode, Document, Endpoint, Graph, Instance,
+    SubsystemBindings,
+};
+use serde::Serialize;
 use std::collections::{btree_map, BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+mod disable;
 pub(crate) mod freeze;
 mod plan;
 use freeze::{Activity, AllActive, ClockStep, FreezeOverlay};
@@ -48,6 +53,13 @@ pub struct SlotNames {
     pub states: BTreeMap<Arc<QualifiedName>, usize>,
 }
 
+/// A placement whose draft explicitly configures disabled behavior.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DisabledPlacement {
+    pub path: Vec<String>,
+    pub mode: DisabledMode,
+}
+
 #[derive(Debug)]
 pub(crate) struct NumericSnapshot {
     pub signals: Vec<f64>,
@@ -65,6 +77,7 @@ pub struct CompiledDiagram {
     history: Vec<Option<Sample>>,
     delay_history: Vec<DelayHistory>,
     delay_limit: Option<(f64, Arc<QualifiedName>)>,
+    disabled_paths: Vec<DisabledPlacement>,
 }
 
 #[derive(Debug)]
@@ -92,7 +105,8 @@ enum ParameterRule {
 #[derive(Debug)]
 struct Leaf {
     path: Vec<String>,
-    block: Executable,
+    block: Option<Executable>,
+    bypass: bool,
     inputs: BTreeMap<String, usize>,
     states: BTreeMap<String, usize>,
 }
@@ -180,6 +194,7 @@ impl Leaf {
 #[derive(Debug)]
 struct RoutedDependency {
     input: String,
+    physical_port: Option<String>,
     vector_lane: Option<NonZeroUsize>,
 }
 
@@ -189,6 +204,7 @@ struct Output {
     leaf: usize,
     inputs: BTreeMap<String, usize>,
     routing: Option<RoutedDependency>,
+    physical_port: Option<String>,
     vector_lane: Option<NonZeroUsize>,
 }
 
@@ -255,6 +271,7 @@ struct Compiler<'a> {
     outputs: Vec<Output>,
     names: SlotNames,
     initial_state: Vec<f64>,
+    disabled_paths: Vec<DisabledPlacement>,
 }
 
 impl CompiledDiagram {
@@ -270,6 +287,7 @@ impl CompiledDiagram {
             outputs: Vec::new(),
             names: SlotNames::default(),
             initial_state: Vec::new(),
+            disabled_paths: Vec::new(),
         };
         compiler.expand_root()?;
         compiler.lower()
@@ -281,6 +299,26 @@ impl CompiledDiagram {
 
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
         self.names.states.get(name).copied()
+    }
+
+    /// Explicitly disabled placements in the expanded root graph.
+    /// Descendants of each path are inactive regardless of their own settings.
+    pub fn disabled_paths(&self) -> &[DisabledPlacement] {
+        &self.disabled_paths
+    }
+
+    fn require_enabled(&self, path: &[String]) -> Result<(), BlockError> {
+        if let Some(disabled) = self
+            .disabled_paths
+            .iter()
+            .find(|entry| path.starts_with(&entry.path))
+        {
+            return Err(BlockError::new(format!(
+                "block {path:?} is disabled by placement {:?}",
+                disabled.path
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn names(&self) -> &Arc<SlotNames> {
@@ -295,6 +333,7 @@ impl CompiledDiagram {
         state: &[f64],
         activity: impl Activity,
     ) -> Result<NumericSnapshot, BlockError> {
+        self.require_enabled(&parameter.instance)?;
         let group = self
             .parameter_slots
             .get(&parameter.instance)
@@ -361,6 +400,7 @@ impl CompiledDiagram {
     }
 
     pub(crate) fn freeze_target(&self, path: &[String]) -> Result<Vec<usize>, BlockError> {
+        self.require_enabled(path)?;
         let leaves: Vec<_> = self
             .parameter_slots
             .iter()
@@ -440,6 +480,12 @@ impl CompiledDiagram {
             if overlay.held(derivative.leaf) {
                 candidate[derivative.slot] = prior[derivative.slot];
             }
+        }
+    }
+
+    pub(crate) fn restore_dormant_states(&self, prior: &[f64], candidate: &mut [f64]) {
+        for &slot in &self.plan.dormant_states {
+            candidate[slot] = prior[slot];
         }
     }
 
@@ -667,18 +713,24 @@ struct Expansion<'a> {
     remaining: btree_map::Iter<'a, String, Instance>,
     instances: BTreeMap<String, Ports>,
     definition: Option<(&'a str, &'a Definition, &'a SubsystemBindings)>,
+    disabled: Option<DisabledMode>,
+    inherited: bool,
 }
 
 impl<'a> Expansion<'a> {
     fn new(
         graph: &'a Graph,
         definition: Option<(&'a str, &'a Definition, &'a SubsystemBindings)>,
+        disabled: Option<DisabledMode>,
+        inherited: bool,
     ) -> Self {
         Self {
             graph,
             remaining: graph.instances.iter(),
             instances: BTreeMap::new(),
             definition,
+            disabled,
+            inherited,
         }
     }
 }
@@ -695,15 +747,15 @@ impl Compiler<'_> {
             };
             if let Some(route) = &output.routing {
                 let declared = if route.vector_lane.is_some() {
-                    "u"
+                    route.physical_port.as_deref().unwrap_or("u")
                 } else {
                     &route.input
                 };
                 let slot =
                     leaf.require_declared_input(&route.input, declared, route.vector_lane)?;
                 output.inputs.insert(route.input.clone(), slot);
-            } else {
-                leaf.block
+            } else if let Some(block) = &leaf.block {
+                block
                     .evaluator()
                     .output_inputs(&output.name.member)?
                     .iter()
@@ -713,11 +765,22 @@ impl Compiler<'_> {
         let mut parameters = Vec::new();
         let mut groups = BTreeMap::new();
         for (index, leaf) in self.leaves.iter().enumerate() {
+            let Some(block) = &leaf.block else {
+                groups.insert(
+                    leaf.path.clone(),
+                    ParameterGroup {
+                        leaf: index,
+                        executable: leaf.bypass,
+                        slots: BTreeMap::new(),
+                        rule: ParameterRule::Finite,
+                    },
+                );
+                continue;
+            };
             for state in leaf.states.keys() {
-                leaf.block.validate_derivative_inputs(leaf, state)?;
+                block.validate_derivative_inputs(leaf, state)?;
             }
-            let slots: BTreeMap<_, _> = leaf
-                .block
+            let slots: BTreeMap<_, _> = block
                 .parameters()
                 .iter()
                 .map(|(name, &value)| {
@@ -726,7 +789,7 @@ impl Compiler<'_> {
                     (name.clone(), slot)
                 })
                 .collect();
-            let rule = match &leaf.block {
+            let rule = match block {
                 Executable::BuiltIn(block) => match block.resolved_operation().0 {
                     Operation::SignedSum => ParameterRule::Signs,
                     Operation::TransportDelay => ParameterRule::Fixed("transport_delay"),
@@ -746,7 +809,7 @@ impl Compiler<'_> {
                 },
                 Executable::Equation(_) => ParameterRule::Finite,
             };
-            let executable = !matches!(&leaf.block, Executable::BuiltIn(block)
+            let executable = !matches!(block, Executable::BuiltIn(block)
                 if matches!(block.resolved_operation().0, Operation::Scope));
             groups.insert(
                 leaf.path.clone(),
@@ -775,11 +838,12 @@ impl Compiler<'_> {
             history,
             delay_history: Vec::new(),
             delay_limit,
+            disabled_paths: self.disabled_paths,
         })
     }
 
     fn expand_root(&mut self) -> Result<(), BlockError> {
-        let mut pending = vec![Expansion::new(&self.document.root, None)];
+        let mut pending = vec![Expansion::new(&self.document.root, None, None, false)];
         let mut path = Vec::new();
         let mut ancestry = BTreeSet::new();
 
@@ -787,6 +851,13 @@ impl Compiler<'_> {
             if let Some((id, instance)) = frame.remaining.next() {
                 path.push(id.clone());
                 let definition = &self.document.definitions[&instance.definition];
+                let inherited = frame.inherited || frame.disabled.is_some();
+                if let Some(mode) = instance.disabled {
+                    self.disabled_paths.push(DisabledPlacement {
+                        path: path.clone(),
+                        mode,
+                    });
+                }
                 if let DefinitionKind::Subsystem { graph, bindings } = &definition.kind {
                     if !ancestry.insert(instance.definition.as_str()) {
                         return Err(BlockError::new(format!(
@@ -802,9 +873,22 @@ impl Compiler<'_> {
                     pending.push(Expansion::new(
                         graph,
                         Some((&instance.definition, definition, bindings)),
+                        instance.disabled,
+                        inherited,
                     ));
                 } else {
-                    let ports = self.expand_leaf(instance, definition, &path)?;
+                    let leaf = self.leaves.len();
+                    let ports = self.expand_leaf(
+                        instance,
+                        definition,
+                        &path,
+                        inherited || instance.disabled.is_some(),
+                    )?;
+                    let ports = if let Some(mode) = instance.disabled {
+                        self.configure_disabled(mode, &path, ports, (!inherited).then_some(leaf))?
+                    } else {
+                        ports
+                    };
                     frame.instances.insert(id.clone(), ports);
                     path.pop();
                 }
@@ -812,7 +896,15 @@ impl Compiler<'_> {
                 let frame = pending.pop().expect("current graph frame");
                 self.connect_graph(frame.graph, &frame.instances, &path)?;
                 if let Some((id, definition, bindings)) = frame.definition {
-                    let ports = self.expose_ports(definition, bindings, &frame.instances, &path)?;
+                    let boundary = (frame.disabled.is_some() && !frame.inherited)
+                        .then(|| self.disabled_boundary(&path));
+                    let ports =
+                        self.expose_ports(definition, bindings, &frame.instances, &path, boundary)?;
+                    let ports = if let Some(mode) = frame.disabled {
+                        self.configure_disabled(mode, &path, ports, boundary)?
+                    } else {
+                        ports
+                    };
                     let instance = path.pop().expect("subsystem instance path");
                     let parent = pending.last_mut().expect("parent graph frame");
                     parent.instances.insert(instance, ports);
@@ -858,6 +950,7 @@ impl Compiler<'_> {
         bindings: &SubsystemBindings,
         children: &BTreeMap<String, Ports>,
         path: &[String],
+        boundary: Option<usize>,
     ) -> Result<Ports, BlockError> {
         let mut ports = Ports::default();
         for name in &definition.inputs {
@@ -884,6 +977,13 @@ impl Compiler<'_> {
         }
         for (name, alias) in &bindings.outputs {
             let port = &children[&alias.instance].outputs[&alias.port];
+            if let Some(leaf) = boundary {
+                ports.outputs.insert(
+                    name.clone(),
+                    self.boundary_outputs(leaf, path, name, port.shape())?,
+                );
+                continue;
+            }
             match port {
                 OutputPort::Scalar(slot) => {
                     self.register_signal(qualify(path, name), *slot)?;
@@ -904,6 +1004,7 @@ impl Compiler<'_> {
         instance: &Instance,
         definition: &Definition,
         path: &[String],
+        dormant: bool,
     ) -> Result<Ports, BlockError> {
         let block = match &definition.kind {
             DefinitionKind::Subsystem { .. } => unreachable!("compiler expands subsystem graphs"),
@@ -935,6 +1036,11 @@ impl Compiler<'_> {
             Executable::BuiltIn(block) => Some(block.resolved_operation().0),
             Executable::Equation(_) => None,
         };
+        if instance.disabled.is_some() && matches!(operation, Some(Operation::Scope)) {
+            return Err(BlockError::new(format!(
+                "Scope at {path:?} cannot be disabled directly"
+            )));
+        }
         let mut states = BTreeMap::new();
         let initial_state = block.initial_state();
         let add_state = |name: &String| {
@@ -951,7 +1057,8 @@ impl Compiler<'_> {
         }
         self.leaves.push(Leaf {
             path: path.to_vec(),
-            block,
+            block: (!dormant).then_some(block),
+            bypass: false,
             inputs: BTreeMap::new(),
             states,
         });
@@ -968,8 +1075,9 @@ impl Compiler<'_> {
                         self.add_output(
                             leaf,
                             qualify(path, &lane_name(name, index)),
-                            Some(RoutedDependency {
+                            (!dormant).then(|| RoutedDependency {
                                 input: format!("u{}", index + 1),
+                                physical_port: None,
                                 vector_lane: None,
                             }),
                             NonZeroUsize::new(index + 1),
@@ -978,10 +1086,11 @@ impl Compiler<'_> {
                     .collect::<Result<_, _>>()?;
                 OutputPort::Vector(slots)
             } else {
-                let route = demux_lanes.as_ref().map(|lanes| {
+                let route = demux_lanes.as_ref().filter(|_| !dormant).map(|lanes| {
                     let lane = lanes[name];
                     RoutedDependency {
                         input: format!("u[{lane}]"),
+                        physical_port: None,
                         vector_lane: Some(lane),
                     }
                 });
@@ -1030,6 +1139,7 @@ impl Compiler<'_> {
             leaf,
             inputs: BTreeMap::new(),
             routing,
+            physical_port: None,
             vector_lane,
         });
         Ok(slot)
@@ -1108,7 +1218,9 @@ fn cycle_error(outputs: &[Output], indegree: &[usize], mut slot: usize) -> Block
             DiagnosticPort {
                 path: output.name.instance.clone(),
                 side: PortSide::Outputs,
-                port: if output.vector_lane.is_some() {
+                port: if let Some(port) = &output.physical_port {
+                    port.clone()
+                } else if output.vector_lane.is_some() {
                     "y".to_owned()
                 } else {
                     output.name.member.clone()

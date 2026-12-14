@@ -35,7 +35,7 @@ PYTHONPATH=python python3 -m rt_sym \
 
 ## Author a model
 
-Use `Diagram` for the version-1 document and its shared definition table. A `Graph` contains instances and connections. For `connect` and subsystem bindings, an endpoint is the pair `(instance, port)` within that graph.
+Use `Diagram` for the saved document and its shared definition table. A `Graph` contains instances and connections. For `connect` and subsystem bindings, an endpoint is the pair `(instance, port)` within that graph.
 
 ```python
 from rt_sym import Diagram, Graph
@@ -63,7 +63,7 @@ diagram.save("model.json")
 diagram = Diagram.load("model.json")
 ```
 
-`add_subsystem` stores a copy of the supplied graph. Use `diagram.subsystem_graph("axis")` to edit the saved internal graph. An input can bind to multiple internal endpoints. Use `add_instance`, `set_parameter`, and `set_initial_state` to set instance overrides. `from_dict` and `to_dict` exchange detached version-1 objects. Saving atomically replaces the previous file after the complete UTF-8 model has been written. It preserves an existing file's mode and follows symbolic links to the file to update. The server checks model references and executable definitions when creating a run.
+`add_subsystem` stores a copy of the supplied graph. Use `diagram.subsystem_graph("axis")` to edit the saved internal graph. An input can bind to multiple internal endpoints. Use `add_instance`, `set_parameter`, and `set_initial_state` to set instance overrides. `from_dict` and `to_dict` exchange detached model objects. Saving atomically replaces the previous file after the complete UTF-8 model has been written. It preserves an existing file's mode and follows symbolic links to the file to update. The server checks model references and executable definitions when creating a run.
 
 Loading and saving a browser-authored diagram preserves its optional [layout metadata](graphical-editor.md#saved-layout), including when you edit parameters or save under a new filename.
 
@@ -156,6 +156,19 @@ diagram.save("speed-controller.json")
 
 Open `speed-controller.json` in the editor or run it with `Client.create_run`. With a 1/1024 s step, the controller's `amps ref` is 0.45 A at index 0 and 1.575 A at index 256 with either Euler or RK4.
 
+## Disable a placement
+
+Use `Graph.set_disabled` on the graph that contains the placement. Zero mode supplies zero at each output. Bypass forwards the current input through one input and output of the same concrete shape.
+
+Continue with the `diagram` from [Author a model](#author-a-model).
+
+```python
+diagram.root.set_disabled("left.axis")
+diagram.root.set_disabled("left.axis", None)  # Re-enable before creating the next run.
+```
+
+Pass `"bypass"` to choose bypass, or set a mode during placement with `add_instance(..., disabled="zero")`. The server checks bypass wiring and shape at compile time. A model with any configured disabled placement saves as version 2 with `required_features` equal to `["block_disable"]`. Source headers are checked before importing a saved definition. The destination header reflects the placements that were imported. A mode-free model saves as version 1.
+
 ## Control and observe a run
 
 Continue with the `diagram` from [Author a model](#author-a-model).
@@ -175,7 +188,7 @@ position = later.signal("left.axis", "position")
 integral_state = later.state(("left.axis", "integral"), "x")
 ```
 
-A string instance name is one path segment, so `"left.axis"` keeps the dot. A tuple or list specifies multiple segments. Each snapshot includes model time, mode, trace generation, recorded sample count, remaining step budget, any stepping failure, named states and signals, and `frozen_paths` as a tuple of exact path tuples.
+A string instance name is one path segment, so `"left.axis"` keeps the dot. A tuple or list specifies multiple segments. Each snapshot includes model time, mode, trace generation, recorded sample count, remaining step budget, any stepping failure, named states and signals, `frozen_paths` as a tuple of exact path tuples, and `disabled_paths` as `(path_tuple, mode)` pairs for explicitly disabled placements.
 
 To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram, step_size=0.001, solver="rk4")`. Omitting `solver` uses forward Euler. `Snapshot.solver` reports `"euler"` or `"rk4"` on controller and observer reads, including completed batch endpoints. Older server observations without a solver field decode as Euler. The choice stays with the run across continuation and restart. Saved diagrams use the same format for either solver.
 

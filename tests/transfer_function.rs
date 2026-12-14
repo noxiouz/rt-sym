@@ -38,6 +38,7 @@ fn resolve(document: &Document) -> Result<BuiltIn, rt_sym::blocks::BlockError> {
             definition: "filter".into(),
             parameters: Values::new(),
             initial_state: Values::new(),
+            disabled: None,
         },
     )
 }

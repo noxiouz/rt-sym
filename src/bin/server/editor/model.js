@@ -16,6 +16,69 @@ export const endpoint = (instance, port) => ({ instance, port });
 export const endpointKey = ({ instance, port }) => JSON.stringify([instance, port]);
 export const emptyGraph = () => ({ instances: {}, connections: [] });
 export const emptyDocument = () => ({ version: 1, definitions: {}, root: emptyGraph() });
+
+function requiredFeatures(document) {
+  const graphs = [document.root];
+  for (const definition of Object.values(document.definitions ?? {})) {
+    if (definition?.kind === "subsystem") graphs.push(definition.graph);
+  }
+  let disabled = false;
+  for (const graph of graphs) {
+    if (Array.isArray(graph)) throw new Error("Graphs require named instances and connections fields.");
+    for (const [id, instance] of Object.entries(graph?.instances ?? {})) {
+      if (Array.isArray(instance) && instance.length > 3) {
+        throw new Error(`Disabled placement ${identifierLabel(id)} requires named instance fields.`);
+      }
+      if (!object(instance) || !owns(instance, "disabled")) continue;
+      if (instance.disabled !== "zero" && instance.disabled !== "bypass") {
+        throw new Error(`Disabled mode on ${identifierLabel(id)} must be zero or bypass.`);
+      }
+      disabled = true;
+    }
+  }
+  return disabled ? ["block_disable"] : [];
+}
+
+function checkModelHeader(document) {
+  if (document.version !== 1 && document.version !== 2) {
+    throw new Error(`Unsupported model format version ${JSON.stringify(document.version)}.`);
+  }
+  const expected = requiredFeatures(document);
+  const declared = document.required_features;
+  if (document.version === 1 && !expected.length && !owns(document, "required_features")) return;
+  if (document.version === 2 && expected.length && Array.isArray(declared)
+      && declared.length === expected.length && declared.every((feature, index) => feature === expected[index])) return;
+  throw new Error('Invalid required_features. Version 2 requires exactly ["block_disable"] and a disabled placement. Version 1 permits neither.');
+}
+
+export function modelWithFeatures(document) {
+  const features = requiredFeatures(document);
+  const result = { ...document, version: features.length ? 2 : 1 };
+  if (features.length) result.required_features = features;
+  else delete result.required_features;
+  return result;
+}
+
+const pathContains = (path, prefix) =>
+  prefix.length <= path.length && prefix.every((part, index) => part === path[index]);
+
+export function disabledMembership(paths, path) {
+  const placement = paths.find((entry) => pathContains(path, entry.path));
+  return placement ? { ...placement, direct: placement.path.length === path.length } : null;
+}
+
+export function draftDisabledMembership(document, path) {
+  let graph = document.root;
+  for (let index = 0; index < path.length; index += 1) {
+    const instance = graph && owns(graph.instances, path[index]) && graph.instances[path[index]];
+    if (!instance) break;
+    if (owns(instance, "disabled")) return {
+      path: path.slice(0, index + 1), mode: instance.disabled, direct: index === path.length - 1,
+    };
+    graph = document.definitions[instance.definition]?.graph;
+  }
+  return null;
+}
 export const layoutMargin = { x: 30, y: 28 };
 export const maxLayoutCoordinate = 1_000_000;
 export const documentLibrarySection = "Document definitions";
@@ -369,6 +432,19 @@ export function portShapes(definitions) {
 export const shapeLabel = (shape) => typeof shape === "number" ? `vector width ${shape}`
   : shape === "conflict" ? "conflicting binding shapes" : shape ?? "any shape";
 
+export function bypassUnavailable(definition, shape) {
+  const inputs = portNames(definition, "inputs");
+  const outputs = portNames(definition, "outputs");
+  if (inputs.length !== 1 || outputs.length !== 1) return "Bypass requires one input and one output.";
+  const inlet = shape("inputs", inputs[0]);
+  const outlet = shape("outputs", outputs[0]);
+  if (inlet === null) return `Input ${identifierLabel(inputs[0])} has a flexible shape.`;
+  if (inlet === "conflict" || inlet !== outlet) {
+    return `Input ${identifierLabel(inputs[0])} (${shapeLabel(inlet)}) and output ${identifierLabel(outputs[0])} (${shapeLabel(outlet)}) need the same shape for bypass.`;
+  }
+  return "";
+}
+
 function checkWireShape(shapes, source, sourceId, destination, destinationId) {
   const actual = shapes(sourceId, "outputs", source.port);
   const expected = shapes(destinationId, "inputs", destination.port);
@@ -590,7 +666,10 @@ export function canFreezeDefinition(definitions, id) {
     if (!owns(definitions, key)) continue;
     const definition = definitions[key];
     if (definition.kind === "subsystem") {
-      for (const { definition: child } of Object.values(definition.graph.instances)) pending.add(child);
+      for (const instance of Object.values(definition.graph.instances)) {
+        if (instance.disabled === "bypass") return true;
+        if (!instance.disabled) pending.add(instance.definition);
+      }
     } else if (definition.kind !== "built_in" || definition.operation !== "scope") {
       return true;
     }
@@ -802,9 +881,10 @@ export function readDocument(text, builtins = []) {
 }
 
 function checkDocument(document, builtins, normalize = true) {
-  if (!object(document) || document.version !== 1 || !object(document.definitions)) {
-    throw new Error("Open a version-1 rt-sym diagram.");
+  if (!object(document) || !object(document.definitions)) {
+    throw new Error("Open a saved rt-sym diagram.");
   }
+  checkModelHeader(document);
   const sections = sectionIndex(builtins);
   for (const [id, definition] of entries(document.definitions)) {
     if (!object(definition) || !names(definition.inputs) || !names(definition.outputs) ||
@@ -1005,10 +1085,11 @@ export function saveLayout(document, layouts) {
 
 export function readImportSource(text) {
   const source = JSON.parse(text);
-  if (!object(source) || source.version !== 1 || !object(source.definitions) ||
+  if (!object(source) || !object(source.definitions) ||
       !object(source.root) || !object(source.root.instances) || !Array.isArray(source.root.connections)) {
-    throw new Error("Choose a saved version-1 rt-sym diagram.");
+    throw new Error("Choose a saved rt-sym diagram.");
   }
+  checkModelHeader(source);
   return source;
 }
 
@@ -1127,8 +1208,9 @@ function importPoints(graph, positions) {
 }
 
 export function prepareDefinitionImport(source, selected, destination, destinationLayouts, builtins = []) {
+  checkModelHeader(source);
   const definitions = importClosure(source.definitions, selected);
-  const document = { version: 1, definitions, root: emptyGraph() };
+  const document = modelWithFeatures({ definitions, root: emptyGraph() });
   checkDocument(document, [], false);
   checkImportConnections(definitions);
   const layouts = restoreLayouts(document, source.layout);

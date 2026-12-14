@@ -23,6 +23,7 @@ fn instance(definition: &str) -> Instance {
         definition: definition.into(),
         parameters: Values::new(),
         initial_state: Values::new(),
+        disabled: None,
     }
 }
 

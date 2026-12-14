@@ -1230,7 +1230,7 @@ class PythonClientTests(unittest.TestCase):
             self.assertEqual(instance["probe"]["definition"], "force_probe")
             self.assertEqual(reopened["definitions"]["force_probe"]["source"], "y = u * scale")
             self.assertEqual(diagram.to_dict(), original)
-            file.write_text('{"version":2,"definitions":{},"root":{}}', encoding="utf-8")
+            file.write_text('{"version":3,"definitions":{},"root":{}}', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "unsupported model format"):
                 Diagram.load(file)
 
@@ -1584,3 +1584,77 @@ class PythonClientTests(unittest.TestCase):
                     cwd=ROOT, text=True, capture_output=True, check=True, timeout=15,
                 )
                 self.assertIn("time=3.000000000 integral=6.000000000", result.stdout)
+
+
+class TestDisabledPlacements(unittest.TestCase):
+    def test_confirmed_disabled_paths_and_readings_on_both_solvers(self):
+        diagram = Diagram.load(ROOT / "tests" / "fixtures" / "disabled_branch.json")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("euler", "rk4"):
+                with self.subTest(solver=solver):
+                    run = client.create_run(diagram, step_size=0.25, solver=solver)
+                    accepted = run.advance(2)
+                    self.assertEqual(accepted.disabled_paths, (
+                        (("Shell", "Bypass"), "bypass"), (("Shell", "Delay"), "zero"),
+                    ))
+                    self.assertEqual(accepted.signal("Shell", "effective"), 3)
+                    self.assertEqual(accepted.signal(("Shell", "Bypass", "Integral"), "y"), 0)
+                    self.assertEqual(accepted.state(("Shell", "Bypass", "Integral"), "x"), 7)
+                    self.assertEqual(accepted.signal("Shell", "active"), 8.5)
+
+    def test_disabling_round_trips_and_imports_only_the_selected_closure(self):
+        fixture = ROOT / "tests" / "fixtures" / "disabled_branch.json"
+        source = Diagram.load(fixture)
+        other = Diagram()
+        other.import_definition(source, "Filter")
+        self.assertEqual(other.to_dict()["version"], 1)
+        other.import_definition(fixture, "Assembly")
+        imported = other.to_dict()
+        self.assertEqual(imported["version"], 2)
+        self.assertEqual(imported["required_features"], ["block_disable"])
+        self.assertEqual(imported["definitions"]["Assembly"]["graph"]["instances"]["Bypass"]["disabled"], "bypass")
+        with TemporaryDirectory() as directory:
+            saved = Path(directory) / "saved.json"
+            other.save(saved)
+            other = Diagram.load(saved)
+        assembly = other.subsystem_graph("Assembly")
+        with self.assertRaisesRegex(ValueError, "disabled mode"):
+            assembly.set_disabled("Bypass", True)
+        self.assertEqual(other.to_dict(), imported)
+        assembly.set_disabled("Bypass", None)
+        assembly.set_disabled("Delay", None)
+        self.assertEqual(other.to_dict()["version"], 1)
+        self.assertNotIn("required_features", other.to_dict())
+        other.root.add_instance("leaf", "integral", disabled="zero")
+        self.assertEqual(other.to_dict()["required_features"], ["block_disable"])
+
+    def test_malformed_header_or_container_is_rejected_before_import(self):
+        fixture = ROOT / "tests" / "fixtures" / "disabled_branch.json"
+        for field in (None, [], ["block_disable", "block_disable"], ["future"]):
+            with self.subTest(required_features=field):
+                model = json.loads(fixture.read_text())
+                model["required_features"] = field
+                with self.assertRaisesRegex(ValueError, "required_features"):
+                    Diagram.from_dict(model)
+        other = Diagram()
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "source.json"
+            for bad_mode in (None, True, {"zero": None}, ["zero"]):
+                model = json.loads(fixture.read_text())
+                model["definitions"]["Assembly"]["graph"]["instances"]["Bypass"]["disabled"] = bad_mode
+                source.write_text(json.dumps(model))
+                with self.assertRaisesRegex(ValueError, "disabled mode"):
+                    other.import_definition(source, "Filter")
+            for container in (list, tuple):
+                model = json.loads(fixture.read_text())
+                graph = model["definitions"]["Assembly"]["graph"]
+                model["definitions"]["Assembly"]["graph"] = container((graph["instances"], graph["connections"]))
+                model["version"] = 1
+                del model["required_features"]
+                with self.assertRaisesRegex(ValueError, "named instances"):
+                    Diagram.from_dict(model)
+                source.write_text(json.dumps(model))
+                with self.assertRaisesRegex(ValueError, "named instances"):
+                    other.import_definition(source, "Filter")
+        self.assertEqual(other.to_dict(), Diagram().to_dict())

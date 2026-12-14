@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  applyDefinitionImport, branchInsertionContext, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemPorts, copyBlocks, documentLibrarySection,
-  emptyDocument, emptyGraph, endpoint,
+  applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemPorts, copyBlocks, documentLibrarySection,
+  draftDisabledMembership, emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
-  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
+  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
   rectangleBetween, rectanglesOverlap,
   restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, setPortEdge, subsystemPortRows, transferDefinition, updatePlacedPortSides, wire,
@@ -2236,4 +2236,65 @@ test("freeze eligibility follows executable leaves in reused subsystem definitio
   }
   assert.equal(canFreezeDefinition(definitions, "executable"), true);
   assert.equal(canFreezeDefinition(definitions, "gain"), true);
+});
+
+test("disabled placement headers use every saved graph, but import writes only the selected closure", () => {
+  const source = readDocument(readFileSync(new URL("./fixtures/disabled_branch.json", import.meta.url), "utf8"));
+  delete source.root.instances.Shell;
+  source.root.connections.length = 0;
+  assert.deepEqual(modelWithFeatures(source).required_features, ["block_disable"]);
+
+  for (const tags of [null, [], ["block_disable", "block_disable"], ["future"], "block_disable"]) {
+    const malformed = { ...source, required_features: tags };
+    assert.throws(() => readDocument(JSON.stringify(malformed)), /required_features/);
+    assert.throws(() => readImportSource(JSON.stringify(malformed)), /required_features/);
+  }
+  const malformed = { ...source, version: 1 };
+  delete malformed.required_features;
+  assert.throws(() => readImportSource(JSON.stringify(malformed)), /required_features/);
+  for (const disabled of [null, { zero: null }, true, ["zero"], "Zero"]) {
+    const bad = structuredClone(source);
+    bad.definitions.Assembly.graph.instances.Bypass.disabled = disabled;
+    assert.throws(() => readImportSource(JSON.stringify(bad)), /Disabled mode/);
+  }
+  for (const graphOrPlacement of ["graph", "placement"]) {
+    const bad = structuredClone(malformed);
+    const assembly = bad.definitions.Assembly;
+    if (graphOrPlacement === "graph") assembly.graph = [assembly.graph.instances, assembly.graph.connections];
+    else assembly.graph.instances.Bypass = ["Filter", {}, {}, "bypass"];
+    assert.throws(() => modelWithFeatures(bad), /requires? named/i);
+    assert.throws(() => readImportSource(JSON.stringify(bad)), /requires? named/i);
+  }
+
+  source.definitions.unrelated = { kind: "subsystem", graph: { instances: { ghost: instance("missing") } } };
+  const destination = emptyDocument();
+  const layouts = restoreLayouts(destination);
+  const add = (id) => applyDefinitionImport(prepareDefinitionImport(source, id, destination.definitions, layouts),
+    destination.definitions, layouts);
+  add("Filter");
+  assert.equal(modelWithFeatures(destination).version, 1);
+  add("Assembly");
+  assert.equal(modelWithFeatures(destination).version, 2);
+  assert.equal(destination.definitions.Assembly.graph.instances.Bypass.disabled, "bypass");
+  delete destination.definitions.Assembly.graph.instances.Bypass.disabled;
+  delete destination.definitions.Assembly.graph.instances.Delay.disabled;
+  assert.equal(modelWithFeatures(destination).version, 1);
+});
+
+test("bypass options distinguish vectors, flexible inputs, and inherited inactivity", () => {
+  const candidate = { inputs: ["bus / in"], outputs: ["bus[7]"] };
+  assert.equal(bypassUnavailable(candidate, () => 2), "");
+  assert.match(bypassUnavailable(candidate, (side) => side === "inputs" ? 1 : "scalar"), /vector width 1.*scalar/);
+  assert.match(bypassUnavailable(candidate, (side) => side === "inputs" ? null : 2), /flexible shape/);
+  assert.match(bypassUnavailable(candidate, (side) => side === "inputs" ? 1 : 2), /vector width 1.*vector width 2/);
+  const source = readDocument(readFileSync(new URL("./fixtures/disabled_branch.json", import.meta.url), "utf8"));
+  assert(canFreezeDefinition(source.definitions, "Assembly"));
+  source.definitions.Assembly.graph.instances.Active.disabled = "zero";
+  assert(canFreezeDefinition(source.definitions, "Assembly"));
+  source.definitions.Assembly.graph.instances.Bypass.disabled = "zero";
+  assert(!canFreezeDefinition(source.definitions, "Assembly"));
+  source.root.instances.Shell.disabled = "bypass";
+  assert.deepEqual(draftDisabledMembership(source, ["Shell", "Bypass", "Integral"]),
+    { path: ["Shell"], mode: "bypass", direct: false });
+  assert.equal(draftDisabledMembership(source, ["Source"]), null);
 });

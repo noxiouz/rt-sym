@@ -12,7 +12,7 @@ The page retrieves accepted values for the selected outputs from time zero. You 
 
 Pause and continue from Python to stop and extend the trace. A restart begins a new generation at time zero. The browser replaces the previous plot and keeps the same signal selection. The observer page uses read requests throughout. If a response times out, the page keeps the last displayed values and retries from its accepted sample cursor.
 
-When the controller freezes a block in a server run, expand **Frozen blocks** to see the exact held placements. Observation continues and the plot still shows accepted samples. Control remains with the editor or Python controller.
+When the controller freezes a block in a server run, expand **Frozen blocks** to see the exact held placements. Observation continues and the plot still shows accepted samples. Control remains with the editor or Python controller. Expand **Disabled placements** to see draft-configured zero and bypass modes. The observer labels internal signals and continuous states inactive and displays effective boundary outputs. A Scope inside a disabled subsystem labels its connected channels inactive.
 
 ## Native host feed
 

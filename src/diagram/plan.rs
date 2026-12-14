@@ -22,6 +22,7 @@ pub(super) struct Plan {
     pub history_count: usize,
     pub delays: Vec<DelayCapture>,
     pub units: Vec<UnitCapture>,
+    pub dormant_states: Vec<usize>,
     stack_size: usize,
 }
 
@@ -71,6 +72,7 @@ pub(super) struct PidOutput {
 
 #[derive(Debug)]
 pub(super) enum NumericOp {
+    Zero,
     Read(Value),
     Step {
         time: usize,
@@ -153,6 +155,7 @@ impl Plan {
             history_count: 0,
             delays: Vec::new(),
             units: Vec::new(),
+            dormant_states: Vec::new(),
             stack_size: 0,
         };
         for slot in order {
@@ -160,7 +163,11 @@ impl Plan {
             let leaf = &leaves[output.leaf];
             let parameter_slots = &parameters[&leaf.path].slots;
             let operation = match &leaf.block {
-                Executable::BuiltIn(block) => match block.resolved_operation().0 {
+                None => match &output.routing {
+                    Some(route) => NumericOp::Read(Value::Signal(output.inputs[&route.input])),
+                    None => NumericOp::Zero,
+                },
+                Some(Executable::BuiltIn(block)) => match block.resolved_operation().0 {
                     Operation::Constant => {
                         NumericOp::Read(Value::Parameter(parameter_slots["value"]))
                     }
@@ -259,7 +266,7 @@ impl Plan {
                     )),
                     Operation::Scope => unreachable!("scope has no scheduled output"),
                 },
-                Executable::Equation(block) => plan.bind_expression(
+                Some(Executable::Equation(block)) => plan.bind_expression(
                     block,
                     leaf,
                     parameter_slots,
@@ -275,9 +282,13 @@ impl Plan {
             });
         }
         for (leaf_index, leaf) in leaves.iter().enumerate() {
+            let Some(block) = &leaf.block else {
+                plan.dormant_states.extend(leaf.states.values().copied());
+                continue;
+            };
             let parameters = &parameters[&leaf.path].slots;
             for (state, &slot) in &leaf.states {
-                let operation = match &leaf.block {
+                let operation = match block {
                     Executable::BuiltIn(block) => match block.resolved_operation().0 {
                         Operation::TransferFunction => bind_linear(
                             leaf,
@@ -527,6 +538,7 @@ impl Assignment {
     fn evaluate(&self, frame: &mut Evaluation<'_>, target: Target) -> Result<f64, BlockError> {
         let parameters = frame.parameters;
         let result = match &self.operation {
+            NumericOp::Zero => Ok(0.0),
             NumericOp::Read(value) => Ok(frame.read(*value)),
             NumericOp::Step {
                 time,

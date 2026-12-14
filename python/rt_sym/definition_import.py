@@ -7,6 +7,7 @@ import json
 import math
 
 from .library import BlockLibrary, _DOCUMENT_SECTION, _section_name
+from .model_features import check_header
 
 
 def _object(value):
@@ -239,8 +240,9 @@ def _insert_layout(document, additions, source, mode):
 def import_saved_definition(destination, source, selected):
     if not isinstance(selected, str):
         raise ValueError("definition identifier must be a string")
-    if not isinstance(source, dict) or type(source.get("version")) not in (int, float) or source["version"] != 1:
-        raise ValueError("choose a saved version-1 rt-sym diagram")
+    if not isinstance(source, dict):
+        raise ValueError("choose a saved rt-sym diagram")
+    check_header(source)
     definitions = source.get("definitions")
     root = _object(source.get("root"))
     if (not isinstance(definitions, dict) or not isinstance(root.get("instances"), dict)

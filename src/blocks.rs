@@ -639,6 +639,7 @@ pub fn validate_transfer_function(document: &Document, id: &str) -> Result<(), B
             definition: id.into(),
             parameters: Values::new(),
             initial_state: Values::new(),
+            disabled: None,
         },
     )
     .map_err(|error| BlockError::new(format!("definition {id:?}: {error}")))?;

@@ -72,6 +72,7 @@ class Snapshot:
     signals: Mapping[QualifiedName, float]
     solver: str = "euler"
     frozen_paths: tuple[tuple[str, ...], ...] = ()
+    disabled_paths: tuple[tuple[tuple[str, ...], str], ...] = ()
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -92,6 +93,8 @@ class Snapshot:
             signals=_named_values(payload["signals"]),
             solver=payload.get("solver", "euler"),
             frozen_paths=tuple(tuple(path) for path in payload.get("frozen_paths", ())),
+            disabled_paths=tuple((tuple(entry["path"]), entry["mode"])
+                                 for entry in payload.get("disabled_paths", ())),
         )
 
 

@@ -283,7 +283,7 @@ fn reject_invalid_subsystem_bindings_and_driver_conflicts() {
 
 #[test]
 fn reject_unsupported_version_before_reading_the_graph() {
-    let version = FORMAT_VERSION + 1;
+    let version = FORMAT_VERSION + 2;
     let json = json!({ "version": version });
     assert!(matches!(
         Document::from_json(&json.to_string()),
@@ -343,10 +343,10 @@ fn reject_non_finite_values_when_saving() {
 #[test]
 fn reject_unsupported_version_and_invalid_graph_when_saving() {
     let mut document = Document::from_json(&leaf_document().to_string()).unwrap();
-    document.version = FORMAT_VERSION + 1;
+    document.version = FORMAT_VERSION + 2;
     assert!(matches!(
         document.to_json(),
-        Err(ModelError::UnsupportedVersion(version)) if version == FORMAT_VERSION + 1
+        Err(ModelError::UnsupportedVersion(version)) if version == FORMAT_VERSION + 2
     ));
 
     document.version = FORMAT_VERSION;
@@ -356,4 +356,68 @@ fn reject_unsupported_version_and_invalid_graph_when_saving() {
         Err(ModelError::InvalidModel(message))
             if message.contains("root graph, connection 0") && message.contains("unknown port")
     ));
+}
+
+#[test]
+fn block_disable_header_follows_actual_placements_in_all_saved_graphs() {
+    let mut model = subsystem_document();
+    model["definitions"]["inner"]["graph"]["instances"]["a"]["disabled"] = json!("zero");
+    model["version"] = json!(2);
+    model["required_features"] = json!(["block_disable"]);
+    let parsed = Document::from_json(&model.to_string()).unwrap();
+    let saved: Value = serde_json::from_str(&parsed.to_json().unwrap()).unwrap();
+    assert_eq!(saved["version"], 2);
+    assert_eq!(saved["required_features"], json!(["block_disable"]));
+
+    for tags in [
+        json!(null),
+        json!([]),
+        json!(["block_disable", "block_disable"]),
+        json!(["unknown"]),
+        json!("block_disable"),
+    ] {
+        let mut malformed = model.clone();
+        malformed["required_features"] = tags;
+        assert!(Document::from_json(&malformed.to_string()).is_err());
+    }
+    for mode in [
+        json!(null),
+        json!(true),
+        json!({"zero":null}),
+        json!(["zero"]),
+        json!("Zero"),
+    ] {
+        let mut malformed = model.clone();
+        malformed["definitions"]["inner"]["graph"]["instances"]["a"]["disabled"] = mode;
+        assert!(Document::from_json(&malformed.to_string()).is_err());
+    }
+    let mut malformed = model.clone();
+    malformed["definitions"]["inner"]["graph"]["instances"]["a"] = json!(["gain", {}, {}, "zero"]);
+    assert!(Document::from_json(&malformed.to_string())
+        .unwrap_err()
+        .to_string()
+        .contains("named instance fields"));
+
+    let mut malformed = model.clone();
+    let inner = &mut malformed["definitions"]["inner"]["graph"];
+    *inner = json!([inner["instances"], inner["connections"]]);
+    malformed["version"] = json!(1);
+    malformed
+        .as_object_mut()
+        .unwrap()
+        .remove("required_features");
+    assert!(Document::from_json(&malformed.to_string()).is_err());
+    model["version"] = json!(1);
+    model.as_object_mut().unwrap().remove("required_features");
+    assert!(Document::from_json(&model.to_string()).is_err());
+
+    let mut parsed = parsed;
+    if let DefinitionKind::Subsystem { graph, .. } =
+        &mut parsed.definitions.get_mut("inner").unwrap().kind
+    {
+        graph.instances.get_mut("a").unwrap().disabled = None;
+    }
+    let saved: Value = serde_json::from_str(&parsed.to_json().unwrap()).unwrap();
+    assert_eq!(saved["version"], 1);
+    assert!(saved.get("required_features").is_none());
 }

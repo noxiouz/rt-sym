@@ -1,9 +1,9 @@
 import {
-  applyDefinitionImport, availableName, branchInsertionContext, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, documentLibrarySection, emptyDocument, endpoint, endpointKey, entries,
+  applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
-  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, defaultPortEdge, portEdge, portEdges, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
+  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, defaultPortEdge, portEdge, portEdges, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel,
   commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, setPortEdge, updatePlacedPortSides, wouldRecurse,
@@ -145,7 +145,7 @@ const equations = equationEditor({
   canEdit,
   draftState: () => ({ model: draft, revision: draftRevision }),
   validate: (model, definition, signal) =>
-    request("/v1/equations/validate", "POST", { model, definition }, undefined, signal),
+    request("/v1/equations/validate", "POST", { model: modelWithFeatures(model), definition }, undefined, signal),
   apply: applyDefinition,
   updateControls: updateTools,
 });
@@ -153,7 +153,7 @@ const transfers = transferEditor({
   canEdit,
   draftState: () => ({ model: draft, revision: draftRevision }),
   validate: (model, definition, signal) =>
-    request("/v1/transfer-functions/validate", "POST", { model, definition }, undefined, signal),
+    request("/v1/transfer-functions/validate", "POST", { model: modelWithFeatures(model), definition }, undefined, signal),
   apply: applyDefinition,
   updateControls: updateTools,
 });
@@ -379,7 +379,7 @@ byId("open-file").addEventListener("change", async (event) => {
 byId("save-document").addEventListener("click", () => {
   if (!canEdit()) return;
   cancelBlockDrag();
-  const saved = { ...draft, layout: saveLayout(draft, layouts) };
+  const saved = { ...modelWithFeatures(draft), layout: saveLayout(draft, layouts) };
   const file = new Blob([JSON.stringify(saved, null, 2) + "\n"], { type: "application/json" });
   const url = URL.createObjectURL(file);
   const link = element("a");
@@ -1035,6 +1035,9 @@ function canvasActionsAvailable() {
 
 function updateCanvasControls() {
   const enabled = canvasActionsAvailable();
+  for (const control of inspector.querySelectorAll("#disable-block, #disabled-mode")) {
+    control.disabled = !enabled || Boolean(insertion);
+  }
   updateViewControls();
   byId("auto-layout").disabled = !enabled || !byId("blocks").childElementCount;
   syncInspector();
@@ -1395,7 +1398,7 @@ const focusedIdentity = (target) => {
 function showIdentity(control = identityTarget) {
   identityTarget = control;
   if (!control || !surface.contains(control)
-      || (presentation !== "compact" && !control.closest(".block")?.matches("[data-equipment-tag], [data-equipment-status], [data-frozen]"))) {
+      || (presentation !== "compact" && !control.closest(".block")?.matches("[data-equipment-tag], [data-equipment-status], [data-frozen], [data-disabled]"))) {
     identity.hidden = true;
     return;
   }
@@ -2184,8 +2187,8 @@ document.addEventListener("pointercancel", (event) => {
   if (wireDrag?.pointerId === event.pointerId) wireDrag = null;
 });
 
-const equipmentDescription = ({ equipmentTag: tag, equipmentStatus: status, frozen }) =>
-  `${tag ? `, tag ${tag}` : ""}${status ? `, ${status}` : ""}${frozen ? ", frozen" : ""}`;
+const equipmentDescription = ({ equipmentTag: tag, equipmentStatus: status, frozen, disabled }) =>
+  `${tag ? `, tag ${tag}` : ""}${status ? `, ${status}` : ""}${frozen ? ", frozen" : ""}${disabled ? `, ${disabled}` : ""}`;
 
 function describePort(control) {
   const { instance, port, shapeDetail, edge } = control.dataset;
@@ -2914,13 +2917,20 @@ function equipmentStatus(definitionId, path) {
   const symbol = equipmentSymbol(definition);
   if (!symbol) return "";
   const binding = equipmentBinding(definition);
-  if (!run || !binding || !bindingAvailable(definitionId, binding)) return "Unknown";
+  if (!run || blockDisabled(path) || !binding || !bindingAvailable(definitionId, binding)) return "Unknown";
   if (run.equipmentStale || run.restartPending) return "Stale";
   return equipmentReading(symbol, run.readings?.[binding.kind].get(observationKey(path, binding.member)));
 }
 
 const pathStartsWith = (path, prefix) =>
   prefix.length <= path.length && prefix.every((part, index) => part === path[index]);
+
+function blockDisabled(path) {
+  return run ? disabledMembership(run.snapshot.disabled_paths ?? [], path) : draftDisabledMembership(draft, path);
+}
+
+const disabledLabel = (disabled) => !disabled.direct ? "Inactive"
+  : disabled.mode === "bypass" ? "Disabled · bypass" : "Disabled · zero outputs";
 
 function freezeMembership(path) {
   let descendant = null;
@@ -3039,6 +3049,8 @@ function blockElement(id, instance, position, preview) {
   const definition = preview?.definition ?? draft.definitions[instance.definition];
   const block = element("article", undefined, "block");
   block.dataset.instance = id;
+  const disabled = !preview && blockDisabled([...scope, id]);
+  if (disabled) block.dataset.disabled = disabledLabel(disabled);
   if (position) moveBlock(block, position);
   const header = element("div", undefined, "block-head");
   const isScope = definition.kind === "built_in" && definition.operation === "scope";
@@ -3528,7 +3540,7 @@ function openScopeWindow(id, definition) {
       unconnected.push(identifierLabel(name));
     }
   }
-  scopeWindows.set(key, { window: child, title: `Scope · ${namePath(path)}`, channels, unconnected, ready: false });
+  scopeWindows.set(key, { window: child, title: `Scope · ${namePath(path)}`, path, channels, unconnected, ready: false });
 }
 
 function sendScope(view) {
@@ -3540,7 +3552,7 @@ function sendScope(view) {
     : !observer ? "Create a run for this draft to see accepted samples."
     : view.unconnected.length ? `Unconnected: ${view.unconnected.join(", ")}.`
     : "";
-  const data = { type: "rt-sym-scope-config", title: view.title, status, channels: view.channels };
+  const data = { type: "rt-sym-scope-config", title: view.title, status, channels: view.channels, scopePath: view.path };
   if (observer && connected) {
     data.runId = observer.id;
     data.credential = observer.credential;
@@ -3596,31 +3608,33 @@ function updateSelectedLive() {
   const { graph } = currentGraph();
   const definition = draft.definitions[graph.instances[chosen].definition];
   const path = [...scope, chosen];
+  const disabled = blockDisabled(path);
+  const inputsInactive = disabled && (!disabled.direct || disabled.mode === "zero");
   const read = (index, target, member) => index?.get(observationKey(target, member));
   const { output, state } = run.readings ?? {};
   values.replaceChildren();
-  function item(label, value) {
-    values.append(element("dt", label), element("dd", numericText(value)));
+  function item(label, value, inactive) {
+    values.append(element("dt", inactive ? `${label} · Inactive` : label), element("dd", numericText(value)));
   }
   for (const port of portNames(definition, "inputs")) {
     const source = driver(scope, chosen, port);
     if (typeof source?.shape === "number") {
       laneNames(source.member, source.shape).forEach((member, index) =>
-        item(`Input ${identifierLabel(port)} lane ${index + 1}`, read(output, source.path, member)));
+        item(`Input ${identifierLabel(port)} lane ${index + 1}`, read(output, source.path, member), inputsInactive));
     } else {
-      item(`Input ${port}`, source ? read(output, source.path, source.member) : undefined);
+      item(`Input ${port}`, source ? read(output, source.path, source.member) : undefined, inputsInactive);
     }
   }
   for (const port of portNames(definition, "outputs")) {
     const shape = shapeFor(graph.instances[chosen].definition, "outputs", port);
     if (typeof shape === "number") {
       laneNames(port, shape).forEach((member, index) =>
-        item(`Output ${identifierLabel(port)} lane ${index + 1}`, read(output, path, member)));
+        item(`Output ${identifierLabel(port)} lane ${index + 1}`, read(output, path, member), disabled && !disabled.direct));
     } else {
-      item(`Output ${port}`, read(output, path, port));
+      item(`Output ${port}`, read(output, path, port), disabled && !disabled.direct);
     }
   }
-  for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(state, path, name));
+  for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(state, path, name), disabled);
 }
 
 function showSampledSignalSummary(instance, definition) {
@@ -3794,6 +3808,72 @@ function appearanceFields(id, instance, definition) {
   inspector.append(bindingLabel, statusLabel);
 }
 
+function disabledFields(path, instance, definition, disabled) {
+  const scopeBlock = definition.kind === "built_in" && definition.operation === "scope";
+  if (disabled) {
+    const status = disabled.direct
+      ? disabledLabel(disabled)
+      : `Inactive because ${namePath(disabled.path)} is disabled`;
+    const notice = element("p", `${status}.`, "disabled-status");
+    notice.id = "block-disabled-status";
+    inspector.append(notice);
+  }
+  if (run || (scopeBlock && !instance.disabled)) return;
+
+  const apply = (mode, focus) => {
+    if (!canvasActionsAvailable() || insertion || singleSelection() !== path.at(-1)
+        || !samePath(scope, path.slice(0, -1)) || currentGraph().graph.instances[path.at(-1)] !== instance
+        || instance.disabled === mode) return;
+    if (mode === "bypass" && bypassUnavailable(definition, (side, port) => shapeFor(instance.definition, side, port))) return;
+    const before = beforeDraftEdit();
+    if (mode) instance.disabled = mode;
+    else delete instance.disabled;
+    recordDraftEdit(before, mode ? (mode === "zero" ? "disable block with zero outputs" : "bypass block") : "re-enable block");
+    render();
+    const focusControl = byId(focus) ?? byId("blocks").querySelector(".block.selected .block-name");
+    focusControl?.focus({ preventScroll: true });
+    message(mode ? `${disabledLabel({ direct: true, mode })}.` : "Re-enabled the block.");
+  };
+
+  const control = button(instance.disabled ? "Re-enable" : "Disable", () =>
+    apply(instance.disabled ? undefined : "zero", "disable-block"));
+  control.id = "disable-block";
+  control.disabled = !canvasActionsAvailable() || Boolean(insertion);
+  control.addEventListener("keydown", protectDialogKeys);
+  const actions = element("div", undefined, "actions disable-actions");
+  actions.append(control);
+  if (scopeBlock) {
+    actions.append(element("p", "Scope cannot be disabled directly.", "disable-help"));
+  } else if (instance.disabled) {
+    const label = element("label", "Disabled behavior");
+    const choice = element("select");
+    choice.id = "disabled-mode";
+    choice.disabled = control.disabled;
+    const reason = bypassUnavailable(definition, (side, port) => shapeFor(instance.definition, side, port));
+    const zero = element("option", "Zero outputs");
+    zero.value = "zero";
+    const bypass = element("option", "Bypass");
+    bypass.value = "bypass";
+    bypass.disabled = Boolean(reason);
+    choice.append(zero, bypass);
+    choice.value = instance.disabled;
+    choice.addEventListener("change", () => {
+      const mode = choice.value;
+      choice.value = instance.disabled;
+      apply(mode, choice.id);
+    });
+    label.append(choice);
+    actions.append(label);
+    if (reason) {
+      const help = element("p", reason, "disable-help");
+      help.id = "disable-help";
+      choice.setAttribute("aria-describedby", help.id);
+      actions.append(help);
+    }
+  }
+  inspector.append(actions);
+}
+
 function renderInspector() {
   inspector.replaceChildren();
   const chosen = singleSelection();
@@ -3806,6 +3886,7 @@ function renderInspector() {
   const instance = graph.instances[chosen];
   const definition = draft.definitions[instance.definition];
   const path = [...scope, chosen];
+  const disabled = blockDisabled(path);
   const sampled = isSampledSignal(definition);
   const transfer = isTransferFunction(definition);
   const units = definition.kind === "built_in" && definition.operation === "sine" ? sineUnits : undefined;
@@ -3827,7 +3908,8 @@ function renderInspector() {
     }
     inspector.append(actions);
   }
-  if (run && canFreezeDefinition(draft.definitions, instance.definition)) freezeFields(path);
+  disabledFields(path, instance, definition, disabled);
+  if (run && !disabled && canFreezeDefinition(draft.definitions, instance.definition)) freezeFields(path);
   updateFreezeFields();
   appearanceFields(chosen, instance, definition);
   if (run) {
@@ -3851,11 +3933,12 @@ function renderInspector() {
         ? "Return to the draft and create a new run to change these values."
         : "Pause to edit this instance.";
       const instruction = element("p", help);
-      if (!fixed) instruction.id = "runtime-parameter-help";
+      if (disabled) instruction.textContent = `Re-enable ${namePath(disabled.path)} in the draft and create a run to edit runtime parameters.`;
+      if (!fixed && !disabled) instruction.id = "runtime-parameter-help";
       inspector.append(element("h3", "Runtime parameters"), instruction);
       for (const [name, value] of parameters) {
         const effectiveDraft = Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value;
-        if (fixed) {
+        if (fixed || disabled) {
           numberField(inspector, "Runtime parameter", name, effectiveDraft);
           continue;
         }
@@ -3955,7 +4038,7 @@ checkDiagramButton.addEventListener("click", async () => {
   diagramCheckPanel.hidden = false;
   reportDiagramCheck("Checking diagram…");
   try {
-    const result = await request("/v1/diagrams/check", "POST", { model: check.model }, undefined, check.controller.signal);
+    const result = await request("/v1/diagrams/check", "POST", { model: modelWithFeatures(check.model) }, undefined, check.controller.signal);
     if (!currentDiagramCheck(check)) return;
     if (result?.valid !== true) throw new Error("The server did not confirm the diagram check.");
     reportDiagramCheck("Diagram passed compilation.");
@@ -4109,7 +4192,7 @@ byId("create-run").addEventListener("submit", async (event) => {
   try {
     if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
     const credentials = await request("/v1/runs", "POST", {
-      model: draft, step_size: stepSize, solver: byId("solver").value,
+      model: modelWithFeatures(draft), step_size: stepSize, solver: byId("solver").value,
     });
     const current = {
       id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,

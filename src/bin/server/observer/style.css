@@ -164,6 +164,6 @@ td { font-variant-numeric: tabular-nums; }
   .measurement-dataset th:first-child { width: 32%; }
 }
 
-#frozen-observation { padding: 5px 8px; border: 1px solid var(--edge); border-radius: 6px; }
-#frozen-observation summary { color: var(--accent); cursor: pointer; }
-#frozen-paths { max-height: 6.5rem; margin: 4px 0; overflow: auto; overflow-wrap: anywhere; }
+:is(#frozen-observation, #disabled-observation) { padding: 5px 8px; border: 1px solid var(--edge); border-radius: 6px; }
+:is(#frozen-observation, #disabled-observation) summary { color: var(--accent); cursor: pointer; }
+:is(#frozen-paths, #disabled-paths) { max-height: 6.5rem; margin: 4px 0; overflow: auto; overflow-wrap: anywhere; }

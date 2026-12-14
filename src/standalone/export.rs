@@ -278,6 +278,12 @@ fn generate(diagram: &CompiledDiagram) -> String {
     .unwrap();
     write_names(&mut source, "SIGNAL_NAMES", &diagram.names.signals);
     write_names(&mut source, "STATE_NAMES", &diagram.names.states);
+    writeln!(
+        source,
+        "const DORMANT_STATES: &[usize] = &{:?};",
+        diagram.plan.dormant_states
+    )
+    .unwrap();
 
     source.push_str(
         "#[allow(unused_variables)]\nfn evaluate_model(time: f64, state: &[f64], \
@@ -329,6 +335,7 @@ fn write_names(source: &mut String, table: &str, names: &BTreeMap<Arc<QualifiedN
 
 fn write_assignment(source: &mut String, destination: &str, operation: &NumericOp) {
     match operation {
+        NumericOp::Zero => writeln!(source, "    {destination} = 0.0;").unwrap(),
         NumericOp::Read(value) => {
             writeln!(source, "    {destination} = {};", read(*value)).unwrap()
         }

@@ -1097,7 +1097,7 @@ fn wasm_export_failures_leave_destination_and_neighbours_intact() {
     let model = root.0.join("model.json");
     fs::write(&model, include_str!("fixtures/native_pilot.json")).unwrap();
     let invalid = root.0.join("invalid.json");
-    fs::write(&invalid, r#"{"version":2}"#).unwrap();
+    fs::write(&invalid, r#"{"version":3}"#).unwrap();
     let destination = root.0.join("bundle");
     let missing = root.0.join("no-such-rustc");
     let reject = |input: &Path, compiler: &Path, expected| {
@@ -1115,7 +1115,13 @@ fn wasm_export_failures_leave_destination_and_neighbours_intact() {
             .to_string_lossy()
             .starts_with(".rt-sym-export-")));
     };
-    reject(&invalid, &missing, "UnsupportedVersion(2)");
+    reject(&invalid, &missing, "UnsupportedVersion(3)");
+    fs::write(
+        &invalid,
+        r#"{"version":2,"definitions":{},"root":{"instances":{},"connections":[]}}"#,
+    )
+    .unwrap();
+    reject(&invalid, &missing, "invalid required_features");
     reject(&model, &missing, "could not start rustc");
     reject(&model, Path::new("true"), "nonempty regular library");
     let script = root.0.join("compiler-test");
@@ -1212,6 +1218,17 @@ fn wasm_target_matches_moved_native_and_node_hosts() {
         "root":{"instances":{"source":unit_delay_models::instance("source"),"gain":unit_delay_models::instance("gain")},
             "connections":[unit_delay_models::wire(("source","y"),("gain","u"))]}
     }).to_string()).unwrap();
+    let disabled = Document::from_json(include_str!("fixtures/disabled_branch.json")).unwrap();
+    let with_mode = |mode| {
+        let mut document = disabled.clone();
+        let rt_sym::DefinitionKind::Subsystem { graph, .. } =
+            &mut document.definitions.get_mut("Assembly").unwrap().kind
+        else {
+            unreachable!("Assembly is a subsystem")
+        };
+        graph.instances.get_mut("Bypass").unwrap().disabled = mode;
+        document
+    };
     let models = [
         (
             "motor",
@@ -1228,6 +1245,9 @@ fn wasm_target_matches_moved_native_and_node_hosts() {
             Document::from_json(include_str!("fixtures/transport_delay_rollback.json")).unwrap(),
         ),
         ("startup", overflow),
+        ("disabled_zero", with_mode(Some(rt_sym::DisabledMode::Zero))),
+        ("disabled_enabled", with_mode(None)),
+        ("disabled", disabled),
     ];
     let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
     for (name, document) in models {

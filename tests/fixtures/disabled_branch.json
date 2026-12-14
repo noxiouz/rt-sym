@@ -1,0 +1,65 @@
+{
+  "version": 2,
+  "required_features": ["block_disable"],
+  "definitions": {
+    "source": {
+      "kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"],
+      "parameters": {"value": 3}, "initial_state": {}
+    },
+    "integral": {
+      "kind": "built_in", "operation": "integrator", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {}, "initial_state": {"x": 7}
+    },
+    "delay": {
+      "kind": "built_in", "operation": "transport_delay", "inputs": ["u"], "outputs": ["y"],
+      "parameters": {"delay": 0.0001, "initial": 4}, "initial_state": {}
+    },
+    "probe": {
+      "kind": "built_in", "operation": "scope", "inputs": ["Measured"], "outputs": [],
+      "parameters": {}, "initial_state": {}
+    },
+    "Filter": {
+      "kind": "subsystem", "inputs": ["in"], "outputs": ["out"],
+      "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {
+          "Integral": {"definition": "integral", "parameters": {}, "initial_state": {}},
+          "Scope": {"definition": "probe", "parameters": {}, "initial_state": {}}
+        },
+        "connections": [{"source": {"instance": "Integral", "port": "y"},
+                         "destination": {"instance": "Scope", "port": "Measured"}}]
+      },
+      "bindings": {
+        "inputs": {"in": [{"instance": "Integral", "port": "u"}]},
+        "outputs": {"out": {"instance": "Integral", "port": "y"}}
+      }
+    },
+    "Assembly": {
+      "kind": "subsystem", "inputs": ["in"], "outputs": ["active", "effective"],
+      "parameters": {}, "initial_state": {},
+      "graph": {
+        "instances": {
+          "Bypass": {"definition": "Filter", "parameters": {}, "initial_state": {}, "disabled": "bypass"},
+          "Active": {"definition": "Filter", "parameters": {}, "initial_state": {}},
+          "Delay": {"definition": "delay", "parameters": {}, "initial_state": {}, "disabled": "zero"}
+        },
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {"in": [{"instance": "Bypass", "port": "in"}, {"instance": "Active", "port": "in"}]},
+        "outputs": {"active": {"instance": "Active", "port": "out"}, "effective": {"instance": "Bypass", "port": "out"}}
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "Source": {"definition": "source", "parameters": {}, "initial_state": {}},
+      "Shell": {"definition": "Assembly", "parameters": {}, "initial_state": {}},
+      "Scope": {"definition": "probe", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "Source", "port": "y"}, "destination": {"instance": "Shell", "port": "in"}},
+      {"source": {"instance": "Shell", "port": "effective"}, "destination": {"instance": "Scope", "port": "Measured"}}
+    ]
+  }
+}

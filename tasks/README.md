@@ -4,7 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-- [0061 · Disable a block without deleting it](0061-disable-block.md)
 - [0062 · Share adjustable project variables](0062-project-variables.md)
 - [0063 · Expose reusable subsystem parameters](0063-subsystem-parameters.md)
 - [0064 · Build a saved operator panel](0064-operator-panel.md)
@@ -80,6 +79,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0058 · Pause and single-step an opted-in native host](0058-control-native-host.md)
 - [0059 · Choose a side for each block port](0059-port-sides.md)
 - [0060 · Freeze a block during a run](0060-freeze-run-block.md)
+- [0061 · Disable a block without deleting it](0061-disable-block.md)
 
 ## Writing a task
 

@@ -1,4 +1,4 @@
-import { identifierLabel } from "/editor/model.js";
+import { disabledMembership, identifierLabel } from "/editor/model.js";
 
 const number = new Intl.NumberFormat("en-US", {maximumSignificantDigits: 10, useGrouping: false});
 export function displayNumber(value) {
@@ -15,14 +15,14 @@ export const labelOf = (signal) => [...signal.instance, signal.member]
 
 const byId = (id) => document.getElementById(id);
 
-export function renderState(states) {
+export function renderState(states, disabled = []) {
   byId("no-state").hidden = states.length !== 0;
   byId("state-table").hidden = states.length === 0;
   byId("state-values").replaceChildren(...states.map((state) => {
     const row = document.createElement("tr");
     const name = document.createElement("th");
     name.scope = "row";
-    name.textContent = labelOf(state);
+    name.textContent = labelOf(state) + (disabledMembership(disabled, state.instance) ? " · Inactive" : "");
     const value = document.createElement("td");
     value.textContent = displayNumber(state.value);
     row.append(name, value);

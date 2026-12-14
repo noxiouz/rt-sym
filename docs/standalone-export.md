@@ -1,8 +1,8 @@
 # Standalone native export
 
-The exporter turns a checked version 1 diagram into a native shared library with a C ABI. It embeds the resolved schedule, effective parameters, initial state, and qualified names. A host can load and step the library using the platform loader. The host needs the artifact and the platform's usual shared-library dependencies. The server, editor, source diagram, and Python package can all be absent while the host runs.
+The exporter turns a checked diagram into a native shared library with a C ABI. It embeds the resolved schedule, effective parameters, initial state, and qualified names. A host can load and step the library using the platform loader. The host needs the artifact and the platform's usual shared-library dependencies. The server, editor, source diagram, and Python package can all be absent while the host runs.
 
-You can export a file saved by the browser editor. Native export uses the executable model, including its equations and connections, from files with or without [saved layout](graphical-editor.md#saved-layout).
+You can export a file saved by the browser editor. Native export uses the executable model, including its equations and connections, from files with or without [saved layout](graphical-editor.md#saved-layout). Version 2 files with `block_disable` use the same C ABI. Disabled subsystem boundary outputs follow the configured mode. Internal signal and state names remain readable.
 
 For a browser or Node.js host, see [Standalone WebAssembly export](wasm-export.md).
 

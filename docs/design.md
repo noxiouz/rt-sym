@@ -10,7 +10,7 @@ The server owns the model graph, solver, simulation clock, block states, and rec
 
 A terminal script can build and run a model headlessly through the Python client. In the pilot, a browser can attach to that same run after it starts. It reads the current simulation time and block values and plots incoming samples. The browser has read-only access to that run. The server accepts run commands and parameter changes only from the controlling Python client. The [simulation HTTP API](http-api.md) specifies the run credentials, control requests, and sample cursors.
 
-The [browser editor](graphical-editor.md) uses the same API to build diagrams and controls runs it starts itself. A saved version-1 file can include optional block positions for the root graph and each shared subsystem definition. The editor restores these positions on open and arranges blocks that have no usable saved position. Python preserves the layout through a model file round trip. The Rust execution and export paths use the executable model. [Saved diagram layout](../tasks/0021-save-diagram-layout.md)
+The [browser editor](graphical-editor.md) uses the same API to build diagrams and controls runs it starts itself. A saved model can include optional block positions for the root graph and each shared subsystem definition. The editor restores these positions on open and arranges blocks that have no usable saved position. Python preserves the layout through a model file round trip. The Rust execution and export paths use the executable model. [Saved diagram layout](../tasks/0021-save-diagram-layout.md)
 
 The editor routes horizontal and vertical wires from the rendered ports and shows an arrow at each input. A signal with multiple destinations shares a trunk where space allows. Dots mark branches, and gaps distinguish crossings of separate signals. Hover or focus a connected port to trace its source and destinations, including during a run. Each placement can move an individual input or output to any edge. Both presentations share these sparse side preferences. The router uses measured terminal positions, reserves a perpendicular approach at each edge, and points the arrow into the destination. The canvas leaves room for wires outside cards at its origin without changing saved positions. Auto layout aligns forward-facing horizontal pairs when space permits. [Choose port sides](../tasks/0059-port-sides.md)
 
@@ -24,7 +24,7 @@ Branch insertion places a compatible one-input, one-output block between an inpu
 
 The editor can pan, zoom, fit the current graph, and center selected blocks in draft and run views. These actions change the local viewport without changing the saved positions, draft history, or Scope. Placement, wiring, and layout continue to use diagram coordinates. [Viewport](../tasks/0041-diagram-viewport.md)
 
-Full and Compact show the same graph with independent block positions. Compact uses block symbols and fixed spaces for names, which can be hidden and disappear below 75% zoom. Hover or focus a block or terminal to read its full name. Shared subsystem definitions have one layout per presentation, and version-1 files can carry both layouts. [Compact diagram](../tasks/0042-compact-diagram.md)
+Full and Compact show the same graph with independent block positions. Compact uses block symbols and fixed spaces for names, which can be hidden and disappear below 75% zoom. Hover or focus a block or terminal to read its full name. Shared subsystem definitions have one layout per presentation, and saved files can carry both layouts. [Compact diagram](../tasks/0042-compact-diagram.md)
 
 **Find** searches placed occurrences and their terminals. Results carry the exact instance path, port name and direction, so shared definitions and punctuation in IDs remain distinct. A jump opens the containing graph. Diagram **Back** restores its previous selection, focus, presentation and viewport. Navigation works in draft and run views. [Instance and port navigation](../tasks/0043-find-diagram-instances.md)
 
@@ -68,7 +68,7 @@ Repeat placement lets authors place several fresh instances of the same reusable
 
 Python and the editor use the same ordered starter catalog. Python can discover starters and reusable definitions in a loaded diagram and create fresh starter definitions offline. [Python block library](../tasks/0051-python-block-library.md)
 
-Definition import copies one reusable definition and its dependency graph from a saved version-1 model. Identical definitions and subsystem positions reuse their existing IDs. Conflicts block the import and identify the affected definitions. The copy takes one Undo step and is available for placement from the Block library. [Import saved definitions](../tasks/0052-import-saved-block.md)
+Definition import copies one reusable definition and its dependency graph from a saved model. Identical definitions and subsystem positions reuse their existing IDs. Conflicts block the import and identify the affected definitions. The copy takes one Undo step and is available for placement from the Block library. [Import saved definitions](../tasks/0052-import-saved-block.md)
 
 ### Starter block declarations
 
@@ -209,6 +209,12 @@ In the pilot, the load's position output reads its current state. At each step t
 A cycle of outputs that depend on current inputs creates simultaneous equations. With a sum `e = r - y` and a gain `y = 2*e`, the same-time values at `r = 3` are `e = 1` and `y = 2`. The pilot detects this cycle when compiling the diagram and reports the sum and gain before integration starts.
 
 A Unit Delay can break an instantaneous dependency in a feedback loop by passing the previous accepted input. Inserting it into the sum and gain loop gives a recurrence that advances at each accepted step. Transport Delay describes a lag in model seconds and can also break the instantaneous dependency.
+
+A disabled placement keeps its configuration and connections. Zero mode supplies zero at every output. Bypass mode forwards the current input, including ordered vector lanes, through one input and one output of the same concrete shape. A bypass can create an instantaneous cycle in a loop that normally crosses a delay.
+
+The compiler validates the original structure and schedules only the effective dependencies. A disabled subsystem owns separate boundary output slots. Its descendants retain their qualified names, with zero signal placeholders and their configured initial continuous states. Dormant blocks perform no body evaluation or sampled capture and impose no transport delay step bound. Freezing an active ancestor also holds effective bypass outputs. CPU execution and both standalone exports use these assignments.
+
+A document containing any disabled placement writes version 2 with `required_features` set to `["block_disable"]`. The feature set covers the root and all saved definitions, including unused subsystems. Clients check the source header before a definition import and derive the destination header from the actual copies. Removing the last mode restores version 1 on save, and existing version 1 files are unchanged. Rust callers constructing an `Instance` literal can supply `disabled: None` to keep the default enabled behavior. [Disable a block](../tasks/0061-disable-block.md)
 
 ### Compiled diagrams
 

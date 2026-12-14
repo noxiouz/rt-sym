@@ -23,7 +23,7 @@ This pilot service uses HTTP/1 and JSON. Runs, uploaded models, and samples live
 
 ## Create a run
 
-Send `POST /v1/runs` with `Content-Type: application/json`. The body has a complete version-1 `model` object and a positive finite `step_size` in simulation seconds. The server checks the model, compiles it, and accepts the configured initial state at time zero. The run starts paused with one recorded sample and trace generation zero.
+Send `POST /v1/runs` with `Content-Type: application/json`. The body has a complete `model` object and a positive finite `step_size` in simulation seconds. The server checks the model, compiles it, and accepts the configured initial state at time zero. The run starts paused with one recorded sample and trace generation zero.
 
 A supplied model may include the optional [editor layout](graphical-editor.md#saved-layout). The server executes the model graph and returns the uploaded metadata from `GET /v1/runs/{run_id}/model`. The browser submits the executable draft when creating a run or checking an equation.
 
@@ -91,7 +91,7 @@ jq -n --slurpfile model /tmp/rt-sym-integrator.json \
 
 ## Check a diagram
 
-Send `POST /v1/diagrams/check` with `Content-Type: application/json` and a JSON object containing the version-1 `model`. The route needs no run credential. It validates and compiles the draft and returns HTTP 200 with `{"valid":true}`. It performs no startup evaluation, step-size checks, run registration, or sample acceptance.
+Send `POST /v1/diagrams/check` with `Content-Type: application/json` and a JSON object containing the `model`. The route needs no run credential. It validates and compiles the draft and returns HTTP 200 with `{"valid":true}`. It performs no startup evaluation, step-size checks, run registration, or sample acceptance.
 
 ```sh
 jq -n --slurpfile model examples/dc_motor.json '{model: $model[0]}' |
@@ -109,7 +109,7 @@ Each target contains a `path` array of exact instance IDs, a `side` of `inputs` 
 
 ## Validate an equation definition
 
-Send `POST /v1/equations/validate` with `Content-Type: application/json`. The body contains the proposed version-1 draft as `model` and the exact definition ID as the string `definition`. This request needs no run credential.
+Send `POST /v1/equations/validate` with `Content-Type: application/json`. The body contains the proposed draft as `model` and the exact definition ID as the string `definition`. This request needs no run credential.
 
 ```sh
 jq -n --slurpfile model tests/fixtures/native_pilot.json --arg definition plant \
@@ -123,7 +123,7 @@ A rejected model or equation definition returns HTTP 422 with an `error` string.
 
 ## Validate a Transfer Function definition
 
-Send `POST /v1/transfer-functions/validate` with `Content-Type: application/json`. The body contains the version-1 `model` and its exact `definition` ID. This request needs no run credential.
+Send `POST /v1/transfer-functions/validate` with `Content-Type: application/json`. The body contains the `model` and its exact `definition` ID. This request needs no run credential.
 
 ```sh
 jq -n --slurpfile model tests/fixtures/transfer_function.json --arg definition filter \
@@ -152,7 +152,7 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 
 Each path segment inside `instance` is one exact instance identifier. A name such as `"axis.left"` stays in one segment. Parameter edits target a leaf instance.
 
-The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including time zero, `remaining_steps`, `frozen_paths` (exact instance path arrays for direct holds), `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its solver and the frozen paths at completion.
+The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including time zero, `remaining_steps`, `frozen_paths` (exact instance path arrays for direct holds), `disabled_paths` (entries with exact `path` arrays and `mode`), `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its solver and the frozen paths at completion. Disabled paths are fixed for the run and list explicitly disabled placements. A descendant inherits inactivity from its outermost disabled path.
 
 Each step accepts one endpoint using the elapsed interval represented by its floating-point start and end times. RK4 evaluates trial rates at the start, twice at the midpoint, and at the endpoint. Trials leave sampled history untouched. A Step block supplies its after value for any trial at or after the switch time. The solver takes no extra steps at discontinuities.
 
@@ -170,6 +170,12 @@ curl -fsS "$base/v1/runs/$run_id/start" \
 curl -fsS "$base/v1/runs/$run_id/snapshot" \
   -H "Authorization: Bearer $observer"
 ```
+
+### Disabled placements in the model
+
+An instance can set `disabled` to `"zero"` or `"bypass"`. Omit the field to enable the instance. A document with any disabled placement must set `"version": 2` and `"required_features": ["block_disable"]`. This includes placements in unused subsystem definitions. Version 1 has neither field extension. Invalid modes, missing or inconsistent declarations and unsupported feature identifiers are rejected during model validation. The same rules apply to **Check diagram**, run creation and export.
+
+Zero mode supplies zero at the boundary. Bypass requires a wired input and one output of the same concrete shape. Bypass participates in instantaneous cycle detection. Names within a disabled subtree remain available. Internal output values are zero and continuous states retain their configured initial values. A paused parameter edit or a freeze directed at a disabled placement or its descendant returns HTTP 422.
 
 ### Freeze a block
 

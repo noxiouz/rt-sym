@@ -1,4 +1,4 @@
-"""Build and persist version-1 model documents."""
+"""Build and persist model documents."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Iterable, Mapping, Optional, Union
 
 from .definition_import import import_saved_definition
 from .library import BlockLibrary, _starter_definition
+from .model_features import DisabledMode, check_header, check_mode, model_with_features
 
 Endpoint = tuple[str, str]
 
@@ -78,7 +79,10 @@ class Graph:
         *,
         parameters: Optional[Mapping[str, float]] = None,
         initial_state: Optional[Mapping[str, float]] = None,
+        disabled: Optional[DisabledMode] = None,
     ) -> None:
+        if disabled is not None:
+            check_mode(disabled)
         _insert(
             self._data["instances"],
             name,
@@ -86,6 +90,7 @@ class Graph:
                 "definition": definition,
                 "parameters": dict(parameters or {}),
                 "initial_state": dict(initial_state or {}),
+                **({"disabled": disabled} if disabled is not None else {}),
             },
         )
 
@@ -99,6 +104,15 @@ class Graph:
 
     def set_initial_state(self, instance: str, name: str, value: float) -> None:
         self._data["instances"][instance]["initial_state"][name] = value
+
+    def set_disabled(self, instance: str, mode: Optional[DisabledMode] = "zero") -> None:
+        """Set a placement's disabled mode, or pass None to enable it."""
+        placement = self._data["instances"][instance]
+        if mode is None:
+            placement.pop("disabled", None)
+        else:
+            check_mode(mode)
+            placement["disabled"] = mode
 
     @classmethod
     def _view(cls, data: dict) -> Graph:
@@ -137,7 +151,7 @@ class Diagram:
     def import_definition(self, source: Union[Diagram, str, Path], id: str) -> tuple[str, ...]:
         """Copy an exact definition and its dependencies, returning the newly added IDs."""
         if isinstance(source, Diagram):
-            data = source._data
+            data = model_with_features(source._data)
         else:
             data = json.loads(Path(source).read_text(encoding="utf-8-sig"),
                               parse_constant=_finite_decimal, object_pairs_hook=_unique_object)
@@ -320,16 +334,14 @@ class Diagram:
         _insert(self._data["definitions"], name, definition)
 
     def to_dict(self) -> dict:
-        """Return a detached version-1 object suitable for interchange."""
-        return copy.deepcopy(self._data)
+        """Return a detached, versioned object suitable for interchange."""
+        return copy.deepcopy(model_with_features(self._data))
 
     @classmethod
     def from_dict(cls, data: dict) -> Diagram:
         if not isinstance(data, dict):
             raise ValueError("model must be a JSON object")
-        version = data.get("version")
-        if type(version) is not int or version != 1:
-            raise ValueError(f"unsupported model format version {version!r}")
+        check_header(data)
         graph = data.get("root")
         if (
             not isinstance(data.get("definitions"), dict)
@@ -347,7 +359,7 @@ class Diagram:
 
     def save(self, path: Union[str, Path]) -> None:
         """Atomically replace a saved model after writing its complete UTF-8 encoding."""
-        contents = json.dumps(self._data, indent=2, ensure_ascii=False, allow_nan=False)
+        contents = json.dumps(model_with_features(self._data), indent=2, ensure_ascii=False, allow_nan=False)
         encoded = (contents + "\n").encode("utf-8")
         destination = Path(path).resolve()
         try:
