@@ -29,6 +29,7 @@ import { createPanelReadback } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
+import { createRunUntil } from "./run-until.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -128,6 +129,14 @@ let retainedObserver = null;
 const scopeWindows = new Map();
 const invalidatedScopeWindows = new WeakSet();
 let busy = false;
+const runUntil = createRunUntil({
+  start: (settings, acknowledged) => command("start", settings, acknowledged),
+  readReceipt: (session, ack, signal) => {
+    const query = new URLSearchParams({ run_scope: ack.run_scope });
+    return request(`/v1/runs/${session.id}/batches/${ack.batch_id}?${query}`, "GET", undefined, session.controller, signal);
+  },
+});
+
 let messageRevision = 0;
 let fileName = "diagram.json";
 let portElements = new Map();
@@ -4650,6 +4659,7 @@ function updateRunControls() {
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
+  runUntil.update(run, busy);
   byId("monitor-section").hidden = run === null || panelVisible;
   document.body.classList.toggle("run-mode", run !== null);
   byId("start-run").disabled = busy || mode !== "paused";
@@ -4873,7 +4883,7 @@ byId("start-run").addEventListener("click", () => {
     message("Enter an integer from 1 to 10000.", true);
     return;
   }
-  command("start", { steps });
+  command("start", { steps }, runUntil.clearReceipt);
 });
 byId("pause-run").addEventListener("click", () => command("pause"));
 byId("restart-run").addEventListener("click", () => command("restart"));

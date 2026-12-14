@@ -1801,6 +1801,42 @@ class TestSubsystemParameters(unittest.TestCase):
 
 
 class TestAdaptiveIntegration(unittest.TestCase):
+    def test_run_until_typed_result_live_completion_and_selector_validation(self):
+        from rt_sym import RunUntilResult, StopReason
+
+        model = Diagram()
+        model.add_equation("state", "x' = 2\ny = x", outputs=["y"], initial_state={"x": 0})
+        model.add_starter("source", "constant")
+        model.root.add_instance("state / [μ]", "state")
+        model.root.add_instance("source", "source")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(model, 0.25, solver="rk4", events=True)
+            reached = run.run_until(time=0.625, max_steps=3)
+            self.assertIsInstance(reached, RunUntilResult)
+            self.assertEqual(reached.stop_reason, StopReason("time_reached", "accepted"))
+            self.assertEqual(reached.endpoint.signal("state / [μ]", "y"), 1.25)
+            self.assertEqual(run.advance(1).time, 0.875)
+            run.restart()
+            with patch.object(run, "_request", wraps=run._request) as request:
+                for selector in ("xy", {"x": 0, "y": 0}, ({"x": 0}, "y"), ({"x"}, "y"),
+                                 (["x"],), 7, ([42], "y")):
+                    with self.assertRaises(ValueError):
+                        run.run_until(signal=selector, threshold=0.75)
+                request.assert_not_called()
+            settled = run.run_until(signal=(["state / [μ]"], "y"), threshold=0.75, locate=True)
+            self.assertEqual(settled.stop_reason, StopReason("condition_met", "accepted"))
+            self.assertAlmostEqual(settled.endpoint.time, 0.375, delta=1e-9)
+            run.edit_parameter("source", "value", 12)
+            live = run.run_until(signal=("source", "y"), threshold=12, generation=1)
+            self.assertEqual(live.stop_reason, StopReason("condition_met", "live"))
+            self.assertEqual(live.endpoint.signal("source", "y"), 12)
+            last = run.observer().samples().samples[-1]
+            self.assertEqual(last.time, settled.endpoint.time)
+            self.assertNotEqual(last.signal("source", "y"), 12)
+            with self.assertRaises(ServerError):
+                run.run_until(time=1.0, generation=0)
+
     def test_event_run_observation_and_restart_are_generation_scoped(self):
         diagram = Diagram()
         diagram.add_equation("ramp", "x' = 1\ny = x", outputs=["y"], initial_state={"x": 0})

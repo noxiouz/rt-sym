@@ -74,6 +74,11 @@ pub(crate) struct NumericSnapshot {
     pub derivatives: Vec<f64>,
 }
 
+pub(crate) struct PreparedEndpoint {
+    pub snapshot: NumericSnapshot,
+    history: StagedHistory,
+}
+
 /// A deterministic evaluation order with independent per-instance sampled history.
 #[derive(Debug)]
 pub struct CompiledDiagram {
@@ -610,8 +615,30 @@ impl CompiledDiagram {
         restart: bool,
         activity: impl Activity,
     ) -> Result<NumericSnapshot, BlockError> {
+        let prepared = self.prepare_endpoint(time, state, restart, activity)?;
+        self.accept_endpoint(time, restart, activity, prepared)
+    }
+
+    pub(crate) fn prepare_endpoint(
+        &self,
+        time: f64,
+        state: &[f64],
+        restart: bool,
+        activity: impl Activity,
+    ) -> Result<PreparedEndpoint, BlockError> {
         let (snapshot, history) =
             self.evaluate_with_activity(time, state, restart, SamplePhase::Endpoint, activity)?;
+        Ok(PreparedEndpoint { snapshot, history })
+    }
+
+    pub(crate) fn accept_endpoint(
+        &mut self,
+        time: f64,
+        restart: bool,
+        activity: impl Activity,
+        prepared: PreparedEndpoint,
+    ) -> Result<NumericSnapshot, BlockError> {
+        let PreparedEndpoint { snapshot, history } = prepared;
         if !self.plan.delays.is_empty() {
             if restart || self.delay_history.is_empty() {
                 let mut fresh = histories(self.plan.delays.len())

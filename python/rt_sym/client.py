@@ -197,6 +197,29 @@ class Batch:
 
 
 @dataclass(frozen=True)
+class StopReason:
+    """Why a bounded batch stopped and which observation it used."""
+
+    kind: str
+    basis: str
+
+    @classmethod
+    def _parse(cls, payload: dict) -> StopReason:
+        kind, basis = payload["kind"], payload["basis"]
+        if kind not in ("time_reached", "condition_met", "step_limit") or basis not in ("live", "accepted"):
+            raise ValueError("invalid bounded batch stop reason")
+        return cls(kind, basis)
+
+
+@dataclass(frozen=True)
+class RunUntilResult:
+    """Immutable endpoint and reason from a completed run-until batch."""
+
+    endpoint: Snapshot
+    stop_reason: StopReason
+
+
+@dataclass(frozen=True)
 class Cursor:
     """The index of the next page within one trace generation."""
 
@@ -421,7 +444,10 @@ class Controller(Observer):
 
     def start(self, steps: int) -> Batch:
         """Schedule a bounded batch, either at creation or after a pause."""
-        payload = self._request("POST", "start", data={"steps": steps})
+        return self._start_batch({"steps": steps})
+
+    def _start_batch(self, request: dict) -> Batch:
+        payload = self._request("POST", "start", data=request)
         return _decode(
             lambda data: Batch(
                 self.run_id, data["batch_id"], data["run_scope"], Snapshot._parse(data)
@@ -460,11 +486,73 @@ class Controller(Observer):
         self._validate_wait(timeout, poll_interval)
         return self.wait(self.start(steps), timeout=timeout, poll_interval=poll_interval)
 
+    def run_until(
+        self, *, time: Optional[float] = None, signal: Optional[tuple[Path, str]] = None,
+        threshold: Optional[float] = None, relation: str = "ge", locate: bool = False,
+        max_steps: int = 10_000, generation: Optional[int] = None,
+        timeout: float = 10.0, poll_interval: float = 0.01,
+    ) -> RunUntilResult:
+        """Advance to one absolute time or scalar threshold within an accepted-step budget."""
+        self._validate_wait(timeout, poll_interval)
+        if type(max_steps) is not int or not 1 <= max_steps <= 10_000:
+            raise ValueError("max_steps must be an integer from 1 to 10000")
+        if type(locate) is not bool:
+            raise ValueError("locate must be a bool")
+        if (time is None) == (signal is None):
+            raise ValueError("choose exactly one time or signal stop target")
+        if time is not None:
+            if threshold is not None or relation != "ge" or locate:
+                raise ValueError("threshold, relation and locate require a signal target")
+            self._validate_stop_number(time, "target time")
+            until = {"time": time}
+        else:
+            self._validate_stop_number(threshold, "signal threshold")
+            if relation not in ("ge", "le"):
+                raise ValueError("relation must be ge or le")
+            if not isinstance(signal, (tuple, list)) or len(signal) != 2:
+                raise ValueError("signal must be a (path, member) pair")
+            path, member = signal
+            if not isinstance(path, (str, tuple, list)):
+                raise ValueError("signal path must be a name or an ordered path of names")
+            if not isinstance(member, str):
+                raise ValueError("signal member must be a string")
+            segments = _segments(path)
+            if not segments or not all(isinstance(part, str) for part in segments):
+                raise ValueError("signal path must contain instance names")
+            until = {"condition": {
+                "signal": {"instance": segments, "member": member},
+                "relation": relation, "threshold": threshold, "locate": locate,
+            }}
+        if generation is None:
+            generation = self.snapshot().generation
+        if type(generation) is not int or generation < 0:
+            raise ValueError("generation must be a nonnegative integer")
+        started = self._start_batch({"steps": max_steps, "generation": generation, "until": until})
+        endpoint, reason = self._wait_endpoint(started, timeout, poll_interval)
+        if reason is None:
+            raise ProtocolError("completed bounded batch has no stop reason")
+        return RunUntilResult(endpoint, reason)
+
+    @staticmethod
+    def _validate_stop_number(value: Optional[float], name: str) -> None:
+        try:
+            if type(value) in (int, float) and math.isfinite(value):
+                return
+        except OverflowError:
+            pass
+        raise ValueError(f"{name} must be a finite number")
+
     def wait(
         self, started: Batch, *, timeout: float = 10.0, poll_interval: float = 0.01
     ) -> Snapshot:
         """Wait for the endpoint of a batch acknowledged by start()."""
         self._validate_wait(timeout, poll_interval)
+        endpoint, _ = self._wait_endpoint(started, timeout, poll_interval)
+        return endpoint
+
+    def _wait_endpoint(
+        self, started: Batch, timeout: float, poll_interval: float,
+    ) -> tuple[Snapshot, Optional[StopReason]]:
         if started.run_id != self.run_id:
             raise ValueError("the batch was issued for a different run")
         description = f"batch {started.batch_id}"
@@ -491,7 +579,8 @@ class Controller(Observer):
                 snapshot = _decode(Snapshot._parse, receipt.get("endpoint"))
                 if time.monotonic() >= deadline:
                     raise TimeoutError(timeout_message)
-                return snapshot
+                reason = receipt.get("stop_reason")
+                return snapshot, None if reason is None else _decode(StopReason._parse, reason)
             if status == "interrupted":
                 raise BatchInterrupted(f"{description} was paused before it completed")
             if status == "superseded":

@@ -236,6 +236,26 @@ The receipt contains `batch_id`, `status`, `endpoint`, and `failure`. A batch is
 
 The server retains only the latest receipt for the run. Starting a newer batch or successfully restarting the run makes earlier IDs report `superseded`. Paused parameter edits and failed restarts preserve the latest receipt. An ID that the run has never issued returns HTTP 404.
 
+### Run to a target
+
+When paused, start a bounded run with one stop target and the current trace generation. The request still has a `steps` budget of 1 to 10,000 accepted steps.
+
+```json
+{"steps": 10, "generation": 0, "until": {"time": 0.625}}
+```
+
+Choose a scalar output or one named vector lane using the same exact path and member as a signal projection.
+
+```json
+{"steps": 10, "generation": 0, "until": {"condition": {"signal": {"instance": ["integrator"], "member": "y"}, "relation": "ge", "threshold": 0.75, "locate": false}}}
+```
+
+The relations are `ge` (≥) and `le` (≤). Omit `locate` to check only accepted samples after admission. With `locate: true`, the run must have been created with `events: true`. It can shorten a step to a bracketed crossing and completes only on a satisfying settled row. A frozen output or the effective output on a disabled block's boundary can be selected. Outputs inside a disabled placement are ineligible.
+
+The absolute target time must be finite and at least the current time. Mutually exclusive target shapes, missing generation, and invalid signals or conditions return HTTP 422. An active batch or stale generation returns HTTP 409. The owner receives the usual HTTP 202 acknowledgement and reads the receipt through the batch endpoint.
+
+A completed target batch adds `stop_reason` with `kind` of `time_reached`, `condition_met` or `step_limit`. Its `basis` is `live` for a target already satisfied at admission, or `accepted` for a newly accepted sample. A live completion records no new sample. Later edits do not change the receipt. A target reached on the last allowed step takes precedence over the budget. Interrupted, failed and ordinary batch receipts keep their existing shape.
+
 ## Read accepted samples
 
 Use `GET /samples?generation=G&index=I&limit=N`. Start with index zero. The default page limit is 128 and the maximum is 512. Each response gives `generation`, `reset`, `next_index`, and `samples`. Each sample has its zero-based `index`, accepted `time`, and `signals` with the same fields as the live observation.

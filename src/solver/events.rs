@@ -4,12 +4,25 @@ use super::{
     ClockStage, Stepper,
 };
 use crate::blocks::BlockError;
-use crate::diagram::events::{Closing, KnownEvent, Schedule};
+use crate::diagram::events::{Closing, KnownEvent, Schedule, SignalGuard};
 use crate::diagram::freeze::{AllActive, ClockStep, FreezeOverlay};
-use crate::diagram::{CompiledDiagram, NumericSnapshot};
+use crate::diagram::{CompiledDiagram, NumericSnapshot, PreparedEndpoint};
 
 const MAX_SOLVES: usize = 64;
 const LOCALIZATION_TOLERANCE: f64 = 1e-9;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum StepLimit<'a> {
+    #[default]
+    None,
+    Time(f64),
+    Signal(&'a SignalGuard),
+}
+
+pub(crate) struct StepRequest<'a> {
+    pub nominal: f64,
+    pub limit: StepLimit<'a>,
+}
 
 struct Endpoint {
     time: f64,
@@ -43,10 +56,11 @@ struct Search<'a> {
     overlay: Option<&'a FreezeOverlay>,
     options: Option<AdaptiveOptions>,
     schedule: &'a Schedule,
+    limit: StepLimit<'a>,
     solves: &'a mut usize,
 }
 
-impl Search<'_> {
+impl<'a> Search<'a> {
     fn endpoint(
         &self,
         end: f64,
@@ -81,7 +95,16 @@ impl Search<'_> {
     }
 
     fn propose(&self, requested: f64) -> Result<Endpoint, BlockError> {
-        if let Some(known) = self.schedule.next(requested) {
+        let known = self.schedule.next(requested);
+        if let StepLimit::Time(time) = self.limit {
+            if let Some(width) = self.schedule.time_limit(time, requested) {
+                if known.as_ref().is_none_or(|event| time < event.end) {
+                    let event = self.schedule.at_endpoint(time, width, requested);
+                    return self.endpoint(time, width, true, event);
+                }
+            }
+        }
+        if let Some(known) = known {
             return self.endpoint(known.end, known.width, true, Some(known));
         }
         let (end, _) = step_endpoint(self.start, requested)?;
@@ -204,10 +227,10 @@ impl Search<'_> {
         }
     }
 
-    fn localize(&mut self, mut upper: Trial) -> Result<Trial, BlockError> {
+    fn relay_bracket(&self, nominal: &Trial) -> Result<Vec<usize>, BlockError> {
         let relays = self.diagram.relay_indices();
         if relays.is_empty() {
-            return Ok(upper);
+            return Ok(Vec::new());
         }
         let started = if let Some(overlay) = self.overlay {
             self.diagram
@@ -216,39 +239,158 @@ impl Search<'_> {
             self.diagram
                 .relay_guards(self.start, self.state, relays, AllActive)?
         };
-        let bracketed: Vec<_> = relays
+        Ok(relays
             .iter()
             .copied()
             .zip(started)
-            .zip(self.crossed(&upper, relays)?)
+            .zip(self.crossed(nominal, relays)?)
             .filter_map(|((index, start), end)| (!start && end).then_some(index))
-            .collect();
-        if bracketed.is_empty() {
-            return Ok(upper);
+            .collect())
+    }
+
+    fn signal_crossed(&self, trial: &Trial, guard: &SignalGuard) -> Result<bool, BlockError> {
+        let end = trial.endpoint.time;
+        let event = trial.endpoint.event.as_ref();
+        if let Some((overlay, clocks)) = self.overlay.zip(trial.endpoint.clocks.as_ref()) {
+            self.diagram.trial_guard(
+                end,
+                &trial.state,
+                guard,
+                Closing {
+                    activity: clocks.activity(overlay, ClockStage::Endpoint),
+                    event,
+                },
+            )
+        } else {
+            self.diagram.trial_guard(
+                end,
+                &trial.state,
+                guard,
+                Closing {
+                    activity: AllActive,
+                    event,
+                },
+            )
+        }
+    }
+
+    fn eligible_condition(&self) -> Result<Option<&'a SignalGuard>, BlockError> {
+        let StepLimit::Signal(guard) = self.limit else {
+            return Ok(None);
+        };
+        let started = if let Some(overlay) = self.overlay {
+            self.diagram
+                .trial_guard(self.start, self.state, guard, overlay)?
+        } else {
+            self.diagram
+                .trial_guard(self.start, self.state, guard, AllActive)?
+        };
+        Ok((!started).then_some(guard))
+    }
+
+    fn midpoint(&mut self, low: f64, high: f64) -> Result<Option<Trial>, BlockError> {
+        if high - low <= LOCALIZATION_TOLERANCE {
+            return Ok(None);
+        }
+        let mid = fraction_time(low, high, 0.5);
+        if mid == low || mid == high {
+            return Ok(None);
+        }
+        let width = mid - self.start;
+        let event = self.schedule.at_endpoint(mid, width, width);
+        let endpoint = self.endpoint(mid, width, true, event)?;
+        self.solve(endpoint).map(Some)
+    }
+
+    fn relay_hit(&self, trial: &Trial, relays: &[usize]) -> Result<bool, BlockError> {
+        Ok(!relays.is_empty() && self.crossed(trial, relays)?.into_iter().any(|hit| hit))
+    }
+
+    fn localize(
+        &mut self,
+        mut nominal: Trial,
+    ) -> Result<(Trial, Option<PreparedEndpoint>), BlockError> {
+        let relays = self.relay_bracket(&nominal)?;
+        let condition = self.eligible_condition()?;
+        if relays.is_empty()
+            && !condition
+                .map(|guard| self.signal_crossed(&nominal, guard))
+                .transpose()?
+                .unwrap_or(false)
+        {
+            return Ok((nominal, None));
         }
 
-        let mut lower = self.start;
-        while upper.endpoint.time - lower > LOCALIZATION_TOLERANCE {
-            let mid = fraction_time(lower, upper.endpoint.time, 0.5);
-            if mid == lower || mid == upper.endpoint.time {
-                break;
-            }
-            let width = mid - self.start;
-            let event = self.schedule.at_endpoint(mid, width, width);
-            let endpoint = self.endpoint(mid, width, true, event)?;
-            let trial = self.solve(endpoint)?;
-            if self
-                .crossed(&trial, &bracketed)?
-                .into_iter()
-                .any(|crossed| crossed)
-            {
-                upper = trial;
+        let mut low = self.start;
+        let mut high = nominal.endpoint.time;
+        let mut high_relay = !relays.is_empty();
+        nominal.endpoint.forced |= high_relay;
+        let mut earliest = None;
+        let mut relay_low = low;
+        let mut relay_high = None;
+        // Integrate each midpoint once for both predicates. Save the relay bracket
+        // separately in case the condition alone cannot survive endpoint settlement.
+        while let Some(trial) = self.midpoint(low, high)? {
+            let relay = self.relay_hit(&trial, &relays)?;
+            let condition = condition
+                .map(|guard| self.signal_crossed(&trial, guard))
+                .transpose()?
+                .unwrap_or(false);
+            if relay {
+                // An earlier positive probe can supersede a later false one on
+                // a nonmonotone trajectory. The joint lower bound is still false.
+                relay_low = low;
             } else {
-                lower = mid;
+                relay_low = relay_low.max(trial.endpoint.time);
+            }
+            if relay || condition {
+                if high_relay && !relay {
+                    relay_high = earliest.take();
+                }
+                high = trial.endpoint.time;
+                high_relay = relay;
+                earliest = Some(trial);
+            } else {
+                low = trial.endpoint.time;
             }
         }
-        upper.endpoint.forced = true;
-        Ok(upper)
+        let Some(candidate) = earliest else {
+            return Ok((nominal, None));
+        };
+        if high_relay || candidate.endpoint.event.is_some() || candidate.error > 1.0 {
+            return Ok((candidate, None));
+        }
+
+        let guard = condition.expect("a condition-only candidate has a bracket");
+        let end = candidate.endpoint.time;
+        let prepared =
+            if let Some((overlay, clocks)) = self.overlay.zip(candidate.endpoint.clocks.as_ref()) {
+                self.diagram.prepare_endpoint(
+                    end,
+                    &candidate.state,
+                    false,
+                    clocks.activity(overlay, ClockStage::Endpoint),
+                )?
+            } else {
+                self.diagram
+                    .prepare_endpoint(end, &candidate.state, false, AllActive)?
+            };
+        if guard.satisfied(&prepared.snapshot.signals) {
+            return Ok((candidate, Some(prepared)));
+        }
+
+        if relays.is_empty() {
+            return Ok((nominal, None));
+        }
+        let mut fallback = relay_high.unwrap_or(nominal);
+        while let Some(trial) = self.midpoint(relay_low, fallback.endpoint.time)? {
+            if self.relay_hit(&trial, &relays)? {
+                fallback = trial;
+            } else {
+                relay_low = trial.endpoint.time;
+            }
+        }
+        Ok((fallback, None))
     }
 }
 
@@ -257,10 +399,11 @@ pub(crate) fn advance_events(
     stepper: &dyn Stepper,
     start: f64,
     state: &[f64],
-    nominal: f64,
     overlay: Option<&mut FreezeOverlay>,
     mut adaptive: Option<&mut AdaptiveState>,
+    request: StepRequest<'_>,
 ) -> Result<(f64, Vec<f64>, NumericSnapshot), BlockError> {
+    let StepRequest { nominal, limit } = request;
     validate_state("current", state, diagram.initial_state().len())?;
     if let Some(clocks) = overlay.as_deref() {
         diagram.check_local_sample_starts(start, clocks)?;
@@ -304,6 +447,7 @@ pub(crate) fn advance_events(
             overlay: overlay.as_deref(),
             options,
             schedule: &schedule,
+            limit,
             solves: &mut solves,
         };
         let mut endpoint = match search.propose(requested) {
@@ -340,26 +484,31 @@ pub(crate) fn advance_events(
             .solve(endpoint)
             .and_then(|trial| search.localize(trial));
         let (failure, factor, forced_width) = match trial {
-            Ok(trial) if trial.error > 1.0 => (
+            Ok((trial, _)) if trial.error > 1.0 => (
                 Rejection::Tolerance(trial.error),
                 growth(trial.error),
                 trial.endpoint.forced.then_some(trial.endpoint.time - start),
             ),
-            Ok(Trial {
-                endpoint,
-                state,
-                error,
-            }) => {
+            Ok((
+                Trial {
+                    endpoint,
+                    state,
+                    error,
+                },
+                prepared,
+            )) => {
                 let end = endpoint.time;
                 let accepted = if let Some((overlay, clocks)) =
                     overlay.as_deref().zip(endpoint.clocks.as_ref())
                 {
-                    diagram.commit_with_activity(
-                        end,
-                        &state,
-                        false,
-                        clocks.activity(overlay, ClockStage::Endpoint),
-                    )
+                    let activity = clocks.activity(overlay, ClockStage::Endpoint);
+                    if let Some(prepared) = prepared {
+                        diagram.accept_endpoint(end, false, activity, prepared)
+                    } else {
+                        diagram.commit_with_activity(end, &state, false, activity)
+                    }
+                } else if let Some(prepared) = prepared {
+                    diagram.accept_endpoint(end, false, AllActive, prepared)
                 } else {
                     diagram.commit(end, &state, false)
                 };

@@ -298,6 +298,14 @@ The trace panel uses the read-only observer for accepted samples. Select signals
 
 **Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
 
+### Run until a time or condition
+
+While paused, choose **Run until** in the run toolbar. Set **Steps** to the maximum number of new accepted samples. Choose an absolute **Model time** or a **Signal condition**, then select **Advance to target**. The same toolbar works while viewing the Diagram or Operator panel. **Start / continue** uses the Steps budget without a stop target.
+
+For a signal condition, search by path or output name and choose the exact output or vector lane. Set **At least** or **At most** and enter the threshold. The run checks the live value at admission and then each accepted row. If you created it with **Locate events**, enable **Locate crossing** to stop at a bracketed crossing between ordinary steps. The run still settles all controls before checking the final value. An unbracketed excursion can pass unseen.
+
+With a constant input of 2 driving an Integrator starting at zero, a 0.25 s Runge–Kutta 4 run reaches 0.625 s with an integral of 1.25. Set **Run until** to 0.625 s and inspect the final Scope sample. A subsequent ordinary step reaches 0.875 s. With a threshold of at least 0.75 instead, the accepted-row condition stops at 0.5 s, while **Locate crossing** stops near 0.375 s. The toolbar reports the stop reason, exact time and selected reading from the batch receipt. A target already satisfied at admission reports the live boundary and adds no sample. [Run-to-target API](http-api.md#run-to-a-target)
+
 ### Freeze a block
 
 Select an executable block or subsystem in the running editor and choose **Freeze** in the inspector. The hold takes effect at the acknowledged accepted time while other blocks continue. The card shows a pause mark. Inside a frozen subsystem, the inspector shows which ancestor holds the child. Release that ancestor before changing a child's freeze or editing its runtime parameters.

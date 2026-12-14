@@ -59,11 +59,52 @@
       <div class="actions">
         <label for="run-steps">Steps</label><input id="run-steps" type="number" min="1" max="10000" value="1000">
         <button type="button" id="start-run" class="primary">Start / continue</button>
+        <button type="button" id="show-run-until" aria-expanded="false" aria-controls="run-until-form">Run until</button>
         <button type="button" id="pause-run">Pause</button>
         <button type="button" id="restart-run">Restart</button>
         <button type="button" id="return-draft">Return to draft</button>
         <button type="button" id="run-project-variables" aria-haspopup="dialog" hidden>Project variables</button>
       </div>
+      <form id="run-until-form" hidden novalidate aria-label="Run until">
+        <fieldset id="run-until-options">
+          <legend>Stop at</legend>
+          <div class="actions run-until-fields">
+            <label>Target <select id="run-until-kind">
+              <option value="time">Model time</option>
+              <option value="condition">Signal condition</option>
+            </select></label>
+            <label id="run-until-time-label">Model time (s)
+              <input id="run-until-time" type="number" min="0" step="any" required>
+            </label>
+          </div>
+          <div id="run-until-signal-fields" hidden>
+            <label>Find an output <input id="run-until-search" type="search" placeholder="Instance or output" autocomplete="off" spellcheck="false"></label>
+            <label>Output <select id="run-until-signal" aria-describedby="run-until-selection"></select></label>
+            <p id="run-until-selection" hidden></p>
+            <div id="run-until-pages" class="actions" hidden>
+              <button id="run-until-previous" type="button">Previous outputs</button>
+              <button id="run-until-next" type="button">Next outputs</button>
+              <span id="run-until-hits" aria-live="polite"></span>
+            </div>
+            <div class="actions run-until-fields">
+              <label>Relation <select id="run-until-relation">
+                <option value="ge">At least (≥)</option>
+                <option value="le">At most (≤)</option>
+              </select></label>
+              <label>Threshold <input id="run-until-threshold" type="number" step="any" required></label>
+              <label class="locate-events" id="run-until-locate-label">
+                <input id="run-until-locate" type="checkbox"> Locate crossing
+              </label>
+            </div>
+          </div>
+          <div class="actions run-until-footer">
+            <button type="submit" class="primary" id="start-run-until">Advance to target</button>
+            <p class="run-until-help">Steps sets the maximum number of accepted samples to add.</p>
+          </div>
+        </fieldset>
+        <p id="run-until-error" role="alert" hidden></p>
+      </form>
+      <p id="run-until-status" role="status" hidden></p>
     </section>
     <div id="workspace-view" class="panel-view-switch" role="group" aria-label="Workspace view">
       <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">Diagram</button>

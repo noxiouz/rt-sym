@@ -2290,3 +2290,400 @@ fn event_configuration_is_named_opt_in_and_stays_with_receipts_and_restart() {
     assert_eq!(restarted["sample_count"], 1);
     assert_eq!(restarted["signals"][0]["value"], 0.);
 }
+
+fn wait_for_receipt(server: &Server, run: &Credentials, ack: &Value) -> Value {
+    let resource = format!(
+        "batches/{}?run_scope={}",
+        ack["batch_id"],
+        ack["run_scope"].as_str().unwrap()
+    );
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let receipt = server.read(run, &resource);
+        if receipt["status"] != "active" {
+            return receipt;
+        }
+        assert!(Instant::now() < deadline, "batch did not finish");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn begin_until(server: &Server, run: &Credentials, steps: usize, until: Value) -> Value {
+    let ack = server.control(
+        run,
+        "start",
+        Some(json!({"steps":steps,"generation":0,"until":until})),
+        202,
+    );
+    wait_for_receipt(server, run, &ack)
+}
+
+fn condition(instance: &[&str], relation: &str, threshold: f64, locate: bool) -> Value {
+    json!({"condition":{"signal":{"instance":instance,"member":"y"},"relation":relation,
+            "threshold":threshold,"locate":locate}})
+}
+
+fn sample_times(server: &Server, run: &Credentials) -> Vec<f64> {
+    server.read(run, "samples")["samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|sample| sample["time"].as_f64().unwrap())
+        .collect()
+}
+
+#[test]
+fn run_until_time_keeps_exact_caps_nominal_continuation_and_adaptive_checks() {
+    let server = Server::launch();
+    let model = integrator_model();
+    for solver in ["euler", "rk4", "dopri5"] {
+        let mut settings = json!({"model":model,"step_size":0.25,"solver":solver});
+        if solver == "dopri5" {
+            settings["adaptive"] = json!({"max_step":0.25});
+        }
+        let run = server.create_request(settings);
+        let stop = begin_until(&server, &run, 3, json!({"time":0.625}));
+        assert_eq!(
+            stop["stop_reason"],
+            json!({"kind":"time_reached","basis":"accepted"})
+        );
+        assert_eq!(stop["endpoint"]["time"], 0.625);
+        assert!((stop["endpoint"]["state"][0]["value"].as_f64().unwrap() - 1.25).abs() < 1e-12);
+        assert_eq!(sample_times(&server, &run), [0., 0.25, 0.5, 0.625]);
+        if solver != "dopri5" {
+            let ack = server.control(&run, "start", Some(json!({"steps":1})), 202);
+            let stop = wait_for_receipt(&server, &run, &ack);
+            assert_eq!(stop["endpoint"]["time"], 0.875);
+            assert!(stop.get("stop_reason").is_none());
+        }
+
+        let mut settings = json!({"model":model,"step_size":0.04,"solver":solver});
+        if solver == "dopri5" {
+            settings["adaptive"] = json!({"max_step":0.125});
+        }
+        let run = server.create_request(settings);
+        let start = server.control(&run, "start", Some(json!({"steps":1})), 202);
+        wait_for_receipt(&server, &run, &start);
+        let stop = begin_until(&server, &run, 10, json!({"time":0.11}));
+        assert_eq!(stop["endpoint"]["time"], 0.11);
+        assert_eq!(sample_times(&server, &run).last().copied(), Some(0.11));
+    }
+
+    let decay = json!({"version":1,"definitions":{"decay":{"kind":"equation","inputs":[],
+        "outputs":["y"],"parameters":{},"initial_state":{"x":1},"source":"x' = -x\ny = x"}},
+        "root":{"instances":{"decay":{"definition":"decay","parameters":{},"initial_state":{}}},"connections":[]}});
+    for tolerance in [1e-6, 1e-7] {
+        let run = server.create_request(json!({"model":decay,"step_size":1,"solver":"dopri5",
+            "adaptive":{"min_step":1,"max_step":1,"rel_tol":0,"abs_tol":tolerance}}));
+        let stop = begin_until(&server, &run, 1, json!({"time":0.25}));
+        if tolerance == 1e-6 {
+            assert_eq!(stop["endpoint"]["time"], 0.25);
+            let x = stop["endpoint"]["state"][0]["value"].as_f64().unwrap();
+            assert!((x - 1913981. / 2457600.).abs() < 1e-12);
+        } else {
+            assert_eq!(stop["status"], "failed");
+            assert!(stop["endpoint"].is_null());
+            assert!(stop.get("stop_reason").is_none());
+            assert_eq!(sample_times(&server, &run), [0.]);
+        }
+    }
+}
+
+#[test]
+fn run_until_only_confirms_settled_conditions_and_keeps_live_receipts_immutable() {
+    let server = Server::launch();
+    let model = integrator_model();
+    for locate in [false, true] {
+        let run = server
+            .create_request(json!({"model":model,"step_size":0.25,"solver":"rk4","events":true}));
+        let stop = begin_until(
+            &server,
+            &run,
+            2,
+            condition(&["integral"], "ge", 0.75, locate),
+        );
+        let end = stop["endpoint"]["time"].as_f64().unwrap();
+        assert!((end - if locate { 0.375 } else { 0.5 }).abs() <= 1e-9);
+        assert_eq!(
+            stop["stop_reason"],
+            json!({"kind":"condition_met","basis":"accepted"})
+        );
+        assert_eq!(stop["endpoint"]["sample_count"], 3);
+    }
+
+    let run = server.create_request(json!({"model":model,"step_size":0.25,"events":true}));
+    server.control(
+        &run,
+        "parameter",
+        Some(json!({"instance":["source.with.dot"],"member":"value","value":3})),
+        200,
+    );
+    let until = condition(&["source.with.dot"], "ge", 3., false);
+    let start = server.control(
+        &run,
+        "start",
+        Some(json!({"steps":1,"generation":0,"until":until})),
+        202,
+    );
+    assert_eq!(start["mode"], "paused");
+    let first = wait_for_receipt(&server, &run, &start);
+    assert_eq!(
+        first["stop_reason"],
+        json!({"kind":"condition_met","basis":"live"})
+    );
+    assert_eq!(first["endpoint"]["sample_count"], 1);
+    assert_eq!(sample_times(&server, &run), [0.]);
+    server.control(
+        &run,
+        "parameter",
+        Some(json!({"instance":["source.with.dot"],"member":"value","value":4})),
+        200,
+    );
+    assert_eq!(wait_for_receipt(&server, &run, &start), first);
+
+    let mut mixed = model;
+    mixed["definitions"]["delay"] = json!({"kind":"built_in","operation":"unit_delay","inputs":["u"],
+        "outputs":["y"],"parameters":{"initial":0},"initial_state":{}});
+    mixed["definitions"]["reported"] = json!({"kind":"equation","source":"y = a - 10*b","inputs":["a","b"],
+        "outputs":["y"],"parameters":{},"initial_state":{}});
+    for id in ["delay", "reported"] {
+        mixed["root"]["instances"][id] =
+            json!({"definition":id,"parameters":{},"initial_state":{}});
+    }
+    let wires = mixed["root"]["connections"].as_array_mut().unwrap();
+    for (source, target, port) in [
+        ("source.with.dot", "delay", "u"),
+        ("delay", "reported", "b"),
+        ("integral", "reported", "a"),
+    ] {
+        wires.push(json!({"source":{"instance":source,"port":"y"},"destination":{"instance":target,"port":port}}));
+    }
+    let run =
+        server.create_request(json!({"model":mixed,"step_size":0.5,"solver":"rk4","events":true}));
+    let stop = begin_until(&server, &run, 1, condition(&["reported"], "ge", 0.75, true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"step_limit","basis":"accepted"})
+    );
+    assert_eq!(sample_times(&server, &run), [0., 0.5]);
+    let value = stop["endpoint"]["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|signal| signal["instance"] == json!(["reported"]))
+        .unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(value, -19.);
+}
+
+#[test]
+fn run_until_rejects_ambiguous_stale_and_read_only_requests_without_changing_receipts() {
+    let server = Server::launch();
+    let run = server.create(integrator_model(), 0.25);
+    let start = server.control(
+        &run,
+        "start",
+        Some(json!({"steps":1,"generation":0,"until":{"time":0}})),
+        202,
+    );
+    let receipt = wait_for_receipt(&server, &run, &start);
+    assert_eq!(
+        receipt["stop_reason"],
+        json!({"kind":"time_reached","basis":"live"})
+    );
+    for request in [
+        json!({"steps":1,"until":{"time":1}}),
+        json!({"steps":1,"generation":0,"until":null}),
+        json!({"steps":1,"generation":0,"until":{"time":1,"condition":{}}}),
+        json!({"steps":1,"generation":0,"until":condition(&["missing"],"ge",1.,false)}),
+        json!({"steps":1,"generation":0,"until":condition(&["integral"],"ge",1.,true)}),
+        json!({"steps":1,"generation":0,"until":{"time":-1}}),
+        json!([1,0,{"time":1}]),
+    ] {
+        server.control(&run, "start", Some(request), 422);
+    }
+    let body = json!({"steps":1,"generation":1,"until":{"time":1}});
+    server.control(&run, "start", Some(body.clone()), 409);
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                &format!("{}/start", run.path),
+                Some(&run.observer),
+                Some(body)
+            )
+            .0,
+        403
+    );
+    assert_eq!(wait_for_receipt(&server, &run, &start), receipt);
+    server.control(&run, "restart", None, 200);
+    assert_eq!(
+        wait_for_receipt(&server, &run, &start)["status"],
+        "superseded"
+    );
+}
+
+#[test]
+fn run_until_preserves_jump_sides_and_detects_only_the_settled_timer() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["source"] = json!({"kind":"built_in","operation":"step",
+        "inputs":[],"outputs":["y"],"parameters":{"time":0.25,"before":0,"after":2},"initial_state":{}});
+    for events in [false, true] {
+        let run = server
+            .create_request(json!({"model":model,"step_size":1,"solver":"rk4","events":events}));
+        let stop = begin_until(&server, &run, 1, json!({"time":0.25}));
+        assert_eq!(stop["endpoint"]["time"], 0.25);
+        let x = stop["endpoint"]["state"][0]["value"].as_f64().unwrap();
+        assert!((x - if events { 0. } else { 1. / 12. }).abs() <= 1e-12);
+    }
+
+    model["definitions"]["source"]["parameters"] = json!({"time":0.5,"before":0,"after":1});
+    model["definitions"]["timer"] = json!({"kind":"built_in","operation":"on_delay_timer",
+        "inputs":["u"],"outputs":["y"],"parameters":{"duration":0.5},"initial_state":{}});
+    model["root"]["instances"]["timer"] =
+        json!({"definition":"timer","parameters":{},"initial_state":{}});
+    model["root"]["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "source":{"instance":"source.with.dot","port":"y"},
+            "destination":{"instance":"timer","port":"u"}
+        }));
+    for target in [json!({"time":1}), condition(&["timer"], "ge", 1., true)] {
+        let run = server
+            .create_request(json!({"model":model,"step_size":1,"solver":"rk4","events":true}));
+        let stop = begin_until(&server, &run, 2, target);
+        assert_eq!(stop["endpoint"]["time"], 1.);
+        assert_eq!(signal(&stop["endpoint"], "timer"), 1.);
+        assert_eq!(sample_times(&server, &run), [0., 0.5, 1.]);
+    }
+
+    model["definitions"]["source"]["parameters"] = json!({"time":0.5,"before":1,"after":0});
+    let run =
+        server.create_request(json!({"model":model,"step_size":1,"solver":"rk4","events":true}));
+    let stop = begin_until(&server, &run, 2, condition(&["timer"], "ge", 1., true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"step_limit","basis":"accepted"})
+    );
+    assert_eq!(signal(&stop["endpoint"], "timer"), 0.);
+    assert_eq!(sample_times(&server, &run), [0., 0.5, 1.5]);
+}
+
+#[test]
+fn run_until_shares_localization_trials_with_relay_and_recovers_its_cached_bracket() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["relay"] = json!({"kind":"built_in","operation":"hysteresis_relay",
+        "inputs":["u"],"outputs":["y"],"parameters":{"initial":0,"lower":-1,"upper":4.5},"initial_state":{}});
+    model["root"]["instances"]["relay"] =
+        json!({"definition":"relay","parameters":{},"initial_state":{}});
+    model["root"]["connections"].as_array_mut().unwrap().push(json!({
+        "source":{"instance":"integral","port":"y"},"destination":{"instance":"relay","port":"u"}
+    }));
+    let create = |model| {
+        server.create_request(json!({"model":model,"step_size":2.5,"solver":"rk4","events":true}))
+    };
+    let run = create(model.clone());
+    let stop = begin_until(&server, &run, 1, condition(&["integral"], "ge", 3., true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"condition_met","basis":"accepted"})
+    );
+    let end = stop["endpoint"]["time"].as_f64().unwrap();
+    assert!((1.5..=1.500000001).contains(&end));
+    assert_eq!(signal(&stop["endpoint"], "relay"), 0.);
+
+    let run = create(model.clone());
+    let stop = begin_until(&server, &run, 1, condition(&["integral"], "ge", 4.5, true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"condition_met","basis":"accepted"})
+    );
+    assert_eq!(signal(&stop["endpoint"], "relay"), 1.);
+
+    model["definitions"]["delay"] = json!({"kind":"built_in","operation":"unit_delay","inputs":["u"],
+        "outputs":["y"],"parameters":{"initial":0},"initial_state":{}});
+    model["definitions"]["reported"] = json!({"kind":"equation","source":"y = a - 10*b","inputs":["a","b"],
+        "outputs":["y"],"parameters":{},"initial_state":{}});
+    for id in ["delay", "reported"] {
+        model["root"]["instances"][id] =
+            json!({"definition":id,"parameters":{},"initial_state":{}});
+    }
+    let wires = model["root"]["connections"].as_array_mut().unwrap();
+    for (source, target, port) in [
+        ("source.with.dot", "delay", "u"),
+        ("delay", "reported", "b"),
+        ("integral", "reported", "a"),
+    ] {
+        wires.push(json!({"source":{"instance":source,"port":"y"},"destination":{"instance":target,"port":port}}));
+    }
+    let run = create(model.clone());
+    let stop = begin_until(&server, &run, 1, condition(&["reported"], "ge", 3., true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"step_limit","basis":"accepted"})
+    );
+    let end = stop["endpoint"]["time"].as_f64().unwrap();
+    assert!((2.25..=2.250000001).contains(&end));
+    assert_eq!(signal(&stop["endpoint"], "relay"), 1.);
+    assert_eq!(sample_times(&server, &run), [0., end]);
+
+    model["definitions"]["relay"]["parameters"]["upper"] = json!(6.5);
+    let run =
+        server.create_request(json!({"model":model,"step_size":3.5,"solver":"rk4","events":true}));
+    let stop = begin_until(&server, &run, 1, condition(&["reported"], "ge", 2., true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"step_limit","basis":"accepted"})
+    );
+    let end = stop["endpoint"]["time"].as_f64().unwrap();
+    assert!((3.25..=3.250000001).contains(&end));
+    assert_eq!(signal(&stop["endpoint"], "relay"), 1.);
+}
+
+#[test]
+fn run_until_can_use_existing_relay_midpoints_that_bracket_an_excursion() {
+    let server = Server::launch();
+    let mut model = integrator_model();
+    model["definitions"]["source"]["parameters"]["value"] = json!(1);
+    model["definitions"]["pulse"] = json!({"kind":"equation","source":"y = 4*u*(1-u)",
+        "inputs":["u"],"outputs":["y"],"parameters":{},"initial_state":{}});
+    model["root"]["instances"]["pulse"] =
+        json!({"definition":"pulse","parameters":{},"initial_state":{}});
+    model["root"]["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+           "source":{"instance":"integral","port":"y"},"destination":{"instance":"pulse","port":"u"}
+        }));
+    let create = |model: &Value| {
+        server.create_request(json!({"model":model,"step_size":1,"solver":"rk4","events":true}))
+    };
+    let run = create(&model);
+    let stop = begin_until(&server, &run, 1, condition(&["pulse"], "ge", 0.75, true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"step_limit","basis":"accepted"})
+    );
+    assert_eq!(stop["endpoint"]["time"], 1.);
+
+    model["definitions"]["relay"] = json!({"kind":"built_in","operation":"hysteresis_relay",
+        "inputs":["u"],"outputs":["y"],"parameters":{"initial":0,"lower":-1,"upper":0.5},"initial_state":{}});
+    model["root"]["instances"]["relay"] =
+        json!({"definition":"relay","parameters":{},"initial_state":{}});
+    model["root"]["connections"].as_array_mut().unwrap().push(json!({
+        "source":{"instance":"integral","port":"y"},"destination":{"instance":"relay","port":"u"}
+    }));
+    let run = create(&model);
+    let stop = begin_until(&server, &run, 1, condition(&["pulse"], "ge", 0.75, true));
+    assert_eq!(
+        stop["stop_reason"],
+        json!({"kind":"condition_met","basis":"accepted"})
+    );
+    assert_eq!(stop["endpoint"]["time"], 0.25);
+    assert_eq!(signal(&stop["endpoint"], "relay"), 0.);
+    assert_eq!(sample_times(&server, &run), [0., 0.25]);
+}

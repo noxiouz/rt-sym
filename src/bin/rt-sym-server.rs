@@ -45,6 +45,10 @@ mod editor;
 #[path = "server/operator_controls.rs"]
 mod operator_controls;
 
+#[path = "server/run_until.rs"]
+mod run_until;
+use run_until::{StartRequest, StopBasis, StopKind, StopReason, Until};
+
 fn main() -> Result<(), Box<dyn Error>> {
     transport::run(router())
 }
@@ -111,6 +115,7 @@ struct Execution {
 
 struct Batch {
     id: u64,
+    until: Option<Box<Until>>,
     status: BatchStatus,
 }
 
@@ -123,6 +128,7 @@ enum BatchStatus {
 
 struct BatchEndpoint {
     time: f64,
+    reason: Option<StopReason>,
     solver: Solver,
     adaptive: Option<AdaptiveStatus>,
     events: bool,
@@ -486,41 +492,72 @@ async fn snapshot(
     Ok(execution.response(StatusCode::OK))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Start {
-    steps: usize,
-}
-
 async fn start(
     State(server): State<Server>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    request: Result<Json<Start>, JsonRejection>,
+    request: Result<Json<StartRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let run = server.authorized_run(&id, &headers, Role::Controller)?;
-    let Json(request) = request.map_err(ApiError::json)?;
+    let Json(StartRequest(request)) = request.map_err(ApiError::json)?;
     if !(1..=MAX_STEPS).contains(&request.steps) {
         return Err(ApiError::bad_request(format!(
             "steps must be between 1 and {MAX_STEPS}"
         )));
     }
-    let (batch_id, response) = {
+    let (batch_id, response, drive_batch) = {
         let mut execution = run.execution.lock().unwrap();
         if execution.remaining_steps() != 0 {
             return Err(ApiError::conflict("a step batch is already active"));
         }
+        let until = match (request.until, request.generation) {
+            (None, None) => None,
+            (Some(target), Some(generation)) => {
+                if generation != execution.run.trace_generation() {
+                    return Err(ApiError::conflict("trace generation changed"));
+                }
+                Some(Box::new(Until::resolve(target, &execution.run)?))
+            }
+            _ => {
+                return Err(ApiError::invalid(
+                    "run until requires both a stop target and its generation",
+                ))
+            }
+        };
         let batch_id = execution
             .last_batch_id
             .checked_add(1)
             .ok_or_else(|| ApiError::conflict("step batch identifier exhausted"))?;
         execution.last_batch_id = batch_id;
-        execution.run.resume();
+        let matched = until
+            .as_deref()
+            .and_then(|until| until.matched(&execution.run));
+        let (status, until) = if let Some(kind) = matched {
+            execution.run.pause();
+            (
+                BatchStatus::Completed(BatchEndpoint::capture(
+                    &execution.run,
+                    Some(StopReason {
+                        kind,
+                        basis: StopBasis::Live,
+                    }),
+                )),
+                None,
+            )
+        } else {
+            execution.run.resume();
+            (
+                BatchStatus::Active {
+                    remaining: request.steps,
+                },
+                until,
+            )
+        };
+        let drive_batch = matched.is_none();
         execution.batch = Some(Batch {
             id: batch_id,
-            status: BatchStatus::Active {
-                remaining: request.steps,
-            },
+            status,
+            until,
         });
         let response = (
             StatusCode::ACCEPTED,
@@ -531,9 +568,11 @@ async fn start(
             }),
         )
             .into_response();
-        (batch_id, response)
+        (batch_id, response, drive_batch)
     };
-    tokio::spawn(drive(run, batch_id));
+    if drive_batch {
+        tokio::spawn(drive(run, batch_id));
+    }
     Ok(response)
 }
 
@@ -551,6 +590,8 @@ struct BatchReceipt<'a> {
     status: &'static str,
     endpoint: Option<Observation<'a>>,
     failure: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_reason: Option<StopReason>,
 }
 
 #[derive(Deserialize)]
@@ -582,22 +623,24 @@ async fn batch_receipt(
         .batch
         .as_ref()
         .filter(|batch| batch.id == batch_id);
-    let (status, endpoint, failure) = match current.map(|batch| &batch.status) {
-        Some(BatchStatus::Active { .. }) => ("active", None, None),
+    let (status, endpoint, failure, stop_reason) = match current.map(|batch| &batch.status) {
+        Some(BatchStatus::Active { .. }) => ("active", None, None, None),
         Some(BatchStatus::Completed(endpoint)) => (
             "completed",
             Some(endpoint.observation(&run.names, execution.run.disabled_paths())),
             None,
+            endpoint.reason,
         ),
-        Some(BatchStatus::Interrupted) => ("interrupted", None, None),
-        Some(BatchStatus::Failed(error)) => ("failed", None, Some(error.as_str())),
-        None => ("superseded", None, None),
+        Some(BatchStatus::Interrupted) => ("interrupted", None, None, None),
+        Some(BatchStatus::Failed(error)) => ("failed", None, Some(error.as_str()), None),
+        None => ("superseded", None, None, None),
     };
     Ok(Json(BatchReceipt {
         batch_id,
         status,
         endpoint,
         failure,
+        stop_reason,
     })
     .into_response())
 }
@@ -606,10 +649,12 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
     loop {
         for _ in 0..STEPS_PER_TURN {
             let mut execution = run.execution.lock().unwrap();
+            let Execution { run, batch, .. } = &mut *execution;
             let Some(Batch {
                 id,
                 status: BatchStatus::Active { remaining },
-            }) = execution.batch.as_ref()
+                until,
+            }) = batch.as_mut()
             else {
                 return;
             };
@@ -617,17 +662,37 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
                 return;
             }
             let remaining = *remaining - 1;
-            let status = match execution.run.step() {
+            let result = match until.as_deref() {
+                Some(until) => until.step(run),
+                None => run.step().map(|_| ()),
+            };
+            let status = match result {
                 Err(error) => BatchStatus::Failed(error.to_string()),
-                Ok(_) if remaining == 0 => {
-                    BatchStatus::Completed(BatchEndpoint::capture(&execution.run))
+                Ok(()) => {
+                    let reason = until
+                        .as_deref()
+                        .and_then(|until| {
+                            until
+                                .matched(run)
+                                .or_else(|| (remaining == 0).then_some(StopKind::StepLimit))
+                        })
+                        .map(|kind| StopReason {
+                            kind,
+                            basis: StopBasis::Accepted,
+                        });
+                    if remaining == 0 || reason.is_some() {
+                        BatchStatus::Completed(BatchEndpoint::capture(run, reason))
+                    } else {
+                        BatchStatus::Active { remaining }
+                    }
                 }
-                Ok(_) => BatchStatus::Active { remaining },
             };
             let stop = !matches!(status, BatchStatus::Active { .. });
-            execution.batch.as_mut().expect("active batch").status = status;
+            let batch = batch.as_mut().expect("active batch");
+            batch.status = status;
             if stop {
-                execution.run.pause();
+                batch.until = None;
+                run.pause();
                 return;
             }
         }
@@ -996,20 +1061,25 @@ struct Observation<'a> {
 }
 
 impl BatchEndpoint {
-    fn capture(run: &CompactRun<Solver>) -> Self {
+    fn capture(run: &CompactRun<Solver>, reason: Option<StopReason>) -> Self {
         let sample = run
             .trace()
             .last()
             .expect("completed batch has an accepted sample");
         Self {
             time: sample.time,
+            reason,
             solver: *run.stepper(),
             adaptive: run.adaptive_status(),
             events: run.events(),
             generation: run.trace_generation(),
             sample_count: run.trace().len(),
             state: run.state().to_vec(),
-            signals: Arc::clone(&sample.snapshot),
+            signals: if reason.is_some_and(|reason| matches!(reason.basis, StopBasis::Live)) {
+                Arc::new(run.observation().clone())
+            } else {
+                Arc::clone(&sample.snapshot)
+            },
             frozen_paths: run.frozen_paths().to_vec(),
             project_variables: run.project_variables().clone(),
             project_variable_blockers: run.project_variable_blockers(),
@@ -1061,6 +1131,7 @@ impl Execution {
         if let Some(batch) = &mut self.batch {
             if matches!(batch.status, BatchStatus::Active { .. }) {
                 batch.status = BatchStatus::Interrupted;
+                batch.until = None;
             }
         }
         self.run.pause();

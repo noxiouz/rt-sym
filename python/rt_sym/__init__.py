@@ -14,9 +14,11 @@ from .client import (
     ProjectVariableBlocker,
     QualifiedName,
     RunFailed,
+    RunUntilResult,
     Sample,
     SamplePage,
     Snapshot,
+    StopReason,
     TraceResetError,
 )
 from .library import BlockLibrary, LibraryEntry, StarterCount
@@ -27,6 +29,6 @@ __all__ = [
     "AdaptiveStatus", "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
     "Controller", "Cursor", "Diagram", "Endpoint", "Graph",
     "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",
-    "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "Sample",
-    "SamplePage", "ServerError", "Snapshot", "StarterCount", "TraceResetError", "TransportError",
+    "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "RunUntilResult", "Sample",
+    "SamplePage", "ServerError", "Snapshot", "StarterCount", "StopReason", "TraceResetError", "TransportError",
 ]

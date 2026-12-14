@@ -10,7 +10,7 @@ mod rk4;
 
 pub(crate) use adaptive::{clock_floor, fraction_time, AdaptiveState};
 pub use adaptive::{AdaptiveOptions, AdaptiveStatus};
-pub(crate) use events::advance_events;
+pub(crate) use events::{advance_events, StepLimit, StepRequest};
 
 /// A read-only evaluator for derivatives at a trial time and continuous state.
 pub type DerivativeEvaluator<'a> = dyn Fn(f64, &[f64]) -> Result<Vec<f64>, BlockError> + 'a;

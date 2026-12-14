@@ -299,6 +299,23 @@ for sample in located.observer().samples().samples:
 
 The rows are `(0, 0)`, `(0.375, 1)` and `(1.375, 1)`. Use the recorded times when analyzing the run. [Event-aware integration](design.md#event-aware-server-runs)
 
+### Run to a target
+
+Use `Controller.run_until` with an absolute `time` or a `signal` pair of exact path and member plus a `threshold`. The result contains an immutable `endpoint` snapshot and a `stop_reason`. This example continues with the `located` run above at 1.375 s.
+
+```python
+result = located.run_until(time=1.625, max_steps=2)
+print(result.endpoint.time, result.stop_reason.kind)  # 1.625 time_reached
+
+located.restart()
+result = located.run_until(signal=("ramp", "y"), threshold=0.1875, locate=True, max_steps=4)
+print(result.endpoint.time, result.stop_reason.basis)  # 0.1875 accepted
+```
+
+A condition defaults to `relation="ge"` (at least). Use `"le"` for at most. `locate=True` requires an event-aware run. When no generation is supplied, the client reads the current generation before starting. A stale request is rejected if the run restarts before admission. A `basis` of `live` means the target matched at admission and no new sample was recorded. Otherwise the basis is `accepted`. The default budget is 10,000 accepted steps. The existing `start`, `wait` and `advance` APIs retain their return types. [Run-to-target API](http-api.md#run-to-a-target)
+
+### Adaptive integration
+
 For adaptive Dormand–Prince 5(4), use `solver="dopri5"` and pass the requested initial width as `step_size`. Optional keyword arguments `min_step`, `max_step`, `abs_tol`, and `rel_tol` default to `1e-6`, `0.1`, `1e-6`, and `1e-3`. The `Snapshot.adaptive` value is an `AdaptiveStatus` with those settings, `initial_step`, `last_step`, and `rejected_steps`. Fixed runs return `None`. A Restart clears the last width and rejected count. The `advance` budget counts accepted steps. Use each sample's actual `time` when analyzing an adaptive trace.
 
 ```python

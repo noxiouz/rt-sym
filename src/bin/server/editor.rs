@@ -30,6 +30,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(project_variables_script),
         )
         .route("/editor/history.js", get(history_script))
+        .route("/editor/run-until.js", get(run_until_script))
         .route("/editor/model.js", get(model_script))
         .route("/editor/library.js", get(library_script))
         .route("/editor/layout.js", get(layout_script))
@@ -195,6 +196,13 @@ async fn project_variables_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/project-variables.js"),
+    )
+}
+
+async fn run_until_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/run-until.js"),
     )
 }
 

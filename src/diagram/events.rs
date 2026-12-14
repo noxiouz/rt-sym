@@ -1,6 +1,6 @@
 use super::freeze::{Activity, ClockStep, FreezeOverlay};
-use super::plan::{Input, NumericOp, Plan};
-use super::CompiledDiagram;
+use super::plan::{Input, NumericOp, Plan, PreviewAssignment};
+use super::{CompiledDiagram, QualifiedName, SlotNames};
 use crate::blocks::BlockError;
 use crate::delay::SamplePhase;
 use crate::discrete::Rule;
@@ -21,6 +21,42 @@ pub(super) struct EventPlan {
     jumps: Vec<(usize, Jump)>,
     relays: Vec<usize>,
     timers: Vec<usize>,
+}
+
+/// Inclusive direction for a scalar run stop condition.
+#[derive(Clone, Copy)]
+pub enum SignalRelation {
+    GreaterOrEqual,
+    LessOrEqual,
+}
+
+impl SignalRelation {
+    /// Test one confirmed scalar value against the configured threshold.
+    pub fn matches(self, value: f64, threshold: f64) -> bool {
+        match self {
+            Self::GreaterOrEqual => value >= threshold,
+            Self::LessOrEqual => value <= threshold,
+        }
+    }
+}
+
+/// A resolved scalar condition for trial-phase localization in one run.
+pub struct SignalGuard {
+    names: std::sync::Arc<SlotNames>,
+    slot: usize,
+    relation: SignalRelation,
+    threshold: f64,
+    schedule: Vec<PreviewAssignment>,
+}
+
+impl SignalGuard {
+    pub(crate) fn belongs_to(&self, names: &std::sync::Arc<SlotNames>) -> bool {
+        std::sync::Arc::ptr_eq(&self.names, names)
+    }
+
+    pub(crate) fn satisfied(&self, signals: &[f64]) -> bool {
+        self.relation.matches(signals[self.slot], self.threshold)
+    }
 }
 
 pub(crate) struct KnownEvent {
@@ -62,6 +98,12 @@ impl Boundary {
 }
 
 impl Schedule {
+    pub(crate) fn time_limit(&self, time: f64, requested: f64) -> Option<f64> {
+        let width = time - self.start;
+        (time <= self.causal_end && (width <= requested || time <= self.start + requested))
+            .then_some(width.min(requested))
+    }
+
     pub(crate) fn next(&self, requested: f64) -> Option<KnownEvent> {
         let (end, width) = self
             .boundaries
@@ -197,7 +239,72 @@ impl CompiledDiagram {
     }
 
     pub(crate) fn relay_indices(&self) -> &[usize] {
-        &self.events.as_ref().expect("event-aware run").relays
+        self.events.as_ref().map_or(&[], |events| &events.relays)
+    }
+
+    pub(crate) fn signal_guard(
+        &self,
+        name: &QualifiedName,
+        relation: SignalRelation,
+        threshold: f64,
+    ) -> Result<SignalGuard, BlockError> {
+        if !self.event_mode() {
+            return Err(BlockError::new(
+                "localizing a signal requires an event-aware run",
+            ));
+        }
+        if !threshold.is_finite() {
+            return Err(BlockError::new("signal threshold must be finite"));
+        }
+        let slot = self.condition_slot(name)?;
+        Ok(SignalGuard {
+            names: std::sync::Arc::clone(&self.names),
+            slot,
+            relation,
+            threshold,
+            schedule: self.plan.signal_preview(slot),
+        })
+    }
+
+    pub(crate) fn condition_slot(&self, name: &QualifiedName) -> Result<usize, BlockError> {
+        let slot = self
+            .names
+            .signals
+            .get(name)
+            .copied()
+            .ok_or_else(|| BlockError::new(format!("unknown output {name}")))?;
+        if self.disabled_paths.iter().any(|entry| {
+            name.instance.len() > entry.path.len() && name.instance.starts_with(&entry.path)
+        }) {
+            return Err(BlockError::new(format!(
+                "output {name} is inside a disabled placement"
+            )));
+        }
+        Ok(slot)
+    }
+
+    pub(crate) fn trial_guard(
+        &self,
+        time: f64,
+        state: &[f64],
+        guard: &SignalGuard,
+        activity: impl Activity,
+    ) -> Result<bool, BlockError> {
+        let value = self.plan.trial_signal(
+            Input {
+                time,
+                state,
+                parameters: &self.parameters,
+                previous: Some(&self.history),
+                controls: &self.control_history,
+                delays: &self.delay_history,
+                phase: SamplePhase::Trial,
+            },
+            guard.slot,
+            &guard.schedule,
+            activity,
+        )?;
+        Ok(guard.relation.matches(value, guard.threshold))
     }
 
     pub(crate) fn relay_guards(
@@ -223,7 +330,6 @@ impl CompiledDiagram {
     }
 
     pub(crate) fn event_schedule(&self, time: f64, overlay: Option<&FreezeOverlay>) -> Schedule {
-        let events = self.events.as_ref().expect("event-aware run");
         let local_time = |leaf| overlay.map_or(time, |clocks| clocks.time(leaf, time));
         let held = |leaf| overlay.is_some_and(|clocks| clocks.held(leaf));
         let global_delay = if let Some(clocks) = overlay {
@@ -244,6 +350,9 @@ impl CompiledDiagram {
             // when subtraction rounded its width down to the delay.
             causal_end: time + global_delay,
             boundaries: Vec::new(),
+        };
+        let Some(events) = &self.events else {
+            return schedule;
         };
         let mut consider = |leaf, local, jump| {
             let shifted = overlay.and_then(|clocks| clocks.shifted_time(leaf));

@@ -186,6 +186,52 @@ pub(super) enum NumericInstruction {
     Call(Function),
 }
 
+impl NumericOp {
+    fn signal_inputs(&self, mut push: impl FnMut(usize)) {
+        let mut read = |value| {
+            if let Value::Signal(slot) = value {
+                push(slot);
+            }
+        };
+        match self {
+            Self::Read(value) => read(*value),
+            Self::Gain { input, .. }
+            | Self::Saturation { input, .. }
+            | Self::DeadZone { input, .. }
+            | Self::LogicNot(input)
+            | Self::PidIntegral { input, .. }
+            | Self::PidFilter { input, .. }
+            | Self::Differentiator { input, .. } => push(*input),
+            Self::LogicBinary { a, b, .. } | Self::Comparison { a, b, .. } => {
+                push(*a);
+                push(*b);
+            }
+            Self::Switch { control, off, on } => {
+                push(*control);
+                push(*off);
+                push(*on);
+            }
+            Self::Sum(terms) => terms.iter().for_each(|&(_, input)| push(input)),
+            Self::Linear(terms) => terms.iter().for_each(|&(_, value)| read(value)),
+            Self::PidOutput(pid) => push(pid.input),
+            Self::Expression { instructions, .. } => {
+                for instruction in instructions.iter() {
+                    if let NumericInstruction::Read(value) = *instruction {
+                        read(value);
+                    }
+                }
+            }
+            Self::Zero
+            | Self::Step { .. }
+            | Self::Sine { .. }
+            | Self::SampledSignal(_)
+            | Self::TransportDelay { .. }
+            | Self::UnitDelay { .. }
+            | Self::Control { .. } => {}
+        }
+    }
+}
+
 impl Plan {
     pub fn lower(
         leaves: &[Leaf],
@@ -597,6 +643,54 @@ impl Plan {
                     )
             })
             .collect())
+    }
+
+    pub(super) fn signal_preview(&self, slot: usize) -> Vec<PreviewAssignment> {
+        let mut needed = vec![false; self.outputs.len()];
+        needed[slot] = true;
+        let mut preview = Vec::new();
+        for (index, assignment) in self.outputs.iter().enumerate().rev() {
+            if needed[assignment.slot] {
+                let mut inputs = Vec::new();
+                assignment.operation.signal_inputs(|input| {
+                    needed[input] = true;
+                    inputs.push(input);
+                });
+                preview.push(PreviewAssignment {
+                    index,
+                    inputs: inputs.into_boxed_slice(),
+                });
+            }
+        }
+        preview.reverse();
+        preview
+    }
+
+    pub(super) fn trial_signal(
+        &self,
+        input: Input<'_>,
+        slot: usize,
+        schedule: &[PreviewAssignment],
+        activity: impl Activity,
+    ) -> Result<f64, BlockError> {
+        let mut needed = vec![false; self.outputs.len()];
+        needed[slot] = true;
+        for preview in schedule.iter().rev() {
+            let assignment = &self.outputs[preview.index];
+            if needed[assignment.slot] && !activity.held(assignment.leaf) {
+                for &upstream in &preview.inputs {
+                    needed[upstream] = true;
+                }
+            }
+        }
+        let mut evaluation = self.frame(input, Vec::new(), false);
+        for preview in schedule {
+            let assignment = &self.outputs[preview.index];
+            if needed[assignment.slot] {
+                evaluation.output(assignment, input.time, activity)?;
+            }
+        }
+        Ok(evaluation.signals[slot])
     }
 
     pub fn evaluate<A: Activity>(

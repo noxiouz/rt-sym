@@ -1,11 +1,12 @@
 //! Synchronous run controls and accepted signal traces.
 
 use crate::blocks::BlockError;
+pub use crate::diagram::events::{SignalGuard, SignalRelation};
 use crate::diagram::freeze::{AllActive, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot, QualifiedName, SlotNames, Snapshot};
 use crate::solver::{
     advance_clocked, advance_events, advance_numeric, step_endpoint, AdaptiveOptions,
-    AdaptiveState, AdaptiveStatus, Stepper,
+    AdaptiveState, AdaptiveStatus, StepLimit, StepRequest, Stepper,
 };
 use std::sync::Arc;
 
@@ -114,6 +115,42 @@ impl<S: Stepper> CompactRun<S> {
         } else {
             Self::new_compact(diagram, stepper, step_size)
         }
+    }
+
+    /// Resolve an exact scalar output slot, including aliases and individual lanes.
+    pub fn condition_slot(&self, signal: &QualifiedName) -> Result<usize, BlockError> {
+        self.diagram.condition_slot(signal)
+    }
+
+    /// Prepare a localized scalar condition for this event-aware run.
+    pub fn signal_guard(
+        &self,
+        signal: &QualifiedName,
+        relation: SignalRelation,
+        threshold: f64,
+    ) -> Result<SignalGuard, BlockError> {
+        self.diagram.signal_guard(signal, relation, threshold)
+    }
+
+    /// Advance one step without passing the given absolute model time.
+    pub fn step_to_time(&mut self, time: f64) -> Result<&TraceSample<Vec<f64>>, BlockError> {
+        if !time.is_finite() || time <= self.time {
+            return Err(BlockError::new(
+                "step time limit must be finite and later than the current time",
+            ));
+        }
+        self.step_with_limit(StepLimit::Time(time))
+    }
+
+    /// Advance one step, locating an eligible crossing of this prepared scalar condition.
+    pub fn step_until_signal(
+        &mut self,
+        guard: &SignalGuard,
+    ) -> Result<&TraceSample<Vec<f64>>, BlockError> {
+        if !guard.belongs_to(self.names()) {
+            return Err(BlockError::new("signal condition belongs to another run"));
+        }
+        self.step_with_limit(StepLimit::Signal(guard))
     }
 
     /// Shared names for the numeric state and output slots of this run.
@@ -332,10 +369,14 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
 
     /// Advance one accepted step and append its snapshot to the trace.
     pub fn step(&mut self) -> Result<&TraceSample<T>, BlockError> {
+        self.step_with_limit(StepLimit::None)
+    }
+
+    fn step_with_limit(&mut self, limit: StepLimit<'_>) -> Result<&TraceSample<T>, BlockError> {
         if self.mode == RunMode::Paused {
             return Err(BlockError::new("cannot advance a paused run"));
         }
-        let (time, state, snapshot) = if self.events() {
+        let (time, state, snapshot) = if self.events() || !matches!(limit, StepLimit::None) {
             self.trace.try_reserve(1).map_err(|error| {
                 BlockError::new(format!("could not reserve an accepted trace row: {error}"))
             })?;
@@ -344,9 +385,12 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
                 &self.stepper,
                 self.time,
                 &self.state,
-                self.step_size,
                 self.freeze.as_deref_mut(),
                 self.adaptive.as_deref_mut(),
+                StepRequest {
+                    nominal: self.step_size,
+                    limit,
+                },
             )?
         } else if let Some(adaptive) = self.adaptive.as_deref_mut() {
             self.trace.try_reserve(1).map_err(|error| {
