@@ -196,7 +196,8 @@ function arrangeGroup(nodes) {
   const desiredY = (node) => {
     const edge = parents.get(node);
     const parent = edge && positions.get(edge.from.id);
-    return parent ? parent.y + edge.output.y - edge.input.y : 0;
+    return parent ? parent.y + ((edge.output.edge ?? "right") === "right"
+      && (edge.input.edge ?? "left") === "left" ? edge.output.y - edge.input.y : 0) : 0;
   };
   for (const [, layer] of [...primary].sort(([a], [b]) => a - b)) {
     let next = -Infinity;

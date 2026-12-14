@@ -101,6 +101,69 @@ export function setAppearance(item, field, value) {
   else delete item.appearance;
 }
 
+export const portEdges = ["left", "right", "top", "bottom"];
+export const defaultPortEdge = (side) => side === "inputs" ? "left" : "right";
+
+function portSideMap(instance, side) {
+  const appearance = instance.appearance;
+  const sides = object(appearance) && owns(appearance, "port_sides") && appearance.port_sides;
+  const table = object(sides) && owns(sides, side) && sides[side];
+  return object(table) ? table : null;
+}
+
+export function portEdge(instance, side, name) {
+  const table = portSideMap(instance, side);
+  const edge = table && owns(table, name) ? table[name] : null;
+  return portEdges.includes(edge) ? edge : defaultPortEdge(side);
+}
+
+function emptyPortSides(sides) {
+  return Object.keys(sides).length ? sides : null;
+}
+
+function portSidesFor(instance, definition, renames = null) {
+  const result = {};
+  for (const side of ["inputs", "outputs"]) {
+    const valid = new Set(definition[side]);
+    const table = {};
+    for (const [old, edge] of Object.entries(portSideMap(instance, side) ?? {})) {
+      const name = renames ? renames[side].get(old) : old;
+      if (valid.has(name) && portEdges.includes(edge) && edge !== defaultPortEdge(side)) {
+        setEntry(table, name, edge);
+      }
+    }
+    if (Object.keys(table).length) result[side] = table;
+  }
+  return result;
+}
+
+export function setPortEdge(instance, definition, side, name, edge) {
+  if (!["inputs", "outputs"].includes(side) || !definition[side].includes(name)
+      || !portEdges.includes(edge) || edge === portEdge(instance, side, name)) return false;
+  const sides = portSidesFor(instance, definition);
+  if (edge === defaultPortEdge(side)) {
+    delete sides[side]?.[name];
+    if (sides[side] && !Object.keys(sides[side]).length) delete sides[side];
+  } else {
+    sides[side] ??= {};
+    setEntry(sides[side], name, edge);
+  }
+  setAppearance(instance, "port_sides", emptyPortSides(sides));
+  return true;
+}
+
+export function updatePlacedPortSides(document, id, definition, renames = null) {
+  const graphs = [document.root, ...Object.values(document.definitions)
+    .filter(({ kind }) => kind === "subsystem").map(({ graph }) => graph)];
+  for (const graph of graphs) {
+    for (const placed of Object.values(graph.instances)) {
+      if (placed.definition === id && object(placed.appearance) && owns(placed.appearance, "port_sides")) {
+        setAppearance(placed, "port_sides", emptyPortSides(portSidesFor(placed, definition, renames)));
+      }
+    }
+  }
+}
+
 export function keyboardPlacementY(scrollTop, cards) {
   let y = scrollTop + 35;
   for (const card of cards) {
@@ -586,6 +649,7 @@ export function preparePaste(definitions, graph, enclosingId, clipboard, visible
     setEntry(reserved, fresh, true);
     const placement = structuredClone(instance);
     if (object(placement.appearance) && owns(placement.appearance, "tag")) setAppearance(placement, "tag", "");
+    checkAppearance(placement, "port_sides", (item) => emptyPortSides(portSidesFor(item, definition)));
     inserted.set(id, { id: fresh, instance: placement, definition, x, y });
     width = Math.max(width, x);
     height = Math.max(height, y);
@@ -813,7 +877,11 @@ function checkDocument(document, builtins, normalize = true) {
           !numbers(instance.parameters) || !numbers(instance.initial_state)) {
         throw new Error(`Invalid block ${JSON.stringify(id)} in ${label}.`);
       }
-      if (normalize) checkAppearance(instance, "tag", equipmentTag);
+      if (normalize) {
+        checkAppearance(instance, "tag", equipmentTag);
+        checkAppearance(instance, "port_sides", (item) =>
+          emptyPortSides(portSidesFor(item, document.definitions[item.definition])));
+      }
     }
     const checkEndpoint = (entry, side) => {
       const instance = object(entry) && typeof entry.instance === "string" &&
@@ -1304,7 +1372,7 @@ export function prepareSubsystemPorts(document, id, rows) {
   const edited = nextDefinitions[id];
   const changed = !equalJson(prior.inputs, edited.inputs) || !equalJson(prior.outputs, edited.outputs)
     || !equalJson(prior.bindings, edited.bindings) || !equalJson(prior.appearance, edited.appearance);
-  return { id, edited, patches, changed, changes, cleared, unused, uses };
+  return { id, edited, renames, patches, changed, changes, cleared, unused, uses };
 }
 
 export function sameSubsystemPortUses(first, second) {
@@ -1314,7 +1382,8 @@ export function sameSubsystemPortUses(first, second) {
 
 export function commitSubsystemPorts(document, plan) {
   if (!plan.changed) return;
-  const { id, edited } = plan;
+  const { id, edited, renames } = plan;
+  updatePlacedPortSides(document, id, edited, renames);
   for (const { owner, graph, connections, bindings, modified } of plan.patches) {
     if (!modified) continue;
     graph.connections = connections;

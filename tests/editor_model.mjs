@@ -6,10 +6,10 @@ import {
   emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
-  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
+  keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, numericText, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, subsystemPortRows, transferDefinition, wire,
+  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, setPortEdge, subsystemPortRows, transferDefinition, updatePlacedPortSides, wire,
 } from "../src/bin/server/editor/model.js";
 import { materializeStarter } from "../src/bin/server/editor/library.js";
 import catalog from "../python/rt_sym/block_library.json" with { type: "json" };
@@ -17,7 +17,7 @@ import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/edit
 import { arrangeGraph, insertionFits, suggestInsertion } from "../src/bin/server/editor/layout.js";
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
-import { routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
+import { arrowPoints, routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel, prepareSubsystemFork, resolveTarget,
   revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
@@ -72,6 +72,10 @@ test("subsystem port swaps follow original row and direction in all callers whil
   }, { "unchanged alias": endpoint("local", "right") });
   document.definitions = { source: starters.constant, gain: starters.gain, scope: scopeDefinition(2), D: original, saved };
   document.root.instances = { a: instance("source"), b: instance("source"), d: instance("D"), trace: instance("scope") };
+  setPortEdge(document.root.instances.d, original, "inputs", "left", "bottom");
+  setPortEdge(document.root.instances.d, original, "inputs", "right", "right");
+  setPortEdge(document.root.instances.d, original, "outputs", "left", "left");
+  setPortEdge(saved.graph.instances.local, original, "outputs", "right", "top");
   document.root.connections = [
     link("a", "y", "d", "left"), link("b", "y", "d", "right"), link("d", "left", "trace", "in1"), link("d", "right", "trace", "in2"),
   ];
@@ -96,6 +100,10 @@ test("subsystem port swaps follow original row and direction in all callers whil
   assert.deepEqual(saved.bindings.inputs["outside inlet"], [endpoint("local", "right")]);
   assert.deepEqual(saved.bindings.outputs["unchanged alias"], endpoint("local", "left"));
   assert.deepEqual(original.appearance.binding, { kind: "output", member: "right", extension: true });
+  assert.deepEqual(document.root.instances.d.appearance.port_sides, {
+    inputs: { right: "bottom", left: "right" }, outputs: { right: "left" },
+  });
+  assert.deepEqual(saved.graph.instances.local.appearance.port_sides, { outputs: { left: "top" } });
   assert.equal(saved.graph, savedGraph);
   assert.equal(original.graph, originalGraph);
   assert.equal(layouts.full.get(originalGraph).get("first / gain").x, 45);
@@ -2065,4 +2073,150 @@ test("routing uses finite sparse geometry for a graph spread over a large canvas
   assert(first.every((net) => net.segments.length > 0 && net.segments.length < 30));
   clearWires(first, cards);
   assert.deepEqual(routeNets([...connections].reverse(), cards, 900000, 900000), first);
+});
+
+test("port sides use exact placement and direction, retain unrelated appearance, and reset sparsely", () => {
+  const model = emptyDocument();
+  const ports = { ...starters.gain, inputs: ["__proto__", "exact / inlet"], outputs: ["__proto__", "other"] };
+  model.definitions = { ports };
+  model.root.instances = { first: instance("ports"), second: instance("ports") };
+  const first = model.root.instances.first;
+  first.appearance = JSON.parse('{"tag":"Local","extension":{"keep":true},"port_sides":{"inputs":{"__proto__":"top","exact / inlet":"north","retired":"bottom"},"outputs":{"__proto__":"left","other":"right"}}}');
+  const draft = readDocument(JSON.stringify(model));
+  const placed = draft.root.instances.first;
+  assert.deepEqual(placed.appearance,
+    JSON.parse('{"tag":"Local","extension":{"keep":true},"port_sides":{"inputs":{"__proto__":"top"},"outputs":{"__proto__":"left"}}}'));
+  assert.equal(portEdge(draft.root.instances.second, "inputs", "__proto__"), "left");
+  assert.equal(portEdge(placed, "outputs", "constructor"), "right");
+  assert.equal(setPortEdge(placed, ports, "inputs", "__proto__", "left"), true);
+  assert.equal(setPortEdge(placed, ports, "inputs", "__proto__", "left"), false);
+  assert.equal(setPortEdge(placed, ports, "outputs", "retired", "top"), false);
+  assert.equal(setPortEdge(placed, ports, "inputs", "exact / inlet", "bottom"), true);
+
+  const positions = new Map([["first", { x: 50, y: 60 }]]);
+  const clipboard = copyBlocks(draft.definitions, draft.root, positions, new Set(["first"]));
+  const copied = preparePaste(draft.definitions, draft.root, null, clipboard, { x: 0, y: 0 }, null);
+  const copy = copied.blocks[0].instance;
+  assert.equal(portEdge(copy, "inputs", "exact / inlet"), "bottom");
+  assert.equal(portEdge(copy, "outputs", "__proto__"), "left");
+  assert.deepEqual(copy.appearance.extension, { keep: true });
+  assert.equal(equipmentTag(copy), "");
+  const wrapper = group(draft, draft.root, null, new Set(["first"]), "wrapped");
+  assert.equal(portEdge(draft.definitions[draft.root.instances[wrapper].definition].graph.instances.first,
+    "inputs", "exact / inlet"), "bottom");
+  const removed = { ...ports, inputs: ["__proto__"] };
+  updatePlacedPortSides(draft, "ports", removed);
+  const inside = draft.definitions[draft.root.instances[wrapper].definition].graph.instances.first;
+  assert.deepEqual(inside.appearance.port_sides, JSON.parse('{"outputs":{"__proto__":"left"}}'));
+  assert.equal(setPortEdge(inside, ports, "outputs", "__proto__", "right"), true);
+  assert.deepEqual(inside.appearance, { tag: "Local", extension: { keep: true } });
+});
+
+test("removing and readding a subsystem port restores its default side", () => {
+  const model = emptyDocument();
+  const processor = subsystem({ inner: instance("gain") }, { spare: [], input: [endpoint("inner", "u")] },
+    { output: endpoint("inner", "y") });
+  model.definitions = { gain: starters.gain, processor };
+  model.root.instances = { branch: instance("processor"), other: instance("processor") };
+  const placement = model.root.instances.branch;
+  assert(setPortEdge(placement, processor, "inputs", "spare", "top"));
+  assert(setPortEdge(placement, processor, "inputs", "input", "right"));
+  for (const remove of [true, false]) {
+    const rows = subsystemPortRows(processor);
+    if (remove) rows.inputs = rows.inputs.filter(({ name }) => name !== "spare");
+    else rows.inputs.push({ original: null, name: "spare", targets: [] });
+    commitSubsystemPorts(model, prepareSubsystemPorts(model, "processor", rows));
+    assert.equal(portEdge(placement, "inputs", "spare"), "left");
+    assert.equal(portEdge(placement, "inputs", "input"), "right");
+  }
+  assert.equal(portEdge(model.root.instances.other, "inputs", "input"), "left");
+});
+
+const edgeAnchor = (card, edge) => ({
+  x: (card.left + card.right) / 2, y: (card.top + card.bottom) / 2, card, edge,
+});
+const edgeSides = ["left", "right", "top", "bottom"];
+
+function assertBodiesClear(nets, cards) {
+  for (const { source, segments } of nets) {
+    for (const { vertical, at, lo, hi } of segments) {
+      for (const { left, top, right, bottom } of cards) {
+        assert(!(vertical ? left < at && at < right && lo < bottom && hi > top
+          : top < at && at < bottom && lo < right && hi > left), `wire ${source} enters a card`);
+      }
+    }
+  }
+}
+
+function assertLead(net, terminal, edge) {
+  const { tip, approach } = terminal;
+  const vertical = edge === "top" || edge === "bottom";
+  const direction = edge === "bottom" || edge === "right" ? 1 : -1;
+  const [along, cross] = vertical ? ["y", "x"] : ["x", "y"];
+  assert.equal(tip[cross], approach[cross]);
+  assert((approach[along] - tip[along]) * direction >= 4, edge);
+  assert(net.segments.some(segment => segment.vertical === vertical && segment.at === tip[cross]
+    && segment.lo <= Math.min(tip[along], approach[along]) && segment.hi >= Math.max(tip[along], approach[along])));
+  const [point, left, right] = arrowPoints(terminal, net.vector);
+  assert.equal(point, tip);
+  assert.equal(left[along], approach[along]);
+  assert.equal(right[along], approach[along]);
+  assert(left[cross] < tip[cross] && right[cross] > tip[cross]);
+}
+
+test("all orthogonal side pairs keep both approaches and destination arrow outside the cards", () => {
+  const a = wireCard(70, 194, 80, 164);
+  const b = wireCard(360, 500, 253, 360);
+  for (const output of edgeSides) {
+    for (const input of edgeSides) {
+      const edge = routeConnection("source", "destination", edgeAnchor(a, output), edgeAnchor(b, input));
+      const [net] = routeNets([edge], [a, b], 620, 490);
+      assertBodiesClear([net], [a, b]);
+      assertLead(net, net.terminal, output);
+      assertLead(net, net.targets[0], input);
+      checkBranches(net);
+    }
+  }
+});
+
+test("vertical straight and perimeter routes preserve axis-specific crossing and fan-out geometry", () => {
+  const above = wireCard(220, 340, 0, 92);
+  const below = wireCard(220, 340, 285, 374);
+  const left = wireCard(0, 114, 148, 224);
+  const right = wireCard(480, 590, 148, 224);
+  const outside = wireCard(440, 620, 0, 88);
+  const cards = [above, below, left, right, outside];
+  const connections = [
+    routeConnection("down", "lower", edgeAnchor(above, "bottom"), edgeAnchor(below, "top")),
+    routeConnection("across", "right", edgeAnchor(left, "right"), edgeAnchor(right, "left")),
+    routeConnection("outside", "upper", edgeAnchor(outside, "top"), edgeAnchor(above, "top"), { vector: true }),
+    routeConnection("outside", "margin", edgeAnchor(outside, "top"), edgeAnchor(left, "left"), { vector: true }),
+  ];
+  const nets = routeNets(connections, cards, 720, 480, { left: -24, top: -24 });
+  const vertical = nets.find(({ source }) => source === "down");
+  assert.deepEqual(vertical.segments, [{ vertical: true, at: 280, lo: 92, hi: 285, gaps: [186] }]);
+  const returnNet = nets.find(({ source }) => source === "outside");
+  assertLead(returnNet, returnNet.terminal, "top");
+  const margin = returnNet.targets.find(({ destination }) => destination === "margin");
+  assertLead(returnNet, margin, "left");
+  assert(returnNet.segments.some(({ vertical, at }) => !vertical && at < 0 && at >= -24));
+  assertBodiesClear(nets, cards);
+  for (const net of nets) checkBranches(net);
+});
+
+test("large mixed-side routes stay finite when the bounded search falls back", () => {
+  const cards = Array.from({ length: 280 }, (_, index) => {
+    const x = 40 + 270 * (index % 20);
+    const y = 40 + 220 * Math.floor(index / 20);
+    return wireCard(x, x + 174, y, y + 92);
+  });
+  const connections = cards.slice(1).map((card, index) => routeConnection(
+    `source ${index}`, `destination ${index + 1}`, edgeAnchor(cards[index], edgeSides[index % 4]),
+    edgeAnchor(card, edgeSides[(index + 2) % 4])));
+  const nets = routeNets(connections, cards, 5450, 3150);
+  assert.equal(nets.length, connections.length);
+  for (const { segments } of nets) {
+    assert(segments.length > 0);
+    assert(segments.every(({ at, lo, hi }) => [at, lo, hi].every(Number.isFinite)));
+  }
 });

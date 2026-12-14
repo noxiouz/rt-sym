@@ -3,10 +3,10 @@ import {
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
-  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
+  layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, defaultPortEdge, portEdge, portEdges, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel,
-  commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, wouldRecurse,
+  commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, setPortEdge, updatePlacedPortSides, wouldRecurse,
 } from "./model.js";
 import { materializeStarter } from "./library.js";
 import { equationEditor } from "./equation.js";
@@ -14,7 +14,7 @@ import { transferEditor } from "./transfer.js";
 import { sampledSignalEditor } from "./sampled-signal.js";
 import { subsystemPortEditor } from "./subsystem-ports.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
-import { routeNets, wireSegments } from "./wiring.js";
+import { arrowPoints, routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "./layout.js";
 import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel as namePath, prepareSubsystemFork,
@@ -59,6 +59,9 @@ const findQuery = byId("find-query");
 const findResults = byId("find-results");
 const findSubtree = byId("find-subtree");
 const portActions = byId("port-actions");
+const portSideControls = byId("port-side-controls");
+const portSideChoice = byId("port-side-choice");
+const portSideApply = byId("port-side-apply");
 const pinAction = byId("pin-signal");
 const disconnectInput = byId("disconnect-input");
 const insertBlock = byId("insert-block");
@@ -117,6 +120,12 @@ let traceLayer = null;
 let wireFrame = 0;
 let diagramZoom = 1;
 let viewPadding = null;
+let routeInset = { left: 0, top: 0 };
+const routePadding = () => ({ left: routeInset.left * diagramZoom, top: routeInset.top * diagramZoom });
+const diagramPadding = () => ({
+  left: routeInset.left * diagramZoom + (viewPadding?.left ?? 0),
+  top: routeInset.top * diagramZoom + (viewPadding?.top ?? 0),
+});
 let panReady = false;
 let panDrag = null;
 let portAction = null;
@@ -759,6 +768,7 @@ function applyDefinition(id, definition, origin) {
   const topologyChanged = Boolean(previous && (previous.kind !== definition.kind
     || previous.operation !== definition.operation
     || ["inputs", "outputs"].some((side) => !samePath(previous[side], definition[side]))));
+  if (topologyChanged) updatePlacedPortSides(draft, id, definition);
   recordDraftEdit(before, `${previous ? "edit" : "create"} ${label}`, { topologyChanged });
   render();
   message(`Saved definition ${identifierLabel(id)}.`);
@@ -929,7 +939,7 @@ viewport.addEventListener("keydown", (event) => {
       return;
     }
     if (placeAt(point)) {
-      viewport.scrollTop = Math.max(0, point.y - 40) * diagramZoom + (viewPadding?.top ?? 0);
+      viewport.scrollTop = Math.max(0, point.y - 40) * diagramZoom + diagramPadding().top;
       keepSelectionVisible(true);
     }
   } else if (event.target === viewport && event.key === " " && !event.altKey && !event.ctrlKey
@@ -1072,9 +1082,10 @@ function viewCenter() {
 }
 
 function viewOrigin() {
+  const { left, top } = diagramPadding();
   return {
-    x: (viewport.scrollLeft - (viewPadding?.left ?? 0)) / diagramZoom,
-    y: (viewport.scrollTop - (viewPadding?.top ?? 0)) / diagramZoom,
+    x: (viewport.scrollLeft - left) / diagramZoom,
+    y: (viewport.scrollTop - top) / diagramZoom,
   };
 }
 
@@ -1087,6 +1098,9 @@ function setView(scale, center = viewCenter(), pad = true) {
   applyZoom(scale);
   const { width, height } = sizeSurface();
   const offset = centeredScroll(center, scale, viewport.clientWidth, viewport.clientHeight);
+  const routing = routePadding();
+  offset.left += routing.left;
+  offset.top += routing.top;
   viewPadding = pad ? focusPadding(offset, viewport.clientWidth, viewport.clientHeight, width, height) : null;
   sizeExtent(width, height);
   viewport.scrollTo(offset.left + (viewPadding?.left ?? 0), offset.top + (viewPadding?.top ?? 0));
@@ -1173,8 +1187,16 @@ function navigationStatus(target) {
   message(target.side ? `${label} · ${target.side.slice(0, -1)} ${identifierLabel(target.port)}` : label);
 }
 
+function portRevealTarget(control) {
+  if (!control.matches("button.port")) return control;
+  const { width, height } = control.getBoundingClientRect();
+  return width > viewport.clientWidth - 32 || height > viewport.clientHeight - 32
+    ? control.firstElementChild : control;
+}
+
 function revealInWindow(control) {
   if (control === viewport) return;
+  control = portRevealTarget(control);
   const box = control.getBoundingClientRect();
   const canvas = viewport.getBoundingClientRect();
   // Keep Back's restored canvas offsets even if the original control had been scrolled out of view.
@@ -1225,7 +1247,7 @@ function jumpTo(target) {
   const bounds = cardBounds(selected);
   const area = surface.getBoundingClientRect();
   const scale = surfaceScale(area);
-  const box = control.getBoundingClientRect();
+  const box = portRevealTarget(control).getBoundingClientRect();
   const center = target.side || (bounds.bottom - bounds.top) * diagramZoom > viewport.clientHeight
     ? diagramPoint({ x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, area, scale)
     : boundsCenter(bounds);
@@ -1332,8 +1354,8 @@ byId("fit-diagram").addEventListener("click", () => {
     setView(1, { x: 0, y: 0 }, false);
     return;
   }
-  bounds.left = Math.max(0, bounds.left - layoutMargin.x);
-  bounds.top = Math.max(0, bounds.top - layoutMargin.y);
+  bounds.left = Math.max(-routeInset.left, bounds.left - layoutMargin.x);
+  bounds.top = Math.max(-routeInset.top, bounds.top - layoutMargin.y);
   bounds.right += layoutMargin.x;
   bounds.bottom += layoutMargin.y;
   setView(fitZoom(bounds, viewport.clientWidth, viewport.clientHeight), boundsCenter(bounds), false);
@@ -1496,7 +1518,8 @@ function pasteSelection() {
   if (!visibleHeader) {
     top = leftmost.y - layoutMargin.y;
   }
-  viewport.scrollTo(left * diagramZoom + (viewPadding?.left ?? 0), top * diagramZoom + (viewPadding?.top ?? 0));
+  const padding = diagramPadding();
+  viewport.scrollTo(left * diagramZoom + padding.left, top * diagramZoom + padding.top);
   const description = selected.size === 1 ? identifierLabel(singleSelection()) : `${selected.size} blocks`;
   message(`Pasted ${description}.`);
 }
@@ -2165,11 +2188,12 @@ const equipmentDescription = ({ equipmentTag: tag, equipmentStatus: status }) =>
   `${tag ? `, tag ${tag}` : ""}${status ? `, ${status}` : ""}`;
 
 function describePort(control) {
-  const { instance, port, shapeDetail } = control.dataset;
+  const { instance, port, shapeDetail, edge } = control.dataset;
+  const edgeDetail = edge === (control.classList.contains("out") ? "right" : "left") ? "" : `, ${edge} edge`;
   const detail = equipmentDescription(control.closest(".block")?.dataset ?? {});
-  if (presentation === "full" && !detail) control.title = port + shapeDetail;
+  if (presentation === "full" && !detail) control.title = port + shapeDetail + edgeDetail;
   else control.removeAttribute("title");
-  control.setAttribute("aria-label", `${instance} ${control.classList.contains("out") ? "output" : "input"} ${port}${shapeDetail}${detail}`);
+  control.setAttribute("aria-label", `${instance} ${control.classList.contains("out") ? "output" : "input"} ${port}${shapeDetail}${edgeDetail}${detail}`);
 }
 
 function setPortShape(control, side, id, definitionId, name) {
@@ -2188,7 +2212,7 @@ function drawPortShape(control, shape) {
   }
 }
 
-function portButton(side, id, definitionId, name, preview) {
+function portButton(side, id, definitionId, name, edge, preview) {
   const pointer = endpoint(id, name);
   const control = button(undefined, (event) => {
     if (event.detail && completedWireTarget === control) return;
@@ -2197,6 +2221,7 @@ function portButton(side, id, definitionId, name, preview) {
   control.className = `port ${side}`;
   control.dataset.instance = id;
   control.dataset.port = name;
+  control.dataset.edge = edge;
   if (run) {
     control.setAttribute("aria-disabled", "true");
     control.setAttribute("aria-description", "Read-only port. Press Shift+F10 for signal actions.");
@@ -2251,7 +2276,7 @@ function closePortActions(restoreFocus = false) {
 }
 
 function placePortActions(control) {
-  const box = control.getBoundingClientRect();
+  const box = portRevealTarget(control).getBoundingClientRect();
   const below = Math.max(0, innerHeight - box.bottom - 12);
   const above = Math.max(0, box.top - 12);
   portActions.style.maxHeight = "none";
@@ -2283,6 +2308,18 @@ function openPortActions(control, target, drivenOnly = false) {
     : immediate ? `Driver is ${localPortLabel(immediate.source)}.` : "");
   disconnectInput.hidden = !canEdit() || !immediate;
   insertBlock.hidden = disconnectInput.hidden;
+  portSideControls.hidden = !canEdit();
+  if (!portSideControls.hidden) {
+    const defaultEdge = defaultPortEdge(target.side);
+    portSideChoice.replaceChildren(...portEdges.map((edge) => {
+      const option = element("option", edge === defaultEdge ? `Default (${edge})`
+        : edge[0].toUpperCase() + edge.slice(1));
+      option.value = edge;
+      return option;
+    }));
+    portSideChoice.value = control.dataset.edge;
+    portSideApply.disabled = true;
+  }
   pinAction.disabled = input;
   status.textContent = input ? "Finding the driver…" : "";
   placePortActions(control);
@@ -2300,7 +2337,10 @@ function openPortActions(control, target, drivenOnly = false) {
     status.textContent = pinAction.disabled
       ? (immediate ? "This inlet has no originating output." : "This input has no driver.") : "";
     placePortActions(control);
-    if (!pinAction.disabled && document.activeElement === portActions) pinAction.focus({ preventScroll: true });
+    if (document.activeElement === portActions) {
+      const focus = !pinAction.disabled ? pinAction : !portSideControls.hidden ? portSideChoice : null;
+      focus?.focus({ preventScroll: true });
+    }
   }
   checkDriver();
 }
@@ -2311,6 +2351,36 @@ document.addEventListener("pointerdown", (event) => {
 }, true);
 portActions.addEventListener("focusout", (event) => {
   if (!portActions.contains(event.relatedTarget)) closePortActions();
+});
+
+portSideChoice.addEventListener("change", () => {
+  portSideApply.disabled = !portAction || portSideChoice.value === portAction.control.dataset.edge;
+});
+portSideApply.addEventListener("keydown", (event) => {
+  if (repeatsActivation(event)) event.preventDefault();
+});
+portSideApply.addEventListener("click", () => {
+  const action = portAction;
+  if (!action || !draftControlsAvailable() || !action.control.isConnected || action.revision !== draftRevision) return;
+  const { target } = action;
+  const resolved = resolveTarget(draft, target);
+  const edge = portSideChoice.value;
+  if (!resolved || !samePath(scope, resolved.scope) || !portEdges.includes(edge)
+      || edge === portEdge(resolved.instance, target.side, target.port)) return;
+  const before = beforeDraftEdit();
+  closePortActions();
+  placement = null;
+  placementPress = null;
+  pendingWire = null;
+  wireDrag = null;
+  scopePress = null;
+  setPortEdge(resolved.instance, resolved.definition, target.side, target.port, edge);
+  recordDraftEdit(before, "move port to another side", { modelChanged: false });
+  render();
+  const control = focusControl(target);
+  message(`Moved ${localPortLabel(targetEndpoint(target))} to the ${edge} edge.`);
+  control.focus({ preventScroll: true });
+  portRevealTarget(control).scrollIntoView({ block: "nearest", inline: "nearest" });
 });
 
 disconnectInput.addEventListener("keydown", (event) => {
@@ -2943,14 +3013,33 @@ function blockElement(id, instance, position, preview) {
     header.append(checkbox);
   }
   const ports = element("div", undefined, "ports");
-  const inputs = element("div");
-  const outputs = element("div");
-  for (const input of portNames(definition, "inputs")) inputs.append(portButton("in", id, instance.definition, input, preview));
-  for (const output of portNames(definition, "outputs")) outputs.append(portButton("out", id, instance.definition, output, preview));
-  ports.append(inputs, outputs);
+  const edges = new Map(portEdges.map((edge) => [edge, element("div", undefined,
+    edge === "top" || edge === "bottom" ? `edge-ports ${edge}-ports` : undefined)]));
+  for (const side of ["inputs", "outputs"]) {
+    portNames(definition, side).forEach((name, order) => {
+      const edge = portEdge(instance, side, name);
+      const control = portButton(side === "inputs" ? "in" : "out", id, instance.definition, name, edge, preview);
+      control.dataset.order = order;
+      edges.get(edge).append(control);
+    });
+  }
+  ports.append(edges.get("left"), edges.get("right"));
+  const top = edges.get("top");
+  const bottom = edges.get("bottom");
+  const across = Math.max(top.childElementCount, bottom.childElementCount);
+  if (across) {
+    block.classList.add("vertical-ports");
+    block.style.minWidth = `${across * (compact ? 23 : 39) + 12}px`;
+  }
+  if (edges.get("left").childElementCount) block.dataset.leftPorts = "";
+  if (top.childElementCount) {
+    block.dataset.topPorts = "";
+    block.append(top);
+  }
   block.append(header);
   if (!compact) block.append(blockType(definition, instance.definition));
   block.append(ports);
+  if (bottom.childElementCount) block.append(bottom);
   if (preview) showBlockAppearance(block, id, instance, definition, equipmentSymbol(definition) ? "Unknown" : "");
   else {
     showBlockAppearance(block, id, instance, definition);
@@ -2969,7 +3058,8 @@ function layoutGeometry(blocks) {
     for (const port of block.querySelectorAll(".port")) {
       const dot = port.firstElementChild.getBoundingClientRect();
       const table = port.classList.contains("out") ? outputs : inputs;
-      table.set(port.dataset.port, { order: table.size, y: snap((dot.top + dot.height / 2 - rect.top) / scale.y) });
+      table.set(port.dataset.port, { order: Number(port.dataset.order), edge: port.dataset.edge,
+        y: snap((dot.top + dot.height / 2 - rect.top) / scale.y) });
     }
     return [block.dataset.instance, {
       width: snap(rect.width / scale.x), height: snap(rect.height / scale.y),
@@ -2984,13 +3074,20 @@ function positionCards(blocks, layout) {
 
 function sizeSurface() {
   const layout = positions(currentGraph().graph);
-  let width = viewport.clientWidth / diagramZoom;
-  let height = viewport.clientHeight / diagramZoom;
+  let width = 0;
+  let height = 0;
+  let nearLeft = false;
+  let nearTop = false;
   for (const block of byId("blocks").children) {
     const { x, y } = layout.get(block.dataset.instance);
     width = Math.max(width, x + block.offsetWidth + 36);
     height = Math.max(height, y + block.offsetHeight + 36);
+    nearLeft ||= x < 20 && Object.hasOwn(block.dataset, "leftPorts");
+    nearTop ||= y < 20 && Object.hasOwn(block.dataset, "topPorts");
   }
+  if (!blockDrag?.moved) routeInset = { left: nearLeft ? 24 : 0, top: nearTop ? 24 : 0 };
+  width = Math.max(width, viewport.clientWidth / diagramZoom - routeInset.left);
+  height = Math.max(height, viewport.clientHeight / diagramZoom - routeInset.top);
   if (insertion?.suggested) {
     const { suggested, size } = insertion;
     width = Math.max(width, suggested.x + size.width + 36);
@@ -2998,15 +3095,16 @@ function sizeSurface() {
   }
   surface.style.width = `${width}px`;
   surface.style.height = `${height}px`;
-  const scaledWidth = width * diagramZoom;
-  const scaledHeight = height * diagramZoom;
+  const scaledWidth = (width + routeInset.left) * diagramZoom;
+  const scaledHeight = (height + routeInset.top) * diagramZoom;
   sizeExtent(scaledWidth, scaledHeight);
   return { width: scaledWidth, height: scaledHeight };
 }
 
 function sizeExtent(width, height) {
-  surface.style.left = `${viewPadding?.left ?? 0}px`;
-  surface.style.top = `${viewPadding?.top ?? 0}px`;
+  const { left, top } = diagramPadding();
+  surface.style.left = `${left}px`;
+  surface.style.top = `${top}px`;
   diagramExtent.style.width = `${width + (viewPadding?.left ?? 0) + (viewPadding?.right ?? 0)}px`;
   diagramExtent.style.height = `${height + (viewPadding?.top ?? 0) + (viewPadding?.bottom ?? 0)}px`;
 }
@@ -3115,8 +3213,10 @@ function drawWires() {
       const port = portElements.get(key);
       if (!port) return null;
       const dot = port.firstElementChild.getBoundingClientRect();
-      anchors.set(key, { x: x(output ? dot.right : dot.left),
-        y: y(dot.top + dot.height / 2), card: cardRects.get(port.dataset.instance) });
+      const edge = port.dataset.edge;
+      const vertical = edge === "top" || edge === "bottom";
+      anchors.set(key, { x: x(vertical ? dot.left + dot.width / 2 : output ? dot.right : dot.left),
+        y: y(dot.top + dot.height / 2), edge, card: cardRects.get(port.dataset.instance) });
     }
     return anchors.get(key);
   }
@@ -3136,7 +3236,9 @@ function drawWires() {
   const reserved = moving ? [...wireViews].filter(([key]) => !moving.has(key))
     .map(([, view]) => view) : [];
   const nets = routeNets(connections, [...cardRects.values()],
-    origin.width / scale.x, origin.height / scale.y, { preview: Boolean(moving), reserved });
+    origin.width / scale.x, origin.height / scale.y, {
+      preview: Boolean(moving), reserved, left: -routeInset.left, top: -routeInset.top,
+    });
   const output = [];
   if (!moving) {
     wirePorts = new Map();
@@ -3147,12 +3249,10 @@ function drawWires() {
     const path = wireData(net.segments);
     if (path) group.append(svg("path", { class: "wire", d: path }));
     const ports = [portElements.get(`out:${net.source}`)];
-    for (const { destination, tip, lead } of net.targets) {
-      ports.push(portElements.get(`in:${destination}`));
-      const base = tip.x - Math.max(1, lead);
-      const half = net.vector ? 4 : 3.25;
-      group.append(svg("polygon", { class: "wire-arrow", "data-destination": destination,
-        points: `${tip.x},${tip.y} ${base},${tip.y - half} ${base},${tip.y + half}` }));
+    for (const target of net.targets) {
+      ports.push(portElements.get(`in:${target.destination}`));
+      group.append(svg("polygon", { class: "wire-arrow", "data-destination": target.destination,
+        points: arrowPoints(target, net.vector).map(({ x, y }) => `${x},${y}`).join(" ") }));
     }
     for (const joint of net.junctions) {
       group.append(svg("circle", { class: "wire-junction", cx: joint.x, cy: joint.y, r: net.vector ? 3.5 : 3 }));
@@ -3187,7 +3287,7 @@ function updateTools() {
   const help = inserting ? "Choose the suggested position or click a free spot. Hold Space and drag to pan."
     : repeat ? "Click blank space or press Enter on the canvas to place. Hold Space and drag to pan."
     : run ? "Select a block to inspect live values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal."
-      : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal.";
+      : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 for Pin signal and Port side.";
   if (instructions.textContent !== help) instructions.textContent = help;
   updateHistoryControls();
   updateCanvasControls();

@@ -34,6 +34,8 @@ Choose **Auto layout** above the diagram to arrange the current draft from left 
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Connecting to an already driven input replaces its previous driver. Wires use right-angle turns and an arrow into each input. A dot marks where a signal branches. A small gap at a crossing identifies separate signals. Hover over any connected port or focus it with Tab to highlight that signal's output and all of its inputs. Tracing also works during a run.
 
+Right-click a port or focus it and press Shift+F10 to open **Port actions**. In a draft, choose a **Port side** and select **Apply side**. Inputs default to the left and outputs to the right. Choose **Default** to restore that edge. Each placed terminal has its own choice, which Full and Compact share. Moving a port keeps its wire, signal direction, pin, and retained Scope. One Undo reverses the move.
+
 To remove one branch, activate its driven input with no output selected. The port actions show its immediate driver. Choose **Disconnect input**. The signal's other receivers keep their wires. Activating a Scope input for branch editing leaves its plot closed.
 
 When an edit changes a shared subsystem, the confirmation shows the exact input and any inlet it will detach. Filter the affected occurrences or choose **Show more** to inspect them. **Apply to all occurrences** updates the shared definition. A detached inlet keeps its other targets and outer wires. The inlet remains in the interface when its final target is removed.
@@ -98,7 +100,7 @@ Focus the canvas, then hold Space and drag from an empty area with the mouse to 
 
 The controls work in both draft and run views. Pan, zoom, fit and focus leave saved positions, Undo and Redo, and Scope samples intact.
 
-Choose **Compact** beside the diagram title to work with smaller block symbols. Use **Names** to show or hide short instance names. Names also hide below 75% diagram zoom. Hover over a symbol or terminal, or focus it with Tab, to read its full name. Inputs stay on the left, and outputs stay on the right. Squares mark vector ports and circles mark scalar ports.
+Choose **Compact** beside the diagram title to work with smaller block symbols. Use **Names** to show or hide short instance names. Names also hide below 75% diagram zoom. Hover over a symbol or terminal, or focus it with Tab, to read its full name. Squares mark vector ports and circles mark scalar ports. Filled marks identify outputs.
 
 Full and Compact have separate positions. **Auto layout** and block movement apply to the current presentation. Switching presentation leaves Undo, Redo, the active run, and its Scope available. New blocks get positions in the other presentation when you first show it.
 
@@ -157,7 +159,7 @@ A version-1 model file can include a top-level `layout` member alongside its exe
 
 The keys in `root` are exact root instance IDs. In `subsystems`, each outer key is a definition ID and its inner keys are local instance IDs. All instances of that definition share its internal positions. Each point uses two finite JSON numbers from 0 through 1,000,000 in CSS pixels from the corresponding diagram surface origin. Compact positions use the same maps under optional `layout.compact`. The editor opens files in Full and restores Compact positions when you select Compact. An editor save keeps existing positions, including saved layouts for subsystem definitions you have yet to open. Missing or unusable points use the editor's automatic arrangement.
 
-The editor rebuilds wire routes from the connections, block positions, rendered ports, and viewport. At the same viewing geometry, the routes reopen in the same shape. Changes in viewport size or port placement can change the bends while wires follow their named endpoints.
+The editor rebuilds wire routes from the connections, block positions, rendered ports, and viewport. At the same viewing geometry, the routes reopen in the same shape. Changes in viewport size or port placement can change the bends while wires follow their named endpoints. A placement records its nondefault sides in `appearance.port_sides`, using separate `inputs` and `outputs` maps keyed by exact port name. The editor ignores unknown sides and missing port names. Copying or grouping a block preserves its side choices.
 
 Python preserves layout metadata through [model file edits](python-client.md#author-a-model). The [HTTP API](http-api.md#create-a-run) can return it with the uploaded model. The typed Rust `Document` reads and writes the executable fields, which also drive [native export](standalone-export.md).
 
@@ -212,7 +214,7 @@ One Undo reverses the change. Making a placement independent invalidates the ret
 
 Select a subsystem in the draft and choose **Edit ports**. Name the exposed inputs and outputs and select their internal terminals. An input can feed zero or more internal inputs, and an output has one internal source. Edit related names and targets together, then choose **Review changes** to see the affected occurrences and any unplaced parent definitions. **Apply to all occurrences** makes the change in one Undo step. To edit a single station, make its subsystem placement independent first.
 
-Renaming a port updates its wires, any enclosing binding that uses it, and the subsystem's equipment state source. An enclosing alias keeps its own name. Disconnect the callers before removing a port they still use. If only the equipment state source uses an output, the review warns that removing it will clear the binding and the symbol will show **Unknown**.
+Renaming a port updates its wires, any enclosing binding that uses it, its side on each placement, and the subsystem's equipment state source. A removed port's side is cleared, so a later port with that name starts on its default edge. An enclosing alias keeps its own name. Disconnect the callers before removing a port they still use. If only the equipment state source uses an output, the review warns that removing it will clear the binding and the symbol will show **Unknown**.
 
 Keep connected scalar and fixed-width vector ports the same shape. A flexible inlet can bind to a scalar input if every caller, including unplaced ones, supplies a scalar and the enclosing bindings remain compatible. For example, a Scope-only inlet can switch to a different Scope input while accepting both scalar and vector callers. To bind it to a scalar gain input, first change any vector callers.
 

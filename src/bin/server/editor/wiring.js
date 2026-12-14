@@ -79,13 +79,17 @@ function firstTrack(segments, at) {
 }
 
 function meetsArrow(segment, arrows, source) {
-  const firstY = (segment.vertical ? segment.lo : segment.at) - 5;
-  const lastY = (segment.vertical ? segment.hi : segment.at) + 5;
-  for (let i = firstTrack(arrows, firstY); i < arrows.length && arrows[i].at <= lastY; i += 1) {
-    const arrow = arrows[i];
-    if (arrow.source === source) continue;
-    if (segment.vertical ? arrow.lo <= segment.at && segment.at <= arrow.hi
-      : overlap(segment.lo, segment.hi, arrow.lo, arrow.hi) > 0) return true;
+  for (const vertical of [false, true]) {
+    const parallel = vertical === segment.vertical;
+    const min = (parallel ? segment.at : segment.lo) - 5;
+    const max = (parallel ? segment.at : segment.hi) + 5;
+    const tracks = arrows[Number(vertical)];
+    for (let i = firstTrack(tracks, min); i < tracks.length && tracks[i].at <= max; i += 1) {
+      const arrow = tracks[i];
+      if (arrow.source === source) continue;
+      if (parallel ? overlap(segment.lo, segment.hi, arrow.lo, arrow.hi) > 0
+        : arrow.lo <= segment.at && segment.at <= arrow.hi) return true;
+    }
   }
   return false;
 }
@@ -118,23 +122,50 @@ function crowding(segment, tracks) {
   return cost;
 }
 
-function terminal(port, output, cards, width) {
-  const direction = output ? 1 : -1;
-  const x = output ? port.card.right : port.card.left;
-  let room = output ? width - x : x;
+const normals = new Map([
+  ["left", { x: -1, y: 0 }], ["right", { x: 1, y: 0 }],
+  ["top", { x: 0, y: -1 }], ["bottom", { x: 0, y: 1 }],
+]);
+
+function terminal(port, output, cards, bounds) {
+  const edge = port.edge ?? (output ? "right" : "left");
+  const normal = normals.get(edge);
+  const vertical = normal.x === 0;
+  const axis = vertical ? "y" : "x";
+  const near = vertical ? "top" : "left";
+  const far = vertical ? "bottom" : "right";
+  const across = vertical ? "x" : "y";
+  const direction = normal[axis];
+  const tip = { x: port.x, y: port.y, [axis]: port.card[edge] };
+  let room = (bounds[direction > 0 ? far : near] - tip[axis]) * direction;
   for (const card of cards) {
-    if (card === port.card || port.y <= card.top || port.y >= card.bottom) continue;
-    const next = output ? card.left : card.right;
-    const gap = (next - x) * direction;
+    if (card === port.card || tip[across] <= card[vertical ? "left" : "top"]
+        || tip[across] >= card[vertical ? "right" : "bottom"]) continue;
+    const gap = (card[direction > 0 ? near : far] - tip[axis]) * direction;
     if (gap > 0) room = Math.min(room, gap);
   }
   const lead = Math.min(6, Math.max(0, room / 2));
-  return { tip: { x, y: port.y }, approach: { x: x + direction * lead, y: port.y }, lead };
+  return { tip, approach: offset(tip, normal, lead), normal, lead };
 }
 
-function directRoute(from, to, cards, blocksArrow) {
-  if (from.y !== to.y || from.card.right >= to.card.left) return false;
-  const segment = line({ x: from.card.right, y: from.y }, { x: to.card.left, y: to.y });
+function offset(point, normal, length) {
+  return { x: point.x + normal.x * length, y: point.y + normal.y * length };
+}
+
+export function arrowPoints({ tip, normal, lead }, vector = false) {
+  const base = offset(tip, normal, Math.max(1, lead));
+  const side = normal.x ? { x: 0, y: 1 } : { x: 1, y: 0 };
+  const half = vector ? 4 : 3.25;
+  return [tip, offset(base, side, -half), offset(base, side, half)];
+}
+
+function directRoute(from, to, source, target, cards, blocksArrow) {
+  const dx = target.tip.x - source.tip.x;
+  const dy = target.tip.y - source.tip.y;
+  const { x, y } = source.normal;
+  if (target.normal.x !== -x || target.normal.y !== -y
+      || (x ? dy !== 0 || dx * x <= 0 : dx !== 0 || dy * y <= 0)) return false;
+  const segment = line(source.tip, target.tip);
   return !blocksArrow(segment)
     && !cards.some((card) => card !== from.card && card !== to.card && inside(segment, card));
 }
@@ -154,15 +185,16 @@ function nearestOn(segment, from) {
   return point(segment, clamp(segment.vertical ? from.y : from.x, segment.lo, segment.hi));
 }
 
-function tracks(start, target, tree, bodies, width, height) {
-  const xs = new Set([gutter, width - gutter, start.x, target.x]);
-  const ys = new Set([gutter, height - gutter, start.y, target.y]);
+function tracks(start, target, tree, bodies, bounds) {
+  const { left, right, top, bottom } = bounds;
+  const xs = new Set([left + gutter, right - gutter, start.x, target.x]);
+  const ys = new Set([top + gutter, bottom - gutter, start.y, target.y]);
   for (const card of bodies) {
     for (const padding of [4, 12, 20]) {
-      xs.add(clamp(card.left - padding, gutter, width - gutter));
-      xs.add(clamp(card.right + padding, gutter, width - gutter));
-      ys.add(clamp(card.top - padding, gutter, height - gutter));
-      ys.add(clamp(card.bottom + padding, gutter, height - gutter));
+      xs.add(clamp(card.left - padding, left + gutter, right - gutter));
+      xs.add(clamp(card.right + padding, left + gutter, right - gutter));
+      ys.add(clamp(card.top - padding, top + gutter, bottom - gutter));
+      ys.add(clamp(card.bottom + padding, top + gutter, bottom - gutter));
     }
   }
   for (const segment of tree) {
@@ -209,8 +241,8 @@ class Queue {
 
 // Search neighboring geometry tracks, charging bends in addition to length.
 // Coordinates stay sparse even when a saved canvas spans a million pixels.
-function search(start, target, tree, blocksLead, bodies, others, width, height, budget, keepClear) {
-  const [xs, ys] = tracks(start, target, tree, bodies, width, height);
+function search(start, target, tree, blocksLead, bodies, others, bounds, budget, keepClear, axisStart) {
+  const [xs, ys] = tracks(start, target, tree, bodies, bounds);
   const columns = xs.length;
   const rows = ys.length;
   const count = columns * rows;
@@ -233,7 +265,7 @@ function search(start, target, tree, blocksLead, bodies, others, width, height, 
     }
   }
   const queue = new Queue();
-  const startState = (ys.indexOf(start.y) * columns + xs.indexOf(start.x)) * 2;
+  const startState = (ys.indexOf(start.y) * columns + xs.indexOf(start.x)) * 2 + axisStart;
   cost[startState] = 0;
   queue.add({ state: startState, cost: 0, score: 0 });
   let steps = Math.min(budget.remaining, maxSearchSteps);
@@ -262,8 +294,8 @@ function search(start, target, tree, blocksLead, bodies, others, width, height, 
       let edgeCost = edges[edge];
       if (edgeCost < 0) {
         const segment = line(here, next);
-        const scopeCrossing = keepClear.length > 0 && segment.vertical && keepClear.some((track) =>
-          track.lo < segment.at && segment.at < track.hi && segment.lo <= track.at && track.at < segment.hi);
+        const scopeCrossing = keepClear.some((track) => track.vertical !== segment.vertical
+          && track.lo < segment.at && segment.at < track.hi && segment.lo <= track.at && track.at < segment.hi);
         edgeCost = bodies.some((card) => inside(segment, card, 2)) || blocksLead(segment)
           ? Infinity : segment.hi - segment.lo + crowding(segment, occupiedTracks)
             + (scopeCrossing ? scopeCrossingCost : 0);
@@ -286,7 +318,7 @@ function search(start, target, tree, blocksLead, bodies, others, width, height, 
   return null;
 }
 
-function fallback(start, target, tree, blocksLead, cards, width, height) {
+function fallback(start, target, tree, blocksLead, cards, { left, right, top, bottom }) {
   let goal = target;
   for (const segment of tree) {
     const nearest = nearestOn(segment, start);
@@ -303,13 +335,16 @@ function fallback(start, target, tree, blocksLead, cards, width, height) {
       best = { segments, blocked, length };
     }
   };
-  for (const y of [start.y, goal.y, gutter, height - gutter]) {
+  const outerX = [left + gutter, right - gutter];
+  const outerY = [top + gutter, bottom - gutter];
+  for (const y of [start.y, goal.y, ...outerY]) {
     consider([start, { x: start.x, y }, { x: goal.x, y }, goal]);
   }
   // If a terminal column is blocked, try the outside tracks before crossing a body.
   if (best.blocked) {
-    for (const x of [gutter, width - gutter]) {
-      for (const y of [gutter, height - gutter]) {
+    for (const x of outerX) {
+      consider([start, { x, y: start.y }, { x, y: goal.y }, goal]);
+      for (const y of outerY) {
         consider([start, { x, y: start.y }, { x, y }, { x: goal.x, y }, goal]);
         consider([start, { x: start.x, y }, { x, y }, { x, y: goal.y }, goal]);
       }
@@ -318,16 +353,16 @@ function fallback(start, target, tree, blocksLead, cards, width, height) {
   return best.segments;
 }
 
-function route(start, target, tree, blocksLead, cards, occupied, width, height, budget, keepClear = []) {
+function route(start, target, tree, blocksLead, cards, occupied, bounds, budget, normal, keepClear = []) {
   if (budget.remaining > 0 && tree.length < 96) {
     const bodies = nearby(cards, start, target);
-    const points = search(start, target, tree, blocksLead, bodies, occupied(), width, height, budget, keepClear);
+    const points = search(start, target, tree, blocksLead, bodies, occupied(), bounds, budget, keepClear, Number(normal.y !== 0));
     if (points) {
       const segments = lines(points);
       if (!segments.some((segment) => cards.some((card) => inside(segment, card)))) return segments;
     }
   }
-  return fallback(start, target, tree, blocksLead, cards, width, height);
+  return fallback(start, target, tree, blocksLead, cards, bounds);
 }
 
 function annotate(nets) {
@@ -392,28 +427,37 @@ export function wireSegments(segment, showGaps = true) {
 
 // Connections carry exact endpoint keys, card geometry and Scope tap intent.
 // Reserve aligned forward edges first, then build the other trunks and attach taps.
-export function routeNets(connections, cards, width, height, { preview = false, reserved = [] } = {}) {
+export function routeNets(connections, cards, width, height, {
+  preview = false, reserved = [], left = 0, top = 0,
+} = {}) {
+  const bounds = { left, right: width, top, bottom: height };
   const groups = new Map();
   for (const { source, destination, from, to, tap, vector } of connections) {
     if (!groups.has(source)) groups.set(source, { source, from, vector, targets: [], segments: [], tree: [], junctions: [] });
     const connected = groups.get(source);
     connected.targets.push({
-      destination, to, tap, ...terminal(to, false, cards, width),
+      destination, to, tap, ...terminal(to, false, cards, bounds),
     });
   }
   const nets = [...groups.values()];
   // Reserve every input arrow before routing. Turns and collinear returns must
   // leave room for a different signal to enter each destination independently.
-  const arrows = [...nets, ...reserved].flatMap((net) => net.targets.map(({ tip, lead }) => ({
-    source: net.source, at: tip.y, lo: tip.x - Math.max(1, lead) - 4, hi: tip.x,
-  }))).sort((a, b) => a.at - b.at);
+  const arrows = [[], []];
+  for (const net of [...nets, ...reserved]) {
+    for (const { tip, lead, normal } of net.targets) {
+      const segment = line(tip, offset(tip, normal, Math.max(1, lead) + 4));
+      arrows[Number(segment.vertical)].push({ ...segment, source: net.source });
+    }
+  }
+  for (const tracks of arrows) tracks.sort((a, b) => a.at - b.at);
   const blocksArrow = (net, segment) => meetsArrow(segment, arrows, net.source);
   const blocksLead = (net) => (segment) => blocksArrow(net, segment)
     || net.approaches.some((lead) => blocksApproach(segment, lead));
   for (const net of nets) {
-    net.terminal = terminal(net.from, true, cards, width);
+    net.terminal = terminal(net.from, true, cards, bounds);
     for (const target of net.targets) {
-      target.direct = directRoute(net.from, target.to, cards, (segment) => blocksArrow(net, segment));
+      target.direct = directRoute(net.from, target.to, net.terminal, target, cards,
+        (segment) => blocksArrow(net, segment));
     }
     net.targets.sort((a, b) => Number(a.tap) - Number(b.tap) || Number(b.direct) - Number(a.direct)
       || distance(net.from, a.to) - distance(net.from, b.to) || compare(a.destination, b.destination));
@@ -431,7 +475,7 @@ export function routeNets(connections, cards, width, height, { preview = false, 
     // Reserve this net's future input leads too, so they cannot cut its trunk.
     net.approaches = [source, ...net.targets].flatMap(({ approach, tip }) => lines([tip, approach]));
     const middle = destination.direct ? lines([source.approach, destination.approach])
-      : route(source.approach, destination.approach, [], blocksLead(net), cards, occupied(net), width, height, budget);
+      : route(source.approach, destination.approach, [], blocksLead(net), cards, occupied(net), bounds, budget, source.normal);
     net.tree = merge(middle);
     net.segments = merge([...net.approaches, ...net.tree]);
     if (destination.tap && destination.direct) {
@@ -446,7 +490,7 @@ export function routeNets(connections, cards, width, height, { preview = false, 
       const siblings = destination.tap ? directScopeInputs.get(destination.to.card) : null;
       const keepClear = siblings?.filter(({ source }) => source !== net.source).map(({ segment }) => segment);
       const branch = route(destination.approach, net.terminal.approach, net.tree, blocksLead(net),
-        cards, occupied(net), width, height, budget, keepClear);
+        cards, occupied(net), bounds, budget, destination.normal, keepClear);
       net.tree = merge([...net.tree, ...branch]);
       net.segments = merge([...net.tree, ...net.approaches]);
     }

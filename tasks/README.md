@@ -68,6 +68,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0056 · Export a standalone WebAssembly model](0056-webassembly-export.md)
 - [0057 · Observe a running native host in the browser](0057-observe-native-host.md)
 - [0058 · Pause and single-step an opted-in native host](0058-control-native-host.md)
+- [0059 · Choose a side for each block port](0059-port-sides.md)
 
 ## Writing a task
 
