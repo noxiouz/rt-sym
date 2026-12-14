@@ -8,6 +8,8 @@ from .client import (
     Controller,
     Cursor,
     Observer,
+    ParameterOwner,
+    ParameterReading,
     ProjectVariableBlocker,
     QualifiedName,
     RunFailed,
@@ -17,12 +19,13 @@ from .client import (
     TraceResetError,
 )
 from .library import BlockLibrary, LibraryEntry, StarterCount
-from .model import Diagram, Endpoint, Graph
+from .model import Diagram, Endpoint, Graph, ParameterTarget
 from .transport import ClientError, ProtocolError, ServerError, TransportError
 
 __all__ = [
     "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
     "Controller", "Cursor", "Diagram", "Endpoint", "Graph",
-    "LibraryEntry", "Observer", "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "Sample",
+    "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",
+    "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "Sample",
     "SamplePage", "ServerError", "Snapshot", "StarterCount", "TraceResetError", "TransportError",
 ]

@@ -1,6 +1,6 @@
 //! Model validation and resolution of placement-local project variable references.
 
-use crate::{invalid, Definition, DefinitionKind, Instance, ModelError};
+use crate::{invalid, Definition, Instance, ModelError};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -10,14 +10,6 @@ pub(crate) fn validate_references(
     instance: &Instance,
     definition: &Definition,
 ) -> Result<(), ModelError> {
-    if !instance.parameter_refs.is_empty()
-        && matches!(definition.kind, DefinitionKind::Subsystem { .. })
-    {
-        return Err(invalid(
-            context,
-            "project variables can bind to leaf parameters only",
-        ));
-    }
     for (member, name) in &instance.parameter_refs {
         if !definition.parameters.contains_key(member) {
             return Err(invalid(

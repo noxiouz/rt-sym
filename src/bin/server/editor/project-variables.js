@@ -53,9 +53,14 @@ export function projectVariablesEditor({ dialog, context, modifyDraft, editRun, 
     for (const control of add.elements) control.disabled = locked;
     for (const [name, row] of rows) {
       const value = values[name];
-      if (!Object.is(row.last, value)) row.field.value = numberText(value);
-      row.last = value;
       const blocker = Object.hasOwn(blocked, name) ? blocked[name] : null;
+      const generation = snapshot?.generation;
+      if (!Object.is(row.last, value) || row.generation !== generation || (snapshot && (blocker || snapshot.mode !== "paused"))) {
+        const confirmed = numberText(value);
+        if (row.field.value !== confirmed) row.field.value = confirmed;
+      }
+      row.last = value;
+      row.generation = generation;
       row.field.readOnly = locked || Boolean(blocker);
       row.apply.disabled = row.field.readOnly;
       row.remove.hidden = Boolean(snapshot);

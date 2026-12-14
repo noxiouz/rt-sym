@@ -21,15 +21,17 @@ pub(crate) mod freeze;
 mod parameters;
 mod plan;
 use freeze::{Activity, AllActive, ClockStep, FreezeOverlay};
-use parameters::ProjectVariables;
-pub use parameters::{ProjectVariableBlocker, ProjectVariableBlockerReason};
+use parameters::{ForwardedParameters, ParameterRegistry};
+pub use parameters::{
+    ParameterOwner, ParameterReading, ProjectVariableBlocker, ProjectVariableBlockerReason,
+};
 use plan::{Input, Plan};
 
 #[path = "standalone/export.rs"]
 pub mod standalone;
 
 /// An output port or continuous state on a qualified instance path.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct QualifiedName {
     pub instance: Vec<String>,
     pub member: String,
@@ -77,7 +79,7 @@ pub struct CompiledDiagram {
     initial_state: Vec<f64>,
     parameter_slots: BTreeMap<Vec<String>, ParameterGroup>,
     parameters: Vec<f64>,
-    project_variables: ProjectVariables,
+    parameter_registry: ParameterRegistry,
     history: Vec<Option<Sample>>,
     delay_history: Vec<DelayHistory>,
     delay_limit: Option<(f64, Arc<QualifiedName>)>,
@@ -110,7 +112,6 @@ enum ParameterRule {
 struct Leaf {
     path: Vec<String>,
     block: Option<Executable>,
-    parameter_refs: BTreeMap<String, String>,
     bypass: bool,
     inputs: BTreeMap<String, usize>,
     states: BTreeMap<String, usize>,
@@ -271,6 +272,7 @@ struct LeafInput {
 
 struct Compiler<'a> {
     document: &'a Document,
+    parameter_registry: ParameterRegistry,
     equation_definitions: BTreeMap<String, CompiledEquation>,
     equation_variables: Option<Arc<Values>>,
     leaves: Vec<Leaf>,
@@ -288,6 +290,7 @@ impl CompiledDiagram {
             .map_err(|error| BlockError::new(error.to_string()))?;
         let mut compiler = Compiler {
             document,
+            parameter_registry: ParameterRegistry::new(&document.project_variables),
             equation_definitions: BTreeMap::new(),
             equation_variables: (!document.project_variables.is_empty())
                 .then(|| Arc::new(document.project_variables.clone())),
@@ -649,6 +652,7 @@ struct Expansion<'a> {
     definition: Option<(&'a str, &'a Definition, &'a SubsystemBindings)>,
     disabled: Option<DisabledMode>,
     inherited: bool,
+    forwarded: ForwardedParameters,
 }
 
 impl<'a> Expansion<'a> {
@@ -657,6 +661,7 @@ impl<'a> Expansion<'a> {
         definition: Option<(&'a str, &'a Definition, &'a SubsystemBindings)>,
         disabled: Option<DisabledMode>,
         inherited: bool,
+        forwarded: ForwardedParameters,
     ) -> Self {
         Self {
             graph,
@@ -665,6 +670,7 @@ impl<'a> Expansion<'a> {
             definition,
             disabled,
             inherited,
+            forwarded,
         }
     }
 }
@@ -763,14 +769,13 @@ impl Compiler<'_> {
             .iter()
             .min_by(|a, b| parameters[a.delay].total_cmp(&parameters[b.delay]))
             .map(|capture| (parameters[capture.delay], Arc::clone(&capture.name)));
-        let project_variables =
-            ProjectVariables::compile(&self.document.project_variables, &self.leaves, &groups);
+        self.parameter_registry.bind_slots(&groups);
         Ok(CompiledDiagram {
             plan,
             names: Arc::new(self.names),
             initial_state: self.initial_state,
             parameter_slots: groups,
-            project_variables,
+            parameter_registry: self.parameter_registry,
             parameters,
             history,
             delay_history: Vec::new(),
@@ -780,7 +785,13 @@ impl Compiler<'_> {
     }
 
     fn expand_root(&mut self) -> Result<(), BlockError> {
-        let mut pending = vec![Expansion::new(&self.document.root, None, None, false)];
+        let mut pending = vec![Expansion::new(
+            &self.document.root,
+            None,
+            None,
+            false,
+            BTreeMap::new(),
+        )];
         let mut path = Vec::new();
         let mut ancestry = BTreeSet::new();
 
@@ -789,6 +800,8 @@ impl Compiler<'_> {
                 path.push(id.clone());
                 let definition = &self.document.definitions[&instance.definition];
                 let inherited = frame.inherited || frame.disabled.is_some();
+                let dormant = inherited || instance.disabled.is_some();
+                let upstream = frame.forwarded.remove(id).unwrap_or_default();
                 if let Some(mode) = instance.disabled {
                     self.disabled_paths.push(DisabledPlacement {
                         path: path.clone(),
@@ -802,25 +815,27 @@ impl Compiler<'_> {
                             instance.definition
                         )));
                     }
-                    if !definition.parameters.is_empty() || !definition.initial_state.is_empty() {
+                    if !definition.initial_state.is_empty() {
                         return Err(BlockError::new(format!(
-                            "subsystem instance {path:?} declares unsupported subsystem parameters or continuous state"
+                            "subsystem instance {path:?} declares unsupported subsystem continuous state"
                         )));
                     }
+                    let forwarded = self
+                        .parameter_registry
+                        .forward(&path, instance, definition, bindings, upstream, !dormant);
                     pending.push(Expansion::new(
                         graph,
                         Some((&instance.definition, definition, bindings)),
                         instance.disabled,
                         inherited,
+                        forwarded,
                     ));
                 } else {
                     let leaf = self.leaves.len();
-                    let ports = self.expand_leaf(
-                        instance,
-                        definition,
-                        &path,
-                        inherited || instance.disabled.is_some(),
-                    )?;
+                    let resolved = self
+                        .parameter_registry
+                        .resolve_leaf(&path, instance, upstream, !dormant);
+                    let ports = self.expand_leaf(&resolved, definition, &path, dormant)?;
                     let ports = if let Some(mode) = instance.disabled {
                         self.configure_disabled(mode, &path, ports, (!inherited).then_some(leaf))?
                     } else {
@@ -998,7 +1013,6 @@ impl Compiler<'_> {
         self.leaves.push(Leaf {
             path: path.to_vec(),
             block: (!dormant).then_some(block),
-            parameter_refs: instance.parameter_refs.clone(),
             bypass: false,
             inputs: BTreeMap::new(),
             states,

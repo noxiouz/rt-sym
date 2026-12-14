@@ -479,7 +479,7 @@ fn reject_missing_required_operands_and_malformed_executable_blocks() {
         graph(json!({}), vec![]),
         json!({"inputs": {}, "outputs": {}}),
     );
-    unsupported["parameters"] = json!({"p": 1});
+    unsupported["initial_state"] = json!({"x": 1});
     let document = load(
         json!({"outer": unsupported}),
         graph(json!({"outer": instance("outer")}), vec![]),

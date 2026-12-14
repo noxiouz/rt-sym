@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "project_variables": {"gain/β[1]": 11},
+  "required_features": ["project_variables", "subsystem_parameters"],
+  "definitions": {
+    "Three": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": 3}, "initial_state": {}},
+    "Minus": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": -2}, "initial_state": {}},
+    "K": {"kind": "built_in", "operation": "gain", "inputs": ["u"], "outputs": ["y"], "parameters": {"gain": 17}, "initial_state": {}},
+    "K2": {"kind": "built_in", "operation": "gain", "inputs": ["u"], "outputs": ["y"], "parameters": {"gain": -19}, "initial_state": {}},
+    "Pair": {"kind": "subsystem", "graph": {"instances": {"scale / β[1]": {"definition": "K", "parameters": {}, "initial_state": {}}, "__proto__": {"definition": "K2", "parameters": {}, "initial_state": {}}}, "connections": []}, "inputs": ["u"], "outputs": ["West", "East"], "parameters": {"gain/β[1]": 2}, "initial_state": {}, "bindings": {"inputs": {"u": [{"instance": "scale / β[1]", "port": "u"}, {"instance": "__proto__", "port": "u"}]}, "outputs": {"West": {"instance": "scale / β[1]", "port": "y"}, "East": {"instance": "__proto__", "port": "y"}}, "parameters": {"gain/β[1]": [{"instance": "scale / β[1]", "member": "gain"}, {"instance": "__proto__", "member": "gain"}]}}},
+    "Inside": {"kind": "subsystem", "graph": {"instances": {"pair": {"definition": "Pair", "parameters": {}, "initial_state": {}}}, "connections": []}, "inputs": ["u"], "outputs": ["West", "East"], "parameters": {"constructor": 3}, "initial_state": {}, "bindings": {"inputs": {"u": [{"instance": "pair", "port": "u"}]}, "outputs": {"West": {"instance": "pair", "port": "West"}, "East": {"instance": "pair", "port": "East"}}, "parameters": {"constructor": [{"instance": "pair", "member": "gain/β[1]"}]}}},
+    "Outer": {"kind": "subsystem", "graph": {"instances": {"inner . #1": {"definition": "Inside", "parameters": {}, "initial_state": {}}}, "connections": []}, "inputs": ["u"], "outputs": ["West", "East"], "parameters": {"P / exposed Ω[2]": 4}, "initial_state": {}, "bindings": {"inputs": {"u": [{"instance": "inner . #1", "port": "u"}]}, "outputs": {"West": {"instance": "inner . #1", "port": "West"}, "East": {"instance": "inner . #1", "port": "East"}}, "parameters": {"P / exposed Ω[2]": [{"instance": "inner . #1", "member": "constructor"}]}}},
+    "View": {"kind": "built_in", "operation": "scope", "inputs": ["aWest", "aEast", "bWest", "bEast", "cWest", "cEast"], "outputs": [], "parameters": {}, "initial_state": {}}
+  },
+  "root": {
+    "instances": {
+      "a": {"definition": "Three", "parameters": {}, "initial_state": {}},
+      "b": {"definition": "Minus", "parameters": {}, "initial_state": {}},
+      "arm": {"definition": "Outer", "parameters": {"P / exposed Ω[2]": 5}, "initial_state": {}},
+      "arm / scale / β[1]": {"definition": "Outer", "parameters": {}, "initial_state": {}, "parameter_refs": {"P / exposed Ω[2]": "gain/β[1]"}},
+      "fallback": {"definition": "Outer", "parameters": {}, "initial_state": {}},
+      "scope": {"definition": "View", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "a", "port": "y"}, "destination": {"instance": "arm", "port": "u"}},
+      {"source": {"instance": "b", "port": "y"}, "destination": {"instance": "arm / scale / β[1]", "port": "u"}},
+      {"source": {"instance": "a", "port": "y"}, "destination": {"instance": "fallback", "port": "u"}},
+      {"source": {"instance": "arm", "port": "West"}, "destination": {"instance": "scope", "port": "aWest"}},
+      {"source": {"instance": "arm", "port": "East"}, "destination": {"instance": "scope", "port": "aEast"}},
+      {"source": {"instance": "arm / scale / β[1]", "port": "West"}, "destination": {"instance": "scope", "port": "bWest"}},
+      {"source": {"instance": "arm / scale / β[1]", "port": "East"}, "destination": {"instance": "scope", "port": "bEast"}},
+      {"source": {"instance": "fallback", "port": "West"}, "destination": {"instance": "scope", "port": "cWest"}},
+      {"source": {"instance": "fallback", "port": "East"}, "destination": {"instance": "scope", "port": "cEast"}}
+    ]
+  }
+}

@@ -1727,3 +1727,68 @@ class TestProjectVariables(unittest.TestCase):
                     self.assertEqual(run.advance(2).project_variables[self.name], 5)
                     self.assertEqual(run.model().project_variables[self.name], 2)
                     self.assertEqual(run.restart().project_variables[self.name], 5)
+
+
+class TestSubsystemParameters(unittest.TestCase):
+    def test_author_and_detach_named_child_targets_atomically(self):
+        diagram = Diagram()
+        diagram.add_starter("gain", "gain", parameters={"gain": -19})
+        child = Graph()
+        child.add_instance("west", "gain", parameters={"gain": 11})
+        child.add_instance("__proto__", "gain")
+        diagram.add_subsystem("axes", child, inputs={}, outputs={}, parameters={"κ": 2},
+                              parameter_bindings={"κ": [("__proto__", "gain")]})
+        before = diagram.to_dict()
+        self.assertEqual(before["required_features"], ["subsystem_parameters"])
+        with self.assertRaisesRegex(ValueError, "existing literal"):
+            diagram.bind_subsystem_parameter("axes", "κ", "west", "gain")
+        self.assertEqual(diagram.to_dict(), before)
+        diagram.bind_subsystem_parameter("axes", "κ", "west", "gain", replace_existing=True)
+        graph = diagram.subsystem_graph("axes")
+        with self.assertRaisesRegex(ValueError, "enclosing subsystem"):
+            graph.set_parameter("west", "gain", 5)
+        with self.assertRaisesRegex(ValueError, "child targets"):
+            diagram.remove_subsystem_parameter("axes", "κ")
+        diagram.detach_subsystem_parameter("axes", "κ", "__proto__", "gain")
+        diagram.detach_subsystem_parameter("axes", "κ", "west", "gain")
+        self.assertEqual(diagram.to_dict()["definitions"]["axes"]["graph"]["instances"]["west"]["parameters"], {})
+        diagram.root.add_instance("sample", "axes", parameters={"κ": 3})
+        with self.assertRaisesRegex(ValueError, "is used"):
+            diagram.remove_subsystem_parameter("axes", "κ")
+        diagram.root.clear_parameter("sample", "κ")
+        diagram.remove_subsystem_parameter("axes", "κ")
+        self.assertEqual(diagram.to_dict()["version"], 1)
+
+    def test_authorize_forwarded_paused_edits_and_import_bound_dependencies(self):
+        path = ROOT / "tests" / "fixtures" / "subsystem_parameters.json"
+        model = Diagram.load(path)
+        owner = "P / exposed Ω[2]"
+        forwarded = ("arm", "inner . #1", "pair", "scale / β[1]")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("euler", "rk4"):
+                run = client.create_run(model, 0.25, solver=solver)
+                before = run.snapshot()
+                bound = before.parameter(forwarded, "gain")
+                self.assertEqual((bound.owner.instance, bound.owner.member), (("arm",), owner))
+                self.assertEqual(bound.value, 5)
+                with self.assertRaisesRegex(ServerError, "generation is required"):
+                    run.edit_parameter("arm", owner, 6)
+                updated = run.edit_parameter("arm", owner, 6, generation=before.generation)
+                self.assertEqual(updated.signal("arm", "West"), 18)
+                self.assertEqual(updated.parameter(forwarded, "gain").value, 6)
+                self.assertEqual(run.observer().snapshot().parameter("arm", owner).value, 6)
+                self.assertEqual(run.advance(1).parameter("arm", owner).value, 6)
+                self.assertEqual(run.restart().parameter("arm", owner).value, 6)
+
+        scoped = model.subsystem_graph("Outer")
+        # Copy an owning graph into a new saved wrapper and explicitly bind a project variable to its forwarded child.
+        model.add_subsystem("Library copy", scoped, inputs={"u":[("inner . #1","u")]},
+                            outputs={"West":("inner . #1","West")})
+        model.bind_parameter("inner . #1", "constructor", "gain/β[1]", subsystem="Library copy")
+        destination = Diagram()
+        with self.assertRaisesRegex(ValueError, "no project variable"):
+            destination.import_definition(model, "Library copy")
+        destination.set_project_variable("gain/β[1]", 11)
+        self.assertIn("Library copy", destination.import_definition(model, "Library copy"))
+        self.assertEqual(destination.to_dict()["required_features"], ["project_variables", "subsystem_parameters"])

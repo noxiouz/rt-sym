@@ -146,12 +146,12 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `POST /start` | Controller | HTTP 202 with an observation at scheduling time, a `batch_id`, and a `run_scope`. Body `{"steps": 3000}` starts or resumes a batch of 1 to 10,000 steps. |
 | `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
-| `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller","proportional"],"member":"gain","value":3}`. The run must be paused. |
+| `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller"],"member":"gain","value":3,"generation":0}`. The run must be paused. `generation` is required for exposed subsystem parameters and optional for ordinary leaf parameters. |
 | `POST /project-variable` | Controller | HTTP 200 with the updated observation. Send `{"name":"gain/β[1]","value":5,"generation":0}` while paused. |
 | `POST /freeze` | Controller | HTTP 200 with the acknowledged observation. The body is `{"instance":["controller","integral"],"frozen":true,"generation":0}`. Use `false` to unfreeze. The command works during a batch or while paused. |
 | `POST /restart` | Controller | HTTP 200 with the new generation at time zero, using the current runtime parameters and configured initial state. A successful restart cancels any active budget, clears freezes, and leaves the run paused. The request has no body. |
 
-Each path segment inside `instance` is one exact instance identifier. A name such as `"axis.left"` stays in one segment. Parameter edits target a leaf instance.
+Each path segment inside `instance` is one exact instance identifier. A name such as `"axis.left"` stays in one segment. A parameter edit targets the placed block or subsystem that owns the member.
 
 The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including time zero, `remaining_steps`, `frozen_paths` (exact instance path arrays for direct holds), `disabled_paths` (entries with exact `path` arrays and `mode`), `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its solver and the frozen paths at completion. Disabled paths are fixed for the run and list explicitly disabled placements. A descendant inherits inactivity from its outermost disabled path.
 
@@ -174,11 +174,19 @@ curl -fsS "$base/v1/runs/$run_id/snapshot" \
 
 ### Project variables
 
-Set `project_variables` on the model to declare exact nonempty names and finite numeric values. Set a leaf instance's optional `parameter_refs` entries to map its declared parameter names to variable names. A parameter uses one instance-level source. A reference requires a declared variable and prohibits a literal override of the same parameter. Empty maps are omitted on save. Any variable use requires version 2, with the sorted `required_features` list containing `project_variables`. A file using disabled placements as well lists `["block_disable", "project_variables"]`.
+Set `project_variables` on the model to declare exact nonempty names and finite numeric values. Set an instance's optional `parameter_refs` entries to map its declared parameter names to variable names. A parameter uses one instance-level source. A reference requires a declared variable and prohibits a literal override of the same parameter. Empty maps are omitted on save. Any variable use requires version 2, with the sorted `required_features` list containing `project_variables`. A file using disabled placements as well lists `["block_disable", "project_variables"]`.
 
 The controller writes an exact `name`, finite `value`, and the current `generation` to `POST /project-variable`. Running or stale-generation requests return HTTP 409. Unknown names, a recipient held by freeze, an active compile-fixed recipient, invalid effective parameters, and numerical evaluation failures return HTTP 422. A dormant recipient inside a frozen ancestor still counts as held. The update uses all the proposed values together. Failed requests leave current values, accepted samples and histories intact. A member with a reference cannot be written through `POST /parameter`. Runtime edits survive Restart. `GET /model` continues to return the uploaded configuration.
 
 Observations include `project_variables` with confirmed values and `project_variable_blockers` keyed by variable name. A blocker has a `kind` of `frozen` or `compile_fixed`, an exact `instance` path and a `member`. A frozen blocker also includes the `frozen_by` path. Completed batch receipts retain these fields at their captured boundary. The observer credential can read them.
+
+### Exposed subsystem parameters
+
+A subsystem definition's `parameters` map declares its finite defaults. `bindings.parameters` maps those names to direct-child target lists such as `[{"instance":"proportional","member":"gain"}]`. Targets may be exposed parameters on child subsystems. Each child target must name a declared member and have a single explicit source. A parent binding replaces the child's default and cannot coexist with an instance literal or project variable reference for that member. Removing the binding restores the child declaration's default. Any saved subsystem with these declarations or bindings requires `subsystem_parameters` in the sorted version 2 feature list.
+
+Use `POST /parameter` to edit a paused owner by exact instance path and member. A missing generation on an exposed write returns HTTP 422. A stale generation or running mode returns HTTP 409. Bound recipients, disabled owners, frozen recipients or ancestors, active compile-fixed recipients, and invalid effective values return HTTP 422. A frozen ancestor can block the edit through a dormant recipient. Rejected edits preserve the previous live values and history. Confirmed edits survive Restart, and `GET /model` continues to return the uploaded configuration.
+
+Observations and completed batch receipts include a `parameters` array for exposed and bound fields. Each entry has `instance`, `member`, `value`, `exposed`, `active` and an `owner`. A project owner is `{"kind":"project_variable","name":"gain"}`. A subsystem owner is `{"kind":"subsystem_parameter","instance":["controller"],"member":"gain"}`. A blocked owner carries the same optional `blocker` shape as a project variable. Snapshots give current confirmed values. A completed receipt retains its original parameter readings.
 
 ### Disabled placements in the model
 

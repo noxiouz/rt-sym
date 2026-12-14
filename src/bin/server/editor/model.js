@@ -35,7 +35,16 @@ function requiredFeatures(document) {
   }
   let references = false;
   let disabled = false;
-  for (const [, graph] of savedGraphs(document)) {
+  let subsystemParameters = false;
+  for (const [id, graph] of savedGraphs(document)) {
+    if (id !== null) {
+      const definition = document.definitions[id];
+      if (Object.keys(definition.parameters ?? {}).some(name => !exactString(name))) {
+        throw new Error(`Invalid Unicode parameter name in subsystem ${identifierLabel(id)}.`);
+      }
+      const bindings = parameterBindings(definition);
+      subsystemParameters ||= Object.keys(definition.parameters ?? {}).length > 0 || Object.keys(bindings).length > 0;
+    }
     if (Array.isArray(graph)) throw new Error("Graphs require named instances and connections fields.");
     for (const [id, instance] of Object.entries(graph?.instances ?? {})) {
       if (Array.isArray(instance) && instance.length > 3) {
@@ -57,7 +66,8 @@ function requiredFeatures(document) {
     }
   }
   return [...(disabled ? ["block_disable"] : []),
-    ...(references || Object.keys(variables).length ? ["project_variables"] : [])];
+    ...(references || Object.keys(variables).length ? ["project_variables"] : []),
+    ...(subsystemParameters ? ["subsystem_parameters"] : [])];
 }
 
 function checkModelHeader(document) {
@@ -94,8 +104,8 @@ export function effectiveParameters(instance, variables) {
 
 function checkParameterReferences(instance, definition, variables, location) {
   for (const [member, name] of Object.entries(instance.parameter_refs ?? {})) {
-    if (definition.kind === "subsystem" || !owns(definition.parameters, member)) {
-      throw new Error(`${location} requires a declared leaf parameter for ${identifierLabel(member)}.`);
+    if (!owns(definition.parameters, member)) {
+      throw new Error(`${location} requires a declared parameter for ${identifierLabel(member)}.`);
     }
     if (owns(instance.parameters, member)) {
       throw new Error(`${location} has both a literal override and reference for ${identifierLabel(member)}.`);
@@ -422,20 +432,16 @@ export function sampledSignalData(parameters) {
 }
 
 export function checkSampledSignalEdit(document, id, previous, next) {
-  const graphs = [["Root diagram", document.root]];
-  for (const [key, definition] of entries(document.definitions)) {
-    if (definition.kind === "subsystem") {
-      graphs.push([`Subsystem ${identifierLabel(key)}`, definition.graph]);
-    }
-  }
-  for (const [graphLabel, graph] of graphs) {
+  for (const [owner, graph] of savedGraphs(document)) {
+    const graphLabel = owner === null ? "Root diagram" : `Subsystem ${identifierLabel(owner)}`;
+    const enclosing = owner === null ? null : document.definitions[owner];
     for (const [name, instance] of entries(graph.instances)) {
       if (instance.definition !== id) continue;
       const overrides = effectiveParameters(instance, document.project_variables ?? {});
-      if (!Object.keys(overrides).length) continue;
       const where = `${graphLabel}, instance ${identifierLabel(name)}.`;
+      const bound = Object.values(enclosing?.bindings.parameters ?? {}).flat().filter(target => target.instance === name);
       try {
-        for (const key of Object.keys(overrides)) {
+        for (const key of [...Object.keys(overrides), ...bound.map(target => target.member)]) {
           if (!owns(next, key)) throw new Error(`This edit would remove its override of ${key}.`);
           const point = /^[tv](\d+)$/.exec(key);
           if (point && previous[`t${point[1]}`] !== next[`t${point[1]}`]) {
@@ -445,6 +451,7 @@ export function checkSampledSignalEdit(document, id, previous, next) {
       } catch (error) {
         throw new Error(`${where} ${error.message}`);
       }
+      if (!Object.keys(overrides).length) continue;
       try {
         sampledSignalData({ ...next, ...overrides });
       } catch (error) {
@@ -770,7 +777,10 @@ export function wouldRecurse(definitions, candidate, enclosingId) {
   return false;
 }
 
-export function copyBlocks(definitions, graph, layout, selected) {
+export function copyBlocks(definitions, graph, layout, selected, enclosing) {
+  if (Object.values(enclosing?.bindings.parameters ?? {}).some(targets => targets.some(target => selected.has(target.instance)))) {
+    throw new Error("This selection has an incoming subsystem parameter binding. Copy the owning subsystem or detach the binding first.");
+  }
   const blocks = [];
   let left = Infinity;
   let top = Infinity;
@@ -870,6 +880,8 @@ export function group(document, graph, enclosing, selected, definitionId) {
   const inner = emptyGraph();
   const inputs = {};
   const outputs = {};
+  const parameters = {};
+  const parameterTargets = {};
   const observed = new Set();
   const shapes = portShapes(document.definitions);
   const incoming = new Map();
@@ -932,13 +944,23 @@ export function group(document, graph, enclosing, selected, definitionId) {
     for (const [name, source] of entries(enclosing.bindings.outputs)) {
       if (internal(source)) setEntry(enclosing.bindings.outputs, name, exposeOutput(source));
     }
+    for (const [name, targets] of entries(enclosing.bindings.parameters ?? {})) {
+      const hidden = targets.filter(internal);
+      if (!hidden.length) continue;
+      const unaffected = targets.filter(target => !internal(target));
+      unaffected.splice(targets.findIndex(internal), 0, { instance: wrapper, member: name });
+      setEntry(enclosing.bindings.parameters, name, unaffected);
+      setEntry(parameters, name, enclosing.parameters[name]);
+      setEntry(parameterTargets, name, hidden);
+    }
   }
 
   for (const id of selected) delete graph.instances[id];
   graph.connections = remaining;
   setEntry(document.definitions, definitionId, {
     kind: "subsystem", inputs: Object.keys(inputs), outputs: Object.keys(outputs),
-    parameters: {}, initial_state: {}, graph: inner, bindings: { inputs, outputs },
+    parameters, initial_state: {}, graph: inner,
+    bindings: { inputs, outputs, ...(Object.keys(parameterTargets).length ? { parameters: parameterTargets } : {}) },
   });
   setEntry(graph.instances, wrapper, { definition: definitionId, parameters: {}, initial_state: {} });
   return wrapper;
@@ -1091,6 +1113,8 @@ function checkDocument(document, builtins, normalize = true) {
       throw new Error(`Invalid output bindings in ${label}.`);
     }
     for (const source of Object.values(bindings.outputs)) check(source, "outputs");
+    validateParameterBindings(id, definition, document.definitions);
+    if (bindings.parameters && !Object.keys(bindings.parameters).length) delete bindings.parameters;
   }
   return document;
 }
@@ -1584,4 +1608,170 @@ export function commitSubsystemPorts(document, plan) {
   definition.bindings = edited.bindings;
   if (owns(edited, "appearance")) definition.appearance = edited.appearance;
   else delete definition.appearance;
+}
+
+const targetKey = ({ instance, member }) => JSON.stringify([instance, member]);
+const parameterTargetLabel = ({ instance, member }) => `${identifierLabel(instance)} / ${identifierLabel(member)}`;
+const exactString = value => typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value);
+
+function parameterBindings(definition) {
+  if (Array.isArray(definition.bindings)) throw new Error("Subsystem parameter bindings require named fields.");
+  if (!owns(definition.bindings ?? {}, "parameters")) return {};
+  const bindings = definition.bindings.parameters;
+  if (!object(bindings)) throw new Error("Subsystem parameter bindings must be an object.");
+  for (const [name, targets] of Object.entries(bindings)) {
+    if (!exactString(name) || !Array.isArray(targets) || targets.some(target =>
+        !object(target) || Object.keys(target).length !== 2 || !owns(target, "instance") || !owns(target, "member")
+        || !exactString(target.instance) || !exactString(target.member))) {
+      throw new Error(`Invalid child target list for subsystem parameter ${identifierLabel(name)}.`);
+    }
+  }
+  return bindings;
+}
+
+function validateParameterBindings(id, definition, definitions) {
+  const seen = new Set();
+  for (const [name, targets] of Object.entries(parameterBindings(definition))) {
+    if (!owns(definition.parameters, name)) throw new Error(`Subsystem ${identifierLabel(id)} has undeclared exposed parameter ${identifierLabel(name)}.`);
+    for (const target of targets) {
+      const placed = owns(definition.graph.instances, target.instance) && definition.graph.instances[target.instance];
+      const child = placed && owns(definitions, placed.definition) && definitions[placed.definition];
+      const label = parameterTargetLabel(target);
+      if (!child || !owns(child.parameters, target.member)) throw new Error(`Undeclared parameter target ${label} in ${identifierLabel(id)}.`);
+      const key = targetKey(target);
+      if (seen.has(key)) throw new Error(`Parameter target ${label} already has a parent binding in ${identifierLabel(id)}.`);
+      if (owns(placed.parameters, target.member) || parameterOwner(placed, target.member) !== undefined) {
+        throw new Error(`Parameter target ${label} already has a literal override or project variable reference.`);
+      }
+      seen.add(key);
+    }
+  }
+}
+
+export function enclosingParameter(definition, instance, member) {
+  for (const [name, targets] of Object.entries(definition?.bindings.parameters ?? {})) {
+    if (targets.some(target => target.instance === instance && target.member === member)) return name;
+  }
+  return undefined;
+}
+
+export function draftParameterReading(document, path, member) {
+  const placements = [];
+  let graph = document.root;
+  for (const instance of path) {
+    if (!graph || !owns(graph.instances, instance)) return null;
+    const placed = graph.instances[instance];
+    const definition = document.definitions[placed.definition];
+    placements.push({ instance, placed, definition });
+    graph = definition.graph;
+  }
+  for (let index = placements.length - 1; index >= 0; index -= 1) {
+    const { instance, placed, definition } = placements[index];
+    const variable = parameterOwner(placed, member);
+    if (variable !== undefined) return { value: document.project_variables[variable], owner: { kind: "project_variable", name: variable } };
+    const enclosing = index > 0 ? enclosingParameter(placements[index - 1].definition, instance, member) : undefined;
+    if (enclosing !== undefined) {
+      member = enclosing;
+      continue;
+    }
+    const value = owns(placed.parameters, member) ? placed.parameters[member] : definition.parameters[member];
+    const owner = definition.kind === "subsystem" ? { kind: "subsystem_parameter", instance: path.slice(0, index + 1), member } : null;
+    return { value, owner };
+  }
+  return null;
+}
+
+function subsystemParameterUse(document, id, name) {
+  for (const [owner, graph] of savedGraphs(document)) {
+    const enclosing = owner === null ? null : document.definitions[owner];
+    for (const [instance, placed] of Object.entries(graph.instances)) {
+      if (placed.definition !== id) continue;
+      if (owns(placed.parameters, name) || parameterOwner(placed, name) !== undefined ||
+          enclosingParameter(enclosing, instance, name) !== undefined) {
+        return `${identifierLabel(instance)} in ${owner === null ? "the root diagram" : identifierLabel(owner)}`;
+      }
+    }
+  }
+  return "";
+}
+
+export function removeParameterTargets(definition, selected) {
+  if (!definition?.bindings.parameters) return;
+  for (const [name, targets] of Object.entries(definition.bindings.parameters)) {
+    const remaining = targets.filter(target => !selected.has(target.instance));
+    if (remaining.length === targets.length) continue;
+    if (remaining.length) setEntry(definition.bindings.parameters, name, remaining);
+    else delete definition.bindings.parameters[name];
+  }
+  if (!Object.keys(definition.bindings.parameters).length) delete definition.bindings.parameters;
+}
+
+export function subsystemParameterRows(definition) {
+  return entries(definition.parameters).map(([name, value]) => ({
+    name, value, targets: structuredClone(owns(definition.bindings.parameters ?? {}, name) ? definition.bindings.parameters[name] : []),
+  }));
+}
+
+export function prepareSubsystemParameters(document, id, rows) {
+  const definition = document.definitions[id];
+  const previous = definition.bindings.parameters ?? {};
+  const parameters = {};
+  const bindings = {};
+  const targetsSeen = new Set();
+  const replacements = [];
+  const detached = [];
+  for (const { name, value, targets } of rows) {
+    if (!exactString(name) || !Number.isFinite(value)) throw new Error("Enter a valid parameter name and finite default.");
+    if (owns(parameters, name)) throw new Error(`Parameter ${identifierLabel(name)} is listed more than once.`);
+    setEntry(parameters, name, value);
+    if (!targets.length) continue;
+    const local = [];
+    for (const { instance, member, replace } of targets) {
+      const placed = owns(definition.graph.instances, instance) && definition.graph.instances[instance];
+      const child = placed && document.definitions[placed.definition];
+      const target = { instance, member };
+      const label = parameterTargetLabel(target);
+      if (!child || !owns(child.parameters, member)) throw new Error(`Undeclared parameter target ${label}.`);
+      const key = targetKey(target);
+      if (targetsSeen.has(key)) throw new Error(`Parameter target ${label} already has a parent binding.`);
+      targetsSeen.add(key);
+      if (owns(placed.parameters, member) || parameterOwner(placed, member) !== undefined) {
+        if (!replace) throw new Error(`Confirm replacement of the source on ${label} before binding it.`);
+        replacements.push({...target, literal: placed.parameters[member], variable: parameterOwner(placed, member)});
+      }
+      local.push(target);
+    }
+    setEntry(bindings, name, local);
+  }
+  for (const name of Object.keys(definition.parameters)) {
+    if (owns(parameters, name)) continue;
+    if (owns(previous, name) && previous[name].length) {
+      throw new Error(`Detach the child targets of ${identifierLabel(name)} before removing it.`);
+    }
+    const used = subsystemParameterUse(document, id, name);
+    if (used) throw new Error(`Parameter ${identifierLabel(name)} is still used by ${used}.`);
+  }
+  for (const target of Object.values(previous).flat()) {
+    if (!targetsSeen.has(targetKey(target))) {
+      const placed = definition.graph.instances[target.instance];
+      detached.push({...target, value: document.definitions[placed.definition].parameters[target.member]});
+    }
+  }
+  return { parameters, bindings, replacements, detached, changed:
+    !equalJson(definition.parameters, parameters) ||
+    !equalJson(Object.fromEntries(Object.entries(previous).filter(([, targets]) => targets.length)), bindings) || replacements.length > 0 };
+}
+
+export function commitSubsystemParameters(definition, plan) {
+  for (const { instance, member } of plan.replacements) {
+    const placed = definition.graph.instances[instance];
+    delete placed.parameters[member];
+    if (placed.parameter_refs) {
+      delete placed.parameter_refs[member];
+      if (!Object.keys(placed.parameter_refs).length) delete placed.parameter_refs;
+    }
+  }
+  definition.parameters = plan.parameters;
+  if (Object.keys(plan.bindings).length) definition.bindings.parameters = plan.bindings;
+  else delete definition.bindings.parameters;
 }

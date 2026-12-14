@@ -10,6 +10,7 @@ pub mod run;
 mod sampled_signal;
 mod sine;
 pub mod solver;
+mod subsystem_parameters;
 mod transfer;
 
 use serde::de::{self, value::MapAccessDeserializer, MapAccess, SeqAccess, Visitor};
@@ -21,6 +22,8 @@ pub const FORMAT_VERSION: u32 = 1;
 const FEATURE_FORMAT_VERSION: u32 = 2;
 const BLOCK_DISABLE_FEATURE: &str = "block_disable";
 const PROJECT_VARIABLES_FEATURE: &str = "project_variables";
+const SUBSYSTEM_PARAMETERS_FEATURE: &str = "subsystem_parameters";
+pub use subsystem_parameters::ParameterTarget;
 
 /// A model document with checked JSON conversion through [Self::from_json] and [Self::to_json].
 ///
@@ -150,11 +153,13 @@ pub enum DefinitionKind {
     },
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct SubsystemBindings {
     /// An exposed input may drive multiple internal inputs.
     pub inputs: BTreeMap<String, Vec<Endpoint>>,
     pub outputs: BTreeMap<String, Endpoint>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: BTreeMap<String, Vec<ParameterTarget>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -384,6 +389,9 @@ impl Document {
         [
             (disabled, BLOCK_DISABLE_FEATURE),
             (variables, PROJECT_VARIABLES_FEATURE),
+            (self.definitions.values().any(|definition| matches!(&definition.kind,
+                DefinitionKind::Subsystem { bindings, .. } if !definition.parameters.is_empty() || !bindings.parameters.is_empty())),
+                SUBSYSTEM_PARAMETERS_FEATURE),
         ]
         .into_iter()
         .filter_map(|(present, feature)| present.then_some(feature))
@@ -450,6 +458,13 @@ impl Document {
         let mut drivers = BTreeSet::new();
         if let Some((definition, bindings)) = subsystem {
             self.validate_bindings(context, graph, definition, bindings, &mut drivers)?;
+            subsystem_parameters::validate_bindings(
+                context,
+                graph,
+                definition,
+                bindings,
+                &self.definitions,
+            )?;
         }
         for (index, connection) in graph.connections.iter().enumerate() {
             let location = format!(

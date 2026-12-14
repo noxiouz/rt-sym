@@ -226,6 +226,16 @@ Select a subsystem in the draft and choose **Edit ports**. Name the exposed inpu
 
 Renaming a port updates its wires, any enclosing binding that uses it, its side on each placement, and the subsystem's equipment state source. A removed port's side is cleared, so a later port with that name starts on its default edge. An enclosing alias keeps its own name. Disconnect the callers before removing a port they still use. If only the equipment state source uses an output, the review warns that removing it will clear the binding and the symbol will show **Unknown**.
 
+### Expose subsystem parameters
+
+Select a subsystem and choose **Edit subsystem parameters** beside **Edit ports**. Choose **Add parameter** to declare a name and a finite default. Choose a child and one of its declared parameters, then choose **Bind child**. A child subsystem can forward the value to its own children. To replace a literal override or project variable binding, tick the checkbox that names the existing source before binding the child.
+
+Choose **Review changes** to inspect the affected occurrences, then **Apply to all occurrences**. **Detach** shows the child default that will take effect after confirmation. Remove existing targets, overrides and references before deleting a declaration. Each confirmed shared edit takes one Undo step and clears retained Scope while preserving the pinned signal.
+
+Use **Instance parameters** to give each placement a different override. A blank field uses the shared default. **Project variable bindings** can bind either an ordinary block parameter or an exposed subsystem parameter. Bound fields show their source and effective value. Grouping forwards enclosing bindings through the new wrapper. To copy a child with an incoming parameter binding, copy the owning subsystem or detach the binding first. **Make independent** copies the interface and its internal bindings along with the graph.
+
+During a paused run, select the owning placement and change its **Runtime parameters**. Forwarded fields are read-only and show the owning placement or project variable. The owner field names any frozen recipient or active compile-fixed member preventing the edit. A successful edit updates live values together and preserves accepted samples. Restart uses the confirmed runtime values. **Return to draft** restores the saved settings.
+
 Keep connected scalar and fixed-width vector ports the same shape. A flexible inlet can bind to a scalar input if every caller, including unplaced ones, supplies a scalar and the enclosing bindings remain compatible. For example, a Scope-only inlet can switch to a different Scope input while accepting both scalar and vector callers. To bind it to a scalar gain input, first change any vector callers.
 
 Cancel, Escape, and invalid or unchanged forms preserve Undo, Redo, the retained Scope, and the signal pin. Applying a change invalidates the retained Scope and clears the pin. Use **Create run** to check executable behavior, including instantaneous loops.

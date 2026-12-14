@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemPorts, copyBlocks, documentLibrarySection,
-  draftDisabledMembership, effectiveParameters, emptyDocument, emptyGraph, endpoint,
+  applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemParameters, commitSubsystemPorts, copyBlocks, documentLibrarySection,
+  draftDisabledMembership, draftParameterReading, effectiveParameters, emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, parameterOwner, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
-  prepareDefinitionImport, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
+  prepareDefinitionImport, prepareSubsystemParameters, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
   rectangleBetween, rectanglesOverlap,
-  restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, setParameterReference, setPortEdge, subsystemPortRows, transferDefinition, updatePlacedPortSides, variableReference, wire,
+  removeParameterTargets, restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, setParameterReference, setPortEdge, subsystemParameterRows, subsystemPortRows, transferDefinition, updatePlacedPortSides, variableReference, wire,
 } from "../src/bin/server/editor/model.js";
 import { materializeStarter } from "../src/bin/server/editor/library.js";
 import catalog from "../python/rt_sym/block_library.json" with { type: "json" };
@@ -2355,4 +2355,59 @@ test("a selected import and clipboard paste check the current variable owners", 
   const plan = paste(destination.project_variables);
   assert.equal(parameterOwner(plan.blocks[0].instance, "gain"), "gain/β[1]");
   assert.deepEqual(graph.instances[id].parameter_refs, { gain:"gain/β[1]" });
+});
+
+test("subsystem parameter editing keeps exact ownership and previews child fallback", () => {
+  const model = readDocument(readFileSync(new URL("./fixtures/subsystem_parameters.json", import.meta.url), "utf8"));
+  const node = "scale / β[1]";
+  const member = "gain/β[1]";
+  const exposure = "P / exposed Ω[2]";
+  const path = ["arm","inner . #1","pair",node];
+  assert.deepEqual(draftParameterReading(model, path, "gain"), { value: 5,
+    owner: { kind:"subsystem_parameter",instance:["arm"],member:exposure } });
+  assert.equal(draftParameterReading(model, ["arm / scale / β[1]",...path.slice(1)],"gain").owner.name, member);
+  const definition = model.definitions.Pair;
+  const original = subsystemParameterRows(definition);
+  assert(!prepareSubsystemParameters(model,"Pair",original).changed);
+  assert.throws(() => prepareSubsystemParameters(model,"Pair",[]), /Detach the child targets/);
+  const rows = structuredClone(original);
+  rows[0].targets = rows[0].targets.filter(target => target.instance !== "__proto__");
+  const detached = prepareSubsystemParameters(model,"Pair",rows);
+  assert.deepEqual(detached.detached, [{instance:"__proto__",member:"gain",value:-19}]);
+  commitSubsystemParameters(definition,detached);
+  assert.deepEqual(draftParameterReading(model,[...path.slice(0,-1),"__proto__"],"gain"), {value:-19,owner:null});
+
+  definition.graph.instances["__proto__"].parameters.gain=4;
+  const attach = subsystemParameterRows(definition);
+  attach[0].targets.push({instance:"__proto__",member:"gain"});
+  assert.throws(() => prepareSubsystemParameters(model,"Pair",attach), /Confirm replacement/);
+  attach[0].targets[1].replace = true;
+  commitSubsystemParameters(definition,prepareSubsystemParameters(model,"Pair",attach));
+  assert.deepEqual(definition.graph.instances["__proto__"].parameters, {});
+  assert.equal(draftParameterReading(model,[...path.slice(0,-1),"__proto__"],"gain").value,5);
+});
+
+test("group forwards parent parameters, copy refuses external owners, and delete unbinds only removed targets", () => {
+  const model = readDocument(readFileSync(new URL("./fixtures/subsystem_parameters.json", import.meta.url), "utf8"));
+  const definition = model.definitions.Pair;
+  const member = "gain/β[1]";
+  const node = "scale / β[1]";
+  const selected = new Set([node]);
+  const graph = definition.graph;
+  const layout = new Map([[node,{x:10,y:10}]]);
+  assert.throws(() => copyBlocks(model.definitions,graph,layout,selected,definition), /owning subsystem/);
+  const newName = group(model,graph,definition,selected,"__proto__");
+  assert.equal(newName,"__proto___2");
+  const created = model.definitions["__proto__"];
+  assert.equal(created.parameters[member],2);
+  assert.deepEqual(created.bindings.parameters[member], [{instance:node,member:"gain"}]);
+  assert.deepEqual(definition.bindings.parameters[member], [
+    {instance:newName,member}, {instance:"__proto__",member:"gain"},
+  ]);
+  assert.doesNotThrow(() => readDocument(JSON.stringify(modelWithFeatures(model))));
+  removeParameterTargets(definition,new Set([newName]));
+  assert.deepEqual(definition.bindings.parameters[member],[{instance:"__proto__",member:"gain"}]);
+
+  const copied = copyBlocks(model.definitions, model.root, new Map([["arm",{x:10,y:10}]]),new Set(["arm"]));
+  assert.equal(copied.blocks[0].instance.parameters["P / exposed Ω[2]"],5);
 });

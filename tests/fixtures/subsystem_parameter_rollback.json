@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "required_features": ["subsystem_parameters"],
+  "definitions": {
+    "Source": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": 3}, "initial_state": {}},
+    "K": {"kind": "built_in", "operation": "gain", "inputs": ["u"], "outputs": ["y"], "parameters": {"gain": -5}, "initial_state": {}},
+    "Clamp": {"kind": "built_in", "operation": "saturation", "inputs": ["u"], "outputs": ["y"], "parameters": {"lower": -1, "upper": 1}, "initial_state": {}},
+    "Band": {"kind": "built_in", "operation": "dead_zone", "inputs": ["u"], "outputs": ["y"], "parameters": {"lower": -1, "upper": 1}, "initial_state": {}},
+    "Inverse": {"kind": "equation", "source": "y = 1 / u", "inputs": ["u"], "outputs": ["y"], "parameters": {}, "initial_state": {}},
+    "Diff": {"kind": "built_in", "operation": "differentiator", "inputs": ["u"], "outputs": ["y"], "parameters": {}, "initial_state": {}},
+    "Memory": {"kind": "built_in", "operation": "unit_delay", "inputs": ["u"], "outputs": ["y"], "parameters": {"initial": -9}, "initial_state": {}},
+    "Past": {"kind": "built_in", "operation": "transport_delay", "inputs": ["u"], "outputs": ["y"], "parameters": {"initial": -8, "delay": 0.25}, "initial_state": {}},
+    "Watch": {"kind": "built_in", "operation": "scope", "inputs": ["a", "g", "inv", "d", "u", "t"], "outputs": [], "parameters": {}, "initial_state": {}},
+    "Guard": {"kind": "built_in", "operation": "saturation", "inputs": ["u"], "outputs": ["y"], "parameters": {"lower": -18, "upper": 1}, "initial_state": {}},
+    "Layer": {"kind": "subsystem", "graph": {"instances": {"source": {"definition": "Source", "parameters": {}, "initial_state": {}}, "gain": {"definition": "K", "parameters": {}, "initial_state": {}}, "clip": {"definition": "Clamp", "parameters": {}, "initial_state": {}}, "band": {"definition": "Band", "parameters": {}, "initial_state": {}}, "inv": {"definition": "Inverse", "parameters": {}, "initial_state": {}}, "diff": {"definition": "Diff", "parameters": {}, "initial_state": {}}, "u": {"definition": "Memory", "parameters": {}, "initial_state": {}}, "t": {"definition": "Past", "parameters": {}, "initial_state": {}}, "scope": {"definition": "Watch", "parameters": {}, "initial_state": {}}, "guard": {"definition": "Guard", "parameters": {}, "initial_state": {}}}, "connections": [{"source": {"instance": "source", "port": "y"}, "destination": {"instance": "gain", "port": "u"}}, {"source": {"instance": "source", "port": "y"}, "destination": {"instance": "clip", "port": "u"}}, {"source": {"instance": "source", "port": "y"}, "destination": {"instance": "band", "port": "u"}}, {"source": {"instance": "gain", "port": "y"}, "destination": {"instance": "inv", "port": "u"}}, {"source": {"instance": "gain", "port": "y"}, "destination": {"instance": "diff", "port": "u"}}, {"source": {"instance": "gain", "port": "y"}, "destination": {"instance": "u", "port": "u"}}, {"source": {"instance": "gain", "port": "y"}, "destination": {"instance": "t", "port": "u"}}, {"source": {"instance": "clip", "port": "y"}, "destination": {"instance": "scope", "port": "a"}}, {"source": {"instance": "gain", "port": "y"}, "destination": {"instance": "scope", "port": "g"}}, {"source": {"instance": "inv", "port": "y"}, "destination": {"instance": "scope", "port": "inv"}}, {"source": {"instance": "diff", "port": "y"}, "destination": {"instance": "scope", "port": "d"}}, {"source": {"instance": "u", "port": "y"}, "destination": {"instance": "scope", "port": "u"}}, {"source": {"instance": "t", "port": "y"}, "destination": {"instance": "scope", "port": "t"}}, {"source": {"instance": "source", "port": "y"}, "destination": {"instance": "guard", "port": "u"}}]}, "inputs": [], "outputs": ["clip", "band", "gain", "guard", "inv", "diff", "u", "t"], "parameters": {"both bounds": 1}, "initial_state": {}, "bindings": {"inputs": {}, "outputs": {"clip": {"instance": "clip", "port": "y"}, "band": {"instance": "band", "port": "y"}, "gain": {"instance": "gain", "port": "y"}, "guard": {"instance": "guard", "port": "y"}, "inv": {"instance": "inv", "port": "y"}, "diff": {"instance": "diff", "port": "y"}, "u": {"instance": "u", "port": "y"}, "t": {"instance": "t", "port": "y"}}, "parameters": {"both bounds": [{"instance": "gain", "member": "gain"}, {"instance": "clip", "member": "lower"}, {"instance": "clip", "member": "upper"}, {"instance": "band", "member": "lower"}, {"instance": "band", "member": "upper"}, {"instance": "guard", "member": "lower"}]}}}
+  },
+  "root": {
+    "instances": {
+      "shell": {"definition": "Layer", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+
+    ]
+  }
+}

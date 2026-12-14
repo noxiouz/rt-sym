@@ -12,6 +12,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/equation.js", get(equation_script))
         .route("/editor/transfer.js", get(transfer_script))
         .route("/editor/subsystem-ports.js", get(subsystem_ports_script))
+        .route(
+            "/editor/subsystem-parameter-editor.js",
+            get(subsystem_parameter_script),
+        )
         .route("/editor/sampled-signal.js", get(sampled_signal_script))
         .route(
             "/editor/project-variables.js",
@@ -127,6 +131,13 @@ async fn subsystem_ports_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/subsystem-ports.js"),
+    )
+}
+
+async fn subsystem_parameter_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/subsystem-parameter-editor.js"),
     )
 }
 

@@ -4,7 +4,6 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 
 ## Planned work
 
-- [0063 · Expose reusable subsystem parameters](0063-subsystem-parameters.md)
 - [0064 · Build a saved operator panel](0064-operator-panel.md)
 - [0065 · Adjust a running model from the operator panel](0065-operator-controls.md)
 - [0066 · Add optional adaptive integration](0066-adaptive-integration.md)
@@ -80,6 +79,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0060 · Freeze a block during a run](0060-freeze-run-block.md)
 - [0061 · Disable a block without deleting it](0061-disable-block.md)
 - [0062 · Share adjustable project variables](0062-project-variables.md)
+- [0063 · Expose reusable subsystem parameters](0063-subsystem-parameters.md)
 
 ## Writing a task
 

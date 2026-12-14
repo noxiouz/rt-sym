@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "project_variables": {"gain/β[1]": 3},
+  "required_features": ["block_disable", "project_variables", "subsystem_parameters"],
+  "definitions": {
+    "Three": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": 3}, "initial_state": {}},
+    "Minus": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": -2}, "initial_state": {}},
+    "K": {"kind": "built_in", "operation": "gain", "inputs": ["u"], "outputs": ["y"], "parameters": {"gain": 17}, "initial_state": {}},
+    "Shared": {"kind": "subsystem", "graph": {"instances": {"scale / β[1]": {"definition": "K", "parameters": {}, "initial_state": {}}}, "connections": []}, "inputs": ["in"], "outputs": ["out"], "parameters": {"gain/β[1]": 7}, "initial_state": {}, "bindings": {"inputs": {"in": [{"instance": "scale / β[1]", "port": "u"}]}, "outputs": {"out": {"instance": "scale / β[1]", "port": "y"}}, "parameters": {"gain/β[1]": [{"instance": "scale / β[1]", "member": "gain"}]}}},
+    "View": {"kind": "built_in", "operation": "scope", "inputs": ["a", "b", "literal", "proto"], "outputs": [], "parameters": {}, "initial_state": {}},
+    "Lag": {"kind": "built_in", "operation": "unit_delay", "inputs": ["u"], "outputs": ["y"], "parameters": {"initial": -18}, "initial_state": {}},
+    "Silent": {"kind": "built_in", "operation": "constant", "inputs": [], "outputs": ["y"], "parameters": {"value": -1}, "initial_state": {}},
+    "Wrap": {"kind": "subsystem", "graph": {"instances": {"disabled / branch": {"definition": "Dormant", "parameters": {}, "initial_state": {}}, "active": {"definition": "K", "parameters": {}, "initial_state": {}}}, "connections": []}, "inputs": ["in"], "outputs": ["out", "via"], "parameters": {"P / exposed Ω[2]": 6}, "initial_state": {}, "bindings": {"inputs": {"in": [{"instance": "disabled / branch", "port": "in"}, {"instance": "active", "port": "u"}]}, "outputs": {"out": {"instance": "active", "port": "y"}, "via": {"instance": "disabled / branch", "port": "out"}}, "parameters": {"P / exposed Ω[2]": [{"instance": "disabled / branch", "member": "constructor"}, {"instance": "active", "member": "gain"}]}}},
+    "Dormant": {"kind": "subsystem", "graph": {"instances": {"axis / A": {"definition": "Shared", "parameters": {}, "initial_state": {}, "disabled": "bypass"}, "idle fixed": {"definition": "Lag", "parameters": {}, "initial_state": {}, "disabled": "zero"}}, "connections": []}, "inputs": ["in"], "outputs": ["out"], "parameters": {"constructor": 8}, "initial_state": {}, "bindings": {"inputs": {"in": [{"instance": "axis / A", "port": "in"}, {"instance": "idle fixed", "port": "u"}]}, "outputs": {"out": {"instance": "axis / A", "port": "out"}}, "parameters": {"constructor": [{"instance": "axis / A", "member": "gain/β[1]"}, {"instance": "idle fixed", "member": "initial"}]}}}
+  },
+  "root": {
+    "instances": {
+      "a": {"definition": "Three", "parameters": {}, "initial_state": {}},
+      "b": {"definition": "Minus", "parameters": {}, "initial_state": {}},
+      "arm": {"definition": "Wrap", "parameters": {"P / exposed Ω[2]": 2}, "initial_state": {}},
+      "arm / scale / β[1]": {"definition": "Wrap", "parameters": {}, "initial_state": {}, "parameter_refs": {"P / exposed Ω[2]": "gain/β[1]"}},
+      "scope": {"definition": "View", "parameters": {}, "initial_state": {}}
+    },
+    "connections": [
+      {"source": {"instance": "a", "port": "y"}, "destination": {"instance": "arm", "port": "in"}},
+      {"source": {"instance": "b", "port": "y"}, "destination": {"instance": "arm / scale / β[1]", "port": "in"}},
+      {"source": {"instance": "arm", "port": "out"}, "destination": {"instance": "scope", "port": "a"}},
+      {"source": {"instance": "arm / scale / β[1]", "port": "out"}, "destination": {"instance": "scope", "port": "b"}},
+      {"source": {"instance": "arm", "port": "via"}, "destination": {"instance": "scope", "port": "literal"}},
+      {"source": {"instance": "arm / scale / β[1]", "port": "via"}, "destination": {"instance": "scope", "port": "proto"}}
+    ]
+  }
+}

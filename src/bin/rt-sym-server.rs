@@ -7,7 +7,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use rt_sym::blocks::{validate_transfer_function, BlockError, DiagramDiagnostic, Values};
 use rt_sym::diagram::{
-    CompiledDiagram, DisabledPlacement, ProjectVariableBlocker, QualifiedName, SlotNames,
+    CompiledDiagram, DisabledPlacement, ParameterReading, ProjectVariableBlocker, QualifiedName,
+    SlotNames,
 };
 use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
@@ -118,6 +119,7 @@ struct BatchEndpoint {
     frozen_paths: Vec<Vec<String>>,
     project_variables: Values,
     project_variable_blockers: BTreeMap<String, ProjectVariableBlocker>,
+    parameters: Vec<ParameterReading>,
 }
 
 #[derive(Clone, Copy)]
@@ -553,16 +555,24 @@ struct Edit {
     instance: Vec<String>,
     member: String,
     value: f64,
+    #[serde(default, deserialize_with = "optional_generation")]
+    generation: Option<u64>,
+}
+
+fn optional_generation<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(deserializer).map(Some)
 }
 
 async fn edit(
     State(server): State<Server>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    request: Result<Json<Edit>, JsonRejection>,
+    request: Result<Json<JsonObject<Edit>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let run = server.authorized_run(&id, &headers, Role::Controller)?;
-    let Json(edit) = request.map_err(ApiError::json)?;
+    let Json(JsonObject(edit)) = request.map_err(ApiError::json)?;
     let mut execution = run.execution.lock().unwrap();
     if execution.remaining_steps() != 0 {
         return Err(ApiError::conflict("parameter edits require a paused run"));
@@ -571,6 +581,17 @@ async fn edit(
         instance: edit.instance,
         member: edit.member,
     };
+    if let Some(generation) = edit.generation {
+        if generation != execution.run.trace_generation() {
+            return Err(ApiError::conflict(
+                "trace generation changed. Read the current snapshot before editing a parameter",
+            ));
+        }
+    } else if execution.run.is_exposed_parameter(&parameter) {
+        return Err(ApiError::invalid(BlockError::new(format!(
+            "parameter {parameter}: expected generation is required for a subsystem parameter"
+        ))));
+    }
     execution
         .run
         .edit_parameter(&parameter, edit.value)
@@ -856,6 +877,7 @@ struct Observation<'a> {
     disabled_paths: &'a [DisabledPlacement],
     project_variables: &'a Values,
     project_variable_blockers: std::borrow::Cow<'a, BTreeMap<String, ProjectVariableBlocker>>,
+    parameters: std::borrow::Cow<'a, [ParameterReading]>,
     failure: Option<&'a str>,
     state: Vec<NamedValue<'a>>,
     signals: Vec<NamedValue<'a>>,
@@ -877,6 +899,7 @@ impl BatchEndpoint {
             frozen_paths: run.frozen_paths().to_vec(),
             project_variables: run.project_variables().clone(),
             project_variable_blockers: run.project_variable_blockers(),
+            parameters: run.parameter_readings(),
         }
     }
 
@@ -896,6 +919,7 @@ impl BatchEndpoint {
             disabled_paths,
             project_variables: &self.project_variables,
             project_variable_blockers: std::borrow::Cow::Borrowed(&self.project_variable_blockers),
+            parameters: std::borrow::Cow::Borrowed(&self.parameters),
             failure: None,
             state: named_values(&names.states, &self.state),
             signals: named_values(&names.signals, &self.signals),
@@ -942,6 +966,7 @@ impl Execution {
             project_variable_blockers: std::borrow::Cow::Owned(
                 self.run.project_variable_blockers(),
             ),
+            parameters: std::borrow::Cow::Owned(self.run.parameter_readings()),
             failure,
             state: self
                 .run

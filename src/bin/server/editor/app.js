@@ -6,6 +6,7 @@ import {
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, defaultPortEdge, portEdge, portEdges, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel, parameterOwner, variableReference,
+  commitSubsystemParameters, draftParameterReading, enclosingParameter, removeParameterTargets,
   commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, setParameterReference, setPortEdge, updatePlacedPortSides, wouldRecurse,
 } from "./model.js";
 import { materializeStarter } from "./library.js";
@@ -21,6 +22,7 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
   resolveTarget, revalidateView, sharedOccurrences, subsystemForkTarget } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 import { projectVariablesEditor } from "./project-variables.js";
+import { subsystemParameterEditor } from "./subsystem-parameter-editor.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -80,9 +82,11 @@ const equationDialog = byId("equation-dialog");
 const transferDialog = byId("transfer-dialog");
 const sampledDialog = byId("sampled-dialog");
 const projectVariablesDialog = byId("project-variables-dialog");
+const subsystemParameterDialog = byId("subsystem-parameter-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
-  || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open || projectVariablesDialog.open;
+  || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open || projectVariablesDialog.open
+  || subsystemParameterDialog.open;
 
 let draft = emptyDocument();
 let shapeFor = portShapes(draft.definitions);
@@ -192,6 +196,13 @@ const subsystemPorts = subsystemPortEditor({
   protectKeys: protectDialogKeys,
   rememberTap: rememberDialogTap,
 });
+const subsystemParameters = subsystemParameterEditor({
+  isCurrent: currentSubsystemPorts,
+  apply: applySubsystemParameterEdit,
+  updateControls: updateTools,
+  protectKeys: protectDialogKeys,
+  rememberTap: rememberDialogTap,
+});
 
 function definitionEditorKey(definition) {
   if (isSampledSignal(definition)) return "sampled";
@@ -282,6 +293,7 @@ function setDocument({ layout, ...document }, name) {
   if (importDialog.open) closeImport();
   if (forkDialog.open) closeForkDialog(false);
   if (subsystemPortsDialog.open) subsystemPorts.close(false);
+  if (subsystemParameterDialog.open) subsystemParameters.close(false);
   if (projectVariablesDialog.open) projectVariablesDialog.close();
   librarySearch.value = "";
   librarySection.value = "Basic";
@@ -1520,8 +1532,13 @@ byId("auto-layout").addEventListener("click", () => {
 function copySelection() {
   if (!canvasActionsAvailable() || !selected.size) return;
   endRepeatedPlacement();
-  const { graph } = currentGraph();
-  clipboard = copyBlocks(draft.definitions, graph, positions(graph), selected);
+  const { graph, definition } = currentGraph();
+  try {
+    clipboard = copyBlocks(draft.definitions, graph, positions(graph), selected, definition);
+  } catch (error) {
+    message(error.message, true);
+    return;
+  }
   updateCanvasControls();
   const description = selected.size === 1 ? identifierLabel(singleSelection()) : `${selected.size} blocks`;
   message(`Copied ${description}.`);
@@ -1637,6 +1654,7 @@ byId("delete-block").addEventListener("click", () => {
     }
   }
   const before = beforeDraftEdit();
+  removeParameterTargets(definition, selected);
   graph.connections = graph.connections.filter(({ source, destination }) =>
     !selected.has(source.instance) && !selected.has(destination.instance));
   const count = selected.size;
@@ -1663,7 +1681,7 @@ function rememberDialogTap(event) {
   dialogTap = pointerActivation(event);
 }
 
-function openSubsystemPorts(path, event) {
+function openSubsystemEditor(editor, path, event) {
   if (!canvasActionsAvailable() || insertion || singleSelection() !== path.at(-1)
       || !samePath(path.slice(0, -1), scope)) return;
   const target = resolveTarget(draft, { path });
@@ -1672,7 +1690,7 @@ function openSubsystemPorts(path, event) {
   cancelPan();
   closePortActions();
   rememberDialogTap(event);
-  subsystemPorts.open({
+  editor.open({
     document: draft, revision: draftRevision, path, graph: target.graph,
     definition: target.definition, instance: target.instance, id: target.instance.definition, origin: event.currentTarget,
   });
@@ -1697,6 +1715,15 @@ function applySubsystemPortEdit(context, plan) {
   viewport.scrollTo(...scroll);
   window.scrollTo(...pageScroll);
   byId("edit-ports")?.focus({ preventScroll: true });
+}
+
+function applySubsystemParameterEdit(context, plan) {
+  const before = beforeDraftEdit();
+  commitSubsystemParameters(context.definition, plan);
+  recordDraftEdit(before, "edit subsystem parameters", { topologyChanged: false });
+  renderInspector();
+  byId("edit-subsystem-parameters")?.focus({ preventScroll: true });
+  message(`Updated parameters of ${identifierLabel(context.id)}.`);
 }
 
 function showForkAncestor(shared) {
@@ -3483,8 +3510,10 @@ const samePath = (a, b) => a.length === b.length && a.every((part, index) => par
 const sineUnits = new Map([["frequency", "Hz"], ["phase", "rad"]]);
 
 function numberField(parent, path, name, start, placeholder, change, unit) {
-  const caption = unit ? `${name} (${unit})` : name;
-  const label = element("label", caption, "inspect-value");
+  const member = identifierLabel(name);
+  const caption = unit ? `${member} (${unit})` : member;
+  const label = element("label", undefined, "inspect-value");
+  label.append(element("span", caption, "parameter-caption"));
   const field = element("input");
   field.type = "number";
   field.step = "any";
@@ -3494,7 +3523,7 @@ function numberField(parent, path, name, start, placeholder, change, unit) {
   field.setAttribute("aria-label", `${path} ${caption}`);
   field.readOnly = !change;
   if (change) field.addEventListener("change", async () => {
-    const before = textValue(start);
+    const before = field.dataset.parameterConfirmed ?? textValue(start);
     if (field.validity.badInput || (field.value && !Number.isFinite(field.valueAsNumber))) {
       message("Enter a finite number.", true);
       field.value = before;
@@ -3509,14 +3538,14 @@ function numberField(parent, path, name, start, placeholder, change, unit) {
   return field;
 }
 
-function draftFields(title, table, overrides, optional, description, fields = entries(table), units, bindingInstance) {
+function draftFields(title, table, overrides, optional, description, fields = entries(table), units, bindingPath) {
   if (!fields.length) return;
   inspector.append(element("h3", title), element("p", description));
   for (const [name, value] of fields) {
-    const owner = bindingInstance ? parameterOwner(bindingInstance, name) : undefined;
-    if (owner !== undefined) {
-      const bound = numberField(inspector, title, name, draft.project_variables[owner], undefined, undefined, units?.get(name));
-      labelBoundField(bound, owner);
+    const reading = bindingPath ? draftParameterReading(draft, bindingPath, name) : null;
+    if (reading?.owner && !ownedParameter(reading.owner, bindingPath, name)) {
+      const bound = numberField(inspector, title, name, reading.value, undefined, undefined, units?.get(name));
+      labelBoundField(bound, reading.owner);
       continue;
     }
     const current = Object.hasOwn(overrides, name) ? overrides[name] : undefined;
@@ -3553,24 +3582,38 @@ function draftFields(title, table, overrides, optional, description, fields = en
   }
 }
 
+const ownedParameter = (owner, path, member) =>
+  owner.kind === "subsystem_parameter" && owner.member === member && samePath(owner.instance, path);
+
 function labelBoundField(field, owner) {
   field.readOnly = true;
+  const source = owner.kind === "project_variable" ? `project variable ${identifierLabel(owner.name)}`
+    : `subsystem parameter ${namePath(owner.instance)} / ${identifierLabel(owner.member)}`;
+  parameterNote(field, `Bound to ${source}`);
+}
+
+function parameterNote(field, text) {
+  const status = element("small", text, "parameter-owner");
+  status.id = `parameter-note-${inspector.childElementCount}`;
+  field.setAttribute("aria-describedby", status.id);
   const label = field.closest("label");
-  label.append(element("small", `Bound to ${identifierLabel(owner)}`, "parameter-owner"));
+  label.classList.add("inspect-value-with-note");
+  label.append(status);
 }
 
 function variableBindings(path, instance, definition) {
   const variables = draft.project_variables ?? {};
   const refs = Object.entries(instance.parameter_refs ?? {});
-  if (definition.kind === "subsystem" || !Object.keys(definition.parameters).length
-      || !Object.keys(variables).length || (run && !refs.length)) return;
+  const enclosing = currentGraph().definition;
+  const members = Object.keys(definition.parameters).filter(member => enclosingParameter(enclosing, path.at(-1), member) === undefined);
+  if (!members.length || !Object.keys(variables).length || (run && !refs.length)) return;
   const panel = element("details", undefined, "parameter-bindings");
   panel.id = "parameter-bindings";
   panel.append(element("summary", "Project variable bindings"));
   const apply = (member, name) => {
     if (!canvasActionsAvailable() || insertion || singleSelection() !== path.at(-1)
         || !samePath(scope, path.slice(0, -1)) || currentGraph().graph.instances[path.at(-1)] !== instance
-        || !Object.hasOwn(definition.parameters, member) || parameterOwner(instance, member) === name) return;
+        || !members.includes(member) || parameterOwner(instance, member) === name) return;
     const before = beforeDraftEdit();
     setParameterReference(instance, member, name, variables);
     recordDraftEdit(before, name === undefined ? "detach project variable" : "bind project variable", { topologyChanged: false });
@@ -3596,7 +3639,6 @@ function variableBindings(path, instance, definition) {
     panel.append(list);
   }
   if (!run) {
-    const members = Object.keys(definition.parameters);
     const choices = Object.keys(variables);
     const fields = element("div", undefined, "parameter-binding-fields");
     function picker(caption, id, names) {
@@ -3623,14 +3665,50 @@ function variableBindings(path, instance, definition) {
   inspector.append(panel);
 }
 
+function showObservedParameter(path, member, record, units) {
+  const key = observationKey(path, member);
+  const own = ownedParameter(record.owner, path, member);
+  const field = numberField(inspector, "Runtime parameter", member, record.value, undefined,
+    own ? (value, control) => {
+      const latest = run?.parameterReadings.get(key);
+      if (value === undefined || !Number.isFinite(value) || !latest?.active || latest.blocker
+          || busy || run.snapshot.mode !== "paused") return false;
+      return command("parameter", { instance: path, member, value, generation: Number(control.dataset.parameterGeneration) });
+    } : undefined, units?.get(member));
+  if (!own) labelBoundField(field, record.owner);
+  field.dataset.parameterObservation = key;
+  if (own) {
+    field.classList.add("runtime-exposed-parameter");
+    parameterNote(field, "");
+  }
+}
+
 function updateBoundParameters() {
   if (!run) return;
-  for (const field of inspector.querySelectorAll("[data-bound-variable]")) {
-    const values = run.snapshot.project_variables ?? {};
-    const owner = field.dataset.boundVariable;
-    if (!Object.hasOwn(values, owner)) continue;
-    const value = values[owner];
-    field.value = Object.is(value, -0) ? "-0" : String(value);
+  for (const field of inspector.querySelectorAll("[data-parameter-observation]")) {
+    const record = run.parameterReadings.get(field.dataset.parameterObservation);
+    if (!record) continue;
+    const value = Object.is(record.value, -0) ? "-0" : String(record.value);
+    const generation = String(run.snapshot.generation);
+    const writableOwner = field.classList.contains("runtime-exposed-parameter");
+    const locked = writableOwner && (busy || run.snapshot.mode !== "paused" || !record.active || Boolean(record.blocker));
+    if (field.dataset.parameterConfirmed !== value || field.dataset.parameterGeneration !== generation
+        || (locked && !field.readOnly)) {
+      field.value = value;
+      field.dataset.parameterConfirmed = value;
+      field.dataset.parameterGeneration = generation;
+    }
+    if (writableOwner) {
+      field.readOnly = locked;
+      const status = byId(field.getAttribute("aria-describedby"));
+      const blocker = record.blocker;
+      const target = blocker && `${namePath(blocker.instance)} / ${identifierLabel(blocker.member)}`;
+      const text = !record.active ? "Inactive."
+        : blocker?.kind === "frozen" ? `${target} is held by ${namePath(blocker.frozen_by)}.`
+        : blocker ? `${target} is fixed for this run.` : "";
+      if (status.textContent !== text) status.textContent = text;
+      status.hidden = !text;
+    }
   }
 }
 
@@ -3778,10 +3856,14 @@ function updateSelectedLive() {
   for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(state, path, name), disabled);
 }
 
-function showSampledSignalSummary(instance, definition) {
+function showSampledSignalSummary(path, instance, definition) {
   inspector.append(element("h3", "Sample table"));
   const summary = element("dl", undefined, "live-values");
-  const overrides = effectiveParameters(instance, draft.project_variables ?? {});
+  const overrides = { ...effectiveParameters(instance, draft.project_variables ?? {}) };
+  for (const name of Object.keys(definition.parameters)) {
+    const reading = draftParameterReading(draft, path, name);
+    if (reading?.owner) setEntry(overrides, name, reading.value);
+  }
   const sample = { ...definition.parameters, ...overrides };
   try {
     const { mode, rows } = sampledSignalData(sample);
@@ -3799,8 +3881,20 @@ function showSampledSignalSummary(instance, definition) {
   } catch (error) {
     inspector.append(element("p", error.message));
   }
-  if (run) inspector.append(element("p", "Sample table settings are fixed for this run."));
-  else inspector.append(editDefinitionButton(instance.definition, definition));
+  if (run) {
+    inspector.append(element("p", "Sample table settings are fixed for this run."));
+    for (const name of Object.keys(overrides)) {
+      const record = run.parameterReadings.get(observationKey(path, name));
+      if (record) showObservedParameter(path, name, record);
+    }
+    updateBoundParameters();
+  } else {
+    for (const name of Object.keys(overrides)) {
+      const reading = draftParameterReading(draft, path, name);
+      if (reading.owner) labelBoundField(numberField(inspector, "Instance parameter", name, reading.value), reading.owner);
+    }
+    inspector.append(editDefinitionButton(instance.definition, definition));
+  }
 }
 
 function appearanceFields(id, instance, definition) {
@@ -4039,9 +4133,11 @@ function renderInspector() {
     if (!run) {
       const independent = button("Make independent", (event) => openForkDialog(path, event));
       independent.id = "make-independent";
-      const ports = button("Edit ports", (event) => openSubsystemPorts(path, event));
+      const ports = button("Edit ports", (event) => openSubsystemEditor(subsystemPorts, path, event));
       ports.id = "edit-ports";
-      for (const control of [independent, ports]) {
+      const parameters = button("Edit subsystem parameters", (event) => openSubsystemEditor(subsystemParameters, path, event));
+      parameters.id = "edit-subsystem-parameters";
+      for (const control of [independent, ports, parameters]) {
         control.setAttribute("aria-haspopup", "dialog");
         control.disabled = !canvasActionsAvailable() || Boolean(insertion);
         control.addEventListener("keydown", protectDialogKeys);
@@ -4062,43 +4158,44 @@ function renderInspector() {
     updateSelectedLive();
   }
   if (sampled) {
-    showSampledSignalSummary(instance, definition);
+    showSampledSignalSummary(path, instance, definition);
     return;
   }
   const parameters = transfer
     ? ["b", "a"].flatMap((prefix) => coefficientEntries(definition.parameters, prefix))
     : entries(definition.parameters);
   if (run) {
-    if (definition.kind !== "subsystem" && Object.keys(definition.parameters).length) {
+    if (parameters.length) {
       const fixed = transfer || (definition.kind === "built_in"
         && ["transport_delay", "unit_delay"].includes(definition.operation));
-      const bound = Object.keys(instance.parameter_refs ?? {}).length > 0;
-      const hasOrdinary = parameters.some(([name]) => parameterOwner(instance, name) === undefined);
-      const help = fixed
-        ? "Return to the draft and create a new run to change these values."
-        : !hasOrdinary ? "Use Project variables to view and adjust the bound values." : "Pause to edit this instance.";
+      const known = parameters.map(([name]) => run.parameterReadings.get(observationKey(path, name)));
+      const hasOrdinary = known.some(record => !record);
+      const hasOwn = known.some(record => record && ownedParameter(record.owner, path, record.member));
+      const bound = known.some(record => record && !ownedParameter(record.owner, path, record.member));
+      const projectOnly = bound && known.every(record => !record || record.owner.kind === "project_variable");
+      const help = fixed ? "Return to the draft and create a new run to change these values."
+        : hasOwn || hasOrdinary ? "Pause to edit this instance."
+        : projectOnly ? "Use Project variables to view and adjust the bound values."
+        : "Adjust each bound value at its source.";
       const instruction = element("p", help);
       if (disabled) instruction.textContent = `Re-enable ${namePath(disabled.path)} in the draft and create a run to edit runtime parameters.`;
       if (!fixed && !disabled && hasOrdinary) {
         instruction.id = "runtime-parameter-help";
-        if (bound) instruction.dataset.hasBindings = "";
+        if (bound) instruction.dataset.bindingHelp = projectOnly ? " Use Project variables for the bound values." : " Adjust bound values at their sources.";
       }
       inspector.append(element("h3", "Runtime parameters"), instruction);
       for (const [name, value] of parameters) {
         const effectiveDraft = Object.hasOwn(instance.parameters, name) ? instance.parameters[name] : value;
-        const owner = parameterOwner(instance, name);
-        if (owner !== undefined) {
-          const source = disabled ? draft.project_variables : run.snapshot.project_variables;
-          const field = numberField(inspector, "Runtime parameter", name, source?.[owner], undefined, undefined, units?.get(name));
-          labelBoundField(field, owner);
-          if (!disabled) field.dataset.boundVariable = owner;
+        const key = observationKey(path, name);
+        const reading = run.parameterReadings.get(key);
+        if (reading) {
+          showObservedParameter(path, name, reading, units);
           continue;
         }
         if (fixed || disabled) {
           numberField(inspector, "Runtime parameter", name, effectiveDraft);
           continue;
         }
-        const key = JSON.stringify([path, name]);
         const unconfirmed = run.unconfirmed.has(key);
         const effective = run.parameters.get(key) ?? effectiveDraft;
         const visible = () => Array.from(inspector.querySelectorAll(".runtime-parameter"))
@@ -4131,13 +4228,13 @@ function renderInspector() {
     }
     return;
   }
-  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters, units, instance);
+  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters, units, path);
   draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, "Leave blank to use the definition default.");
   if (definition.kind === "equation") {
     inspector.append(editDefinitionButton(instance.definition, definition));
   } else {
     if (transfer) inspector.append(editDefinitionButton(instance.definition, definition));
-    else draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.", parameters, units);
+    else if (definition.kind !== "subsystem") draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.", parameters, units);
     draftFields("Definition initial state", definition.initial_state, definition.initial_state, false, "Applies to instances without overrides.");
   }
 }
@@ -4269,7 +4366,7 @@ function updateRunControls() {
   const text = membership?.kind === "inherited" ? `Unfreeze ${namePath(membership.target)} to edit this instance.`
     : held ? "Unfreeze this block to edit its parameters." : "Pause to edit this instance.";
   if (instruction) {
-    const help = text + (Object.hasOwn(instruction.dataset, "hasBindings") ? " Use Project variables for the bound values." : "");
+    const help = text + (instruction.dataset.bindingHelp ?? "");
     if (instruction.textContent !== help) instruction.textContent = help;
   }
 }
@@ -4305,6 +4402,7 @@ function updateSnapshot(snapshot) {
   const before = run.snapshot.frozen_paths ?? [];
   const after = snapshot.frozen_paths ?? [];
   run.snapshot = snapshot;
+  run.parameterReadings = new Map((snapshot.parameters ?? []).map(record => [observationKey(record.instance, record.member), record]));
   if (before.length !== after.length || !before.every((path, index) => samePath(path, after[index]))) {
     updateFrozenCards();
   }
@@ -4361,7 +4459,7 @@ byId("create-run").addEventListener("submit", async (event) => {
     });
     const current = {
       id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
-      snapshot: null, revision: 0, parameters: new Map(), unconfirmed: new Set(), timer: null,
+      snapshot: null, revision: 0, parameters: new Map(), parameterReadings: new Map(), unconfirmed: new Set(), timer: null,
       readings: null, equipmentTimer: null, equipmentStale: false, restartPending: false,
     };
     current.snapshot = await runRequest(current, "snapshot");

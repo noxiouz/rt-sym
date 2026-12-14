@@ -11,6 +11,7 @@ export const cases = {
   disabled_zero: unequalSteps,
   disabled_enabled: unequalSteps,
   project_variables: unequalSteps,
+  subsystem_parameters: unequalSteps,
 };
 
 function status(error) {

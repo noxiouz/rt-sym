@@ -1664,3 +1664,75 @@ fn project_variable_requests_preserve_accepted_rows_and_saved_configuration() {
         Some(5.0)
     );
 }
+
+#[test]
+fn exposed_parameter_edits_require_generation_and_keep_completed_readings() {
+    let server = Server::launch();
+    let model: Value =
+        serde_json::from_str(include_str!("fixtures/subsystem_parameters.json")).unwrap();
+    let run = server.create_request(json!({"model":model,"step_size":0.25,"solver":"rk4"}));
+    let name = "P / exposed Ω[2]";
+    let arm = json!(["arm"]);
+    let write = |value, generation| json!({"instance":arm,"member":name,"value":value,"generation":generation});
+    let initial = server.read(&run, "snapshot");
+    let mut missing = write(6, 0);
+    missing.as_object_mut().unwrap().remove("generation");
+    assert!(
+        server.control(&run, "parameter", Some(missing), 422)["error"]
+            .as_str()
+            .unwrap()
+            .contains("generation is required")
+    );
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                &format!("{}/parameter", run.path),
+                Some(&run.observer),
+                Some(write(6, 0))
+            )
+            .0,
+        403
+    );
+    server.control(&run, "parameter", Some(write(6, 1)), 409);
+    let before = server.read(&run, "samples?generation=0&index=0&limit=1");
+    let started = server.control(&run, "start", Some(json!({"steps":1})), 202);
+    let mut complete = server.wait_snapshot(&run, |snapshot| snapshot["mode"] == "paused");
+    let read = |snapshot: &Value| {
+        snapshot["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|reading| reading["instance"] == arm && reading["member"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(read(&initial)["value"].as_f64(), Some(5.0));
+    let updated = server.control(&run, "parameter", Some(write(6, 0)), 200);
+    assert_eq!(read(&updated)["value"].as_f64(), Some(6.0));
+    assert_eq!(
+        read(&updated)["owner"],
+        json!({"kind":"subsystem_parameter","instance":["arm"],"member":name})
+    );
+    assert_eq!(
+        server.read(&run, "samples?generation=0&index=0&limit=1"),
+        before
+    );
+    assert_eq!(
+        server.read(&run, "model")["root"]["instances"]["arm"]["parameters"][name],
+        5
+    );
+    let receipt = server.read(
+        &run,
+        &format!(
+            "batches/{}?run_scope={}",
+            started["batch_id"],
+            started["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(read(&receipt["endpoint"])["value"].as_f64(), Some(5.0));
+    assert_eq!(receipt["endpoint"]["parameters"], complete["parameters"]);
+    complete = server.control(&run, "restart", None, 200);
+    assert_eq!(read(&complete)["value"].as_f64(), Some(6.0));
+    server.control(&run, "parameter", Some(write(7, 0)), 409);
+}

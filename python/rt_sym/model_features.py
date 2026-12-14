@@ -2,10 +2,12 @@
 
 import math
 from typing import Literal, Optional
+from .subsystem_parameters import parameter_map
 
 DisabledMode = Literal["zero", "bypass"]
 _BLOCK_DISABLE = "block_disable"
 _PROJECT_VARIABLES = "project_variables"
+_SUBSYSTEM_PARAMETERS = "subsystem_parameters"
 
 
 def check_mode(mode: Optional[DisabledMode]) -> None:
@@ -49,7 +51,12 @@ def _features(document: dict) -> list[str]:
         check_project_value(name, value)
     has_disabled = False
     has_variables = bool(variables)
-    for _, graph in saved_graphs(document):
+    has_subsystem_parameters = False
+    for definition_id, graph in saved_graphs(document):
+        if definition_id is not None:
+            definition = document["definitions"][definition_id]
+            bindings = parameter_map(definition)
+            has_subsystem_parameters |= bool(definition.get("parameters") or bindings)
         if isinstance(graph, (list, tuple)):
             raise ValueError("graphs require named instances and connections fields")
         instances = graph.get("instances") if isinstance(graph, dict) else None
@@ -71,7 +78,10 @@ def _features(document: dict) -> list[str]:
                 for variable in refs.values():
                     check_name(variable)
                 has_variables |= bool(refs)
-    return [feature for present, feature in ((has_disabled, _BLOCK_DISABLE), (has_variables, _PROJECT_VARIABLES)) if present]
+    return [feature for present, feature in (
+        (has_disabled, _BLOCK_DISABLE), (has_variables, _PROJECT_VARIABLES),
+        (has_subsystem_parameters, _SUBSYSTEM_PARAMETERS),
+    ) if present]
 
 
 def check_references(graph: dict, definitions: dict, variables: dict, context: str) -> set[str]:
@@ -81,8 +91,8 @@ def check_references(graph: dict, definitions: dict, variables: dict, context: s
             continue
         where = f"{context}, instance {instance_name!r}"
         definition = definitions.get(instance.get("definition"))
-        if not isinstance(definition, dict) or definition.get("kind") == "subsystem":
-            raise ValueError(f"{where}: project variables can bind to declared leaf parameters only")
+        if not isinstance(definition, dict):
+            raise ValueError(f"{where}: project variables require declared parameters")
         for member, name in instance["parameter_refs"].items():
             if member not in definition.get("parameters", {}):
                 raise ValueError(f"{where}: undeclared parameter reference {member!r}")

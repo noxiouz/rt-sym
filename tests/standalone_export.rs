@@ -1252,6 +1252,10 @@ fn wasm_target_matches_moved_native_and_node_hosts() {
             "project_variables",
             Document::from_json(include_str!("fixtures/project_variables.json")).unwrap(),
         ),
+        (
+            "subsystem_parameters",
+            Document::from_json(include_str!("fixtures/subsystem_parameters.json")).unwrap(),
+        ),
     ];
     let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
     for (name, document) in models {

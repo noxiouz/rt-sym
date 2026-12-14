@@ -2,15 +2,16 @@
 
 use super::freeze::Activity;
 use super::{
-    at, qualify, CompiledDiagram, Leaf, NumericSnapshot, ParameterGroup, ParameterRule,
-    QualifiedName,
+    at, qualify, CompiledDiagram, NumericSnapshot, ParameterGroup, ParameterRule, QualifiedName,
 };
 use crate::blocks::{
     validate_ordered_limits, validate_pid_tau, validate_sign, validate_sine_frequency, BlockError,
     Values,
 };
 use crate::delay::SamplePhase;
+use crate::{Definition, Instance, SubsystemBindings};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -44,12 +45,58 @@ impl fmt::Display for ProjectVariableBlocker {
     }
 }
 
-#[derive(Debug, Default)]
-pub(super) struct ProjectVariables {
-    pub values: Values,
-    owners: BTreeMap<QualifiedName, String>,
-    bindings: BTreeMap<String, Arc<[Binding]>>,
+/// Ultimate adjustable source of a bound parameter.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ParameterOwner {
+    ProjectVariable { name: String },
+    SubsystemParameter(QualifiedName),
 }
+
+impl fmt::Display for ParameterOwner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ProjectVariable { name } => write!(f, "project variable {name:?}"),
+            Self::SubsystemParameter(parameter) => write!(f, "subsystem parameter {parameter}"),
+        }
+    }
+}
+
+/// Confirmed reading of an exposed or bound parameter.
+#[derive(Debug, Clone, Serialize)]
+pub struct ParameterReading {
+    #[serde(flatten)]
+    pub parameter: QualifiedName,
+    pub value: f64,
+    pub exposed: bool,
+    pub active: bool,
+    pub owner: ParameterOwner,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<ProjectVariableBlocker>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ParameterRegistry {
+    pub project_values: Values,
+    subsystem_values: BTreeMap<QualifiedName, f64>,
+    members: BTreeMap<QualifiedName, Member>,
+    bindings: BTreeMap<ParameterOwner, Arc<[Binding]>>,
+}
+
+#[derive(Debug)]
+struct Member {
+    owner: ParameterOwner,
+    exposed: bool,
+    active: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct ResolvedParameter {
+    owner: ParameterOwner,
+    value: f64,
+}
+
+pub(super) type ForwardedParameters = BTreeMap<String, BTreeMap<String, ResolvedParameter>>;
 
 #[derive(Debug)]
 struct Binding {
@@ -69,47 +116,174 @@ struct SlotEdit<'a> {
     value: f64,
 }
 
-impl ProjectVariables {
-    pub fn compile(
-        values: &Values,
-        leaves: &[Leaf],
-        groups: &BTreeMap<Vec<String>, ParameterGroup>,
-    ) -> Self {
-        if values.is_empty() {
-            return Self::default();
-        }
-        let mut owners = BTreeMap::new();
-        let mut bindings: BTreeMap<String, Vec<Binding>> = BTreeMap::new();
-        for leaf in leaves.iter().filter(|leaf| !leaf.parameter_refs.is_empty()) {
-            let group = &groups[&leaf.path];
-            for (member, variable) in &leaf.parameter_refs {
-                let source = qualify(&leaf.path, member);
-                owners.insert(source.clone(), variable.clone());
-                let target = group.slots.get(member).map(|&index| Slot {
-                    index,
-                    rule: group.rule,
-                });
-                bindings
-                    .entry(variable.clone())
-                    .or_default()
-                    .push(Binding { source, target });
-            }
-        }
+impl ParameterRegistry {
+    pub fn new(values: &Values) -> Self {
         Self {
-            values: values.clone(),
-            owners,
-            bindings: bindings
-                .into_iter()
-                .map(|(name, entries)| (name, entries.into()))
-                .collect(),
+            project_values: values.clone(),
+            ..Self::default()
         }
     }
 
-    pub fn blockers(&self, frozen: &[Vec<String>]) -> BTreeMap<String, ProjectVariableBlocker> {
+    fn project_source(&self, name: &str) -> ResolvedParameter {
+        ResolvedParameter {
+            value: self.project_values[name],
+            owner: ParameterOwner::ProjectVariable { name: name.into() },
+        }
+    }
+
+    pub fn forward(
+        &mut self,
+        path: &[String],
+        instance: &Instance,
+        definition: &Definition,
+        bindings: &SubsystemBindings,
+        mut inherited: BTreeMap<String, ResolvedParameter>,
+        active: bool,
+    ) -> ForwardedParameters {
+        let mut children: ForwardedParameters = BTreeMap::new();
+        for (member, &default) in &definition.parameters {
+            let parameter = qualify(path, member);
+            let source = inherited
+                .remove(member)
+                .or_else(|| {
+                    instance
+                        .parameter_refs
+                        .get(member)
+                        .map(|name| self.project_source(name))
+                })
+                .unwrap_or_else(|| {
+                    let value = instance.parameters.get(member).copied().unwrap_or(default);
+                    self.subsystem_values.insert(parameter.clone(), value);
+                    ResolvedParameter {
+                        owner: ParameterOwner::SubsystemParameter(parameter.clone()),
+                        value,
+                    }
+                });
+            for target in bindings.parameters.get(member).into_iter().flatten() {
+                children
+                    .entry(target.instance.clone())
+                    .or_default()
+                    .insert(target.member.clone(), source.clone());
+            }
+            self.members.insert(
+                parameter,
+                Member {
+                    owner: source.owner,
+                    exposed: true,
+                    active,
+                },
+            );
+        }
+        children
+    }
+
+    pub fn resolve_leaf<'a>(
+        &mut self,
+        path: &[String],
+        instance: &'a Instance,
+        inherited: BTreeMap<String, ResolvedParameter>,
+        active: bool,
+    ) -> Cow<'a, Instance> {
+        for (member, variable) in &instance.parameter_refs {
+            self.members.insert(
+                qualify(path, member),
+                Member {
+                    owner: ParameterOwner::ProjectVariable {
+                        name: variable.clone(),
+                    },
+                    exposed: false,
+                    active,
+                },
+            );
+        }
+        if inherited.is_empty() {
+            return Cow::Borrowed(instance);
+        }
+        let mut resolved = instance.clone();
+        for (member, source) in inherited {
+            self.members.insert(
+                qualify(path, &member),
+                Member {
+                    owner: source.owner,
+                    exposed: false,
+                    active,
+                },
+            );
+            resolved.parameters.insert(member, source.value);
+        }
+        Cow::Owned(resolved)
+    }
+
+    pub fn bind_slots(&mut self, groups: &BTreeMap<Vec<String>, ParameterGroup>) {
+        let mut bindings: BTreeMap<_, Vec<Binding>> = BTreeMap::new();
+        for (source, member) in &self.members {
+            let target = groups.get(&source.instance).and_then(|group| {
+                group.slots.get(&source.member).map(|&index| Slot {
+                    index,
+                    rule: group.rule,
+                })
+            });
+            bindings
+                .entry(member.owner.clone())
+                .or_default()
+                .push(Binding {
+                    source: source.clone(),
+                    target,
+                });
+        }
+        self.bindings = bindings
+            .into_iter()
+            .map(|(owner, mut recipients)| {
+                // For a held exposed owner, report a forwarded recipient if one identifies the hold.
+                if let ParameterOwner::SubsystemParameter(parameter) = &owner {
+                    if recipients.len() > 1 {
+                        let self_index = recipients
+                            .iter()
+                            .position(|binding| binding.source == *parameter)
+                            .expect("exposed owner is recorded");
+                        let entry = recipients.remove(self_index);
+                        recipients.push(entry);
+                    }
+                }
+                (owner, recipients.into())
+            })
+            .collect();
+    }
+
+    fn readings(&self, frozen: &[Vec<String>]) -> Vec<ParameterReading> {
+        let blockers: BTreeMap<_, _> = self
+            .bindings
+            .iter()
+            .filter_map(|(owner, bindings)| {
+                blocker(bindings, frozen).map(|blocked| (owner, blocked))
+            })
+            .collect();
+        self.members
+            .iter()
+            .map(|(parameter, member)| ParameterReading {
+                parameter: parameter.clone(),
+                owner: member.owner.clone(),
+                value: match &member.owner {
+                    ParameterOwner::ProjectVariable { name } => self.project_values[name],
+                    ParameterOwner::SubsystemParameter(parameter) => {
+                        self.subsystem_values[parameter]
+                    }
+                },
+                exposed: member.exposed,
+                active: member.active,
+                blocker: blockers.get(&member.owner).cloned(),
+            })
+            .collect()
+    }
+
+    fn project_blockers(&self, frozen: &[Vec<String>]) -> BTreeMap<String, ProjectVariableBlocker> {
         self.bindings
             .iter()
-            .filter_map(|(name, bindings)| {
-                blocker(bindings, frozen).map(|blocker| (name.clone(), blocker))
+            .filter_map(|(owner, bindings)| match owner {
+                ParameterOwner::ProjectVariable { name } => {
+                    blocker(bindings, frozen).map(|blocked| (name.clone(), blocked))
+                }
+                ParameterOwner::SubsystemParameter(_) => None,
             })
             .collect()
     }
@@ -151,14 +325,25 @@ fn blocker(bindings: &[Binding], frozen: &[Vec<String>]) -> Option<ProjectVariab
 
 impl CompiledDiagram {
     pub(crate) fn project_variables(&self) -> &Values {
-        &self.project_variables.values
+        &self.parameter_registry.project_values
     }
 
     pub(crate) fn project_variable_blockers(
         &self,
         frozen: &[Vec<String>],
     ) -> BTreeMap<String, ProjectVariableBlocker> {
-        self.project_variables.blockers(frozen)
+        self.parameter_registry.project_blockers(frozen)
+    }
+
+    pub(crate) fn parameter_readings(&self, frozen: &[Vec<String>]) -> Vec<ParameterReading> {
+        self.parameter_registry.readings(frozen)
+    }
+
+    pub(crate) fn is_exposed_parameter(&self, target: &QualifiedName) -> bool {
+        self.parameter_registry
+            .members
+            .get(target)
+            .is_some_and(|member| member.exposed)
     }
 
     fn edit_slots(
@@ -217,12 +402,19 @@ impl CompiledDiagram {
         value: f64,
         time: f64,
         state: &[f64],
+        frozen: &[Vec<String>],
         activity: impl Activity,
     ) -> Result<NumericSnapshot, BlockError> {
-        if let Some(owner) = self.project_variables.owners.get(parameter) {
-            return Err(BlockError::new(format!(
-                "parameter {parameter} is bound to project variable {owner:?}"
-            )));
+        if let Some(member) = self.parameter_registry.members.get(parameter) {
+            let owner = ParameterOwner::SubsystemParameter(parameter.clone());
+            if !member.exposed || member.owner != owner {
+                return Err(BlockError::new(format!(
+                    "parameter {parameter} is bound to {}",
+                    member.owner
+                )));
+            }
+            self.require_enabled(&parameter.instance)?;
+            return self.edit_owned(owner, value, time, state, frozen, activity);
         }
         self.require_enabled(&parameter.instance)?;
         let group = self
@@ -274,22 +466,37 @@ impl CompiledDiagram {
         frozen: &[Vec<String>],
         activity: impl Activity,
     ) -> Result<NumericSnapshot, BlockError> {
-        if !self.project_variables.values.contains_key(name) {
+        if !self.parameter_registry.project_values.contains_key(name) {
             return Err(BlockError::new(format!(
                 "unknown project variable {name:?}"
             )));
         }
+        self.edit_owned(
+            ParameterOwner::ProjectVariable { name: name.into() },
+            value,
+            time,
+            state,
+            frozen,
+            activity,
+        )
+    }
+
+    fn edit_owned(
+        &mut self,
+        owner: ParameterOwner,
+        value: f64,
+        time: f64,
+        state: &[f64],
+        frozen: &[Vec<String>],
+        activity: impl Activity,
+    ) -> Result<NumericSnapshot, BlockError> {
         if !value.is_finite() {
-            return Err(BlockError::new(format!(
-                "project variable {name:?} requires a finite value"
-            )));
+            return Err(BlockError::new(format!("{owner} requires a finite value")));
         }
-        let bindings = self.project_variables.bindings.get(name).cloned();
+        let bindings = self.parameter_registry.bindings.get(&owner).cloned();
         let bindings = bindings.as_deref().unwrap_or_default();
         if let Some(blocker) = blocker(bindings, frozen) {
-            return Err(BlockError::new(format!(
-                "project variable {name:?}: {blocker}"
-            )));
+            return Err(BlockError::new(format!("{owner}: {blocker}")));
         }
         let edits: Vec<_> = bindings
             .iter()
@@ -303,12 +510,16 @@ impl CompiledDiagram {
             .collect();
         let snapshot = self
             .edit_slots(&edits, time, state, activity, std::convert::identity)
-            .map_err(|error| at(format_args!("project variable {name:?}"), error))?;
-        *self
-            .project_variables
-            .values
-            .get_mut(name)
-            .expect("variable was preflighted") = value;
+            .map_err(|error| at(format_args!("{owner}"), error))?;
+        let reading = match &owner {
+            ParameterOwner::ProjectVariable { name } => {
+                self.parameter_registry.project_values.get_mut(name)
+            }
+            ParameterOwner::SubsystemParameter(parameter) => {
+                self.parameter_registry.subsystem_values.get_mut(parameter)
+            }
+        };
+        *reading.expect("parameter owner was preflighted") = value;
         Ok(snapshot)
     }
 }

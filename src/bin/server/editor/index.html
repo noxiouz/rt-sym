@@ -185,6 +185,27 @@
       <button type="submit">Add variable</button>
     </form>
   </dialog>
+  <dialog id="subsystem-parameter-dialog" aria-labelledby="subsystem-parameter-title">
+    <form id="subsystem-parameter-form" method="post">
+      <h2 id="subsystem-parameter-title">Edit subsystem parameters</h2>
+      <p id="subsystem-parameter-context"></p>
+      <p id="subsystem-parameter-status" role="status"></p>
+      <section id="subsystem-parameter-fields" aria-label="Exposed parameters"></section>
+      <button id="subsystem-parameter-add" type="button">Add parameter</button>
+      <section id="subsystem-parameter-preview" aria-label="Shared parameter change" hidden>
+        <p id="subsystem-parameter-summary"></p>
+        <p id="subsystem-parameter-effect"></p>
+        <label>Find occurrences <input id="subsystem-parameter-find" type="search" autocomplete="off"></label>
+        <p id="subsystem-parameter-count" aria-live="polite"></p>
+        <ul id="subsystem-parameter-occurrences"></ul>
+      </section>
+      <div class="actions">
+        <button id="subsystem-parameter-back" type="button" hidden>Back to editing</button>
+        <button id="subsystem-parameter-cancel" type="button">Cancel</button>
+        <button id="subsystem-parameter-submit" type="submit" class="primary">Review changes</button>
+      </div>
+    </form>
+  </dialog>
   <div id="port-actions" role="group" aria-label="Port actions" tabindex="-1" hidden>
     <p id="port-driver"></p>
     <div class="actions">

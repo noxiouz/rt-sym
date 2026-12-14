@@ -8,6 +8,7 @@ import math
 
 from .library import BlockLibrary, _DOCUMENT_SECTION, _section_name
 from .model_features import check_header, check_project_value, check_references, omit_empty_refs
+from .subsystem_parameters import check_parameter_bindings
 
 
 def _object(value):
@@ -202,6 +203,8 @@ def _comparable(definition):
     if result.get("kind") == "subsystem" and isinstance(result.get("graph"), dict):
         result["graph"] = copy.deepcopy(result["graph"])
         omit_empty_refs(result["graph"])
+        if isinstance(result.get("bindings"), dict) and not result["bindings"].get("parameters"):
+            result["bindings"] = {key: value for key, value in result["bindings"].items() if key != "parameters"}
     section = _section_name(result.pop("library_section", None))
     if section and section.lower() != _DOCUMENT_SECTION.lower():
         result["library_section"] = section.lower()
@@ -261,6 +264,7 @@ def import_saved_definition(destination, source, selected):
                         if definition["kind"] == "subsystem" else _leaf_shapes(definition))
         _check_json_data(name, definition)
         if definition["kind"] == "subsystem":
+            check_parameter_bindings(name, definition, definitions)
             variables = check_references(definition["graph"], definitions, source_variables, f"subsystem {name!r}")
             for variable in sorted(variables):
                 if variable not in destination_variables:
@@ -292,6 +296,8 @@ def import_saved_definition(destination, source, selected):
             copied = copy.deepcopy(definition)
             if copied["kind"] == "subsystem":
                 omit_empty_refs(copied["graph"])
+                if not copied["bindings"].get("parameters"):
+                    copied["bindings"].pop("parameters", None)
             if section:
                 copied["library_section"] = section
             else:

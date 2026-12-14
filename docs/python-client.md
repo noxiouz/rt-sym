@@ -180,6 +180,32 @@ Omit `subsystem` to bind in the root. For nested placements, pass the exact save
 
 A paused runtime edit commits every active binding together. Check `snapshot.project_variable_blockers` for a frozen recipient or an active compile-fixed recipient. A dormant recipient inside a frozen ancestor counts as held. Its `instance` and optional `frozen_by` are exact tuples. Use `run.observer().snapshot()` or the completed batch receipt for readback. Confirmed runtime variables survive Restart. The accepted row at the paused time and the saved draft stay intact. The `project_variables` feature needs a current reader, including when importing a closure that references a destination variable. Matching uses the finite binary64 value.
 
+## Expose subsystem parameters
+
+Reload `model.json` from [Author a model](#author-a-model) to give each axis its own gain. The shared declaration sets the default, and the left placement overrides it.
+
+```python
+from rt_sym import Client, Diagram
+
+diagram = Diagram.load("model.json")
+name = "Gain / β"
+diagram.set_subsystem_parameter("axis", name, 2)
+diagram.bind_subsystem_parameter("axis", name, "integral", "scale")
+diagram.root.set_parameter("left.axis", name, 3)
+diagram.save("exposed-axes.json")
+
+client = Client(base_url="http://127.0.0.1:8080")
+run = client.create_run(diagram, step_size=0.001)
+snapshot = run.snapshot()
+updated = run.edit_parameter("left.axis", name, 4, generation=snapshot.generation)
+assert updated.parameter(("left.axis", "integral"), "scale").value == 4
+assert updated.parameter(("right", "integral"), "scale").value == 2
+```
+
+When building a definition, `add_subsystem` accepts `parameters={name: 2}` and `parameter_bindings={name: [("integral", "scale")]}`. Use `replace_existing=True` on `bind_subsystem_parameter` to replace a child's literal or project variable source. Use `detach_subsystem_parameter` with the same definition, name, child and member to restore the child's declaration default. `remove_subsystem_parameter` requires that the member have no targets, overrides or references. `bind_parameter` can also put a project variable in charge of an exposed parameter.
+
+`Snapshot.parameter(path, member)` gives the confirmed value, its owner, and any blocker. Pass a tuple for a nested path and each ID exactly as stored. Bound recipients are read-only during a run. Pass the current generation when calling `edit_parameter` on an exposed parameter. A paused edit updates that owner's live recipients as one transaction. Existing accepted rows and the saved draft stay intact.
+
 ## Disable a placement
 
 Use `Graph.set_disabled` on the graph that contains the placement. Zero mode supplies zero at each output. Bypass forwards the current input through one input and output of the same concrete shape.

@@ -432,4 +432,26 @@ label { font-size: .84rem; font-weight: 600; }
 .parameter-bindings summary { cursor: pointer; }
 .parameter-bindings ul { margin: 5px 0; padding: 0; list-style: none; }
 .parameter-bindings li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
-.parameter-owner { display: block; grid-column: 1 / -1; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.parameter-caption { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.inspect-value-with-note { flex-wrap: wrap; row-gap: 2px; }
+.parameter-owner { flex-basis: 100%; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+
+#subsystem-parameter-dialog { width: min(620px, calc(100% - 24px)); max-height: 90dvh; border: 1px solid var(--edge); border-radius: 12px; color: var(--ink); }
+#subsystem-parameter-dialog::backdrop { background: #14292e75; }
+#subsystem-parameter-form { display: grid; gap: 7px; overflow-wrap: anywhere; }
+#subsystem-parameter-context, #subsystem-parameter-status, #subsystem-parameter-count { color: var(--muted); font-size: .85rem; }
+#subsystem-parameter-status:empty { display: none; }
+#subsystem-parameter-status:not(:empty) { position: sticky; top: 0; z-index: 1; background: white; padding: 4px 0; }
+#subsystem-parameter-status[data-error] { color: #982f2f; }
+#subsystem-parameter-add { justify-self: start; }
+.subsystem-parameter-row { display: grid; min-width: 0; gap: 6px; border: 1px solid var(--edge); border-radius: 7px; margin: 3px 0; }
+.subsystem-parameter-controls { display: flex; flex-wrap: wrap; gap: 5px; align-items: end; }
+.subsystem-parameter-controls label { display: grid; min-width: 0; flex: 1 1 105px; gap: 3px; }
+.subsystem-parameter-controls input, .subsystem-parameter-controls select, #subsystem-parameter-find { width: 100%; min-width: 0; }
+.subsystem-parameter-targets { padding: 0; list-style: none; }
+.subsystem-parameter-targets:empty { display: none; }
+.subsystem-parameter-targets li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; align-items: center; }
+.subsystem-parameter-replace { display: flex; gap: 5px; align-items: start; }
+#subsystem-parameter-preview { display: grid; gap: 5px; }
+#subsystem-parameter-occurrences { max-height: min(30dvh, 220px); overflow: auto; padding-left: 20px; margin: 0; }
+#subsystem-parameter-form > .actions { justify-content: end; }

@@ -77,6 +77,40 @@ class ProjectVariableBlocker:
 
 
 @dataclass(frozen=True)
+class ParameterOwner:
+    """Ultimate owning project variable or exposed subsystem parameter."""
+
+    kind: str
+    name: Optional[str] = None
+    instance: Optional[tuple[str, ...]] = None
+    member: Optional[str] = None
+
+    @classmethod
+    def _parse(cls, payload: dict) -> ParameterOwner:
+        return cls(payload["kind"], payload.get("name"),
+                   tuple(payload["instance"]) if "instance" in payload else None,
+                   payload.get("member"))
+
+
+@dataclass(frozen=True)
+class ParameterReading:
+    """Confirmed setting, ultimate source, and any blocker on that source."""
+
+    value: float
+    owner: ParameterOwner
+    exposed: bool
+    active: bool
+    blocker: Optional[ProjectVariableBlocker] = None
+
+    @classmethod
+    def _parse(cls, payload: dict) -> ParameterReading:
+        blocker = payload.get("blocker")
+        return cls(payload["value"], ParameterOwner._parse(payload["owner"]),
+                   payload["exposed"], payload["active"],
+                   None if blocker is None else ProjectVariableBlocker._parse(blocker))
+
+
+@dataclass(frozen=True)
 class Snapshot:
     time: float
     mode: str
@@ -91,12 +125,17 @@ class Snapshot:
     disabled_paths: tuple[tuple[tuple[str, ...], str], ...] = ()
     project_variables: Mapping[str, float] = field(default_factory=dict)
     project_variable_blockers: Mapping[str, ProjectVariableBlocker] = field(default_factory=dict)
+    parameters: Mapping[QualifiedName, ParameterReading] = field(default_factory=dict)
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
 
     def state(self, path: Path, member: str) -> float:
         return _lookup(self.states, path, member)
+
+    def parameter(self, path: Path, member: str) -> ParameterReading:
+        """Look up a confirmed exposed or bound parameter by exact path and member."""
+        return self.parameters[(_segments(path), member)]
 
     @classmethod
     def _parse(cls, payload: dict) -> Snapshot:
@@ -117,6 +156,10 @@ class Snapshot:
             project_variable_blockers=MappingProxyType({
                 name: ProjectVariableBlocker._parse(blocker)
                 for name, blocker in payload.get("project_variable_blockers", {}).items()
+            }),
+            parameters=MappingProxyType({
+                (tuple(record["instance"]), record["member"]): ParameterReading._parse(record)
+                for record in payload.get("parameters", ())
             }),
         )
 
@@ -355,10 +398,13 @@ class Controller(Observer):
     def pause(self) -> Snapshot:
         return self._control("pause")
 
-    def edit_parameter(self, path: Path, member: str, value: float) -> Snapshot:
-        return self._control(
-            "parameter", {"instance": _segments(path), "member": member, "value": value}
-        )
+    def edit_parameter(self, path: Path, member: str, value: float,
+                       *, generation: Optional[int] = None) -> Snapshot:
+        """Tune a paused parameter. Supply the confirmed generation for subsystem members."""
+        data = {"instance": _segments(path), "member": member, "value": value}
+        if generation is not None:
+            data["generation"] = generation
+        return self._control("parameter", data)
 
     def edit_project_variable(self, name: str, value: float, *, generation: int) -> Snapshot:
         """Atomically adjust a project variable and all its active recipients while paused."""

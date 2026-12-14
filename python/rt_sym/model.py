@@ -17,8 +17,10 @@ from .model_features import (
     DisabledMode, check_header, check_mode, check_project_value, check_references,
     model_with_features, omit_empty_refs, saved_graphs,
 )
+from .subsystem_parameters import check_default, check_parameter_bindings, incoming_parameter
 
 Endpoint = tuple[str, str]
+ParameterTarget = tuple[str, str]
 
 
 def _insert(table: dict, name: str, value: dict) -> None:
@@ -30,6 +32,14 @@ def _insert(table: dict, name: str, value: dict) -> None:
 def _endpoint(endpoint: Endpoint) -> dict:
     instance, port = endpoint
     return {"instance": instance, "port": port}
+
+
+def _parameter_target(target: ParameterTarget) -> dict:
+    if (not isinstance(target, (tuple, list)) or len(target) != 2
+            or any(not isinstance(part, str) for part in target)):
+        raise ValueError("a parameter target requires the exact child and member names")
+    instance, member = target
+    return {"instance": instance, "member": member}
 
 
 def _lane_ports(prefix: str, width: int) -> list[str]:
@@ -74,6 +84,7 @@ class Graph:
 
     def __init__(self) -> None:
         self._data = {"instances": {}, "connections": []}
+        self._bindings: dict = {}
 
     def add_instance(
         self,
@@ -104,6 +115,7 @@ class Graph:
 
     def set_parameter(self, instance: str, name: str, value: float) -> None:
         placement = self._data["instances"][instance]
+        self._require_unbound_parent(instance, name)
         if name in placement.get("parameter_refs", {}):
             owner = placement["parameter_refs"][name]
             raise ValueError(f"parameter {name!r} is bound to project variable {owner!r}")
@@ -112,9 +124,15 @@ class Graph:
     def clear_parameter(self, instance: str, name: str) -> None:
         """Remove the literal override and restore the definition default."""
         placement = self._data["instances"][instance]
+        self._require_unbound_parent(instance, name)
         if name in placement.get("parameter_refs", {}):
             raise ValueError(f"parameter {name!r} is bound to project variable {placement['parameter_refs'][name]!r}")
         placement["parameters"].pop(name, None)
+
+    def _require_unbound_parent(self, instance: str, member: str) -> None:
+        owner = incoming_parameter(self._bindings, instance, member)
+        if owner is not None:
+            raise ValueError(f"parameter {member!r} is bound to enclosing subsystem parameter {owner!r}")
 
     def set_initial_state(self, instance: str, name: str, value: float) -> None:
         self._data["instances"][instance]["initial_state"][name] = value
@@ -129,9 +147,11 @@ class Graph:
             placement["disabled"] = mode
 
     @classmethod
-    def _view(cls, data: dict) -> Graph:
+    def _view(cls, data: dict, bindings: Optional[dict] = None) -> Graph:
         graph = cls()
         graph._data = data
+        if bindings is not None:
+            graph._bindings = bindings
         return graph
 
 
@@ -170,11 +190,13 @@ class Diagram:
         del values[name]
 
     def bind_parameter(self, instance: str, member: str, variable: str, *, subsystem: Optional[str] = None) -> None:
-        """Bind a leaf parameter in the root or specified saved definition, replacing its literal."""
-        placement = (self.root if subsystem is None else self.subsystem_graph(subsystem))._data["instances"][instance]
+        """Bind a declared parameter in the root or saved graph, replacing its literal."""
+        graph = self.root if subsystem is None else self.subsystem_graph(subsystem)
+        placement = graph._data["instances"][instance]
+        graph._require_unbound_parent(instance, member)
         definition = self._data["definitions"][placement["definition"]]
-        if definition["kind"] == "subsystem" or member not in definition["parameters"]:
-            raise ValueError(f"instance {instance!r} has no declared leaf parameter {member!r}")
+        if member not in definition["parameters"]:
+            raise ValueError(f"instance {instance!r} has no declared parameter {member!r}")
         if variable not in self._data.get("project_variables", {}):
             raise ValueError(f"unknown project variable {variable!r}")
         placement.setdefault("parameter_refs", {})[member] = variable
@@ -346,37 +368,110 @@ class Diagram:
         *,
         inputs: Mapping[str, Iterable[Endpoint]],
         outputs: Mapping[str, Endpoint],
+        parameters: Optional[Mapping[str, float]] = None,
+        parameter_bindings: Optional[Mapping[str, Iterable[ParameterTarget]]] = None,
     ) -> None:
         """Store a copy of the graph and expose its input and output bindings."""
         check_references(graph._data, self._data["definitions"], self._data.get("project_variables", {}),
                          f"subsystem {name!r}")
-        self._add_definition(
-            name,
-            inputs,
-            outputs,
-            None,
-            None,
-            {
-                "kind": "subsystem",
-                "graph": copy.deepcopy(graph._data),
-                "bindings": {
-                    "inputs": {
-                        port: [_endpoint(target) for target in targets]
-                        for port, targets in inputs.items()
-                    },
-                    "outputs": {
-                        port: _endpoint(source) for port, source in outputs.items()
-                    },
-                },
-            },
-        )
+        bindings = {
+            "inputs": {port: [_endpoint(target) for target in targets] for port, targets in inputs.items()},
+            "outputs": {port: _endpoint(source) for port, source in outputs.items()},
+        }
+        if parameter_bindings:
+            bindings["parameters"] = {
+                member: [_parameter_target(target) for target in targets]
+                for member, targets in parameter_bindings.items()
+            }
+        definition = {
+            "inputs": list(inputs),
+            "outputs": list(outputs),
+            "parameters": dict(parameters or {}),
+            "initial_state": {},
+            "kind": "subsystem",
+            "graph": copy.deepcopy(graph._data),
+            "bindings": bindings,
+        }
+        check_parameter_bindings(name, definition, self._data["definitions"])
+        _insert(self._data["definitions"], name, definition)
 
-    def subsystem_graph(self, name: str) -> Graph:
-        """Return an editable view of a saved subsystem's graph."""
+    def _subsystem(self, name: str) -> dict:
         definition = self._data["definitions"][name]
         if definition["kind"] != "subsystem":
             raise ValueError(f"definition {name!r} is not a subsystem")
-        return Graph._view(definition["graph"])
+        return definition
+
+    def subsystem_graph(self, name: str) -> Graph:
+        """Return an editable view of a saved subsystem's graph."""
+        definition = self._subsystem(name)
+        return Graph._view(definition["graph"], definition["bindings"])
+
+    def set_subsystem_parameter(self, definition: str, name: str, value: float) -> None:
+        """Declare or change a shared subsystem parameter default."""
+        check_default(name, value)
+        self._subsystem(definition)["parameters"][name] = value
+
+    def remove_subsystem_parameter(self, definition: str, name: str) -> None:
+        """Remove a parameter whose child targets and placement uses were detached."""
+        subsystem = self._subsystem(definition)
+        outgoing = subsystem["bindings"].get("parameters", {})
+        if name not in subsystem["parameters"]:
+            raise KeyError(name)
+        if outgoing.get(name):
+            raise ValueError(f"subsystem parameter {name!r} still has child targets")
+        for owner, graph in saved_graphs(self._data):
+            parent = self._subsystem(owner)["bindings"] if owner is not None else {}
+            for child, instance in graph["instances"].items():
+                if instance["definition"] == definition and (
+                    name in instance["parameters"] or name in instance.get("parameter_refs", {})
+                    or incoming_parameter(parent, child, name) is not None
+                ):
+                    where = "root graph" if owner is None else f"subsystem {owner!r}"
+                    raise ValueError(f"subsystem parameter {name!r} is used by {where}, instance {child!r}")
+        del subsystem["parameters"][name]
+        outgoing.pop(name, None)
+        if not outgoing:
+            subsystem["bindings"].pop("parameters", None)
+
+    def bind_subsystem_parameter(self, definition: str, name: str, child: str, member: str,
+                                 *, replace_existing: bool = False) -> None:
+        """Bind one direct child, optionally replacing its literal or project source."""
+        subsystem = self._subsystem(definition)
+        if name not in subsystem["parameters"]:
+            raise ValueError(f"undeclared exposed parameter {name!r}")
+        target = subsystem["graph"]["instances"][child]
+        if member not in self._data["definitions"][target["definition"]]["parameters"]:
+            raise ValueError(f"undeclared parameter target {child!r}.{member!r}")
+        owner = incoming_parameter(subsystem["bindings"], child, member)
+        if owner is not None:
+            if owner == name:
+                return
+            raise ValueError(f"parameter target {child!r}.{member!r} is already bound to {owner!r}")
+        refs = target.get("parameter_refs", {})
+        if not replace_existing and (member in target["parameters"] or member in refs):
+            raise ValueError(f"parameter target {child!r}.{member!r} has an existing literal or project source")
+        target["parameters"].pop(member, None)
+        refs.pop(member, None)
+        if not refs:
+            target.pop("parameter_refs", None)
+        subsystem["bindings"].setdefault("parameters", {}).setdefault(name, []).append(
+            {"instance": child, "member": member}
+        )
+
+    def detach_subsystem_parameter(self, definition: str, name: str, child: str, member: str) -> None:
+        """Detach one target so its declaration default applies in every occurrence."""
+        bindings = self._subsystem(definition)["bindings"]
+        parameters = bindings.get("parameters", {})
+        if name not in parameters:
+            return
+        target = {"instance": child, "member": member}
+        remaining = [entry for entry in parameters[name] if entry != target]
+        if remaining:
+            parameters[name] = remaining
+        else:
+            parameters.pop(name)
+        if not parameters:
+            bindings.pop("parameters", None)
 
     def _add_definition(
         self, name, inputs, outputs, parameters, initial_state, kind
@@ -417,6 +512,12 @@ class Diagram:
                 context = "root graph" if owner is None else f"subsystem {owner!r}"
                 check_references(graph, data["definitions"], data.get("project_variables", {}), context)
                 omit_empty_refs(graph)
+            if owner is not None:
+                definition = diagram._data["definitions"][owner]
+                check_parameter_bindings(owner, definition, diagram._data["definitions"])
+                bindings = definition.get("bindings")
+                if isinstance(bindings, dict) and not bindings.get("parameters"):
+                    bindings.pop("parameters", None)
         diagram.root = Graph._view(diagram._data["root"])
         return diagram
 
