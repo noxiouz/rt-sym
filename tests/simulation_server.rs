@@ -3343,3 +3343,35 @@ fn journal_alarm_readback_retains_valid_truth_and_pages_eviction_and_oversize() 
         }
     }
 }
+
+#[test]
+fn pumping_station_example_serves_the_checked_in_diagram_and_separate_fault_plan() {
+    let server = Server::launch();
+    let (status, model) =
+        server.request("GET", "/editor/examples/pumping-station.json", None, None);
+    assert_eq!(status, 200);
+    assert_eq!(
+        model,
+        serde_json::from_str::<Value>(include_str!("../examples/pumping_station.json")).unwrap()
+    );
+    assert!(model.get("writes").is_none());
+    let (status, plan) = server.request(
+        "GET",
+        "/editor/examples/pumping-station-experiment.json",
+        None,
+        None,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        plan,
+        serde_json::from_str::<Value>(include_str!("../examples/pumping_station_experiment.json"))
+            .unwrap()
+    );
+    let run = server.create_request(json!({
+        "model": model, "experiment": plan, "solver": "rk4", "step_size": 1.0 / 64.0, "events": true
+    }));
+    let initial = server.read(&run, "snapshot");
+    assert_eq!(initial["mode"], "paused");
+    assert_eq!(initial["sample_count"], 1);
+    assert_eq!(initial["experiment"]["applied_writes"], 0);
+}

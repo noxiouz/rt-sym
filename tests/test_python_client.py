@@ -2009,3 +2009,23 @@ class TestJournal(unittest.TestCase):
                              [{"name": "empty", "signal": {"instance": [], "member": "y"}}]):
             with self.subTest(declarations=declarations), self.assertRaises(ValueError):
                 ExperimentPlan.from_dict({**plan, "alarms": declarations})
+
+
+class TestPumpingStation(unittest.TestCase):
+    def test_checked_in_station_replays_reference_outages_and_valve_edit(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from rt_sym import ExperimentPlan
+        from rt_sym.pumping_station import verify_station
+
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        model = Diagram.load(examples / "pumping_station.json")
+        plan = ExperimentPlan.load(examples / "pumping_station_experiment.json")
+        placements = model.to_dict()["root"]["instances"]
+        self.assertEqual(placements["Primary pump"]["definition"], placements["Standby pump"]["definition"])
+        with server() as endpoint, redirect_stdout(StringIO()) as output:
+            fixed = verify_station(Client(base_url=endpoint), model, plan)
+        self.assertEqual(fixed[-1].time, 3.5)
+        self.assertIn("dopri5", output.getvalue())
+        self.assertIn("primary resumed at 0.75 s", output.getvalue())
+        self.assertIn("Valve opening 0.5", output.getvalue())

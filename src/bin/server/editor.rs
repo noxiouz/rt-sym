@@ -15,6 +15,14 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/editor/examples/operator-panel.json",
             get(operator_example),
         )
+        .route(
+            "/editor/examples/pumping-station.json",
+            get(pumping_station),
+        )
+        .route(
+            "/editor/examples/pumping-station-experiment.json",
+            get(pumping_experiment),
+        )
         .route("/editor/block-library.json", get(block_catalog))
         .route("/editor/app.js", get(script))
         .route("/editor/equation.js", get(equation_script))
@@ -74,6 +82,20 @@ async fn dc_motor() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "application/json")],
         include_str!("../../../examples/dc_motor.json"),
+    )
+}
+
+async fn pumping_station() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        include_str!("../../../examples/pumping_station.json"),
+    )
+}
+
+async fn pumping_experiment() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        include_str!("../../../examples/pumping_station_experiment.json"),
     )
 }
 

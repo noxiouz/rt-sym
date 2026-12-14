@@ -42,3 +42,5 @@ model.root.connect(("valve", "q"), ("tank", "qout"))
 model.root.connect(("tank", "h"), ("scope", "in1"))
 model.save("tank-loop.json")
 ```
+
+For a complete model with automatic standby, a separate fault plan, and live valve adjustment, see the [pumping station demonstration](pumping-station.md).

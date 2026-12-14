@@ -1,6 +1,6 @@
 import { findOutputs as findPlanOutputs, findParameterOwners as findPlanOwners } from "../src/bin/server/editor/navigation.js";
 import assert from "node:assert/strict";
-import { alarmDraftSource, experimentAttachmentSignature, experimentPlan, experimentOwnerSignature } from "../src/bin/server/editor/experiment.js";
+import { alarmDraftSource, experimentAttachmentSignature, experimentPlan, experimentOwnerSignature, preparePumpingStationExperiment } from "../src/bin/server/editor/experiment.js";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -2512,4 +2512,25 @@ test("plan search prioritizes a complete exact label beyond the capped substring
     assert.equal(result.found.length, 120);
     assert.equal(result.truncated, true);
   }
+});
+
+test("the pumping-station preset accepts only the declared outage and alarm pair", () => {
+  const model = readFileSync(new URL("../examples/pumping_station.json", import.meta.url), "utf8");
+  const plan = JSON.parse(readFileSync(new URL("../examples/pumping_station_experiment.json", import.meta.url), "utf8"));
+  const draft = parseDocument(model, catalog.sections);
+  assert.deepEqual(preparePumpingStationExperiment(draft, plan).plan, plan);
+  const alternate = [
+    { ...plan, writes: plan.writes.slice(1) },
+    { ...plan, writes: plan.writes.map(write => ({ ...write,
+      target: { kind: "parameter", path: ["Outlet valve"], member: "opening" },
+    })) },
+    { ...plan, alarms: [{ ...plan.alarms[0], signal: { instance: ["Primary pump"], member: "running" } }, plan.alarms[1]] },
+    { ...plan, writes: [plan.writes[0], { ...plan.writes[1], time: 0.75 }] },
+  ];
+  for (const unrelated of alternate) {
+    assert.deepEqual(experimentPlan(unrelated), unrelated);
+    assert.throws(() => preparePumpingStationExperiment(draft, unrelated), /does not match/);
+  }
+  delete draft.root.instances["Standby pump"];
+  assert.throws(() => preparePumpingStationExperiment(draft, plan), /alarm output .*unavailable/i);
 });

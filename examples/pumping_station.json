@@ -1,0 +1,1202 @@
+{
+  "version": 2,
+  "definitions": {
+    "Tank": {
+      "kind": "equation",
+      "inputs": [
+        "qin",
+        "qout"
+      ],
+      "outputs": [
+        "h"
+      ],
+      "parameters": {
+        "area": 1
+      },
+      "initial_state": {
+        "h": 0.5
+      },
+      "source": "h' = (qin - qout) / area\nh = h",
+      "library_section": "Hydraulics"
+    },
+    "Pump curve": {
+      "kind": "equation",
+      "inputs": [
+        "command",
+        "head_rise"
+      ],
+      "outputs": [
+        "q"
+      ],
+      "parameters": {
+        "shutoff_head": 3,
+        "r": 1
+      },
+      "initial_state": {},
+      "source": "q = min(1, max(0, command)) * max(0, shutoff_head - max(0, head_rise)) / r",
+      "library_section": "Hydraulics"
+    },
+    "Valve flow": {
+      "kind": "equation",
+      "inputs": [
+        "opening",
+        "head_drop"
+      ],
+      "outputs": [
+        "q"
+      ],
+      "parameters": {
+        "r": 2
+      },
+      "initial_state": {},
+      "source": "q = min(1, max(0, opening)) * max(0, head_drop) / r",
+      "library_section": "Hydraulics"
+    },
+    "Compare flow": {
+      "kind": "built_in",
+      "operation": "comparison",
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "relation": 5
+      },
+      "initial_state": {}
+    },
+    "Reverse head": {
+      "kind": "built_in",
+      "operation": "gain",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "gain": -1
+      },
+      "initial_state": {}
+    },
+    "Demand relay": {
+      "kind": "built_in",
+      "operation": "hysteresis_relay",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "lower": -1.5,
+        "upper": -0.8,
+        "initial": 1
+      },
+      "initial_state": {}
+    },
+    "Availability source": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 1
+      },
+      "initial_state": {}
+    },
+    "Opening source": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 1
+      },
+      "initial_state": {}
+    },
+    "Zero flow": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 0
+      },
+      "initial_state": {}
+    },
+    "NOT": {
+      "kind": "built_in",
+      "operation": "logic_not",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "AND": {
+      "kind": "built_in",
+      "operation": "logic_and",
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "Qualify outage": {
+      "kind": "built_in",
+      "operation": "on_delay_timer",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "duration": 0.5
+      },
+      "initial_state": {}
+    },
+    "Sum delivery": {
+      "inputs": [
+        "Primary",
+        "Standby"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "Primary": 1,
+        "Standby": 1
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "signed_sum"
+    },
+    "Level measurements": {
+      "inputs": [
+        "Level (m)"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    },
+    "Flow measurements": {
+      "inputs": [
+        "Primary",
+        "Standby",
+        "Outlet"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    },
+    "Command measurements": {
+      "inputs": [
+        "Demand",
+        "Primary",
+        "Standby",
+        "Fault"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    },
+    "Station controller": {
+      "inputs": [
+        "level"
+      ],
+      "outputs": [
+        "demand",
+        "primary_run",
+        "standby_run",
+        "primary_fault"
+      ],
+      "parameters": {
+        "primary_available": 1
+      },
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Reverse head": {
+            "definition": "Reverse head",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Demand relay": {
+            "definition": "Demand relay",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Primary availability": {
+            "definition": "Availability source",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Loss detector": {
+            "definition": "NOT",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Primary gate": {
+            "definition": "AND",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Outage gate": {
+            "definition": "AND",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Standby timer": {
+            "definition": "Qualify outage",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Standby gate": {
+            "definition": "AND",
+            "parameters": {},
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Reverse head",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Demand relay",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Demand relay",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary gate",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Demand relay",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Outage gate",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary availability",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary gate",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary availability",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Loss detector",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Loss detector",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Outage gate",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "Outage gate",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby timer",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Outage gate",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby gate",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Standby timer",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby gate",
+              "port": "b"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "level": [
+            {
+              "instance": "Reverse head",
+              "port": "u"
+            }
+          ]
+        },
+        "outputs": {
+          "demand": {
+            "instance": "Demand relay",
+            "port": "y"
+          },
+          "primary_run": {
+            "instance": "Primary gate",
+            "port": "y"
+          },
+          "standby_run": {
+            "instance": "Standby gate",
+            "port": "y"
+          },
+          "primary_fault": {
+            "instance": "Loss detector",
+            "port": "y"
+          }
+        },
+        "parameters": {
+          "primary_available": [
+            {
+              "instance": "Primary availability",
+              "member": "value"
+            }
+          ]
+        }
+      }
+    },
+    "Pump assembly": {
+      "inputs": [
+        "command",
+        "head"
+      ],
+      "outputs": [
+        "q",
+        "running"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Pump curve": {
+            "definition": "Pump curve",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Zero flow": {
+            "definition": "Zero flow",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Flow positive": {
+            "definition": "Compare flow",
+            "parameters": {},
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Pump curve",
+              "port": "q"
+            },
+            "destination": {
+              "instance": "Flow positive",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Zero flow",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Flow positive",
+              "port": "b"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "command": [
+            {
+              "instance": "Pump curve",
+              "port": "command"
+            }
+          ],
+          "head": [
+            {
+              "instance": "Pump curve",
+              "port": "head_rise"
+            }
+          ]
+        },
+        "outputs": {
+          "q": {
+            "instance": "Pump curve",
+            "port": "q"
+          },
+          "running": {
+            "instance": "Flow positive",
+            "port": "y"
+          }
+        }
+      },
+      "appearance": {
+        "symbol": "pump",
+        "binding": {
+          "kind": "output",
+          "member": "running"
+        }
+      }
+    },
+    "Outlet assembly": {
+      "inputs": [
+        "head"
+      ],
+      "outputs": [
+        "q",
+        "opening"
+      ],
+      "parameters": {
+        "opening": 1
+      },
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Valve opening": {
+            "definition": "Opening source",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Valve flow": {
+            "definition": "Valve flow",
+            "parameters": {},
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Valve opening",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Valve flow",
+              "port": "opening"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "head": [
+            {
+              "instance": "Valve flow",
+              "port": "head_drop"
+            }
+          ]
+        },
+        "outputs": {
+          "q": {
+            "instance": "Valve flow",
+            "port": "q"
+          },
+          "opening": {
+            "instance": "Valve opening",
+            "port": "y"
+          }
+        },
+        "parameters": {
+          "opening": [
+            {
+              "instance": "Valve opening",
+              "member": "value"
+            }
+          ]
+        }
+      },
+      "appearance": {
+        "symbol": "gate_valve",
+        "binding": {
+          "kind": "output",
+          "member": "opening"
+        }
+      }
+    },
+    "Delivery reservoir": {
+      "inputs": [
+        "qin",
+        "qout"
+      ],
+      "outputs": [
+        "h"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Tank": {
+            "definition": "Tank",
+            "parameters": {},
+            "initial_state": {}
+          }
+        },
+        "connections": []
+      },
+      "bindings": {
+        "inputs": {
+          "qin": [
+            {
+              "instance": "Tank",
+              "port": "qin"
+            }
+          ],
+          "qout": [
+            {
+              "instance": "Tank",
+              "port": "qout"
+            }
+          ]
+        },
+        "outputs": {
+          "h": {
+            "instance": "Tank",
+            "port": "h"
+          }
+        }
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "Station control": {
+        "definition": "Station controller",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "port_sides": {
+            "inputs": {
+              "level": "top"
+            },
+            "outputs": {
+              "demand": "bottom",
+              "primary_fault": "bottom"
+            }
+          }
+        }
+      },
+      "Primary pump": {
+        "definition": "Pump assembly",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "P-101",
+          "port_sides": {
+            "inputs": {
+              "head": "top"
+            }
+          }
+        }
+      },
+      "Standby pump": {
+        "definition": "Pump assembly",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "P-102",
+          "port_sides": {
+            "inputs": {
+              "head": "top"
+            }
+          }
+        }
+      },
+      "Delivery flow": {
+        "definition": "Sum delivery",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Reservoir": {
+        "definition": "Delivery reservoir",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "port_sides": {
+            "inputs": {
+              "qout": "bottom"
+            }
+          }
+        }
+      },
+      "Outlet valve": {
+        "definition": "Outlet assembly",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "XV-101",
+          "port_sides": {
+            "outputs": {
+              "q": "top"
+            }
+          }
+        }
+      },
+      "Control Scope": {
+        "definition": "Command measurements",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Level Scope (m)": {
+        "definition": "Level measurements",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Flow Scope (m³ per s)": {
+        "definition": "Flow measurements",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "Reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Station control",
+          "port": "level"
+        }
+      },
+      {
+        "source": {
+          "instance": "Reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Primary pump",
+          "port": "head"
+        }
+      },
+      {
+        "source": {
+          "instance": "Reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Standby pump",
+          "port": "head"
+        }
+      },
+      {
+        "source": {
+          "instance": "Reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Outlet valve",
+          "port": "head"
+        }
+      },
+      {
+        "source": {
+          "instance": "Reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Level Scope (m)",
+          "port": "Level (m)"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "primary_run"
+        },
+        "destination": {
+          "instance": "Primary pump",
+          "port": "command"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "standby_run"
+        },
+        "destination": {
+          "instance": "Standby pump",
+          "port": "command"
+        }
+      },
+      {
+        "source": {
+          "instance": "Primary pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Delivery flow",
+          "port": "Primary"
+        }
+      },
+      {
+        "source": {
+          "instance": "Standby pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Delivery flow",
+          "port": "Standby"
+        }
+      },
+      {
+        "source": {
+          "instance": "Delivery flow",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Reservoir",
+          "port": "qin"
+        }
+      },
+      {
+        "source": {
+          "instance": "Outlet valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Reservoir",
+          "port": "qout"
+        }
+      },
+      {
+        "source": {
+          "instance": "Primary pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Flow Scope (m³ per s)",
+          "port": "Primary"
+        }
+      },
+      {
+        "source": {
+          "instance": "Standby pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Flow Scope (m³ per s)",
+          "port": "Standby"
+        }
+      },
+      {
+        "source": {
+          "instance": "Outlet valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Flow Scope (m³ per s)",
+          "port": "Outlet"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "demand"
+        },
+        "destination": {
+          "instance": "Control Scope",
+          "port": "Demand"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "primary_run"
+        },
+        "destination": {
+          "instance": "Control Scope",
+          "port": "Primary"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "standby_run"
+        },
+        "destination": {
+          "instance": "Control Scope",
+          "port": "Standby"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "primary_fault"
+        },
+        "destination": {
+          "instance": "Control Scope",
+          "port": "Fault"
+        }
+      }
+    ]
+  },
+  "required_features": [
+    "subsystem_parameters"
+  ],
+  "layout": {
+    "root": {
+      "Station control": {
+        "x": 30,
+        "y": 112
+      },
+      "Primary pump": {
+        "x": 294,
+        "y": 52
+      },
+      "Standby pump": {
+        "x": 294,
+        "y": 228
+      },
+      "Delivery flow": {
+        "x": 550,
+        "y": 133
+      },
+      "Reservoir": {
+        "x": 812,
+        "y": 122
+      },
+      "Outlet valve": {
+        "x": 812,
+        "y": 302
+      },
+      "Control Scope": {
+        "x": 30,
+        "y": 330
+      },
+      "Flow Scope (m³ per s)": {
+        "x": 550,
+        "y": 330
+      },
+      "Level Scope (m)": {
+        "x": 1040,
+        "y": 122
+      }
+    },
+    "subsystems": {
+      "Station controller": {
+        "Reverse head": {
+          "x": 32,
+          "y": 44
+        },
+        "Demand relay": {
+          "x": 269,
+          "y": 44
+        },
+        "Primary gate": {
+          "x": 520,
+          "y": 38
+        },
+        "Primary availability": {
+          "x": 32,
+          "y": 247
+        },
+        "Loss detector": {
+          "x": 269,
+          "y": 247
+        },
+        "Outage gate": {
+          "x": 520,
+          "y": 237
+        },
+        "Standby timer": {
+          "x": 771,
+          "y": 256
+        },
+        "Standby gate": {
+          "x": 1022,
+          "y": 233
+        }
+      },
+      "Pump assembly": {
+        "Pump curve": {
+          "x": 35,
+          "y": 42
+        },
+        "Zero flow": {
+          "x": 35,
+          "y": 220
+        },
+        "Flow positive": {
+          "x": 285,
+          "y": 102
+        }
+      },
+      "Outlet assembly": {
+        "Valve opening": {
+          "x": 35,
+          "y": 43
+        },
+        "Valve flow": {
+          "x": 296,
+          "y": 35
+        }
+      },
+      "Delivery reservoir": {
+        "Tank": {
+          "x": 35,
+          "y": 43
+        }
+      }
+    },
+    "compact": {
+      "root": {
+        "Station control": {
+          "x": 28,
+          "y": 94
+        },
+        "Primary pump": {
+          "x": 223,
+          "y": 46
+        },
+        "Standby pump": {
+          "x": 223,
+          "y": 197
+        },
+        "Delivery flow": {
+          "x": 430,
+          "y": 113
+        },
+        "Reservoir": {
+          "x": 626,
+          "y": 113
+        },
+        "Outlet valve": {
+          "x": 626,
+          "y": 291
+        },
+        "Control Scope": {
+          "x": 28,
+          "y": 310
+        },
+        "Flow Scope (m³ per s)": {
+          "x": 430,
+          "y": 303
+        },
+        "Level Scope (m)": {
+          "x": 852,
+          "y": 113
+        }
+      },
+      "subsystems": {
+        "Station controller": {
+          "Reverse head": {
+            "x": 25,
+            "y": 39
+          },
+          "Demand relay": {
+            "x": 209,
+            "y": 39
+          },
+          "Primary gate": {
+            "x": 392,
+            "y": 39
+          },
+          "Primary availability": {
+            "x": 25,
+            "y": 199
+          },
+          "Loss detector": {
+            "x": 209,
+            "y": 199
+          },
+          "Outage gate": {
+            "x": 392,
+            "y": 192
+          },
+          "Standby timer": {
+            "x": 578,
+            "y": 210
+          },
+          "Standby gate": {
+            "x": 765,
+            "y": 190
+          }
+        },
+        "Pump assembly": {
+          "Pump curve": {
+            "x": 30,
+            "y": 40
+          },
+          "Zero flow": {
+            "x": 30,
+            "y": 187
+          },
+          "Flow positive": {
+            "x": 219,
+            "y": 103
+          }
+        },
+        "Outlet assembly": {
+          "Valve opening": {
+            "x": 30,
+            "y": 44
+          },
+          "Valve flow": {
+            "x": 219,
+            "y": 34
+          }
+        },
+        "Delivery reservoir": {
+          "Tank": {
+            "x": 30,
+            "y": 44
+          }
+        }
+      }
+    }
+  },
+  "operator_panel": {
+    "cards": [
+      {
+        "id": "level",
+        "kind": "gauge",
+        "label": "Reservoir level",
+        "source": {
+          "path": [
+            "Reservoir"
+          ],
+          "port": "h"
+        },
+        "units": "m",
+        "minimum": 0,
+        "maximum": 2
+      },
+      {
+        "id": "primary-running",
+        "kind": "lamp",
+        "label": "P-101 · Primary pump",
+        "source": {
+          "path": [
+            "Primary pump"
+          ],
+          "port": "running"
+        },
+        "threshold": 1
+      },
+      {
+        "id": "standby-running",
+        "kind": "lamp",
+        "label": "P-102 · Standby pump",
+        "source": {
+          "path": [
+            "Standby pump"
+          ],
+          "port": "running"
+        },
+        "threshold": 1
+      },
+      {
+        "id": "primary-fault",
+        "kind": "lamp",
+        "label": "Primary unavailable",
+        "source": {
+          "path": [
+            "Station control"
+          ],
+          "port": "primary_fault"
+        },
+        "threshold": 1
+      },
+      {
+        "id": "delivery",
+        "kind": "numeric",
+        "label": "Delivery flow",
+        "source": {
+          "path": [
+            "Delivery flow"
+          ],
+          "port": "y"
+        },
+        "units": "m³/s"
+      },
+      {
+        "id": "outlet",
+        "kind": "numeric",
+        "label": "Outlet flow",
+        "source": {
+          "path": [
+            "Outlet valve"
+          ],
+          "port": "q"
+        },
+        "units": "m³/s"
+      },
+      {
+        "id": "valve-opening",
+        "kind": "knob",
+        "label": "XV-101 · Valve opening",
+        "target": {
+          "kind": "parameter",
+          "path": [
+            "Outlet valve"
+          ],
+          "member": "opening"
+        },
+        "minimum": 0,
+        "increment": 0.125,
+        "increments": 8
+      }
+    ]
+  }
+}

@@ -31,7 +31,7 @@ import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
 import { createRunUntil } from "./run-until.js";
-import { createExperimentEditor, reflectScheduledParameters } from "./experiment.js";
+import { createExperimentEditor, preparePumpingStationExperiment, reflectScheduledParameters } from "./experiment.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -340,7 +340,7 @@ function setDocument({ layout, ...document }, name) {
   prunePanelSources(draft);
   diagramScroll = [0, 0];
   fileName = name;
-  viewport.classList.remove("dc-motor-example");
+  viewport.classList.remove("expanded-example");
   diagramZoom = 1;
   presentation = "full";
   viewPadding = null;
@@ -4993,11 +4993,12 @@ byId("return-draft").addEventListener("click", () => {
 
 async function loadStartupExample() {
   const example = new URLSearchParams(location.search).get("example");
-  if (!["dc-motor", "operator-panel", "phase-portrait"].includes(example)) return;
+  if (!["dc-motor", "operator-panel", "phase-portrait", "pumping-station"].includes(example)) return;
   const panel = example === "operator-panel";
   const phase = example === "phase-portrait";
+  const pumping = example === "pumping-station";
   const filename = `${example.replaceAll("-", "_")}.json`;
-  const label = panel ? "operator panel" : phase ? "phase portrait" : "DC motor";
+  const label = panel ? "operator panel" : phase ? "phase portrait" : pumping ? "pumping station" : "DC motor";
   const original = draft;
   const revision = draftRevision;
   const initialOpenRequest = openRequest;
@@ -5012,14 +5013,18 @@ async function loadStartupExample() {
   byId("new-document").addEventListener("click", abandon, { signal });
   byId("open-file").addEventListener("click", abandon, { signal });
   byId("create-run").addEventListener("submit", abandon, { signal });
+  if (pumping) {
+    byId("draft-experiment").addEventListener("click", abandon, { signal });
+    byId("locate-events").addEventListener("change", abandon, { signal });
+  }
   const edited = new Set();
   const settings = panel ? [
     [byId("step-size"), byId("step-size").defaultValue, "0.125"],
     [byId("run-steps"), byId("run-steps").defaultValue, "1"],
   ] : [
     [byId("solver"), "euler", "rk4"],
-    [byId("step-size"), byId("step-size").defaultValue, phase ? "0.03125" : "0.0009765625"],
-    [byId("run-steps"), byId("run-steps").defaultValue, phase ? "512" : "3072"],
+    [byId("step-size"), byId("step-size").defaultValue, pumping ? "0.015625" : phase ? "0.03125" : "0.0009765625"],
+    [byId("run-steps"), byId("run-steps").defaultValue, phase || pumping ? "512" : "3072"],
   ];
   for (const [control] of settings) {
     const markEdited = () => edited.add(control);
@@ -5027,16 +5032,22 @@ async function loadStartupExample() {
     control.addEventListener("change", markEdited, { signal });
   }
   try {
-    const response = await fetch(`/editor/examples/${example}.json`, {
-      credentials: "omit", cache: "no-store", redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = await response.text();
+    const assetSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+    const asset = async (name) => {
+      const response = await fetch(`/editor/examples/${name}.json`, {
+        credentials: "omit", cache: "no-store", redirect: "error", signal: assetSignal,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status} for ${name}.json`);
+      return response.text();
+    };
+    const [text, planText] = await Promise.all([asset(example), pumping ? asset("pumping-station-experiment") : null]);
     await starterCatalogReady;
     if (!current()) return;
-    setDocument(readDocument(text, starterCatalog.sections), filename);
-    if (example === "dc-motor") viewport.classList.add("dc-motor-example");
+    const document = readDocument(text, starterCatalog.sections);
+    const attachment = pumping ? preparePumpingStationExperiment(document, JSON.parse(planText)) : null;
+    setDocument(document, filename);
+    if (attachment) experiment.attachPreset(attachment);
+    if (example === "dc-motor" || pumping) viewport.classList.add("expanded-example");
     for (const [control, initial, suggested] of settings) {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
     }
@@ -5044,7 +5055,8 @@ async function loadStartupExample() {
     if (panel) switchWorkspace("panel");
     message(panel ? "Create a run, choose Drive, then Start / continue. Set gain to 3 and take another step."
       : phase ? "Choose Create run, then Start / continue. Open Phase portrait and choose XY to see the oscillator."
-        : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
+        : pumping ? "Primary supply loss at 0.5 s and restoration at 2.5 s. Choose Create run, then Run until 1 s. Inspect the panel, Scopes and Event journal before continuing to 3.5 s."
+          : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
   } catch (error) {
     if (current()) message(`Could not open the ${label} example. ${error.message}`, true);
   } finally {

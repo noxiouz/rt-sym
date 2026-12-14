@@ -153,6 +153,43 @@ function ownerIssue(document, target) {
   return "";
 }
 
+function alarmSourceAvailable(document, signal, shapes) {
+  const inactive = draftDisabledMembership(document, signal.instance);
+  return Boolean(alarmDraftSource(document, signal, shapes) && (!inactive || inactive.direct));
+}
+
+// The explicitly requested bundled example must have usable writes and alarms
+// before its diagram or attachment is shown.
+export function preparePumpingStationExperiment(document, data) {
+  const plan = experimentPlan(data);
+  const times = [0.5, 2.5];
+  const expectedAlarms = [
+    ["Primary pump unavailable", "Station control", "primary_fault"],
+    ["Standby pump running", "Standby pump", "running"],
+  ];
+  const exactWrites = plan.writes.length === times.length && plan.writes.every(({ time, value, target }, index) =>
+    time === times[index] && value === index && target.kind === "parameter"
+    && target.path.length === 1 && target.path[0] === "Station control" && target.member === "primary_available");
+  const exactAlarms = plan.alarms?.length === expectedAlarms.length && plan.alarms.every(({ name, signal }, index) => {
+    const [alarm, instance, member] = expectedAlarms[index];
+    return name === alarm && signal.instance.length === 1 && signal.instance[0] === instance && signal.member === member;
+  });
+  if (!exactWrites || !exactAlarms) {
+    throw new Error("The bundled plan does not match the pumping station's scheduled outage and alarms.");
+  }
+  for (const { target } of plan.writes) {
+    const issue = ownerIssue(document, target);
+    if (issue) throw new Error(`${controlLabel(target)}. ${issue}`);
+  }
+  const shapes = portShapes(document.definitions);
+  for (const { signal } of plan.alarms) {
+    if (!alarmSourceAvailable(document, signal, shapes)) {
+      throw new Error(`Alarm output ${alarmLabel(signal)} is unavailable in the bundled diagram.`);
+    }
+  }
+  return { plan, signature: experimentAttachmentSignature(document, plan) };
+}
+
 export function reflectScheduledParameters(run, snapshot) {
   if (!run.experimentPlan) return null;
   const writes = run.experimentPlan.writes;
@@ -424,6 +461,20 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     add.focus();
   }
 
+  function setAttachment(prepared) {
+    attached = prepared;
+    needsReview = false;
+    locateEvents.checked = true;
+    renderAttachment();
+  }
+
+  function attachPreset(prepared) {
+    readId += 1;
+    resetPreview();
+    plan = prepared.plan;
+    setAttachment(prepared);
+  }
+
   function runPlan() {
     draftChanged();
     return attached?.plan ?? null;
@@ -533,9 +584,9 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
       if (issue) valid = false;
       preview.append(item);
     }
+    const shapes = portShapes(draft.definitions);
     for (const { name, signal } of plan.alarms ?? []) {
-      const inactive = draftDisabledMembership(draft, signal.instance);
-      const available = alarmDraftSource(draft, signal) && (!inactive || inactive.direct);
+      const available = alarmSourceAvailable(draft, signal, shapes);
       const item = document.createElement("li");
       item.textContent = `Alarm ${identifierLabel(name)} · ${alarmLabel(signal)}` + (available ? "" : " · Unavailable in this draft");
       preview.append(item);
@@ -551,10 +602,7 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
       report("The diagram changed. Review the attachment again.", true);
       return;
     }
-    attached = confirmedPreview;
-    needsReview = false;
-    locateEvents.checked = true;
-    renderAttachment();
+    setAttachment(confirmedPreview);
     dialog.close();
   });
   detachButton.addEventListener("click", () => {
@@ -568,5 +616,5 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     reviewButton.focus();
   });
 
-  return { open, update, draftChanged, replaced, runPlan, attached: () => Boolean(attached) };
+  return { open, update, draftChanged, replaced, runPlan, attachPreset, attached: () => Boolean(attached) };
 }

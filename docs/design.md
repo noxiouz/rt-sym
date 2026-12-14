@@ -235,6 +235,10 @@ The DC motor example uses nested position, speed and winding-current feedback. E
 
 Open the checked-in model through Open JSON or the dedicated DC motor demo link. The link loads the same model as an editable draft with suggested run settings. Create a run and advance 3,072 steps at 1/1024 s with RK4. Pin the recorded position curve to compare a restarted run after tuning the position gain.
 
+### Pumping station demonstration
+
+The pumping-station example combines hydraulic starter equations with a demand relay, standby timer and independent pump placements. The direct editor preset opens the checked-in diagram together with its separate fault plan. The run owner chooses when to advance, uses the panel for confirmed valve settings and accepted readings, and uses Scope and the journal to inspect the handover. The model also executes in standalone boundary-only mode with its saved settings. [Pumping station demonstration](pumping-station.md)
+
 ## Numerical execution
 
 A proposed implementation translates the connected model into equations for the solver. For the pilot plant, using position `q` and velocity `v` as states gives a small matrix equation for their derivatives.
