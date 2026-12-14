@@ -80,6 +80,39 @@ impl<S: Stepper> CompactRun<S> {
     pub fn names(&self) -> &Arc<SlotNames> {
         self.diagram.names()
     }
+
+    /// Read one direct leaf or subsystem setting with its current write blocker.
+    pub fn parameter_setting(
+        &self,
+        parameter: &QualifiedName,
+    ) -> Option<crate::diagram::ParameterSetting> {
+        self.diagram
+            .parameter_setting(parameter, self.frozen_paths())
+    }
+
+    /// Read one project variable and its current write blocker.
+    pub fn project_variable_setting(&self, name: &str) -> Option<crate::diagram::ParameterSetting> {
+        self.diagram
+            .project_variable_setting(name, self.frozen_paths())
+    }
+
+    /// Refresh a setting at the current accepted boundary without changing the run mode.
+    pub fn edit_parameter_at_boundary(
+        &mut self,
+        parameter: &QualifiedName,
+        value: f64,
+    ) -> Result<(), BlockError> {
+        self.apply_parameter(parameter, value)
+    }
+
+    /// Refresh a shared variable at the current accepted boundary without changing the run mode.
+    pub fn edit_project_variable_at_boundary(
+        &mut self,
+        name: &str,
+        value: f64,
+    ) -> Result<(), BlockError> {
+        self.apply_project_variable(name, value)
+    }
 }
 
 impl<S: Stepper, T: ?Sized> Run<S, T> {
@@ -284,6 +317,10 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         if self.mode != RunMode::Paused {
             return Err(BlockError::new("parameter edits require a paused run"));
         }
+        self.apply_parameter(parameter, value)
+    }
+
+    fn apply_parameter(&mut self, parameter: &QualifiedName, value: f64) -> Result<(), BlockError> {
         let snapshot = if let Some(overlay) = self.freeze.as_deref() {
             self.diagram.edit_parameter(
                 parameter,
@@ -308,6 +345,10 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
                 "project variable edits require a paused run",
             ));
         }
+        self.apply_project_variable(name, value)
+    }
+
+    fn apply_project_variable(&mut self, name: &str, value: f64) -> Result<(), BlockError> {
         let snapshot = if let Some(overlay) = self.freeze.as_deref() {
             self.diagram.edit_project_variable(
                 name,

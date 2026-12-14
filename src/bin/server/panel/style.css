@@ -52,3 +52,22 @@ button.instrument-link { min-height: 25px; padding: 7px 0 0; border: 0; width: 1
   .instrument { min-height: 0; }
   .instrument-header { margin-bottom: 8px; }
 }
+.control-confirmed { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin: 5px 0 0; color: #162f38; }
+.control-confirmed strong { font-size: clamp(1.5rem, 3.3vw, 2rem); font-variant-numeric: tabular-nums; line-height: 1.15; }
+.control-status[data-error] { color: #902f2a; }
+.control-preview { margin: 0 0 7px; color: #115e58; font-size: .81rem; font-weight: 650; }
+button.control-retry { min-height: 30px; margin: 0 0 5px; padding-block: 4px; }
+.control-positions { display: flex; flex-wrap: wrap; width: 100%; gap: 5px; }
+.control-positions button { flex: 1 1 75px; display: grid; gap: 1px; min-width: 0; padding: 7px; border: 1px solid #a3b8bc; background: #f4f8f8; color: #163f45; cursor: pointer; text-align: center; }
+.control-positions button span { font-size: .77rem; font-variant-numeric: tabular-nums; }
+.control-positions button[aria-pressed="true"] { border-color: #216962; background: #d8efeb; box-shadow: inset 0 -2px #24766c; }
+.control-positions button[aria-disabled="true"], .control-knob[aria-disabled="true"] { cursor: default; }
+.control-knob { display: grid; place-items: center; align-self: center; position: relative; border-radius: 50%; width: 118px; aspect-ratio: 1; margin: 1px 0 4px; cursor: grab; touch-action: none; user-select: none; }
+.control-knob:active { cursor: grabbing; }
+.control-knob-track { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from -135deg,#2f8075 270deg,transparent 270deg); }
+.control-knob-track::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: #fff; }
+.control-knob-handle { width: 86px; aspect-ratio: 1; border: 1px solid #294a4f; border-radius: 50%; background: linear-gradient(135deg,#3f686c,#22474c); position: relative; box-shadow: 0 3px 7px #133c4635; }
+.control-knob-handle::before { content: ""; position: absolute; top: 9px; left: calc(50% - 2px); width: 4px; height: 17px; border-radius: 3px; background: #d8f5ee; }
+.control-limits { display: flex; justify-content: space-between; gap: 8px; align-self: center; width: min(100%, 154px); margin: -3px 0 4px; color: #4b626c; font-size: .77rem; font-variant-numeric: tabular-nums; }
+.control-help { margin: 0 0 3px; color: #4b626c; font-size: .76rem; }
+#instrument-switch-settings .instrument-fields + .instrument-fields { margin-top: 6px; }

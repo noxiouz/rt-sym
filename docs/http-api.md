@@ -147,6 +147,8 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
 | `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller"],"member":"gain","value":3,"generation":0}`. The run must be paused. `generation` is required for exposed subsystem parameters and optional for ordinary leaf parameters. |
+| `GET /panel/controls` | Either | HTTP 200 with the current generation, panel revision, and saved control settings and blockers. The latest receipt is visible to the controller. |
+| `POST /panel/controls` | Controller | Apply an absolute setting from a saved control at an accepted boundary, including while a batch is active. Returns the terminal receipt with HTTP 200 on success or HTTP 422 for an admitted rejection. |
 | `POST /project-variable` | Controller | HTTP 200 with the updated observation. Send `{"name":"gain/β[1]","value":5,"generation":0}` while paused. |
 | `POST /freeze` | Controller | HTTP 200 with the acknowledged observation. The body is `{"instance":["controller","integral"],"frozen":true,"generation":0}`. Use `false` to unfreeze. The command works during a batch or while paused. |
 | `POST /restart` | Controller | HTTP 200 with the new generation at time zero, using the current runtime parameters and configured initial state. A successful restart cancels any active budget, clears freezes, and leaves the run paused. The request has no body. |
@@ -177,6 +179,20 @@ curl -fsS "$base/v1/runs/$run_id/snapshot" \
 A model may include `operator_panel` with an ordered `cards` array. Each supported card has an `id`, `kind`, `label`, optional `units`, and optional `source`. The source has a `path` array of exact instance identifiers, a physical output `port`, and a one-based `lane` for a vector output. Omit `source` for an unbound card and omit `lane` for a scalar output. Supported kinds are `numeric`, `gauge` with finite increasing `minimum` and `maximum`, and `lamp` with a finite `threshold`. Unknown card kinds are retained as presentation data in saved files. The metadata does not change the executable model or its required feature list.
 
 The standalone browser observer reads the saved panel from the authorized `GET /model` and projects just the confirmed head row using `POST /samples/query` with `limit` equal to 1. It converts a bound vector lane to the corresponding member on that exact path. Disabled internal placeholders and unknown outputs are excluded from the selector list.
+
+#### Saved operator controls
+
+A `knob` or `switch` card has a `target`. Use `{"kind":"project_variable","name":"Command"}` or `{"kind":"parameter","path":["Amplifier"],"member":"Gain"}`. Knobs have `minimum`, `increment`, and `increments` and accept ticks from 0 through the saved number of increments, inclusive. The host verifies that all grid values are finite and strictly increasing. Switches have `off` and `on` objects with different `label` strings and distinct finite `value` numbers. Unbound or malformed control cards are unavailable to the API. Card IDs must be unique across the saved panel.
+
+Send the current `generation` and `expected_revision` when writing a saved control. `request_id` accepts 1 through 64 ASCII letters, digits, dots, underscores, or hyphens. Use either `{"tick":2}` or `{"position":"on"}` for the absolute setting.
+
+```json
+{"card_id":"gain-dial","generation":0,"expected_revision":0,"request_id":"adjust-01","setting":{"tick":2}}
+```
+
+An admitted attempt consumes one revision even when validation or evaluation rejects the setting. The receipt contains the request fields, new `revision`, accepted boundary `index` and `time`, confirmed `value` when available, and `error` on failure. Resending the exact latest attempt returns its immutable receipt. Stale generations and revisions, or conflicting use of the last request ID, return HTTP 409. Unknown or malformed controls and malformed requests can be rejected before admission without consuming a revision.
+
+Successful ordinary parameter and project variable edits, and changes to the frozen paths, advance the panel revision. Restart starts revision zero in a new generation and clears the receipt. `GET /panel/controls` returns the current `generation`, `revision`, and `controls` with `card_id`, confirmed `value` when available, and optional `blocker`. The controller also receives the latest `receipt`. Read current settings after receiving or recovering a receipt because another accepted edit may have followed it.
 
 ### Project variables
 

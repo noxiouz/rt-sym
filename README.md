@@ -11,6 +11,7 @@ The first pilot follows a position controller from a change in its setpoint to t
 - [Simulation HTTP API](docs/http-api.md) shows how to start the server and control or observe a run.
 - [Pilot experiment](docs/pilot.md) gives the diagram, parameters, and expected results.
 - [Cascaded DC motor demo](docs/dc-motor.md) runs three feedback loops and compares the position response before and after a gain edit.
+- [Operator panel example](docs/graphical-editor.md#adjust-a-run-from-the-panel) adjusts a command and gain with a saved switch and knob.
 - [Standalone native export](docs/standalone-export.md) shows how to export and run a model in a C host with optional browser observation and control.
 - [Standalone WebAssembly export](docs/wasm-export.md) runs a compiled model in Node.js or a browser.
 - [Task tracker](tasks/README.md) lists the pilot work in dependency order and links to each ticket.

@@ -1,4 +1,4 @@
-import { equipmentTag, identifierLabel, portNames, setEntry } from "./model.js";
+import { enclosingParameter, equipmentTag, identifierLabel, parameterOwner, portNames, setEntry } from "./model.js";
 
 const limits = { instances: 20000, ports: 64000, results: 120 };
 const branches = ["inputs", "outputs"];
@@ -125,7 +125,7 @@ function* walkOccurrences(document, start, root) {
     }
     const placed = current.graph.instances[id];
     const definition = has(document.definitions, placed.definition) ? document.definitions[placed.definition] : null;
-    yield { occurrence: [...path, id], placed, definition };
+    yield { occurrence: [...path, id], placed, definition, parent: current.owner };
     if (definition?.kind === "subsystem" && !ancestors.has(definition)) {
       ancestors.add(definition);
       path.push(id);
@@ -149,23 +149,43 @@ export function sharedOccurrences(document, definitionId, budget = { instances: 
 }
 
 export function findOutputs(document, query, budget = limits) {
+  return findPanelSources(document, query, false, budget);
+}
+
+export function findParameterOwners(document, query, budget = limits) {
+  return findPanelSources(document, query, true, budget);
+}
+
+function findPanelSources(document, query, controls, budget) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const start = resolveTarget(document, { kind: "graph", path: [] });
   if (!start) return { found: [], truncated: false };
   const found = [];
+  const matches = label => terms.every(term => label.toLowerCase().includes(term));
+  if (controls) {
+    for (const name of Object.keys(document.project_variables ?? {}).sort()) {
+      const label = `Project variable ${identifierLabel(name)}`;
+      if (!matches(`${label} ${name}`)) continue;
+      if (found.length >= budget.results) return { found, truncated: true };
+      found.push({ source: { kind: "project_variable", name }, label });
+    }
+  }
   let instancesLeft = budget.instances;
   let portsLeft = budget.ports;
-  for (const { occurrence, definition } of walkOccurrences(document, start, [])) {
+  for (const { occurrence, definition, parent, placed } of walkOccurrences(document, start, [])) {
     if (instancesLeft-- <= 0) return { found, truncated: true };
-    if (!definition?.outputs.length) continue;
+    if (!definition) continue;
     const path = occurrenceLabel(occurrence);
-    for (const port of portNames(definition, "outputs")) {
+    const members = controls ? Object.keys(definition.parameters) : portNames(definition, "outputs");
+    for (const port of members) {
       if (portsLeft-- <= 0) return { found, truncated: true };
+      if (controls && (parameterOwner(placed, port) !== undefined || enclosingParameter(parent, occurrence.at(-1), port) !== undefined)) continue;
       const label = `${path} / ${identifierLabel(port)}`;
       const haystack = `${label} ${occurrence.join(" / ")} / ${port}`.toLowerCase();
-      if (!terms.every(term => haystack.includes(term))) continue;
+      if (!matches(haystack)) continue;
       if (found.length >= budget.results) return { found, truncated: true };
-      found.push({ source: { path: occurrence, port }, label });
+      const source = controls ? { kind: "parameter", path: occurrence, member: port } : { path: occurrence, port };
+      found.push({ source, label });
     }
   }
   return { found, truncated: false };

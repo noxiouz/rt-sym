@@ -23,10 +23,11 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 import { projectVariablesEditor } from "./project-variables.js";
 import { subsystemParameterEditor } from "./subsystem-parameter-editor.js";
-import { movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
+import { isControl, movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
 import { createPanelReadback } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
+import { createControlClient } from "../panel/control-client.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -100,6 +101,8 @@ let instruments = [];
 let panelDocument = null;
 let panelRevision = -1;
 let panelEditable;
+let controlledLeaves = new Map();
+let panelPopulated = false;
 let shapeFor = portShapes(draft.definitions);
 let draftRevision = 0;
 let diagramCheck = null;
@@ -379,7 +382,7 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
 }
 
 function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope, panelOnly = false } = {}) {
-  if (topologyChanged) prunePanelSources(draft);
+  if ((topologyChanged || modelChanged) && panelCards(draft).length) prunePanelSources(draft);
   history.record({ state, label, modelChanged, topologyChanged, path: [...path], panelOnly });
   draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
@@ -4237,6 +4240,7 @@ function renderInspector() {
           const thisRun = run;
           return command("parameter", { instance: path, member: name, value: number }, () => {
             thisRun.parameters.set(key, number);
+            if (control.isConnected) control.dataset.parameterConfirmed = Object.is(number, -0) ? "-0" : String(number);
             if ((thisRun.unconfirmed.delete(key) || !control.isConnected) && visible()) renderInspector();
           }, (error) => {
             if (error instanceof RequestRejected) return;
@@ -4401,17 +4405,60 @@ const operatorView = createPanelView(byId("operator-panel"), byId("operator-head
     const arrow = actions[direction === "earlier" ? 1 : 2];
     (arrow && !arrow.disabled ? arrow : actions[0])?.focus();
   },
+}, {
+  apply: (id, setting) => controlClient.apply(id, setting),
+  retry: id => controlClient.retry(id),
 });
 const panelReadback = createPanelReadback(operatorView.update);
+const controlClient = createControlClient(operatorView.updateControls);
+
+async function writePanelControl(session, body, signal) {
+  const response = await fetch(`/v1/runs/${session.id}/panel/controls`, {
+    method: "POST", body: JSON.stringify(body), signal,
+    headers: { Authorization: `Bearer ${session.controller}`, "Content-Type": "application/json" },
+    cache: "no-store", credentials: "omit", redirect: "error",
+  });
+  return { status: response.status, result: await response.json() };
+}
+
+function confirmLeafSettings(session, readback) {
+  let refreshInspector = false;
+  for (const { card_id, value } of readback.controls) {
+    const leaf = controlledLeaves.get(card_id);
+    if (!leaf || !Number.isFinite(value)) continue;
+    const before = session.parameters.get(leaf.key) ?? leaf.saved;
+    session.parameters.set(leaf.key, value);
+    const unconfirmed = session.unconfirmed.delete(leaf.key);
+    if (!unconfirmed && Object.is(before, value)) continue;
+    const field = Array.from(inspector.querySelectorAll(".runtime-parameter")).find(field => field.dataset.parameterKey === leaf.key);
+    if (!field) continue;
+    if (unconfirmed) refreshInspector = true;
+    else {
+      field.value = Object.is(value, -0) ? "-0" : String(value);
+      field.dataset.parameterConfirmed = field.value;
+    }
+  }
+  if (refreshInspector) renderInspector();
+}
 
 function updatePanel() {
   const editable = run === null;
-  if (panelVisible && (panelDocument !== draft || panelRevision !== draftRevision || panelEditable !== editable)) {
+  if (panelDocument !== draft || panelRevision !== draftRevision) {
     panelDocument = draft;
     panelRevision = draftRevision;
-    panelEditable = editable;
     instruments = panelPlan(draft);
+    controlledLeaves = new Map(instruments.flatMap(({ card, target, duplicate }) => {
+      if (!target || duplicate || card.target.kind !== "parameter") return [];
+      const { path, member } = card.target;
+      if (resolveTarget(draft, { path })?.definition.kind === "subsystem") return [];
+      return [[card.id, { key: observationKey(path, member), saved: target.value }]];
+    }));
+    panelPopulated = false;
+  }
+  if (panelVisible && (!panelPopulated || panelEditable !== editable)) {
+    panelEditable = editable;
     operatorView.populate(instruments, editable);
+    panelPopulated = true;
   }
   byId("add-instrument").hidden = !editable;
   byId("add-instrument").disabled = busy;
@@ -4424,6 +4471,15 @@ function updatePanel() {
     snapshot: session?.restartPending ? null : session?.snapshot, reset: session?.restartPending,
     read: (body, signal) => request(`/v1/runs/${session.id}/samples/query`, "POST", body, session.observer,
       AbortSignal.any([signal, AbortSignal.timeout(3000)])),
+  });
+  const snapshot = session?.restartPending ? null : session?.snapshot;
+  controlClient.update({
+    session, owner: true, visible: panelVisible && instruments.some(({ card }) => isControl(card)),
+    locked: busy, snapshot, generation: snapshot?.generation ?? null, fence: session?.revision,
+    syncHidden: Boolean(controlledLeaves.size),
+    confirm: readback => confirmLeafSettings(session, readback),
+    read: signal => request(`/v1/runs/${session.id}/panel/controls`, "GET", undefined, session.controller, signal),
+    write: (body, signal) => writePanelControl(session, body, signal),
   });
 }
 
@@ -4687,7 +4743,9 @@ byId("return-draft").addEventListener("click", () => {
 });
 
 async function loadStartupExample() {
-  if (new URLSearchParams(location.search).get("example") !== "dc-motor") return;
+  const example = new URLSearchParams(location.search).get("example");
+  if (example !== "dc-motor" && example !== "operator-panel") return;
+  const panel = example === "operator-panel";
   const original = draft;
   const revision = draftRevision;
   const initialOpenRequest = openRequest;
@@ -4703,7 +4761,10 @@ async function loadStartupExample() {
   byId("open-file").addEventListener("click", abandon, { signal });
   byId("create-run").addEventListener("submit", abandon, { signal });
   const edited = new Set();
-  const settings = [
+  const settings = panel ? [
+    [byId("step-size"), byId("step-size").defaultValue, "0.125"],
+    [byId("run-steps"), byId("run-steps").defaultValue, "1"],
+  ] : [
     [byId("solver"), "euler", "rk4"],
     [byId("step-size"), byId("step-size").defaultValue, "0.0009765625"],
     [byId("run-steps"), byId("run-steps").defaultValue, "3072"],
@@ -4714,7 +4775,7 @@ async function loadStartupExample() {
     control.addEventListener("change", markEdited, { signal });
   }
   try {
-    const response = await fetch("/editor/examples/dc-motor.json", {
+    const response = await fetch(`/editor/examples/${example}.json`, {
       credentials: "omit", cache: "no-store", redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     });
@@ -4722,14 +4783,16 @@ async function loadStartupExample() {
     const text = await response.text();
     await starterCatalogReady;
     if (!current()) return;
-    setDocument(readDocument(text, starterCatalog.sections), "dc_motor.json");
-    viewport.classList.add("dc-motor-example");
+    setDocument(readDocument(text, starterCatalog.sections), panel ? "operator_panel.json" : "dc_motor.json");
+    if (!panel) viewport.classList.add("dc-motor-example");
     for (const [control, initial, suggested] of settings) {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
     }
-    message("Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
+    if (panel) switchWorkspace(true);
+    message(panel ? "Create a run, choose Drive, then Start / continue. Set gain to 3 and take another step."
+      : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
   } catch (error) {
-    if (current()) message(`Could not open the DC motor example. ${error.message}`, true);
+    if (current()) message(`Could not open the ${panel ? "operator panel" : "DC motor"} example. ${error.message}`, true);
   } finally {
     abandon();
   }

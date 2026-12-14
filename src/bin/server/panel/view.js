@@ -1,4 +1,5 @@
-import { gaugeFraction, instrumentKinds, selectorKey, sourceLabel } from "./model.js";
+import { controlLabel, gaugeFraction, instrumentKinds, isControl, selectorKey, sourceLabel } from "./model.js";
+import { controlWidget } from "./control-view.js";
 
 const number = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 10, useGrouping: false });
 const numberText = value => {
@@ -63,7 +64,7 @@ function action(label, name, callback, disabled = false, protectKeys) {
   return button;
 }
 
-export function createPanelView(container, heading, edit = null) {
+export function createPanelView(container, heading, edit = null, controls = {}) {
   const indicator = node("p", "", "panel-boundary");
   indicator.setAttribute("role", "status");
   heading.append(indicator);
@@ -71,16 +72,20 @@ export function createPanelView(container, heading, edit = null) {
   const empty = node("p", "", "instrument-empty");
   container.append(grid, empty);
   let views = [];
+  let settings = {};
+  let currentSession = null;
 
   function populate(plan, editable) {
-    views = plan.map(({ card, index, selector }, order) => {
+    views = plan.map(({ card, index, selector, target, duplicate }, order) => {
       const article = node("article", undefined, "instrument");
       article.dataset.kind = card.kind;
       article.dataset.card = card.id;
+      article.dataset.cardIndex = index;
       const title = node("h3", card.label);
       const top = node("header", undefined, "instrument-header");
       top.append(title, node("p", instrumentKinds[card.kind], "instrument-kind"));
       article.append(top);
+      const control = isControl(card) ? controlWidget(article, card, { target, duplicate, ...controls }) : null;
       const illustration = card.kind === "gauge" ? dial(card) : null;
       if (illustration) article.append(illustration.face, illustration.scale);
       const lamp = card.kind === "lamp" ? node("div", undefined, "instrument-lamp") : null;
@@ -89,14 +94,15 @@ export function createPanelView(container, heading, edit = null) {
       const value = node("span");
       reading.append(value);
       if (card.units) reading.append(node("span", card.units, "instrument-units"));
-      article.append(reading);
+      if (!control) article.append(reading);
       const quality = node("p", "", "instrument-quality");
-      article.append(quality);
+      if (!control) article.append(quality);
       if (card.kind === "lamp") {
         const threshold = node("p", `On at ≥ ${numberText(card.threshold)}${card.units ? ` ${card.units}` : ""}`, "instrument-threshold");
         article.append(threshold);
       }
-      const source = card.source ? selector ? sourceLabel(card.source) : "Unresolved output" : "Choose an output";
+      const source = control ? target ? controlLabel(card.target) : "Choose a parameter owner"
+        : card.source ? selector ? sourceLabel(card.source) : "Unresolved output" : "Choose an output";
       if (selector && edit?.navigate) {
         const jump = action(source, `Go to ${source}`, () => edit.navigate(card.source));
         jump.className = "instrument-source instrument-link";
@@ -111,16 +117,18 @@ export function createPanelView(container, heading, edit = null) {
         );
         article.append(controls);
       }
-      return { article, card, selector, value, quality, lamp, illustration };
+      return { article, card, selector, value, quality, lamp, illustration, control };
     });
     grid.replaceChildren(...views.map(view => view.article));
     empty.hidden = views.length !== 0;
     empty.textContent = editable
-      ? "Add an instrument to monitor a block output or a single vector lane."
+      ? "Add an instrument to monitor an output or adjust a parameter."
       : "This model has no supported instruments.";
+    for (const { control } of views) control?.(currentSession, settings);
   }
 
   function update({ row, session, stale, quality = [], generation }) {
+    currentSession = session;
     const status = !session ? "Create a run to read accepted measurements."
       : row ? `Index ${row.index.toLocaleString("en-US")} · ${numberText(row.time)} s · generation ${generation}${stale ? " · Stale" : ""}`
       : !quality.length || quality.includes(null) ? stale ? "Accepted measurements unavailable." : "Waiting for an accepted sample…"
@@ -129,6 +137,10 @@ export function createPanelView(container, heading, edit = null) {
     setText(indicator, status);
     indicator.title = row ? `Recorded time ${row.time} s` : "";
     for (const [index, item] of views.entries()) {
+      if (item.control) {
+        item.control(session, settings);
+        continue;
+      }
       const { article, card, selector, value, lamp, quality: qualityLabel, illustration } = item;
       const reading = selector ? row?.values.get(selectorKey(selector)) : undefined;
       const hasValue = Number.isFinite(reading);
@@ -152,5 +164,10 @@ export function createPanelView(container, heading, edit = null) {
     }
   }
 
-  return { populate, update };
+  function updateControls(next) {
+    settings = next;
+    for (const { control } of views) control?.(currentSession, settings);
+  }
+
+  return { populate, update, updateControls };
 }

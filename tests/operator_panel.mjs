@@ -169,3 +169,123 @@ test("panel readback coalesces moving heads, fences old replies, and recovers a 
   await Promise.resolve();
   assert.deepEqual([...shown.at(-1).row.values.values()], [7]);
 });
+
+test("panel controls retain exact declared ownership and never retarget a reused name", async () => {
+  const { controlTarget, knobGrid, isControl, validSwitch } = await import("../src/bin/server/panel/model.js");
+  const model = JSON.parse(readFileSync(new URL("../examples/operator_panel.json", import.meta.url), "utf8"));
+  const [command, gain] = model.operator_panel.cards;
+  assert(isControl(command));
+  assert.deepEqual(controlTarget(model, command.target), { value: 0 });
+  assert.deepEqual(controlTarget(model, gain.target), { value: 1 });
+  assert.equal(controlTarget(model, { kind: "parameter", path: ["Amplifier", "gain"], member: "gain" }), null);
+  assert.deepEqual(knobGrid({ minimum: 0, increment: .5, increments: 3 }), [0, .5, 1, 1.5]);
+  assert.equal(knobGrid({ minimum: 2 ** 53, increment: 1, increments: 2 }), null);
+  assert.equal(knobGrid({ minimum: Number.MAX_VALUE, increment: Number.MAX_VALUE, increments: 1 }), null);
+  assert(!validSwitch({ off: { label: "Drive ", value: 0 }, on: { label: "Drive", value: 2 } }));
+  assert(sameInstrument({ ...gain, target: { member: "Gain", kind: "parameter", path: ["Amplifier"] } }, gain));
+  const selected = new Set(["Amplifier"]);
+  const wrapper = group(model, model.root, null, selected, "Process / 1");
+  movePanelSources(model, model.root, selected, wrapper);
+  assert.deepEqual(gain.target.path, ["Process / 1", "Amplifier"]);
+  const edited = model.definitions["Process / 1"].graph.instances.Amplifier;
+  model.project_variables.Other = 2;
+  edited.parameter_refs = { Gain: "Other" };
+  prunePanelSources(model);
+  assert(!Object.hasOwn(gain, "target"));
+  delete edited.parameter_refs;
+  assert(!Object.hasOwn(gain, "target"));
+});
+
+test("panel control client fences replies and reconciles exact retry from coherent readback", async () => {
+  const { createControlClient } = await import("../src/bin/server/panel/control-client.js");
+  const observations = [];
+  const reads = [];
+  const writes = [];
+  const session = {};
+  let sequence = 0;
+  const client = createControlClient(state => observations.push(state), () => String(++sequence));
+  const read = signal => new Promise((resolve, reject) => reads.push({ signal, resolve, reject }));
+  const write = (body, signal) => new Promise((resolve, reject) => writes.push({ body, signal, resolve, reject }));
+  const update = (generation, options = {}) => client.update({
+    session, generation, visible: true, owner: true, locked: false, snapshot: {}, read, write, ...options,
+  });
+  const decode = (index, revision, value, receipt, generation = 0) => reads[index].resolve({
+    generation, revision, controls: ["knob", "twin"].map(card_id => ({ card_id, value })), receipt,
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  update(0);
+  decode(0, 0, 1);
+  await settle();
+  assert(client.apply("knob", { tick: 2 }));
+  assert(!client.apply("twin", { tick: 0 }));
+  const first = { ...writes[0].body, revision: 1, index: 12, time: 1.5, value: 3 };
+  writes[0].resolve({ status: 200, result: first });
+  await settle();
+  assert(!client.apply("twin", { tick: 0 }));
+  assert.equal(observations.at(-1).refreshing, true);
+  decode(1, 1, 3, first);
+  await settle();
+  assert.deepEqual(observations.at(-1).current.controls.map(row => row.value), [3, 3]);
+  assert(client.apply("twin", { tick: 9 }));
+  writes[1].reject(new Error("response lost"));
+  await settle();
+  decode(2, 1, 3);
+  await settle();
+  assert.equal(observations.at(-1).pending.phase, "uncertain");
+  client.retry("twin");
+  assert.deepEqual(writes[2].body, writes[1].body);
+  const failed = { ...writes[1].body, revision: 2, index: 13, time: 1.625, value: 3, error: "invalid tick" };
+  update(0);
+  decode(3, 2, 3, failed);
+  await settle();
+  assert.equal(observations.at(-1).pending, null);
+  assert.equal(observations.at(-1).notice.text, "invalid tick");
+  update(1);
+  assert.equal(observations.at(-1).current, null);
+  writes[2].resolve({ status: 422, result: failed });
+  decode(4, 0, 3, undefined, 1);
+  await settle();
+  assert.equal(observations.at(-1).current.generation, 1);
+  assert.equal(observations.at(-1).notice, null);
+});
+
+test("late leaf acknowledgements get one hidden confirmation and newer settings clear their receipt notice", async () => {
+  const { createControlClient } = await import("../src/bin/server/panel/control-client.js");
+  const reads = [];
+  const writes = [];
+  const confirmed = [];
+  let shown;
+  const session = {};
+  const client = createControlClient(state => { shown = state; }, () => "hidden-leaf");
+  const update = (visible, fence = 0) => client.update({
+    session, generation: 0, owner: true, snapshot: {}, visible, fence, syncHidden: true,
+    read: () => new Promise(resolve => reads.push(resolve)),
+    write: body => new Promise(resolve => writes.push({ body, resolve })),
+    confirm: state => confirmed.push(state.controls[0].value),
+  });
+  const receive = (index, revision, value) => reads[index]({
+    generation: 0, revision, controls: [{ card_id: "leaf", value }],
+  });
+  const idle = () => new Promise(resolve => setImmediate(resolve));
+  update(true);
+  receive(0, 0, 1);
+  await idle();
+  assert(client.apply("leaf", { tick: 2 }));
+  update(false);
+  receive(1, 0, 1);
+  await idle();
+  for (let poll = 0; poll < 6; poll += 1) update(false);
+  assert.equal(reads.length, 2);
+  const sent = writes[0];
+  sent.resolve({ status: 200, result: { ...sent.body, revision: 1, index: 2, time: .25, value: 3 } });
+  await idle();
+  assert.equal(reads.length, 3);
+  receive(2, 1, 3);
+  await idle();
+  assert.equal(confirmed.at(-1), 3);
+  update(true);
+  receive(3, 2, 4.25);
+  await idle();
+  assert.equal(shown.notice, null);
+  assert.equal(shown.current.controls[0].value, 4.25);
+});

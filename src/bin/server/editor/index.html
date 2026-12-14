@@ -193,10 +193,25 @@
         <div id="instrument-limit" class="instrument-fields" hidden>
           <label>On at or above <input id="instrument-threshold" type="number" step="any"></label>
         </div>
+        <div id="instrument-knob-settings" class="instrument-fields" hidden>
+          <label>Minimum <input id="instrument-knob-minimum" type="number" step="any"></label>
+          <label>Increment <input id="instrument-increment" type="number" step="any"></label>
+          <label>Number of increments <input id="instrument-increments" type="number" min="1" max="1000" step="1"></label>
+        </div>
+        <div id="instrument-switch-settings" hidden>
+          <div class="instrument-fields">
+            <label>Off position label <input id="instrument-off-label"></label>
+            <label>Off position value <input id="instrument-off-value" type="number" step="any"></label>
+          </div>
+          <div class="instrument-fields">
+            <label>On position label <input id="instrument-on-label"></label>
+            <label>On position value <input id="instrument-on-value" type="number" step="any"></label>
+          </div>
+        </div>
         <fieldset>
-          <legend>Output source</legend>
-          <label>Search outputs <input id="instrument-query" type="search" autocomplete="off"></label>
-          <label>Matching outputs <select id="instrument-output"></select></label>
+          <legend id="instrument-source-legend">Output source</legend>
+          <label><span id="instrument-query-label">Search outputs</span><input id="instrument-query" type="search" autocomplete="off"></label>
+          <label><span id="instrument-output-label">Matching outputs</span><select id="instrument-output"></select></label>
           <p id="instrument-hint"></p>
           <label hidden>Lane <input id="instrument-lane" type="number" min="1" step="1"></label>
           <p id="instrument-source" aria-live="polite"></p>

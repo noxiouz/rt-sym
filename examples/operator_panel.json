@@ -1,0 +1,125 @@
+{
+  "version": 2,
+  "required_features": ["project_variables", "subsystem_parameters"],
+  "project_variables": { "Command": 0 },
+  "definitions": {
+    "Command source": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": ["y"],
+      "parameters": { "value": 0 },
+      "initial_state": {}
+    },
+    "Gain": {
+      "kind": "built_in",
+      "operation": "gain",
+      "inputs": ["u"],
+      "outputs": ["y"],
+      "parameters": { "gain": 1 },
+      "initial_state": {}
+    },
+    "Amplifier": {
+      "kind": "subsystem",
+      "inputs": ["in"],
+      "outputs": ["out"],
+      "parameters": { "Gain": 1 },
+      "initial_state": {},
+      "graph": {
+        "instances": {
+          "gain": { "definition": "Gain", "parameters": {}, "initial_state": {} }
+        },
+        "connections": []
+      },
+      "bindings": {
+        "inputs": { "in": [{ "instance": "gain", "port": "u" }] },
+        "outputs": { "out": { "instance": "gain", "port": "y" } },
+        "parameters": { "Gain": [{ "instance": "gain", "member": "gain" }] }
+      }
+    },
+    "Scope": {
+      "kind": "built_in",
+      "operation": "scope",
+      "inputs": ["Command", "Output"],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {}
+    }
+  },
+  "root": {
+    "instances": {
+      "Command": {
+        "definition": "Command source",
+        "parameters": {},
+        "initial_state": {},
+        "parameter_refs": { "value": "Command" }
+      },
+      "Amplifier": { "definition": "Amplifier", "parameters": {}, "initial_state": {} },
+      "Command and output": { "definition": "Scope", "parameters": {}, "initial_state": {} }
+    },
+    "connections": [
+      {
+        "source": { "instance": "Command", "port": "y" },
+        "destination": { "instance": "Amplifier", "port": "in" }
+      },
+      {
+        "source": { "instance": "Command", "port": "y" },
+        "destination": { "instance": "Command and output", "port": "Command" }
+      },
+      {
+        "source": { "instance": "Amplifier", "port": "out" },
+        "destination": { "instance": "Command and output", "port": "Output" }
+      }
+    ]
+  },
+  "layout": {
+    "root": {
+      "Command": { "x": 40, "y": 86 },
+      "Amplifier": { "x": 300, "y": 92 },
+      "Command and output": { "x": 560, "y": 118 }
+    },
+    "subsystems": {
+      "Amplifier": { "gain": { "x": 55, "y": 70 } }
+    }
+  },
+  "operator_panel": {
+    "cards": [
+      {
+        "id": "command-switch",
+        "kind": "switch",
+        "label": "Input command",
+        "units": "V",
+        "target": { "kind": "project_variable", "name": "Command" },
+        "off": { "label": "Zero", "value": 0 },
+        "on": { "label": "Drive", "value": 2 }
+      },
+      {
+        "id": "gain-dial",
+        "kind": "knob",
+        "label": "Amplifier gain",
+        "units": "×",
+        "target": { "kind": "parameter", "path": ["Amplifier"], "member": "Gain" },
+        "minimum": 1,
+        "increment": 1,
+        "increments": 2
+      },
+      {
+        "id": "output-meter",
+        "kind": "gauge",
+        "label": "Output voltage",
+        "units": "V",
+        "source": { "path": ["Amplifier"], "port": "out" },
+        "minimum": 0,
+        "maximum": 6
+      },
+      {
+        "id": "output-lamp",
+        "kind": "lamp",
+        "label": "High output",
+        "units": "V",
+        "source": { "path": ["Amplifier"], "port": "out" },
+        "threshold": 3
+      }
+    ]
+  }
+}

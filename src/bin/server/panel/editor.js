@@ -1,6 +1,6 @@
 import { portShapes } from "../editor/model.js";
-import { findOutputs, resolveTarget } from "../editor/navigation.js";
-import { instrumentKinds, outputSource, sourceLabel } from "./model.js";
+import { findOutputs, findParameterOwners, resolveTarget } from "../editor/navigation.js";
+import { controlLabel, controlTarget, instrumentKinds, isControl, knobGrid, outputSource, sourceLabel, validSwitch } from "./model.js";
 
 export function createInstrumentEditor({ dialog, context, commit, protectKeys }) {
   const lookup = id => dialog.querySelector("#instrument-" + id);
@@ -16,13 +16,15 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
   let picked = null;
   let candidates = [];
   let width;
+  let controls = false;
 
   for (const [id, label] of Object.entries(instrumentKinds)) kind.add(new Option(label, id));
 
   function updateSource() {
-    source.textContent = picked ? sourceLabel(picked) : "No output selected.";
+    source.textContent = picked ? (controls ? controlLabel(picked) : sourceLabel(picked))
+      : controls ? "No parameter owner selected." : "No output selected.";
     width = undefined;
-    if (picked) {
+    if (picked && !controls) {
       const target = resolveTarget(active.document, { path: picked.path, side: "outputs", port: picked.port });
       if (target) {
         const shape = active.shapes(target.instance.definition, "outputs", picked.port);
@@ -37,21 +39,26 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
   }
 
   function search() {
-    const { found, truncated } = findOutputs(active.document, query.value);
+    const { found, truncated } = (controls ? findParameterOwners : findOutputs)(active.document, query.value);
     candidates = found;
-    output.replaceChildren(new Option("Choose an output", ""));
-    for (const [index, { source }] of found.entries()) {
-      const label = sourceLabel(source);
+    output.replaceChildren(new Option(controls ? "Choose a parameter owner" : "Choose an output", ""));
+    for (const [index, { label }] of found.entries()) {
       output.add(new Option(label, String(index)));
     }
     output.disabled = !found.length;
     hint.textContent = truncated ? "Refine the search to see more matches."
-      : found.length ? "" : "No matching outputs.";
+      : found.length ? "" : controls ? "No matching parameter owners." : "No matching outputs.";
   }
 
   function updateKind() {
     lookup("range").hidden = kind.value !== "gauge";
     lookup("limit").hidden = kind.value !== "lamp";
+    lookup("knob-settings").hidden = kind.value !== "knob";
+    lookup("switch-settings").hidden = kind.value !== "switch";
+    controls = isControl({ kind: kind.value });
+    lookup("source-legend").textContent = controls ? "Parameter owner" : "Output source";
+    lookup("query-label").textContent = controls ? "Search parameter owners" : "Search outputs";
+    lookup("output-label").textContent = controls ? "Matching owners" : "Matching outputs";
   }
 
   function reject(text) {
@@ -76,7 +83,16 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
     picked.lane = lane.valueAsNumber;
     source.textContent = Number.isSafeInteger(picked.lane) ? sourceLabel(picked) : "Enter a lane number.";
   });
-  kind.addEventListener("change", updateKind);
+  kind.addEventListener("change", () => {
+    const previous = controls;
+    updateKind();
+    if (previous !== controls) {
+      picked = null;
+      query.value = "";
+    }
+    updateSource();
+    search();
+  });
   lookup("clear-source").addEventListener("click", () => {
     picked = null;
     output.value = "";
@@ -104,17 +120,15 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
     const label = lookup("label").value.trim();
     const units = lookup("units").value.trim();
     if (!label) return reject("Enter an instrument label.");
-    if (picked && !outputSource(active.document, picked, active.shapes)) {
+    if (picked && controls && !controlTarget(active.document, picked)) return reject("Choose a parameter owner that still exists.");
+    if (picked && !controls && !outputSource(active.document, picked, active.shapes)) {
       return reject(width === undefined ? "Choose an available output." : `Choose a lane from 1 through ${width}.`);
     }
     const value = { ...active.card, kind: kind.value, label };
     if (units) value.units = units;
     else delete value.units;
-    if (picked) value.source = picked;
-    else delete value.source;
-    delete value.minimum;
-    delete value.maximum;
-    delete value.threshold;
+    for (const key of ["source", "target", "minimum", "maximum", "threshold", "increment", "increments", "off", "on"]) delete value[key];
+    if (picked) value[controls ? "target" : "source"] = picked;
     if (value.kind === "gauge") {
       value.minimum = lookup("minimum").valueAsNumber;
       value.maximum = lookup("maximum").valueAsNumber;
@@ -126,6 +140,18 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
       value.threshold = lookup("threshold").valueAsNumber;
       if (!Number.isFinite(value.threshold)) return reject("Enter a finite threshold.");
     }
+    if (value.kind === "knob") {
+      value.minimum = lookup("knob-minimum").valueAsNumber;
+      value.increment = lookup("increment").valueAsNumber;
+      value.increments = lookup("increments").valueAsNumber;
+      if (!knobGrid(value)) return reject("Enter a finite minimum, a positive increment, and 1–1,000 increments with distinct finite settings.");
+    }
+    if (value.kind === "switch") {
+      for (const position of ["off", "on"]) {
+        value[position] = { label: lookup(`${position}-label`).value.trim(), value: lookup(`${position}-value`).valueAsNumber };
+      }
+      if (!validSwitch(value)) return reject("Enter different position labels and distinct finite values.");
+    }
     if (commit(active, value)) dialog.close();
     else reject("The draft changed. Close this editor and try again.");
   });
@@ -136,7 +162,8 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
       const { document, revision, cards } = context();
       const card = cards[index];
       active = { document, revision, card, index, origin, shapes: portShapes(document.definitions) };
-      picked = card?.source ? structuredClone(card.source) : null;
+      const binding = isControl(card) ? card.target : card?.source;
+      picked = binding ? structuredClone(binding) : null;
       form.reset();
       lookup("title").textContent = card ? "Edit instrument" : "Add instrument";
       lookup("remove").hidden = !card;
@@ -146,6 +173,13 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
       lookup("minimum").value = card?.minimum ?? 0;
       lookup("maximum").value = card?.maximum ?? 1;
       lookup("threshold").value = card?.threshold ?? 0;
+      lookup("knob-minimum").value = card?.kind === "knob" ? card.minimum : 0;
+      lookup("increment").value = card?.increment ?? 1;
+      lookup("increments").value = card?.increments ?? 10;
+      for (const position of ["off", "on"]) {
+        lookup(`${position}-label`).value = card?.[position]?.label ?? (position === "off" ? "Off" : "On");
+        lookup(`${position}-value`).value = card?.[position]?.value ?? (position === "off" ? 0 : 1);
+      }
       status.textContent = "";
       updateKind();
       updateSource();

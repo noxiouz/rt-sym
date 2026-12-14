@@ -150,6 +150,16 @@ Use the usual run controls while the panel is open. The panel displays the lates
 
 Save and open the panel with the diagram JSON. Renaming an exposed port or grouping its source updates the binding. Deleting its source leaves the card **Unbound**, even if the same name is used again later. Use **Edit** to bind it again. Panel-only edits preserve Scope baselines and signal pins.
 
+### Adjust a run from the panel
+
+In the draft, choose **Rotary knob** or **Two-position switch** when adding an instrument. Select the exact parameter owner, either a project variable or an unbound parameter on a placed block or subsystem. A knob uses a finite minimum, a positive increment, and 1 to 1,000 increments. A switch uses two named positions with distinct finite values. A control stays unbound if its target is deleted or becomes bound to another owner. Reopen **Edit** to choose the new owner.
+
+A knob previews a setting while you drag. Release to apply it. With the keyboard, focus the knob, use the arrow keys or Home and End, then press Enter or Space to apply. Escape discards the preview. Select either named switch position to apply its absolute value. **Applying setting** marks a pending write. If readback cannot confirm the outcome, **Retry setting** submits the same request. A confirmed custom value, such as one set by another client outside the knob's grid, remains visible until you choose a new setting.
+
+During a run, the server applies a valid setting at an accepted boundary and keeps the current batch running. While paused, the new confirmed setting appears immediately. The panel's accepted measurements update after another accepted sample. Frozen targets and compile-fixed parameters report a blocker. The regular parameter editors still require a paused run.
+
+For a hands-on check, open the [operator panel example](http://127.0.0.1:8080/editor?example=operator-panel). Choose **Create run**, choose **Drive**, then select **Start / continue** with **Steps** set to 1. The output moves from 0 to 2 V. Set the gain knob to 3 and continue one step. The output reaches 6 V and the lamp turns on. To see the three accepted rows together, choose **Diagram** and open **Command and output**. The same model is available to download from the editor or open from the repository. [Example model](../examples/operator_panel.json)
+
 ## Undo and redo draft edits
 
 Use **Undo** and **Redo** by the document controls. On macOS, use Command+Z to undo and Command+Shift+Z to redo. On other platforms, use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo. Text fields and the equation editor use the browser's text-editing shortcuts.

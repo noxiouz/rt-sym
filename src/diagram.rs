@@ -23,7 +23,8 @@ mod plan;
 use freeze::{Activity, AllActive, ClockStep, FreezeOverlay};
 use parameters::{ForwardedParameters, ParameterRegistry};
 pub use parameters::{
-    ParameterOwner, ParameterReading, ProjectVariableBlocker, ProjectVariableBlockerReason,
+    ParameterOwner, ParameterReading, ParameterSetting, ProjectVariableBlocker,
+    ProjectVariableBlockerReason,
 };
 use plan::{Input, Plan};
 

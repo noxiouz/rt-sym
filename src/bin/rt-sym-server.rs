@@ -37,6 +37,8 @@ mod observer;
 
 #[path = "server/editor.rs"]
 mod editor;
+#[path = "server/operator_controls.rs"]
+mod operator_controls;
 
 fn main() -> Result<(), Box<dyn Error>> {
     transport::run(router())
@@ -64,6 +66,10 @@ fn router() -> Router {
         )
         .route("/v1/runs/{id}/freeze", post(freeze))
         .route("/v1/runs/{id}/restart", post(restart))
+        .route(
+            "/v1/runs/{id}/panel/controls",
+            get(operator_controls::read).post(operator_controls::write),
+        )
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "unknown route") })
         .method_not_allowed_fallback(|| async {
             ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
@@ -95,6 +101,7 @@ struct Execution {
     run: CompactRun<Solver>,
     batch: Option<Batch>,
     last_batch_id: u64,
+    panel_controls: Option<Box<operator_controls::Controls>>,
 }
 
 struct Batch {
@@ -128,6 +135,15 @@ enum Role {
     Controller,
 }
 
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|header| header.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token)
+}
+
 impl Server {
     fn authorized_run(
         &self,
@@ -135,13 +151,7 @@ impl Server {
         headers: &HeaderMap,
         required: Role,
     ) -> Result<Arc<HostedRun>, ApiError> {
-        let token = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|header| header.to_str().ok())
-            .and_then(|value| value.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| token)
-            .ok_or_else(ApiError::unauthorized)?;
+        let token = bearer(headers).ok_or_else(ApiError::unauthorized)?;
         let id = id
             .parse()
             .map_err(|_| ApiError::bad_request("invalid run id"))?;
@@ -319,6 +329,7 @@ async fn create(
     let mut run = CompactRun::new_compact(diagram, request.solver, request.step_size)
         .map_err(ApiError::invalid)?;
     run.pause();
+    let panel_controls = operator_controls::Controls::load(&request.model, &document, &run);
 
     let controller = token()?;
     let observer = token()?;
@@ -340,6 +351,7 @@ async fn create(
             run,
             batch: None,
             last_batch_id: 0,
+            panel_controls,
         }),
     };
     let mut runs = server.runs.lock().unwrap();
@@ -596,6 +608,7 @@ async fn edit(
         .run
         .edit_parameter(&parameter, edit.value)
         .map_err(ApiError::invalid)?;
+    execution.revise_panel();
     Ok(execution.response(StatusCode::OK))
 }
 
@@ -628,6 +641,7 @@ async fn edit_project_variable(
         .run
         .edit_project_variable(&edit.name, edit.value)
         .map_err(ApiError::invalid)?;
+    execution.revise_panel();
     Ok(execution.response(StatusCode::OK))
 }
 
@@ -653,10 +667,14 @@ async fn freeze(
             "trace generation changed. Read the current snapshot before changing a freeze",
         ));
     }
+    let changed = execution.run.frozen_paths().contains(&request.instance) != request.frozen;
     execution
         .run
         .set_frozen(&request.instance, request.frozen)
         .map_err(ApiError::invalid)?;
+    if changed {
+        execution.revise_panel();
+    }
     Ok(execution.response(StatusCode::OK))
 }
 
@@ -669,6 +687,9 @@ async fn restart(
     let mut execution = run.execution.lock().unwrap();
     // The core restart preserves the mode. Cancel this HTTP batch only after it succeeds.
     execution.run.restart().map_err(ApiError::invalid)?;
+    if let Some(panel) = &mut execution.panel_controls {
+        panel.restart();
+    }
     execution.batch = None;
     execution.run.pause();
     Ok(execution.response(StatusCode::OK))
@@ -701,6 +722,8 @@ struct SignalSelector {
 }
 
 // Serde's derived structs also accept positional sequences. This API uses objects.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
 struct JsonObject<T>(T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
@@ -928,6 +951,12 @@ impl BatchEndpoint {
 }
 
 impl Execution {
+    fn revise_panel(&mut self) {
+        if let Some(panel) = &mut self.panel_controls {
+            panel.revise();
+        }
+    }
+
     fn remaining_steps(&self) -> usize {
         match self.batch.as_ref().map(|batch| &batch.status) {
             Some(BatchStatus::Active { remaining }) => *remaining,

@@ -75,6 +75,12 @@ pub struct ParameterReading {
     pub blocker: Option<ProjectVariableBlocker>,
 }
 
+/// A confirmed runtime setting and the reason it cannot currently be changed, if any.
+pub struct ParameterSetting {
+    pub value: f64,
+    pub blocker: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ParameterRegistry {
     pub project_values: Values,
@@ -324,6 +330,71 @@ fn blocker(bindings: &[Binding], frozen: &[Vec<String>]) -> Option<ProjectVariab
 }
 
 impl CompiledDiagram {
+    pub(crate) fn project_variable_setting(
+        &self,
+        name: &str,
+        frozen: &[Vec<String>],
+    ) -> Option<ParameterSetting> {
+        let value = *self.parameter_registry.project_values.get(name)?;
+        let owner = ParameterOwner::ProjectVariable { name: name.into() };
+        Some(ParameterSetting {
+            value,
+            blocker: self.setting_blocker(&owner, frozen),
+        })
+    }
+
+    pub(crate) fn parameter_setting(
+        &self,
+        parameter: &QualifiedName,
+        frozen: &[Vec<String>],
+    ) -> Option<ParameterSetting> {
+        if let Some(member) = self.parameter_registry.members.get(parameter) {
+            let owner = ParameterOwner::SubsystemParameter(parameter.clone());
+            if !member.exposed || member.owner != owner {
+                return None;
+            }
+            return Some(ParameterSetting {
+                value: self.parameter_registry.subsystem_values[parameter],
+                blocker: self
+                    .require_enabled(&parameter.instance)
+                    .err()
+                    .map(|error| error.to_string())
+                    .or_else(|| self.setting_blocker(&owner, frozen)),
+            });
+        }
+        let group = self.parameter_slots.get(&parameter.instance)?;
+        let value = self.parameters[*group.slots.get(&parameter.member)?];
+        let reason = frozen
+            .iter()
+            .find(|path| parameter.instance.starts_with(path))
+            .map(|path| ProjectVariableBlockerReason::Frozen {
+                frozen_by: path.clone(),
+            })
+            .or(match group.rule {
+                ParameterRule::Fixed(_) => Some(ProjectVariableBlockerReason::CompileFixed),
+                _ => None,
+            });
+        Some(ParameterSetting {
+            value,
+            blocker: reason.map(|reason| {
+                ProjectVariableBlocker {
+                    instance: parameter.instance.clone(),
+                    member: parameter.member.clone(),
+                    reason,
+                }
+                .to_string()
+            }),
+        })
+    }
+
+    fn setting_blocker(&self, owner: &ParameterOwner, frozen: &[Vec<String>]) -> Option<String> {
+        self.parameter_registry
+            .bindings
+            .get(owner)
+            .and_then(|bindings| blocker(bindings, frozen))
+            .map(|blocker| blocker.to_string())
+    }
+
     pub(crate) fn project_variables(&self) -> &Values {
         &self.parameter_registry.project_values
     }

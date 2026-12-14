@@ -1736,3 +1736,191 @@ fn exposed_parameter_edits_require_generation_and_keep_completed_readings() {
     assert_eq!(read(&complete)["value"].as_f64(), Some(6.0));
     server.control(&run, "parameter", Some(write(7, 0)), 409);
 }
+
+fn saved_operator_panel() -> Value {
+    serde_json::from_str(include_str!("../examples/operator_panel.json")).unwrap()
+}
+
+fn panel_write(
+    card_id: &str,
+    generation: u64,
+    revision: u64,
+    request_id: &str,
+    setting: Value,
+) -> Value {
+    json!({"card_id":card_id, "generation":generation, "expected_revision":revision, "request_id":request_id, "setting":setting})
+}
+
+fn panel_read_owner(server: &Server, run: &Credentials) -> Value {
+    let (status, body) = server.request(
+        "GET",
+        &format!("{}/panel/controls", run.path),
+        Some(&run.controller),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+#[test]
+fn saved_panel_controls_change_an_active_batch_at_the_acknowledged_boundary() {
+    let server = Server::launch();
+    let (status, example) =
+        server.request("GET", "/editor/examples/operator-panel.json", None, None);
+    assert_eq!(status, 200);
+    assert_eq!(example, saved_operator_panel());
+    let run = server.create_request(json!({"model":example,"step_size":0.125,"solver":"rk4"}));
+    let query = "panel/controls";
+    let request = panel_write("command-switch", 0, 0, "drive-1", json!({"position":"on"}));
+    let unauthorized = server.request(
+        "POST",
+        &format!("{}/{query}", run.path),
+        Some(&run.observer),
+        Some(request.clone()),
+    );
+    assert_eq!(unauthorized.0, 403);
+    assert_eq!(server.read(&run, query)["revision"], 0);
+    let started = server.control(&run, "start", Some(json!({"steps":4096})), 202);
+    let receipt = server.control(&run, query, Some(request.clone()), 200);
+    let index = receipt["index"].as_u64().unwrap();
+    assert!(index < 4096);
+    assert_eq!(receipt["time"].as_f64(), Some(index as f64 * 0.125));
+    assert_eq!(receipt["value"].as_f64(), Some(2.0));
+    assert_eq!(receipt["revision"], 1);
+    assert_eq!(
+        server.control(&run, query, Some(request.clone()), 200),
+        receipt
+    );
+    let mut conflicting = request.clone();
+    conflicting["setting"]["position"] = "off".into();
+    server.control(&run, query, Some(conflicting), 409);
+    assert_eq!(panel_read_owner(&server, &run)["receipt"], receipt);
+    assert!(server.read(&run, query).get("receipt").is_none());
+
+    let invalid = panel_write("gain-dial", 0, 1, "gain-outside", json!({"tick":3}));
+    let bad = server.control(&run, query, Some(invalid.clone()), 422);
+    assert_eq!(bad["revision"], 2);
+    assert_eq!(bad["value"].as_f64(), Some(1.0));
+    assert_eq!(server.control(&run, query, Some(invalid), 422), bad);
+    server.control(&run, query, Some(request.clone()), 409);
+    let final_snapshot = server.wait_snapshot(&run, |snap| snap["mode"] == "paused");
+    assert_eq!(final_snapshot["sample_count"], 4097);
+    let batch = server.read(
+        &run,
+        &format!(
+            "batches/{}?run_scope={}",
+            started["batch_id"],
+            started["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(batch["status"], "completed");
+    let page = server.read(&run, &format!("samples?index={index}&limit=2"));
+    for (number, expected) in [0.0, 2.0].into_iter().enumerate() {
+        let row = &page["samples"][number];
+        let signal = row["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["instance"] == json!(["Amplifier"]) && item["member"] == "out")
+            .unwrap();
+        assert_eq!(signal["value"].as_f64(), Some(expected));
+    }
+    server.control(
+        &run,
+        "parameter",
+        Some(json!({"instance":["Amplifier"],"member":"Gain","value":2.5,"generation":0})),
+        200,
+    );
+    let off_grid = panel_read_owner(&server, &run);
+    assert_eq!(off_grid["revision"], 3);
+    assert_eq!(off_grid["controls"][1]["value"].as_f64(), Some(2.5));
+    server.control(&run, "restart", None, 200);
+    let restarted = panel_read_owner(&server, &run);
+    assert_eq!(restarted["generation"], 1);
+    assert_eq!(restarted["revision"], 0);
+    assert!(restarted.get("receipt").is_none());
+    server.control(&run, query, Some(request), 409);
+}
+
+#[test]
+fn optional_panel_metadata_and_blocked_owners_keep_execution_intact() {
+    let server = Server::launch();
+    let query = "panel/controls";
+    let mut model = saved_operator_panel();
+    model["operator_panel"]["cards"][0]["on"]["value"] = json!(f64::MAX);
+    model["root"]["instances"]["Amplifier"]["parameters"]["Gain"] = 2.into();
+    let extra = json!({
+        "definition":"Gain","parameters":{"gain":4.0},"initial_state":{}
+    });
+    model["root"]["instances"]["solo"] = extra.clone();
+    model["root"]["instances"]["disabled"] = extra;
+    model["root"]["instances"]["disabled"]["disabled"] = "zero".into();
+    model["required_features"] =
+        json!(["block_disable", "project_variables", "subsystem_parameters"]);
+    model["root"]["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "source":{"instance":"Command","port":"y"},"destination":{"instance":"solo","port":"u"}
+        }));
+    let cards = model["operator_panel"]["cards"].as_array_mut().unwrap();
+    let bound = |id, path, member| {
+        json!({
+            "id":id, "kind":"knob", "label":id, "minimum":0, "increment":1, "increments":12,
+            "target":{"kind":"parameter","path":path,"member":member}
+        })
+    };
+    cards.extend([
+        bound("ordinary", json!(["solo"]), "gain"),
+        bound("inactive", json!(["disabled"]), "gain"),
+        bound("forwarded-child", json!(["Amplifier","gain"]), "gain"),
+        json!({"id":"bad-array", "kind":"switch", "label":"Invalid", "target":{"kind":"project_variable","name":"Command"},
+               "off":["Off",0],"on":{"label":"On","value":3}}),
+        json!({"id":"bad-units", "kind":"knob", "label":"Invalid","units":true,"target":{"kind":"project_variable","name":"Command"},"minimum":0,"increment":1,"increments":2}),
+        json!({"id":"duplicate", "kind":"future"}),
+        bound("duplicate", json!(["solo"]), "gain"),
+    ]);
+    let run = server.create(model, 0.125);
+    let settings = server.read(&run, query);
+    let ids: Vec<_> = settings["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["card_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["command-switch", "gain-dial", "ordinary", "inactive"]);
+    assert!(settings["controls"][3]["blocker"]
+        .as_str()
+        .unwrap()
+        .contains("disabled"));
+    let before = server.read(&run, "snapshot");
+    let history = server.read(&run, "samples");
+    let overflow = panel_write("command-switch", 0, 0, "overflow", json!({"position":"on"}));
+    let refused = server.control(&run, query, Some(overflow.clone()), 422);
+    assert_eq!(refused["revision"], 1);
+    assert_eq!(refused["value"].as_f64(), Some(0.0));
+    assert_eq!(server.control(&run, query, Some(overflow), 422), refused);
+    assert_eq!(server.read(&run, "snapshot"), before);
+    assert_eq!(server.read(&run, "samples"), history);
+    let edit = panel_write("ordinary", 0, 1, "ordinary", json!({"tick":7}));
+    server.control(&run, query, Some(edit), 200);
+    let dormant = panel_write("inactive", 0, 2, "dormant", json!({"tick":7}));
+    let blocked = server.control(&run, query, Some(dormant), 422);
+    assert_eq!(blocked["value"].as_f64(), Some(4.0));
+    server.control(
+        &run,
+        "freeze",
+        Some(json!({"instance":["solo"], "frozen":true, "generation":0})),
+        200,
+    );
+    let frozen = server.read(&run, query);
+    assert_eq!(frozen["revision"], 4);
+    assert!(frozen["controls"][2]["blocker"]
+        .as_str()
+        .unwrap()
+        .contains("frozen placement"));
+    let mut bad_panel = saved_operator_panel();
+    bad_panel["operator_panel"] = json!([bad_panel["operator_panel"]["cards"]]);
+    let run = server.create(bad_panel, 0.125);
+    assert_eq!(server.read(&run, query)["controls"], json!([]));
+}

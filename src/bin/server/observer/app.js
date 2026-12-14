@@ -4,9 +4,10 @@ import { createMeasurements } from "./measurements.js";
 import { axisValue, selectedRange, validPlotRange } from "./plot.js";
 import { colors, drawObservationChart } from "./chart.js";
 import { displayNumber, labelOf, renderState } from "./readings.js";
-import { panelCards, panelPlan } from "../panel/model.js";
+import { isControl, panelCards, panelPlan } from "../panel/model.js";
 import { createPanelReadback } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
+import { createControlClient } from "../panel/control-client.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
@@ -35,6 +36,7 @@ let plotDrag = null;
 const measurements = scopeWindow ? createMeasurements(redraw) : null;
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement);
 const panelReadback = createPanelReadback(operatorView.update);
+const controlClient = createControlClient(operatorView.updateControls);
 const standalone = location.pathname === "/observer";
 
 form.addEventListener("submit", (event) => {
@@ -117,6 +119,11 @@ function updatePanel(session, reset = false) {
     session, visible: Boolean(session?.panelVisible), plan: session?.instruments ?? [],
     snapshot: session?.snapshot, reset,
     read: (body, signal) => read(session, "samples/query", signal, body),
+  });
+  controlClient.update({
+    session, owner: false, visible: Boolean(session?.panelVisible && session.instruments.some(({ card }) => isControl(card))),
+    snapshot: session?.snapshot, generation: session?.snapshot?.generation ?? null,
+    read: signal => read(session, "panel/controls", signal),
   });
 }
 

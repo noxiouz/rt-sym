@@ -18,6 +18,8 @@ Expand **Project variables** to read the run's confirmed values and any qualifie
 
 If the model has saved instruments, choose **Operator panel** to monitor their latest accepted measurements. The observer obtains the configuration once per attachment with the read-only credential and reads a single projected sample per update. It resumes loading the trace from its previous cursor when you choose **Trace**. The panel shows the sample's index, generation, recorded model time, and reading quality. It keeps a confirmed paused row through idle periods and labels retained readings **Stale** after a read fails. [Build an operator panel](graphical-editor.md#build-an-operator-panel)
 
+Saved knobs and switches show read-only confirmed settings, including custom values set from Python and blockers for frozen or fixed parameters. Measurements on the same panel retain their accepted values until a new sample arrives. Any adjustment belongs to the controlling client.
+
 ## Native host feed
 
 Open the companion's printed **Native observer** address and enter the separate session ID and view credential. The form clears the credential after use. Reopening or reloading the page requires entering it again. See [how to launch an observed C host](standalone-export.md#observe-a-native-host).
