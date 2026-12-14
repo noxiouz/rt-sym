@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 
 const MAX_PLAN_BYTES: usize = 256 * 1024;
 const MAX_WRITES: usize = 1024;
+const MAX_ALARMS: usize = 128;
 const MAX_LABEL_BYTES: usize = 160;
 
 /// The exact owner addressed by a schedule, using the same target shape as panel controls.
@@ -81,8 +82,46 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Named<T> {
     }
 }
 
+/// A named Boolean alarm observed on an exact compiled output.
+#[derive(Debug, Clone)]
+pub struct ExperimentAlarm {
+    pub name: String,
+    pub signal: QualifiedName,
+}
+
+impl<'de> Deserialize<'de> for ExperimentAlarm {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Alarm {
+            name: String,
+            signal: Named<Signal>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Signal {
+            instance: Vec<String>,
+            member: String,
+        }
+        let Alarm {
+            name,
+            signal: Named(signal),
+        } = Alarm::deserialize(deserializer)?;
+        Ok(Self {
+            name,
+            signal: QualifiedName {
+                instance: signal.instance,
+                member: signal.member,
+            },
+        })
+    }
+}
+
 /// A validated, stable time-ordered experiment schedule independent of a model file.
-pub struct ExperimentPlan(Vec<ExperimentWrite>);
+pub struct ExperimentPlan {
+    writes: Vec<ExperimentWrite>,
+    alarms: Vec<ExperimentAlarm>,
+}
 
 impl ExperimentPlan {
     /// Read and validate a version-1 experiment JSON document.
@@ -93,6 +132,8 @@ impl ExperimentPlan {
             kind: String,
             version: u32,
             writes: Vec<Named<ExperimentWrite>>,
+            #[serde(default)]
+            alarms: Vec<Named<ExperimentAlarm>>,
         }
 
         if json.len() > MAX_PLAN_BYTES {
@@ -148,7 +189,32 @@ impl ExperimentPlan {
                 )));
             }
         }
-        Ok(Self(writes))
+        if plan.alarms.len() > MAX_ALARMS {
+            return Err(BlockError::new("experiment plan exceeds 128 alarms"));
+        }
+        let mut names = BTreeSet::new();
+        for Named(alarm) in &plan.alarms {
+            if alarm.name.is_empty() || alarm.name.len() > MAX_LABEL_BYTES {
+                return Err(BlockError::new(
+                    "alarm name must contain between 1 and 160 UTF-8 bytes",
+                ));
+            }
+            if !names.insert(&alarm.name) {
+                return Err(BlockError::new(format!(
+                    "duplicate alarm name {:?}",
+                    alarm.name
+                )));
+            }
+            if alarm.signal.instance.is_empty() {
+                return Err(BlockError::new(
+                    "alarm signal needs a nonempty instance path",
+                ));
+            }
+        }
+        Ok(Self {
+            writes,
+            alarms: plan.alarms.into_iter().map(|Named(alarm)| alarm).collect(),
+        })
     }
 }
 
@@ -190,7 +256,7 @@ pub(crate) struct RuntimeExperiment {
 impl RuntimeExperiment {
     pub fn new(plan: ExperimentPlan, diagram: &CompiledDiagram) -> Result<Self, BlockError> {
         let mut baseline = BTreeMap::new();
-        for write in &plan.0 {
+        for write in &plan.writes {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 baseline.entry(write.target.clone())
             {
@@ -215,7 +281,7 @@ impl RuntimeExperiment {
     }
 
     fn group_at(&self, index: usize) -> &[ExperimentWrite] {
-        let remaining = &self.plan.0[index..];
+        let remaining = &self.plan.writes[index..];
         let Some(first) = remaining.first() else {
             return remaining;
         };
@@ -278,12 +344,20 @@ impl RuntimeExperiment {
 
     pub fn progress(&self) -> ExperimentProgress {
         ExperimentProgress {
-            total_writes: self.plan.0.len(),
+            total_writes: self.plan.writes.len(),
             applied_writes: self.applied,
             applied_groups: self.applied_groups,
-            next_time: self.plan.0.get(self.applied).map(|write| write.time),
+            next_time: self.plan.writes.get(self.applied).map(|write| write.time),
             latest: self.latest.clone(),
         }
+    }
+
+    pub fn alarms(&self) -> &[ExperimentAlarm] {
+        &self.plan.alarms
+    }
+
+    pub fn latest(&self) -> Option<&ExperimentStamp> {
+        self.latest.as_ref()
     }
 
     pub fn applied(&self) -> usize {

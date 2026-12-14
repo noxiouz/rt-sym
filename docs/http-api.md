@@ -101,6 +101,19 @@ The server resolves the writable owners before run creation. At each scheduled t
 
 Snapshots and successful batch endpoints for scheduled runs include `experiment` with `total_writes`, `applied_writes`, `applied_groups`, `next_time` and `latest`. The most recent group stamp has `generation`, zero-based `group_index`, accepted sample `index`, `time` and `writes`. Each applied write contains its exact `target`, `previous` value, new `value` and optional `label`. The next time is null after the final group. Each group applied during stepping advances the panel revision once and preserves the last acknowledged panel receipt. The panel starts at revision zero in each generation, including when a group applied at time zero. [Experiment workflow](experiments.md)
 
+The same plan accepts an optional `alarms` array. Use an empty `writes` array for an alarm-only plan. Each declaration specifies a unique, nonempty, exact name of at most 160 UTF-8 bytes and a signal with an instance path array and scalar observation member. Include at most 128 alarms.
+
+```json
+{
+  "kind": "rt-sym-experiment",
+  "version": 1,
+  "writes": [],
+  "alarms": [
+    {"name": "Standby enabled", "signal": {"instance": ["Pump / A[1]"], "member": "Standby on"}}
+  ]
+}
+```
+
 ## Check a diagram
 
 Send `POST /v1/diagrams/check` with `Content-Type: application/json` and a JSON object containing the `model`. The route needs no run credential. It validates and compiles the draft and returns HTTP 200 with `{"valid":true}`. It performs no startup evaluation, step-size checks, run registration, or sample acceptance.
@@ -286,6 +299,25 @@ curl -fsS "$base/v1/runs/$run_id/samples/query" \
 ```
 
 Each selector gives the exact instance path segments and output name. A literal dot or slash belongs to its segment. An exposed subsystem output and its internal source are distinct names. Duplicates collapse and signals keep the full page's qualified-name order. An empty selection returns only the timeline, with an empty `signals` array on every sample. An unknown output returns HTTP 400, including at the end of the trace. Changing the selection applies to any requested page, including samples accepted before the selection was made.
+
+## Read the event journal
+
+Send `GET /v1/runs/{run_id}/journal?generation=G&sequence=S&limit=N` with either run credential. The optional generation requests a specific journal generation. The defaults are sequence 0 and a limit of 128 records. Limits from 1 to 128 are accepted. Reads leave the simulation and panel revision unchanged.
+
+The object contains `generation`, `reset`, `oldest_sequence`, `next_sequence`, `head_sequence`, `gap`, `records` and `alarms`. Use `next_sequence` for the next request, including after a page shortened by the byte cap. If the requested generation differs from the current one, `reset` is true and reading starts at the oldest available record in the current generation. `head_sequence` is the next sequence the server would assign. An eviction gap is a half-open range `{"start": S, "end": E}`. `gap` is null when that range is empty. An ahead-of-head cursor returns an empty page at the head.
+
+Each record has `sequence`, `index`, `time`, `basis`, `kind`, `label` and `targets`. Sequences start at zero and are independent of accepted indices. The basis is `startup`, `accepted`, `live` or `failure`. Exact targets use `instance` and include `member` for a known output. Setting targets in a group retain their typed owner and parameter member. Use the path array directly.
+
+| Kind | Additional fields |
+| --- | --- |
+| `schedule_applied` | `group` holds the committed schedule stamp. One record covers every setting at that time. |
+| `control_transition` | `operation`, `previous` and `current`. Each mode is `off`, `armed` or `on`. Armed mode includes a local `deadline`. |
+| `alarm_raised`, `alarm_cleared` | `alarm` is the declared name. |
+| `batch_failed` | `batch_id`, `error` and `attempted_time` when known. Its index and time refer to the last accepted boundary. |
+
+A transaction publishes its schedule group, discrete control changes in exact path order, then alarm changes in declaration order. The current `alarms` array contains `name` and `state` (`active`, `inactive` or `unavailable`). A missing or dormant internal output, or a value other than 0 or 1, makes the alarm unavailable without resetting its last valid Boolean.
+
+The journal retains at most 512 records and 1 MiB of encoded records per run. A record over 64 KiB keeps its sequence with `omitted_details: true` and an `omitted_targets` count, and the response stays within 256 KiB. Restart discards the previous generation's journal and starts the sequence at zero.
 
 ## Errors
 

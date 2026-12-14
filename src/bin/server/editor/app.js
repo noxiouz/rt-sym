@@ -1,3 +1,4 @@
+import { createJournalView } from "/journal/view.js";
 import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
@@ -100,6 +101,8 @@ const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || i
 
 let draft = emptyDocument();
 let panelVisible = false;
+let journalVisible = false;
+const diagramVisible = () => !panelVisible && !journalVisible;
 let diagramScroll = [0, 0];
 let instruments = [];
 let panelDocument = null;
@@ -293,7 +296,7 @@ function setScope(path, view) {
   cancelMarquee();
   cancelPan();
   const sameGraph = samePath(scope, path);
-  const scroll = view?.scroll ?? (sameGraph ? panelVisible ? diagramScroll : [viewport.scrollLeft, viewport.scrollTop] : [0, 0]);
+  const scroll = view?.scroll ?? (sameGraph ? !diagramVisible() ? diagramScroll : [viewport.scrollLeft, viewport.scrollTop] : [0, 0]);
   if (!sameGraph) viewPadding = null;
   if (view) {
     presentation = view.presentation;
@@ -311,7 +314,7 @@ function setScope(path, view) {
   placement = null;
   placementPress = null;
   render();
-  if (panelVisible) diagramScroll = scroll;
+  if (!diagramVisible()) diagramScroll = scroll;
   else viewport.scrollTo(...scroll);
 }
 
@@ -1323,7 +1326,7 @@ function revealInWindow(control) {
   else if (box.bottom > bottom) window.scrollBy(0, box.bottom - bottom);
 }
 
-function jumpTo(target) {
+function jumpTo(target, journalEntry = null) {
   if (!viewControlsAvailable()) return false;
   const resolved = resolveTarget(draft, target);
   if (!resolved) return false;
@@ -1332,7 +1335,7 @@ function jumpTo(target) {
   const graphJump = target.kind === "graph";
   const path = graphJump ? target.path : resolved.scope;
   const sameGraph = samePath(path, scope);
-  if (sameGraph) {
+  if (sameGraph && journalEntry === null) {
     if (graphJump) return true;
     if (singleSelection() === resolved.id && sameTarget(target, lastCanvasFocus)) {
       const control = focusControl(target);
@@ -1348,6 +1351,7 @@ function jumpTo(target) {
     }
   }
   const previous = captureView();
+  if (journalEntry) previous.journalEntry = journalEntry;
   backStack.push(previous);
   if (backStack.length > 40) backStack.shift();
   if (graphJump) {
@@ -1380,6 +1384,12 @@ byId("diagram-back").addEventListener("click", () => {
     const view = revalidateView(draft, backStack.pop());
     if (!view || JSON.stringify(view) === current) continue;
     setScope(view.path, view);
+    const entry = view.journalEntry;
+    if (entry && run && entry.session === run.id && entry.generation === run.snapshot.generation) {
+      switchWorkspace("journal");
+      journalView.focus(entry.sequence);
+      break;
+    }
     const control = focusControl(view.focus);
     control.focus({ preventScroll: true });
     const chosen = singleSelection();
@@ -3566,9 +3576,9 @@ function updateTools() {
 }
 
 function render() {
-  if (panelVisible) workspace.hidden = false;
+  if (!diagramVisible()) workspace.hidden = false;
   try { renderDiagram(); }
-  finally { workspace.hidden = panelVisible; }
+  finally { workspace.hidden = !diagramVisible(); }
   updatePanel();
 }
 
@@ -4528,7 +4538,7 @@ const operatorView = createPanelView(byId("operator-panel"), byId("operator-head
   protectKeys: protectDialogKeys,
   open: (index, origin) => instrumentEditor.open(index, origin),
   navigate(source) {
-    if (!switchWorkspace(false)) return;
+    if (!switchWorkspace("diagram")) return;
     jumpTo({ path: source.path, side: "outputs", port: source.port });
   },
   move(index, destination, direction) {
@@ -4620,10 +4630,34 @@ function updatePanel() {
   });
 }
 
-function switchWorkspace(showPanel) {
-  if (editorDialogOpen()) return false;
-  if (showPanel === panelVisible) return true;
-  if (showPanel) {
+const journalView = createJournalView(byId("journal-view"), ({ instance, member }, sequence) => {
+  if (!run || !viewControlsAvailable()) return;
+  const target = { path: instance };
+  if (!resolveTarget(draft, target)) return;
+  const output = { ...target, side: "outputs", port: member };
+  if (!switchWorkspace("diagram")) return;
+  jumpTo(member !== undefined && resolveTarget(draft, output) ? output : target,
+    { session: run.id, generation: run.snapshot.generation, sequence });
+});
+
+function updateJournal() {
+  const session = run;
+  journalView.update({
+    session,
+    visible: journalVisible && Boolean(session),
+    generation: session?.restartPending ? null : session?.snapshot.generation ?? null,
+    read: (query, signal) => request(`/v1/runs/${session.id}/journal?${query}`, "GET", undefined, session.observer,
+      AbortSignal.any([signal, AbortSignal.timeout(3000)])),
+  });
+}
+
+function switchWorkspace(view) {
+  if (editorDialogOpen() || (view === "journal" && !run)) return false;
+  const showPanel = view === "panel";
+  const showJournal = view === "journal";
+  if (showPanel === panelVisible && showJournal === journalVisible) return true;
+  const wasDiagram = diagramVisible();
+  if (wasDiagram && view !== "diagram") {
     cancelInsertion();
     cancelPan();
     cancelBlockDrag();
@@ -4634,13 +4668,16 @@ function switchWorkspace(showPanel) {
     diagramScroll = [viewport.scrollLeft, viewport.scrollTop];
   }
   panelVisible = showPanel;
-  workspace.hidden = showPanel;
+  journalVisible = showJournal;
+  workspace.hidden = !diagramVisible();
   byId("operator-panel").hidden = !showPanel;
-  byId("show-diagram").setAttribute("aria-pressed", String(!showPanel));
+  byId("journal-view").hidden = !showJournal;
+  byId("show-diagram").setAttribute("aria-pressed", String(diagramVisible()));
   byId("show-operator-panel").setAttribute("aria-pressed", String(showPanel));
+  byId("show-journal").setAttribute("aria-pressed", String(showJournal));
   monitorSession();
   updateRunControls();
-  if (!showPanel) {
+  if (diagramVisible()) {
     sizeSurface();
     drawWires();
     viewport.scrollTo(...diagramScroll);
@@ -4648,8 +4685,9 @@ function switchWorkspace(showPanel) {
   return true;
 }
 
-byId("show-diagram").addEventListener("click", () => switchWorkspace(false));
-byId("show-operator-panel").addEventListener("click", () => switchWorkspace(true));
+byId("show-diagram").addEventListener("click", () => switchWorkspace("diagram"));
+byId("show-operator-panel").addEventListener("click", () => switchWorkspace("panel"));
+byId("show-journal").addEventListener("click", () => switchWorkspace("journal"));
 instrumentDialog.addEventListener("close", updateHistoryControls);
 byId("add-instrument").addEventListener("keydown", protectDialogKeys);
 byId("add-instrument").addEventListener("click", event => {
@@ -4659,7 +4697,7 @@ byId("add-instrument").addEventListener("click", event => {
 function monitorSession() {
   const data = run ? {
     type: "rt-sym-monitor-run", runId: run.id, credential: run.observer,
-    generation: run.snapshot.generation, suspended: panelVisible,
+    generation: run.snapshot.generation, suspended: !diagramVisible(),
   }
     : { type: "rt-sym-monitor-clear" };
   monitor.contentWindow.postMessage(data, location.origin);
@@ -4672,7 +4710,7 @@ function updateRunControls() {
   byId("draft-tools").hidden = run !== null;
   if (run) updateHistoryControls();
   else updateTools();
-  library.hidden = run !== null || panelVisible;
+  library.hidden = run !== null || !diagramVisible();
   scopeCount.disabled = !canEdit();
   vectorWidth.disabled = !canEdit();
   librarySection.disabled = librarySearch.disabled = !canEdit();
@@ -4680,7 +4718,8 @@ function updateRunControls() {
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
   runUntil.update(run, busy);
-  byId("monitor-section").hidden = run === null || panelVisible;
+  byId("monitor-section").hidden = run === null || !diagramVisible();
+  byId("show-journal").hidden = run === null;
   document.body.classList.toggle("run-mode", run !== null);
   byId("start-run").disabled = busy || mode !== "paused";
   byId("pause-run").disabled = busy || mode !== "running";
@@ -4696,6 +4735,7 @@ function updateRunControls() {
   byId("run-project-variables").hidden = !Object.keys(run?.snapshot.project_variables ?? {}).length;
   projectVariables.update();
   updatePanel();
+  updateJournal();
   updateBoundParameters();
   const membership = updateFreezeFields();
   const held = membership?.kind === "direct" || membership?.kind === "inherited";
@@ -4937,6 +4977,7 @@ byId("return-draft").addEventListener("click", () => {
     if (snapshot.mode !== "paused") throw new Error("The server did not acknowledge the pause.");
     const previous = run;
     run = null;
+    if (journalVisible) switchWorkspace("diagram");
     clearTimeout(previous.timer);
     clearTimeout(previous.equipmentTimer);
     previous.controller = "";
@@ -5000,7 +5041,7 @@ async function loadStartupExample() {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
     }
     syncSolverFields();
-    if (panel) switchWorkspace(true);
+    if (panel) switchWorkspace("panel");
     message(panel ? "Create a run, choose Drive, then Start / continue. Set gain to 3 and take another step."
       : phase ? "Choose Create run, then Start / continue. Open Phase portrait and choose XY to see the oscillator."
         : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");

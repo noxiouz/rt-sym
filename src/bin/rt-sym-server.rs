@@ -43,6 +43,8 @@ mod observer;
 
 #[path = "server/editor.rs"]
 mod editor;
+#[path = "server/journal.rs"]
+mod journal;
 #[path = "server/operator_controls.rs"]
 mod operator_controls;
 
@@ -58,12 +60,15 @@ fn router() -> Router {
     Router::new()
         .merge(observer::routes())
         .merge(editor::routes())
+        .route("/journal/view.js", get(journal::script))
+        .route("/journal/style.css", get(journal::style))
         .route("/v1/equations/validate", post(validate_equation))
         .route("/v1/transfer-functions/validate", post(validate_transfer))
         .route("/v1/diagrams/check", post(check_diagram))
         .route("/v1/runs", post(create))
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
+        .route("/v1/runs/{id}/journal", get(journal::read))
         .route("/v1/runs/{id}/samples", get(samples))
         .route("/v1/runs/{id}/samples/query", post(query_samples))
         .route("/v1/runs/{id}/start", post(start))
@@ -112,6 +117,7 @@ struct Execution {
     batch: Option<Batch>,
     last_batch_id: u64,
     panel_controls: Option<Box<operator_controls::Controls>>,
+    journal: journal::Journal,
 }
 
 struct Batch {
@@ -451,6 +457,7 @@ async fn create(
     .map_err(ApiError::invalid)?;
     run.pause();
     let panel_controls = operator_controls::Controls::load(&request.model, &document, &run);
+    let journal = journal::Journal::new(&run);
 
     let controller = token()?;
     let observer = token()?;
@@ -473,6 +480,7 @@ async fn create(
             batch: None,
             last_batch_id: 0,
             panel_controls,
+            journal,
         }),
     };
     let mut runs = server.runs.lock().unwrap();
@@ -683,6 +691,7 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
                 run,
                 batch,
                 panel_controls,
+                journal,
                 ..
             } = &mut *execution;
             let Some(Batch {
@@ -708,8 +717,12 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
                 }
             }
             let status = match result {
-                Err(error) => BatchStatus::Failed(error.to_string()),
+                Err(error) => {
+                    journal.failure(run, batch_id, &error);
+                    BatchStatus::Failed(error.to_string())
+                }
                 Ok(()) => {
+                    journal.observe(run, journal::Basis::Accepted);
                     let reason = until
                         .as_deref()
                         .and_then(|until| {
@@ -799,6 +812,7 @@ async fn edit(
         .run
         .edit_parameter(&parameter, edit.value)
         .map_err(ApiError::invalid)?;
+    execution.observe_live();
     execution.revise_panel();
     Ok(execution.response(StatusCode::OK))
 }
@@ -832,6 +846,7 @@ async fn edit_project_variable(
         .run
         .edit_project_variable(&edit.name, edit.value)
         .map_err(ApiError::invalid)?;
+    execution.observe_live();
     execution.revise_panel();
     Ok(execution.response(StatusCode::OK))
 }
@@ -864,6 +879,7 @@ async fn freeze(
         .set_frozen(&request.instance, request.frozen)
         .map_err(ApiError::invalid)?;
     if changed {
+        execution.observe_live();
         execution.revise_panel();
     }
     Ok(execution.response(StatusCode::OK))
@@ -878,6 +894,7 @@ async fn restart(
     let mut execution = run.execution.lock().unwrap();
     // The core restart preserves the mode. Cancel this HTTP batch only after it succeeds.
     execution.run.restart().map_err(ApiError::invalid)?;
+    execution.reset_journal();
     if let Some(panel) = &mut execution.panel_controls {
         panel.restart();
     }
@@ -1159,6 +1176,14 @@ impl BatchEndpoint {
 }
 
 impl Execution {
+    fn observe_live(&mut self) {
+        self.journal.observe(&self.run, journal::Basis::Live);
+    }
+
+    fn reset_journal(&mut self) {
+        self.journal.reset(&self.run);
+    }
+
     fn revise_panel(&mut self) {
         if let Some(panel) = &mut self.panel_controls {
             panel.revise();

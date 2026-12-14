@@ -4,7 +4,10 @@ use crate::blocks::BlockError;
 pub use crate::diagram::events::{SignalGuard, SignalRelation};
 use crate::diagram::freeze::{AllActive, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot, QualifiedName, SlotNames, Snapshot};
-use crate::experiment::{ExperimentPlan, ExperimentProgress, RuntimeExperiment};
+pub use crate::discrete::Mode as ControlMode;
+use crate::experiment::{
+    ExperimentAlarm, ExperimentPlan, ExperimentProgress, ExperimentStamp, RuntimeExperiment,
+};
 use crate::solver::{
     advance_clocked, advance_events, advance_numeric, step_endpoint, AdaptiveOptions,
     AdaptiveState, AdaptiveStatus, StepLimit, StepRequest, Stepper,
@@ -144,6 +147,27 @@ impl<S: Stepper> CompactRun<S> {
             |_, snapshot| Arc::new(snapshot.signals),
             |signals, _, slot| signals[slot],
         )
+    }
+
+    /// Read the immutable alarm declarations attached to this run.
+    pub fn experiment_alarms(&self) -> &[ExperimentAlarm] {
+        self.experiment
+            .as_deref()
+            .map_or(&[], RuntimeExperiment::alarms)
+    }
+
+    /// Read the most recently committed group without cloning its setting records.
+    pub fn experiment_stamp(&self) -> Option<&ExperimentStamp> {
+        self.experiment
+            .as_deref()
+            .and_then(RuntimeExperiment::latest)
+    }
+
+    /// Read active discrete placements with operation, configured initial mode and committed mode.
+    pub fn committed_controls(
+        &self,
+    ) -> impl Iterator<Item = (&QualifiedName, &'static str, ControlMode, ControlMode)> {
+        self.diagram.committed_controls()
     }
 
     /// Resolve an exact scalar output slot, including aliases and individual lanes.

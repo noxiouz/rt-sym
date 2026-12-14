@@ -795,7 +795,9 @@ impl Plan {
                 .map_err(|error| {
                     at(
                         format_args!("output {}", capture.name),
-                        BlockError::new(error.to_string()).terminal_trial(),
+                        BlockError::new(error.to_string())
+                            .terminal_trial()
+                            .with_member(Arc::clone(&capture.name), true),
                     )
                 })?;
         }
@@ -818,7 +820,7 @@ impl ControlCapture {
     fn error(&self, error: crate::discrete::TransitionError) -> BlockError {
         at(
             format_args!("output {}", self.name),
-            BlockError::new(error.to_string()),
+            BlockError::new(error.to_string()).with_member(Arc::clone(&self.name), true),
         )
     }
 }
@@ -1078,7 +1080,10 @@ impl Assignment {
                 Target::Output => "output",
                 Target::Derivative => "derivative",
             };
-            at(format_args!("{kind} {}", self.name), error)
+            at(
+                format_args!("{kind} {}", self.name),
+                error.with_member(Arc::clone(&self.name), matches!(target, Target::Output)),
+            )
         })
     }
 }

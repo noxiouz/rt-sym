@@ -41,7 +41,7 @@ pub(crate) enum Rule {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Mode {
+pub enum Mode {
     Off,
     On,
     Armed { deadline: f64 },
@@ -79,6 +79,10 @@ impl From<InvalidBoolean> for TransitionError {
 }
 
 impl Memory {
+    pub(crate) fn mode(self) -> Mode {
+        self.mode
+    }
+
     pub(crate) fn needs_sample(previous: Option<Self>, time: f64) -> Result<bool, TransitionError> {
         match previous {
             Some(sample) if time < sample.time => Err(TransitionError::EarlierTime {
@@ -96,7 +100,15 @@ impl Memory {
 }
 
 impl Rule {
-    fn initial(self) -> Mode {
+    pub(crate) fn kind(self) -> Kind {
+        match self {
+            Self::Relay { .. } => Kind::Relay,
+            Self::Latch { .. } => Kind::Latch,
+            Self::Timer { .. } => Kind::Timer,
+        }
+    }
+
+    pub(crate) fn initial(self) -> Mode {
         match self {
             Self::Relay { initial: true, .. } | Self::Latch { initial: true } => Mode::On,
             _ => Mode::Off,

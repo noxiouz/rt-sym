@@ -1,0 +1,65 @@
+.journal-view {
+  max-width: 74rem;
+  margin-block: .75rem;
+  padding: clamp(.65rem, 2vw, 1rem);
+}
+.journal-view h2, .journal-view h3 { margin-block: 0 .35rem; }
+.journal-view p { margin-block: .35rem; }
+.journal-status, .journal-gap { color: var(--muted, #4b6170); }
+.journal-gap {
+  border-inline-start: 3px solid #ae6b24;
+  padding: .35rem .6rem;
+}
+.journal-records, .journal-alarms ul, .journal-targets, .journal-settings {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.journal-records { display: grid; gap: .45rem; }
+.journal-alarms ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: .45rem;
+  margin-bottom: .8rem;
+}
+.journal-alarms li, .journal-record {
+  border: 1px solid var(--edge, #cbd6da);
+  border-radius: 8px;
+  padding: .55rem .65rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.journal-alarms li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem .5rem;
+  background: #f3f7f8;
+}
+.journal-alarms [data-state="active"] { border-inline-start: 3px solid #ae3a45; }
+.journal-alarms [data-state="unavailable"] { border-inline-start: 3px solid #a16d2a; }
+.journal-record-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .6rem; }
+.journal-record-header > span:last-child { color: var(--muted, #4b6170); }
+.journal-kind {
+  font-size: .82rem;
+  font-weight: 700;
+  padding: .12rem .45rem;
+  border-radius: 5px;
+  background: #e6f2f3;
+  color: #174959;
+}
+.journal-record:is([data-kind="alarm_raised"], [data-kind="batch_failed"]) .journal-kind {
+  background: #fce8e8;
+  color: #832431;
+}
+.journal-record[data-kind="alarm_cleared"] .journal-kind { background: #e4f2ea; color: #21583a; }
+.journal-detail, .journal-settings, .journal-targets { font-size: .9rem; }
+.journal-settings, .journal-targets { margin-top: .3rem; }
+.journal-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .25rem .4rem;
+}
+.journal-targets li, .journal-targets button { max-width: 100%; }
+.journal-targets button { white-space: normal; text-align: start; }

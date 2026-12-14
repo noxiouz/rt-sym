@@ -42,3 +42,8 @@ Enter the separate control credential and choose **Take control** to request the
 4. Pause and continue from Python. Restart and check that only the new generation remains. Confirm a controller command sent using the observer credential receives HTTP 403.
 5. Repeat the observation at a narrow viewport and verify that the time, signals, plot, and sample controls remain readable.
 6. In the browser network log, inspect the `POST /samples/query` requests. A page with no selected outputs sends `"signals":[]`. Select an output after several pages have loaded and verify that the next query starts at index zero with its exact name. Change the selection again while a page is pending and compare accepted values at index zero and across a page boundary.
+
+
+## Read the journal
+
+After connecting, choose **Event journal** to see committed settings, discrete controls, alarms, and batch failures. The observer shows exact paths and current alarm states with read-only access. Returning to **Trace** resumes sample reads. A fresh generation clears the previous journal, and a cursor gap indicates older records were evicted. [Experiment and alarm walkthrough](experiments.md#read-the-event-and-alarm-journal)

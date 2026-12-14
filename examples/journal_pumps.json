@@ -1,0 +1,194 @@
+{
+  "version": 1,
+  "definitions": {
+    "availability": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 1
+      },
+      "initial_state": {}
+    },
+    "not": {
+      "kind": "built_in",
+      "operation": "logic_not",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "timer": {
+      "kind": "built_in",
+      "operation": "on_delay_timer",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "duration": 0.25
+      },
+      "initial_state": {}
+    },
+    "latch": {
+      "kind": "built_in",
+      "operation": "sr_latch",
+      "inputs": [
+        "set",
+        "reset"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "initial": 0
+      },
+      "initial_state": {}
+    },
+    "Pump controller": {
+      "inputs": [],
+      "outputs": [
+        "Primary lost",
+        "Standby on"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Primary available": {
+            "definition": "availability",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Primary lost": {
+            "definition": "not",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Fallback timer": {
+            "definition": "timer",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Standby latch": {
+            "definition": "latch",
+            "parameters": {},
+            "initial_state": {}
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Primary available",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary lost",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary lost",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Fallback timer",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Fallback timer",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby latch",
+              "port": "set"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary available",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby latch",
+              "port": "reset"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {},
+        "outputs": {
+          "Primary lost": {
+            "instance": "Primary lost",
+            "port": "y"
+          },
+          "Standby on": {
+            "instance": "Standby latch",
+            "port": "y"
+          }
+        }
+      }
+    }
+  },
+  "root": {
+    "instances": {
+      "Pump / A[1]": {
+        "definition": "Pump controller",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Pump / B[2]": {
+        "definition": "Pump controller",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": []
+  },
+  "layout": {
+    "root": {
+      "Pump / A[1]": {
+        "x": 36,
+        "y": 48
+      },
+      "Pump / B[2]": {
+        "x": 294,
+        "y": 48
+      }
+    },
+    "subsystems": {
+      "Pump controller": {
+        "Primary available": {
+          "x": 36,
+          "y": 48
+        },
+        "Primary lost": {
+          "x": 272,
+          "y": 48
+        },
+        "Fallback timer": {
+          "x": 508,
+          "y": 48
+        },
+        "Standby latch": {
+          "x": 744,
+          "y": 48
+        }
+      }
+    }
+  }
+}

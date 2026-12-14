@@ -1,10 +1,11 @@
-import { draftDisabledMembership, entries, identifierLabel, observationKey } from "./model.js";
-import { findParameterOwners, resolveTarget } from "./navigation.js";
-import { controlLabel, controlTarget } from "../panel/model.js";
+import { draftDisabledMembership, entries, identifierLabel, observationKey, portNames, portShapes } from "./model.js";
+import { findOutputs, findParameterOwners, occurrenceLabel, resolveTarget } from "./navigation.js";
+import { controlLabel, controlTarget, outputSource } from "../panel/model.js";
 
 const KIND = "rt-sym-experiment";
 const MAX_BYTES = 256 * 1024;
 const MAX_WRITES = 1024;
+const MAX_ALARMS = 128;
 const MAX_LABEL = 160;
 const utf8 = new TextEncoder();
 const fixed = new Set([
@@ -20,7 +21,9 @@ const targetKey = target => target.kind === "project_variable"
   ? JSON.stringify([target.kind, target.name]) : JSON.stringify([target.kind, target.path, target.member]);
 
 export function experimentPlan(value) {
-  if (!shape(value, ["kind", "version", "writes"]) || value.kind !== KIND || value.version !== 1
+  const keys = ["kind", "version", "writes"];
+  if (object(value) && Object.hasOwn(value, "alarms")) keys.push("alarms");
+  if (!shape(value, keys) || value.kind !== KIND || value.version !== 1
       || !Array.isArray(value.writes) || value.writes.length > MAX_WRITES) {
     throw new Error("Expected a version-1 rt-sym-experiment plan with up to 1024 writes.");
   }
@@ -55,6 +58,25 @@ export function experimentPlan(value) {
   });
   writes.sort((a, b) => a.time - b.time);
   const result = { kind: KIND, version: 1, writes };
+  if (keys.includes("alarms")) {
+    if (!Array.isArray(value.alarms) || value.alarms.length > MAX_ALARMS) {
+      throw new Error("An experiment can declare up to 128 alarms.");
+    }
+    const names = new Set();
+    result.alarms = value.alarms.map(alarm => {
+      if (!shape(alarm, ["name", "signal"]) || !exact(alarm.name) || !alarm.name || bytes(alarm.name) > MAX_LABEL) {
+        throw new Error("An alarm name must contain between 1 and 160 UTF-8 bytes.");
+      }
+      const { signal } = alarm;
+      if (!shape(signal, ["instance", "member"]) || !Array.isArray(signal.instance) || !signal.instance.length
+          || !signal.instance.every(exact) || !exact(signal.member)) {
+        throw new Error("Choose an exact instance path and output for the alarm.");
+      }
+      if (names.has(alarm.name)) throw new Error(`Duplicate alarm name ${identifierLabel(alarm.name)}.`);
+      names.add(alarm.name);
+      return { name: alarm.name, signal: { instance: [...signal.instance], member: signal.member } };
+    });
+  }
   if (bytes(JSON.stringify(result)) > MAX_BYTES) throw new Error("Experiment plan exceeds 256 KiB.");
   return result;
 }
@@ -70,6 +92,56 @@ export function experimentOwnerSignature(document) {
       [member, targets.map(target => [target.instance, target.member])]),
   ]);
   return JSON.stringify([Object.keys(document.project_variables ?? {}).sort(), placements(document.root), definitions]);
+}
+
+const alarmLabel = signal => `${occurrenceLabel(signal.instance)} / ${identifierLabel(signal.member)}`;
+
+export function alarmDraftSource(document, signal, shapes = portShapes(document.definitions)) {
+  const placed = resolveTarget(document, { path: signal.instance });
+  if (!placed) return null;
+  for (const port of portNames(placed.definition, "outputs")) {
+    const shape = shapes(placed.instance.definition, "outputs", port);
+    if (shape === "scalar" && port === signal.member) return { path: signal.instance, port };
+    if (typeof shape !== "number") continue;
+    for (let lane = 1; lane <= shape; lane += 1) {
+      if (`${port}[${lane}]` === signal.member) return { path: signal.instance, port, lane };
+    }
+  }
+  return null;
+}
+
+export function experimentAttachmentSignature(document, plan) {
+  const owners = plan.writes.length ? experimentOwnerSignature(document) : null;
+  const alarms = plan.alarms ?? [];
+  if (!alarms.length) return owners;
+  const shapes = portShapes(document.definitions);
+  return JSON.stringify([owners, alarms.map(({ signal }) => {
+    const source = alarmDraftSource(document, signal, shapes);
+    if (!source) return null;
+    const identity = [];
+    for (let depth = 1; depth <= source.path.length; depth += 1) {
+      const placed = resolveTarget(document, { path: source.path.slice(0, depth) });
+      identity.push([placed.instance.definition, placed.instance.disabled ?? null]);
+    }
+    let path = [...source.path];
+    let port = source.port;
+    const visited = new Set();
+    while (true) {
+      const placed = resolveTarget(document, { path });
+      if (!placed) break;
+      const { definition, instance } = placed;
+      const key = JSON.stringify([instance.definition, port]);
+      if (visited.has(key)) break;
+      visited.add(key);
+      identity.push([path, instance.definition, instance.disabled ?? null, port,
+        shapes(instance.definition, "outputs", port)]);
+      if (!Object.hasOwn(definition.bindings?.outputs ?? {}, port)) break;
+      const binding = definition.bindings.outputs[port];
+      path = [...path, binding.instance];
+      port = binding.port;
+    }
+    return [source.lane, identity];
+  })]);
 }
 
 function ownerIssue(document, target) {
@@ -116,6 +188,12 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   const save = byId("save-experiment");
   const list = byId("experiment-writes");
   const add = byId("experiment-add");
+  const alarmList = byId("experiment-alarms");
+  const addAlarm = byId("experiment-add-alarm");
+  const alarmName = byId("experiment-alarm-name");
+  const alarmLane = byId("experiment-alarm-lane");
+  const saveRow = byId("save-experiment-row");
+  const cancelRowButton = byId("cancel-experiment-row");
   const rowForm = byId("experiment-row");
   const time = byId("experiment-time");
   const value = byId("experiment-value");
@@ -137,6 +215,8 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   let editIndex = null;
   let selected = null;
   let candidates = [];
+  let alarmPort = null;
+  let shapes = null;
   let readId = 0;
 
   function report(text = "", error = false) {
@@ -146,7 +226,10 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   }
 
   function attachmentText() {
-    if (attached) return `Experiment attached · ${attached.plan.writes.length} writes`;
+    if (attached) {
+      const { writes, alarms } = attached.plan;
+      return `Experiment attached · ${writes.length} writes` + (alarms?.length ? ` · ${alarms.length} alarms` : "");
+    }
     return needsReview ? "Experiment needs review" : "No experiment attached";
   }
 
@@ -155,18 +238,21 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     locateEvents.disabled = !context().canEdit || Boolean(attached);
     const editing = editIndex !== null;
     add.disabled = editing || (plan?.writes.length ?? 0) >= MAX_WRITES;
-    reviewButton.disabled = editing || !plan?.writes.length;
+    addAlarm.disabled = editing || (plan?.alarms?.length ?? 0) >= MAX_ALARMS;
+    reviewButton.disabled = editing || !hasEntries(plan);
     detachButton.disabled = editing || (!attached && !needsReview);
     file.disabled = editing;
     save.disabled = !plan;
-    for (const button of list.querySelectorAll("button")) button.disabled = editing;
+    for (const section of [list, alarmList]) {
+      for (const button of section.querySelectorAll("button")) button.disabled = editing;
+    }
   }
 
   function update(run, busy) {
     launcher.disabled = busy;
     const progress = run?.snapshot.experiment;
-    progressStatus.hidden = !progress;
-    if (progress) {
+    progressStatus.hidden = !progress?.total_writes;
+    if (progress?.total_writes) {
       const next = progress.next_time === null ? "Complete" : `Next write at ${progress.next_time} s`;
       const recent = progress.latest?.writes[0];
       const others = (progress.latest?.writes.length ?? 1) - 1;
@@ -193,7 +279,7 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   }
 
   function draftChanged() {
-    if (attached && attached.signature !== experimentOwnerSignature(context().draft)) invalidate();
+    if (attached && attached.signature !== experimentAttachmentSignature(context().draft, attached.plan)) invalidate();
   }
 
   function replaced() {
@@ -202,85 +288,128 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     if (dialog.open) dialog.close();
   }
 
+  const hasEntries = candidate => candidate?.writes.length || candidate?.alarms?.length;
+
   function choose(target) {
     selected = target;
-    owner.textContent = target ? controlLabel(target) : "No owner selected.";
+    const alarm = editIndex?.kind === "alarm";
+    owner.textContent = target ? (alarm ? alarmLabel(target) : controlLabel(target))
+      : alarm ? "No output selected." : "No owner selected.";
+  }
+
+  function chooseAlarmPort(source, lane = 1) {
+    alarmPort = source;
+    const placed = resolveTarget(context().draft, { path: source.path });
+    const shape = shapes(placed.instance.definition, "outputs", source.port);
+    const vector = typeof shape === "number";
+    alarmLane.closest("label").hidden = !vector;
+    alarmLane.disabled = !vector;
+    alarmLane.max = vector ? String(shape) : "";
+    alarmLane.value = lane;
+    choose(outputSource(context().draft, vector ? { ...source, lane } : source, shapes));
   }
 
   function search() {
     const draft = context().draft;
-    const { found, truncated } = findParameterOwners(draft, query.value);
+    const alarm = editIndex?.kind === "alarm";
+    const { found, truncated } = (alarm ? findOutputs : findParameterOwners)(draft, query.value, undefined, true);
     candidates = found;
-    picker.replaceChildren(new Option("Choose a parameter owner", ""));
+    picker.replaceChildren(new Option(alarm ? "Choose an output" : "Choose a parameter owner", ""));
     for (const [index, item] of found.entries()) {
-      const issue = ownerIssue(draft, item.source);
+      const issue = alarm ? "" : ownerIssue(draft, item.source);
       const option = new Option(item.label, String(index));
       option.disabled = Boolean(issue);
       if (issue) option.textContent += ` · ${issue}`;
       picker.add(option);
     }
-    searchHint.textContent = truncated ? "Refine the search to see more matches." : found.length ? "" : "No matching owners.";
+    searchHint.textContent = truncated ? "Refine the search to see more matches." : found.length ? "" : alarm ? "No matching outputs." : "No matching owners.";
   }
 
-  function openRow(index, origin) {
+  function openRow(kind, index, origin) {
     if (editIndex) return;
     readId += 1;
     resetPreview();
-    editIndex = { index, origin };
-    renderAttachment();
-    const row = plan?.writes[index];
+    editIndex = { kind, index, origin };
+    const alarm = kind === "alarm";
+    const row = (alarm ? plan?.alarms : plan?.writes)?.[index];
+    byId("experiment-write-fields").hidden = alarm;
+    alarmName.closest("label").hidden = !alarm;
+    alarmLane.closest("label").hidden = true;
+    alarmLane.disabled = true;
+    byId("experiment-query-caption").textContent = alarm ? "Find an output" : "Find a parameter owner";
+    byId("experiment-owner-caption").textContent = alarm ? "Output source" : "Parameter owner";
+    rowForm.setAttribute("aria-label", alarm ? "Alarm declaration" : "Scheduled write");
+    saveRow.textContent = alarm ? "Save alarm" : "Save write";
+    cancelRowButton.textContent = alarm ? "Cancel alarm" : "Cancel write";
     time.value = row?.time ?? "";
     value.value = row?.value ?? "";
     label.value = row?.label ?? "";
+    alarmName.value = row?.name ?? "";
+    editIndex.loadedName = alarmName.value;
     query.value = "";
-    choose(row?.target ?? null);
+    shapes = alarm ? portShapes(context().draft.definitions) : null;
+    alarmPort = null;
+    if (alarm && row) {
+      const source = alarmDraftSource(context().draft, row.signal, shapes);
+      if (source) chooseAlarmPort(source, source.lane);
+      else choose(row.signal);
+    } else choose(row?.target ?? null);
+    renderAttachment();
     search();
     rowForm.hidden = false;
-    time.focus();
+    (alarm ? alarmName : time).focus();
   }
 
   function closeRow() {
     rowForm.hidden = true;
-    const origin = editIndex?.origin;
+    const { origin, kind } = editIndex ?? {};
     editIndex = null;
     renderAttachment();
-    (origin?.isConnected ? origin : add).focus();
+    (origin?.isConnected ? origin : kind === "alarm" ? addAlarm : add).focus();
   }
 
-  function renderList() {
-    list.replaceChildren();
-    const writes = plan?.writes ?? [];
-    list.hidden = !writes.length;
-    for (const [index, write] of writes.entries()) {
+  function renderRows(container, rows, kind, textOf) {
+    container.replaceChildren();
+    container.hidden = !rows.length;
+    for (const [index, row] of rows.entries()) {
       const item = document.createElement("li");
       const text = document.createElement("span");
-      text.textContent = `${write.time} s · ${controlLabel(write.target)} = ${write.value}`
-        + (write.label ? ` · ${write.label}` : "");
+      text.textContent = textOf(row);
       const edit = document.createElement("button");
       edit.type = "button";
       edit.textContent = "Edit";
-      edit.setAttribute("aria-label", `Edit write ${index + 1}`);
-      edit.addEventListener("click", () => openRow(index, edit));
+      edit.setAttribute("aria-label", `Edit ${kind} ${index + 1}`);
+      edit.addEventListener("click", () => openRow(kind, index, edit));
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Remove";
-      remove.setAttribute("aria-label", `Remove write ${index + 1}`);
+      remove.setAttribute("aria-label", `Remove ${kind} ${index + 1}`);
       remove.addEventListener("click", () => {
         if (editIndex) return;
-        assign(writes.filter((_, position) => position !== index));
-        add.focus();
+        const remaining = rows.filter((_, position) => position !== index);
+        if (kind === "alarm") assign(plan.writes, remaining);
+        else assign(remaining, plan.alarms);
+        (kind === "alarm" ? addAlarm : add).focus();
       });
       item.append(text, edit, remove);
-      list.append(item);
+      container.append(item);
     }
+  }
+
+  function renderList() {
+    renderRows(list, plan?.writes ?? [], "write", write => `${write.time} s · ${controlLabel(write.target)} = ${write.value}`
+      + (write.label ? ` · ${write.label}` : ""));
+    renderRows(alarmList, plan?.alarms ?? [], "alarm", alarm => `${identifierLabel(alarm.name)} · ${alarmLabel(alarm.signal)}`);
     renderAttachment();
   }
 
-  function assign(writes) {
-    plan = experimentPlan({kind: KIND, version: 1, writes});
+  function assign(writes, alarms) {
+    const candidate = {kind: KIND, version: 1, writes};
+    if (alarms !== undefined) candidate.alarms = alarms;
+    plan = experimentPlan(candidate);
     readId += 1;
     invalidate();
-    needsReview = Boolean(plan.writes.length);
+    needsReview = Boolean(hasEntries(plan));
     renderList();
   }
 
@@ -302,7 +431,13 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
 
   query.addEventListener("input", search);
   picker.addEventListener("change", () => {
-    if (picker.value !== "") choose(candidates[Number(picker.value)].source);
+    if (picker.value === "") return;
+    const source = candidates[Number(picker.value)].source;
+    if (editIndex.kind === "alarm") chooseAlarmPort(source);
+    else choose(source);
+  });
+  alarmLane.addEventListener("input", () => {
+    if (alarmPort) choose(outputSource(context().draft, { ...alarmPort, lane: alarmLane.valueAsNumber }, shapes));
   });
   dialog.addEventListener("keydown", event => {
     protectKeys(event);
@@ -314,27 +449,35 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     launcher.focus({ preventScroll: true });
   });
   byId("close-experiment").addEventListener("click", () => dialog.close());
-  add.addEventListener("click", () => openRow(undefined, add));
-  byId("cancel-experiment-row").addEventListener("click", closeRow);
+  add.addEventListener("click", () => openRow("write", undefined, add));
+  addAlarm.addEventListener("click", () => openRow("alarm", undefined, addAlarm));
+  cancelRowButton.addEventListener("click", closeRow);
   rowForm.addEventListener("submit", event => {
     event.preventDefault();
-    if (!editIndex || !selected) {
-      report("Choose a parameter owner for the write.", true);
-      return;
-    }
-    const issue = ownerIssue(context().draft, selected);
-    if (issue) {
-      report(issue, true);
+    if (!editIndex) return;
+    const { kind, index } = editIndex;
+    const alarm = kind === "alarm";
+    if (!selected) {
+      report(alarm ? "Choose a scalar output or a vector lane for the alarm." : "Choose a parameter owner for the write.", true);
       return;
     }
     try {
       const writes = [...(plan?.writes ?? [])];
-      const write = {time: time.valueAsNumber, target: selected, value: value.valueAsNumber};
-      if (label.value !== "") write.label = label.value;
-      if (editIndex.index === undefined) writes.push(write);
-      else writes[editIndex.index] = write;
-      assign(writes);
-      report("Saved the write in this plan.");
+      if (alarm) {
+        const alarms = [...(plan?.alarms ?? [])];
+        const previous = alarms[index];
+        const name = previous && editIndex.loadedName === alarmName.value ? previous.name : alarmName.value;
+        alarms[index ?? alarms.length] = { name, signal: selected };
+        assign(writes, alarms);
+      } else {
+        const issue = ownerIssue(context().draft, selected);
+        if (issue) throw new Error(issue);
+        const write = {time: time.valueAsNumber, target: selected, value: value.valueAsNumber};
+        if (label.value !== "") write.label = label.value;
+        writes[index ?? writes.length] = write;
+        assign(writes, plan?.alarms);
+      }
+      report(`Saved the ${kind} in this plan.`);
       closeRow();
     } catch (error) {
       report(error.message, true);
@@ -354,7 +497,7 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
       if (!current()) return;
       const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
       const incoming = experimentPlan(JSON.parse(text));
-      assign(incoming.writes);
+      assign(incoming.writes, incoming.alarms);
       rowForm.hidden = true;
       editIndex = null;
       report(`Opened ${source.name}.`);
@@ -378,7 +521,7 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   });
 
   reviewButton.addEventListener("click", () => {
-    if (!plan?.writes.length) return;
+    if (!hasEntries(plan)) return;
     const draft = context().draft;
     resetPreview();
     const unique = new Map(plan.writes.map(write => [targetKey(write.target), write.target]));
@@ -390,15 +533,22 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
       if (issue) valid = false;
       preview.append(item);
     }
-    confirmedPreview = valid ? { signature: experimentOwnerSignature(draft), plan: structuredClone(plan) } : null;
+    for (const { name, signal } of plan.alarms ?? []) {
+      const inactive = draftDisabledMembership(draft, signal.instance);
+      const available = alarmDraftSource(draft, signal) && (!inactive || inactive.direct);
+      const item = document.createElement("li");
+      item.textContent = `Alarm ${identifierLabel(name)} · ${alarmLabel(signal)}` + (available ? "" : " · Unavailable in this draft");
+      preview.append(item);
+    }
+    confirmedPreview = valid ? { signature: experimentAttachmentSignature(draft, plan), plan: structuredClone(plan) } : null;
     review.hidden = false;
     attachButton.disabled = !valid;
     if (valid) attachButton.focus();
     else report("Resolve the unavailable owners before attaching.", true);
   });
   attachButton.addEventListener("click", () => {
-    if (!confirmedPreview || confirmedPreview.signature !== experimentOwnerSignature(context().draft)) {
-      report("The diagram changed. Review the owners again.", true);
+    if (!confirmedPreview || confirmedPreview.signature !== experimentAttachmentSignature(context().draft, confirmedPreview.plan)) {
+      report("The diagram changed. Review the attachment again.", true);
       return;
     }
     attached = confirmedPreview;

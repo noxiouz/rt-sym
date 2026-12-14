@@ -1,6 +1,7 @@
 //! Scalar block evaluation for the pilot.
 
 use crate::delay::{DelayHistory, Sample, SamplePhase};
+use crate::diagram::QualifiedName;
 use crate::discrete::{Kind as ControlKind, Memory, Rule};
 use crate::logic::{self, BinaryGate, Relation};
 use crate::pid;
@@ -62,21 +63,28 @@ pub enum DiagramDiagnostic {
 #[derive(Debug)]
 pub struct BlockError {
     message: Box<str>,
-    diagnostic: Option<Box<DiagramDiagnostic>>,
+    detail: Option<Box<ErrorDetail>>,
     terminal_trial: bool,
+}
+
+#[derive(Debug, Default)]
+struct ErrorDetail {
+    diagnostic: Option<DiagramDiagnostic>,
+    attempted_time: Option<f64>,
+    affected: Option<(Arc<QualifiedName>, bool)>,
 }
 
 impl BlockError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into().into_boxed_str(),
-            diagnostic: None,
+            detail: None,
             terminal_trial: false,
         }
     }
 
     pub fn diagnostic(&self) -> Option<&DiagramDiagnostic> {
-        self.diagnostic.as_deref()
+        self.detail.as_ref()?.diagnostic.as_ref()
     }
 
     pub(crate) fn terminal_trial(mut self) -> Self {
@@ -89,7 +97,35 @@ impl BlockError {
     }
 
     pub(crate) fn with_diagnostic(mut self, diagnostic: DiagramDiagnostic) -> Self {
-        self.diagnostic = Some(Box::new(diagnostic));
+        self.detail.get_or_insert_with(Default::default).diagnostic = Some(diagnostic);
+        self
+    }
+
+    /// The global candidate endpoint when an integration failure identifies one.
+    pub fn attempted_time(&self) -> Option<f64> {
+        self.detail.as_ref()?.attempted_time
+    }
+
+    /// The exact affected member and whether it is an output of the placement.
+    pub fn affected_member(&self) -> Option<(&QualifiedName, bool)> {
+        let (name, output) = self.detail.as_ref()?.affected.as_ref()?;
+        Some((name, *output))
+    }
+
+    pub(crate) fn with_attempted_time(mut self, time: f64) -> Self {
+        debug_assert!(time.is_finite());
+        self.detail
+            .get_or_insert_with(Default::default)
+            .attempted_time
+            .get_or_insert(time);
+        self
+    }
+
+    pub(crate) fn with_member(mut self, name: Arc<QualifiedName>, output: bool) -> Self {
+        self.detail
+            .get_or_insert_with(Default::default)
+            .affected
+            .get_or_insert((name, output));
         self
     }
 

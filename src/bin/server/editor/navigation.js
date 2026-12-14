@@ -148,47 +148,64 @@ export function sharedOccurrences(document, definitionId, budget = { instances: 
   return { found, truncated: false };
 }
 
-export function findOutputs(document, query, budget = limits) {
-  return findPanelSources(document, query, false, budget);
+export function findOutputs(document, query, budget = limits, exactFirst = false) {
+  return findPanelSources(document, query, false, budget, exactFirst);
 }
 
-export function findParameterOwners(document, query, budget = limits) {
-  return findPanelSources(document, query, true, budget);
+export function findParameterOwners(document, query, budget = limits, exactFirst = false) {
+  return findPanelSources(document, query, true, budget, exactFirst);
 }
 
-function findPanelSources(document, query, controls, budget) {
+function findPanelSources(document, query, controls, budget, exactFirst) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const start = resolveTarget(document, { kind: "graph", path: [] });
   if (!start) return { found: [], truncated: false };
   const found = [];
+  const exact = [];
+  const fullLabel = exactFirst ? query.trim() : "";
+  let excess = false;
+  function add(entry) {
+    if (fullLabel && entry.label === fullLabel && exact.length < budget.results) {
+      exact.push(entry);
+      return true;
+    }
+    if (found.length < budget.results) {
+      found.push(entry);
+      return true;
+    }
+    excess = true;
+    return Boolean(fullLabel);
+  }
+  function results(truncated = false) {
+    const combined = exact.concat(found);
+    return { found: combined.slice(0, budget.results), truncated: truncated || excess || combined.length > budget.results };
+  }
   const matches = label => terms.every(term => label.toLowerCase().includes(term));
   if (controls) {
     for (const name of Object.keys(document.project_variables ?? {}).sort()) {
       const label = `Project variable ${identifierLabel(name)}`;
       if (!matches(`${label} ${name}`)) continue;
-      if (found.length >= budget.results) return { found, truncated: true };
-      found.push({ source: { kind: "project_variable", name }, label });
+      if (!add({ source: { kind: "project_variable", name }, label })) return results(true);
     }
   }
   let instancesLeft = budget.instances;
   let portsLeft = budget.ports;
   for (const { occurrence, definition, parent, placed } of walkOccurrences(document, start, [])) {
-    if (instancesLeft-- <= 0) return { found, truncated: true };
+    if (instancesLeft-- <= 0) return results(true);
     if (!definition) continue;
     const path = occurrenceLabel(occurrence);
     const members = controls ? Object.keys(definition.parameters) : portNames(definition, "outputs");
     for (const port of members) {
-      if (portsLeft-- <= 0) return { found, truncated: true };
+      if (portsLeft-- <= 0) return results(true);
       if (controls && (parameterOwner(placed, port) !== undefined || enclosingParameter(parent, occurrence.at(-1), port) !== undefined)) continue;
       const label = `${path} / ${identifierLabel(port)}`;
       const haystack = `${label} ${occurrence.join(" / ")} / ${port}`.toLowerCase();
       if (!matches(haystack)) continue;
-      if (found.length >= budget.results) return { found, truncated: true };
       const source = controls ? { kind: "parameter", path: occurrence, member: port } : { path: occurrence, port };
-      found.push({ source, label });
+      if (!add({ source, label })) return results(true);
     }
   }
-  return { found, truncated: false };
+  return results();
 }
 
 export function findTargets(document, query, root = [], budget = limits) {

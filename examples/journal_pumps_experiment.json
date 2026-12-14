@@ -1,0 +1,52 @@
+{
+  "kind": "rt-sym-experiment",
+  "version": 1,
+  "writes": [
+    {
+      "time": 0.375,
+      "target": {
+        "kind": "parameter",
+        "path": [
+          "Pump / A[1]",
+          "Primary available"
+        ],
+        "member": "value"
+      },
+      "value": 0,
+      "label": "Primary unavailable"
+    },
+    {
+      "time": 0.75,
+      "target": {
+        "kind": "parameter",
+        "path": [
+          "Pump / A[1]",
+          "Primary available"
+        ],
+        "member": "value"
+      },
+      "value": 1,
+      "label": "Primary restored"
+    }
+  ],
+  "alarms": [
+    {
+      "name": "Primary availability lost",
+      "signal": {
+        "instance": [
+          "Pump / A[1]"
+        ],
+        "member": "Primary lost"
+      }
+    },
+    {
+      "name": "Standby enabled",
+      "signal": {
+        "instance": [
+          "Pump / A[1]"
+        ],
+        "member": "Standby on"
+      }
+    }
+  ]
+}

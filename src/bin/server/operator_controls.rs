@@ -442,6 +442,7 @@ pub(super) async fn write(
     let Execution {
         run,
         panel_controls,
+        journal,
         ..
     } = &mut *execution;
     if request.generation != run.trace_generation() {
@@ -477,6 +478,9 @@ pub(super) async fn write(
         .value(&request.setting)
         .map_err(str::to_owned)
         .and_then(|value| card.owner.apply(run, value));
+    if result.is_ok() {
+        journal.observe(run, super::journal::Basis::Live);
+    }
     let value = card.owner.reading(run).ok().map(|setting| setting.value);
     panel.revise();
     let receipt = Receipt {

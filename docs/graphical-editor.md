@@ -417,3 +417,8 @@ Run the editor's model and routing regression tests with Node.js 24.
 ```sh
 node --test tests/editor_model.mjs tests/scope_baseline.mjs tests/scope_plot.mjs tests/scope_measurements.mjs
 ```
+
+
+## Inspect the event journal
+
+Choose **Event journal** during a run to read scheduled settings, timer and other discrete-control transitions, alarm raises and clears, and failed batches. Records show their model time and accepted index. A live event belongs to that boundary and leaves the accepted sample intact. **Jump to** selects the exact placement or its output, and diagram **Back** returns to the journal. [Pump availability walkthrough](experiments.md#read-the-event-and-alarm-journal)

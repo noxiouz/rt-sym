@@ -3009,3 +3009,337 @@ fn experiment_canonicalizes_scheduled_zero_but_preserves_signed_previous_values(
         0.0_f64.to_bits()
     );
 }
+
+fn journal_experiment() -> (Value, Value) {
+    (
+        serde_json::from_str(include_str!("../examples/journal_pumps.json")).unwrap(),
+        serde_json::from_str(include_str!("../examples/journal_pumps_experiment.json")).unwrap(),
+    )
+}
+
+#[test]
+fn journal_orders_exact_schedule_controls_and_alarms_after_fixed_and_adaptive_commits() {
+    let server = Server::launch();
+    let (model, experiment) = journal_experiment();
+    for solver in ["euler", "rk4", "dopri5"] {
+        let mut model = model.clone();
+        let mut request =
+            json!({"step_size": 0.75, "solver": solver, "events": true, "experiment": experiment});
+        if solver == "dopri5" {
+            model["definitions"]["decay"] = json!({
+                "kind": "equation", "source": "x' = -8*x\ny = x", "inputs": [], "outputs": ["y"],
+                "parameters": {}, "initial_state": {"x": 1}
+            });
+            model["root"]["instances"]["decay"] =
+                json!({"definition": "decay", "parameters":{}, "initial_state":{}});
+            request["adaptive"] = json!({
+                "min_step": 0.0001, "max_step": 0.75, "abs_tol": 1e-9, "rel_tol": 1e-9
+            });
+        }
+        request["model"] = model;
+        let credentials = server.create_request(request);
+        let startup = server.read(&credentials, "journal");
+        assert_eq!(startup["records"], json!([]));
+        assert_eq!(startup["alarms"][0]["state"], "inactive");
+        let mut original = None;
+        for generation in 0..=1 {
+            let ack = server.control(
+                &credentials,
+                "start",
+                Some(json!({
+                    "steps":2048, "generation":generation, "until":{"time":1}
+                })),
+                202,
+            );
+            let receipt = wait_for_receipt(&server, &credentials, &ack);
+            assert_eq!(receipt["status"], "completed", "{receipt}");
+            if solver == "dopri5" {
+                assert!(
+                    receipt["endpoint"]["adaptive"]["rejected_steps"]
+                        .as_u64()
+                        .unwrap()
+                        > 0
+                );
+            }
+            let before = server.read(&credentials, "snapshot");
+            let page = server.read(&credentials, "journal");
+            assert_eq!(page["generation"], generation);
+            assert_eq!(page["head_sequence"], 11);
+            assert_eq!(page["next_sequence"], 11);
+            let rows = page["records"].as_array().unwrap();
+            let kinds = rows
+                .iter()
+                .map(|record| record["kind"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                kinds,
+                [
+                    "schedule_applied",
+                    "control_transition",
+                    "alarm_raised",
+                    "control_transition",
+                    "control_transition",
+                    "alarm_raised",
+                    "schedule_applied",
+                    "control_transition",
+                    "control_transition",
+                    "alarm_cleared",
+                    "alarm_cleared"
+                ]
+            );
+            assert_eq!(
+                rows[1]["current"],
+                json!({"mode": "armed", "deadline": 0.625})
+            );
+            assert_eq!(rows[3]["current"], json!({"mode": "on"}));
+            assert_eq!(
+                rows[4]["targets"][0]["instance"],
+                json!(["Pump / A[1]", "Standby latch"])
+            );
+            assert_eq!(rows[7]["current"], json!({"mode": "off"}));
+            for (index, row) in rows.iter().enumerate() {
+                assert_eq!(row["sequence"], index);
+                assert_eq!(row["basis"], "accepted");
+                assert_eq!(
+                    row["time"],
+                    if index < 3 {
+                        0.375
+                    } else if index < 6 {
+                        0.625
+                    } else {
+                        0.75
+                    }
+                );
+                let page = server.read(
+                    &credentials,
+                    &format!("samples?index={}&limit=1", row["index"]),
+                );
+                assert_eq!(page["samples"][0]["time"], row["time"]);
+                assert!(page["samples"][0]["signals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|signal| signal["instance"] != json!(["Pump / B[2]"])
+                        || signal["value"] == 0.0));
+            }
+            let second_page = server.read(&credentials, "journal?sequence=4&limit=2");
+            assert_eq!(second_page["records"], Value::Array(rows[4..6].to_vec()));
+            assert_eq!(second_page["next_sequence"], 6);
+            assert_eq!(server.read(&credentials, "snapshot"), before);
+            if let Some(original) = &original {
+                for (earlier, later) in rows.iter().zip(original as &Vec<Value>) {
+                    for field in ["sequence", "kind", "time", "index", "targets"] {
+                        assert_eq!(earlier[field], later[field]);
+                    }
+                }
+            } else {
+                original = Some(rows.to_vec());
+                server.control(&credentials, "restart", None, 200);
+                let reset = server.read(&credentials, "journal?sequence=11&generation=0");
+                assert_eq!(reset["reset"], true);
+                assert_eq!(reset["head_sequence"], 0);
+                assert_eq!(reset["generation"], 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn journal_ignores_due_timer_pulses_and_failed_trials_and_records_exact_attempted_time() {
+    let server = Server::launch();
+    let (model, mut experiment) = journal_experiment();
+    experiment["writes"][1]["time"] = json!(0.625);
+    let credentials = server.create_request(json!({
+        "model": model, "step_size": 1, "events": true, "experiment": experiment
+    }));
+    assert_eq!(
+        begin_until(&server, &credentials, 10, json!({"time": 1}))["status"],
+        "completed"
+    );
+    let page = server.read(&credentials, "journal");
+    assert_eq!(page["head_sequence"], 6);
+    let rows = page["records"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row["alarm"] != "Standby enabled"));
+    assert_eq!(
+        rows[4]["previous"],
+        json!({"mode": "armed", "deadline": 0.625})
+    );
+    assert_eq!(rows[4]["current"], json!({"mode": "off"}));
+
+    let credentials = server.create_request(json!({
+        "model": model, "step_size": 1, "events": true, "experiment": experiment
+    }));
+    server.control(
+        &credentials,
+        "freeze",
+        Some(json!({
+            "instance": ["Pump / A[1]", "Primary available"], "frozen": true, "generation": 0
+        })),
+        200,
+    );
+    let receipt = begin_until(&server, &credentials, 10, json!({"time": 1}));
+    assert_eq!(receipt["status"], "failed");
+    let journal = server.read(&credentials, "journal");
+    assert_eq!(journal["head_sequence"], 1);
+    assert_eq!(journal["records"][0]["kind"], "batch_failed");
+    assert_eq!(journal["records"][0]["time"], 0.0);
+    assert_eq!(journal["records"][0]["index"], 0);
+    assert_eq!(journal["records"][0]["attempted_time"], 0.375);
+    assert_eq!(
+        journal["records"][0]["targets"][0]["instance"],
+        json!(["Pump / A[1]", "Primary available"])
+    );
+    server.control(
+        &credentials,
+        "freeze",
+        Some(json!({
+            "instance": ["Pump / A[1]", "Primary available"], "frozen": false, "generation": 0
+        })),
+        200,
+    );
+    assert_eq!(
+        begin_until(&server, &credentials, 10, json!({"time": 1}))["status"],
+        "completed"
+    );
+    assert_eq!(server.read(&credentials, "journal")["head_sequence"], 7);
+
+    let model = json!({
+        "version": 1,
+        "definitions": {
+            "ramp": {"kind":"equation", "source":"x' = 1\ny = x", "inputs":[], "outputs":["y"], "parameters":{}, "initial_state":{"x":0}},
+            "fault": {"kind":"equation", "source":"y = u + 0/(u-0.5)", "inputs":["u"], "outputs":["y"],"parameters":{},"initial_state":{}},
+            "relay": {"kind":"built_in", "operation":"hysteresis_relay", "inputs":["u"], "outputs":["y"], "parameters":{"lower":0.6,"upper":0.75,"initial":0},"initial_state":{}}
+        },
+        "root":{
+            "instances": {"ramp":{"definition":"ramp","parameters":{},"initial_state":{}},"fault":{"definition":"fault","parameters":{},"initial_state":{}},"relay":{"definition":"relay","parameters":{},"initial_state":{}}},
+            "connections": [
+                {"source":{"instance":"ramp","port":"y"},"destination":{"instance":"fault","port":"u"}},
+                {"source":{"instance":"fault","port":"y"},"destination":{"instance":"relay","port":"u"}}
+            ]
+        }
+    });
+    let credentials = server.create_request(json!({
+        "model":model, "step_size":1, "events":true, "solver":"euler"
+    }));
+    assert_eq!(
+        begin_until(&server, &credentials, 1, json!({"time":1}))["status"],
+        "failed"
+    );
+    let row = &server.read(&credentials, "journal")["records"][0];
+    assert_eq!(row["attempted_time"], 0.5);
+    assert_eq!(row["targets"], json!([{"instance":["fault"],"member":"y"}]));
+}
+
+#[test]
+fn journal_alarm_readback_retains_valid_truth_and_pages_eviction_and_oversize() {
+    let server = Server::launch();
+    let mut model = json!({
+        "version":1,
+        "definitions":{"src":{"kind":"built_in","operation":"constant","inputs":[],"outputs":["y"],"parameters":{"value":1},"initial_state":{}}},
+        "root":{"instances":{"A":{"definition":"src","parameters":{},"initial_state":{}}},"connections":[]}
+    });
+    let alarm = json!({"name":"A alarm","signal":{"instance":["A"],"member":"y"}});
+    let credentials = server.create_request(json!({
+        "model":model, "step_size": 1, "events":true,
+        "experiment":{"kind":"rt-sym-experiment","version":1,"writes":[],"alarms":[alarm,{"name":"Unknown","signal":{"instance":["absent"],"member":"y"}}]}
+    }));
+    let journal = server.read(&credentials, "journal");
+    assert_eq!(journal["records"][0]["basis"], "startup");
+    assert_eq!(journal["alarms"][1]["state"], "unavailable");
+    let set = |value: f64| {
+        server.control(
+            &credentials,
+            "parameter",
+            Some(json!({
+                "instance":["A"],"member":"value","value":value
+            })),
+            200,
+        );
+        server.read(&credentials, "journal")
+    };
+    assert_eq!(set(0.5)["alarms"][0]["state"], "unavailable");
+    assert_eq!(set(1.0)["head_sequence"], 1);
+    let page = set(0.0);
+    assert_eq!(page["records"][1]["basis"], "live");
+    assert_eq!(page["records"][1]["index"], 0);
+    assert_eq!(page["records"][1]["kind"], "alarm_cleared");
+    assert_eq!(server.read(&credentials, "snapshot")["sample_count"], 1);
+    assert_eq!(
+        server
+            .request("GET", &format!("{}/journal", credentials.path), None, None)
+            .0,
+        401
+    );
+    assert_eq!(
+        server
+            .request(
+                "GET",
+                &format!("{}/journal?limit=129", credentials.path),
+                Some(&credentials.observer),
+                None
+            )
+            .0,
+        422
+    );
+    for bad in [
+        Value::Null,
+        json!([[ "Alarm", {"instance":["A"],"member":"y"} ]]),
+        json!([alarm, alarm]),
+    ] {
+        assert_eq!(server.request("POST", "/v1/runs", None, Some(json!({
+            "model": model, "events":true, "step_size":1,
+            "experiment":{"kind":"rt-sym-experiment","version":1,"writes":[],"alarms":bad}
+        }))).0, 422);
+    }
+
+    for (width, expected_count) in [(12, Some(512)), (4100, None), (71000, Some(2))] {
+        let name = "A".repeat(width);
+        model["root"]["instances"] = json!({});
+        model["root"]["instances"][&name] =
+            json!({"definition":"src","parameters":{},"initial_state":{}});
+        let credentials = server.create_request(json!({
+            "model":model,"events":true,"step_size":1,
+            "experiment":{"kind":"rt-sym-experiment","version":1,"writes":[],
+                "alarms":[{"name":"A","signal":{"instance":[name],"member":"y"}}]}
+        }));
+        let edits = if width == 71000 { 1 } else { 522 };
+        for index in 0..edits {
+            server.control(
+                &credentials,
+                "parameter",
+                Some(json!({
+                    "instance":[name],"member":"value","value": index % 2
+                })),
+                200,
+            );
+        }
+        let first = server.read(&credentials, "journal");
+        let oldest = first["oldest_sequence"].as_u64().unwrap();
+        let head = first["head_sequence"].as_u64().unwrap();
+        let count = head - oldest;
+        assert_eq!(head, edits as u64 + 1);
+        if let Some(expected) = expected_count {
+            assert_eq!(count, expected);
+        } else {
+            assert!(count > 128 && count < 512);
+        }
+        assert!(first.to_string().len() <= 256 * 1024);
+        if width == 71000 {
+            assert_eq!(first["records"][0]["omitted_details"], true);
+            assert_eq!(first["records"][0]["omitted_targets"], 1);
+        } else {
+            assert_eq!(first["gap"], json!({"start":0,"end":oldest}));
+            assert_eq!(first["records"][0]["sequence"], oldest);
+            let mut next = first["next_sequence"].as_u64().unwrap();
+            while next < head {
+                let page = server.read(&credentials, &format!("journal?sequence={next}"));
+                assert_eq!(page["gap"], Value::Null);
+                assert_eq!(page["records"][0]["sequence"], next);
+                assert!(page.to_string().len() <= 256 * 1024);
+                let end = page["next_sequence"].as_u64().unwrap();
+                assert!(end > next);
+                next = end;
+            }
+        }
+    }
+}

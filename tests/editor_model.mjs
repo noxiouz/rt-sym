@@ -1,5 +1,6 @@
+import { findOutputs as findPlanOutputs, findParameterOwners as findPlanOwners } from "../src/bin/server/editor/navigation.js";
 import assert from "node:assert/strict";
-import { experimentPlan, experimentOwnerSignature } from "../src/bin/server/editor/experiment.js";
+import { alarmDraftSource, experimentAttachmentSignature, experimentPlan, experimentOwnerSignature } from "../src/bin/server/editor/experiment.js";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -2463,4 +2464,52 @@ test("experiment plan uses exact owner/time identity and structural signatures i
   model.project_variables = { "shared / rate": 6 };
   model.root.instances["pump / β"].parameter_refs = { rate: "shared / rate" };
   assert.notEqual(experimentOwnerSignature(model), baseline);
+});
+
+test("alarm plans preserve exact names and lane identity and detect changes to exposed aliases", () => {
+  const signal = { instance: ["pump / [1]"], member: "status[2]" };
+  const alarm = { name: " Alarm 💧 ", signal };
+  const plan = { kind: "rt-sym-experiment", version: 1, writes: [], alarms: [alarm] };
+  assert.deepEqual(experimentPlan(plan), plan);
+  for (const alarms of [null, [alarm, alarm], [[alarm.name, alarm.signal]], [{ ...alarm, name: "💧".repeat(41) }],
+    [{ ...alarm, signal: { ...signal, instance: [] } }]]) {
+    assert.throws(() => experimentPlan({ ...plan, alarms }));
+  }
+
+  const definitions = {
+    mux: { kind: "built_in", operation: "mux", inputs: ["u1", "u2"], outputs: ["y"], parameters: {}, initial_state: {} },
+    literal: { kind: "equation", source: "status[2] = 1", inputs: [], outputs: ["status[2]"], parameters: {}, initial_state: {} },
+    wrap: { kind: "subsystem", inputs: [], outputs: ["status"], parameters: {}, initial_state: {},
+      bindings: { inputs: {}, outputs: { status: { instance: "vector", port: "y" } } },
+      graph: { instances: { vector: { definition: "mux" }, other: { definition: "mux" } }, connections: [] },
+    },
+  };
+  const model = { root: { instances: { "pump / [1]": { definition: "wrap" }, literal: { definition: "literal" } } }, definitions };
+  assert.deepEqual(alarmDraftSource(model, signal), { path: signal.instance, port: "status", lane: 2 });
+  assert.deepEqual(alarmDraftSource(model, { instance: ["literal"], member: "status[2]" }),
+    { path: ["literal"], port: "status[2]" });
+  const before = experimentAttachmentSignature(model, plan);
+  definitions.wrap.graph.instances.vector.parameters = { ignored: 1 };
+  assert.equal(experimentAttachmentSignature(model, plan), before);
+  definitions.wrap.bindings.outputs.status.instance = "other";
+  const rebound = experimentAttachmentSignature(model, plan);
+  assert.notEqual(rebound, before);
+  definitions.mux.inputs = ["u1"];
+  assert.equal(alarmDraftSource(model, signal), null);
+  assert.notEqual(experimentAttachmentSignature(model, plan), rebound);
+});
+
+test("plan search prioritizes a complete exact label beyond the capped substring results", () => {
+  const placements = Object.fromEntries(Array.from({ length: 170 }, (_, i) => [`A${i}pump`, { definition: "constant" }]));
+  placements.pump = { definition: "constant" };
+  const draft = {
+    definitions: { constant: { kind: "built_in", operation: "constant", outputs: ["y"], inputs: [], parameters: { value: 1 } } },
+    root: { instances: placements },
+  };
+  for (const [find, member] of [[findPlanOutputs, "y"], [findPlanOwners, "value"]]) {
+    const result = find(draft, `pump / ${member}`, undefined, true);
+    assert.equal(result.found[0].label, `pump / ${member}`);
+    assert.equal(result.found.length, 120);
+    assert.equal(result.truncated, true);
+  }
 });

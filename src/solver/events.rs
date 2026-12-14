@@ -95,7 +95,8 @@ impl<'a> Search<'a> {
                 }
                 Ok::<_, BlockError>(step)
             })
-            .transpose()?;
+            .transpose()
+            .map_err(|error| error.with_attempted_time(end))?;
         Ok(Endpoint {
             time: end,
             clocks,
@@ -235,6 +236,7 @@ impl<'a> Search<'a> {
                 },
             )
         }
+        .map_err(|error| error.with_attempted_time(end))
     }
 
     fn relay_bracket(&self, nominal: &Trial) -> Result<Vec<usize>, BlockError> {
@@ -282,6 +284,7 @@ impl<'a> Search<'a> {
                 },
             )
         }
+        .map_err(|error| error.with_attempted_time(end))
     }
 
     fn eligible_condition(&self) -> Result<Option<&'a SignalGuard>, BlockError> {
@@ -309,7 +312,9 @@ impl<'a> Search<'a> {
         let width = mid - self.start;
         let event = self.schedule.at_endpoint(mid, width, width);
         let endpoint = self.endpoint(mid, width, true, event)?;
-        self.solve(endpoint).map(Some)
+        self.solve(endpoint)
+            .map_err(|error| error.with_attempted_time(mid))
+            .map(Some)
     }
 
     fn relay_hit(&self, trial: &Trial, relays: &[usize]) -> Result<bool, BlockError> {
@@ -380,11 +385,12 @@ impl<'a> Search<'a> {
                     &candidate.state,
                     false,
                     clocks.activity(overlay, ClockStage::Endpoint),
-                )?
+                )
             } else {
                 self.diagram
-                    .prepare_endpoint(end, &candidate.state, false, AllActive)?
-            };
+                    .prepare_endpoint(end, &candidate.state, false, AllActive)
+            }
+            .map_err(|error| error.with_attempted_time(end))?;
         if guard.satisfied(&prepared.snapshot.signals) {
             return Ok((candidate, Some(prepared)));
         }
@@ -531,10 +537,14 @@ pub(crate) fn advance_events(
         };
         let trial = search
             .solve(endpoint)
-            .and_then(|trial| search.localize(trial));
+            .and_then(|trial| search.localize(trial))
+            .map_err(|error| error.with_attempted_time(previous_proposal.time));
         let (failure, factor, forced_width) = match trial {
             Ok((trial, _)) if trial.error > 1.0 => (
-                Rejection::Tolerance(trial.error),
+                Rejection::Tolerance {
+                    ratio: trial.error,
+                    end: trial.endpoint.time,
+                },
                 growth(trial.error),
                 trial.endpoint.forced.then_some(trial.endpoint.time - start),
             ),
@@ -562,7 +572,7 @@ pub(crate) fn advance_events(
                 } else {
                     accept_boundary(diagram, end, &state, AllActive, &[], prepared, writes)
                 };
-                match accepted {
+                match accepted.map_err(|error| error.with_attempted_time(end)) {
                     Ok((snapshot, experiment_previous)) => {
                         if let Some((overlay, clocks)) = overlay.zip(endpoint.clocks) {
                             overlay.accept(clocks);

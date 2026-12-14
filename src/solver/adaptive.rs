@@ -9,16 +9,17 @@ use serde::{Deserialize, Serialize};
 pub(super) const MAX_ATTEMPTS: usize = 16;
 
 pub(super) enum Rejection {
-    Tolerance(f64),
+    Tolerance { ratio: f64, end: f64 },
     Numerical(BlockError),
 }
 
 impl Rejection {
     pub(super) fn cause(self) -> BlockError {
         match self {
-            Self::Tolerance(error) => BlockError::new(format!(
-                "embedded error ratio {error:.5e} is above the tolerance limit"
-            )),
+            Self::Tolerance { ratio, end } => BlockError::new(format!(
+                "embedded error ratio {ratio:.5e} is above the tolerance limit"
+            ))
+            .with_attempted_time(end),
             Self::Numerical(error) => error,
         }
     }
@@ -29,8 +30,8 @@ impl Rejection {
                 "adaptive clocks cannot take a smaller representable step at time {time}"
             ));
         }
-        if let Self::Tolerance(error) = self {
-            return BlockError::new(format!("Adaptive minimum step {minimum} s reached with embedded error ratio {error:.5e}. Lower the minimum step or review the tolerances."));
+        if let Self::Tolerance { ratio, end } = self {
+            return BlockError::new(format!("Adaptive minimum step {minimum} s reached with embedded error ratio {ratio:.5e}. Lower the minimum step or review the tolerances.")).with_attempted_time(end);
         }
         self.cause()
             .in_context(format_args!("adaptive minimum step {minimum} s reached"))
@@ -182,7 +183,8 @@ impl AdaptiveState {
                 let clocks = overlay
                     .as_deref()
                     .map(|clocks| diagram.frozen_step(clocks, time, end, requested))
-                    .transpose()?;
+                    .transpose()
+                    .map_err(|error| error.with_attempted_time(end))?;
                 Ok::<_, BlockError>((end, elapsed, clocks))
             };
             let (mut end, mut elapsed, mut clocks) = match plan(requested) {
@@ -238,8 +240,11 @@ impl AdaptiveState {
                     diagram.derivatives(trial_time, trial)
                 }
             });
-            let (factor, failure) = match proposal {
-                Ok((_, error)) if error > 1.0 => (growth(error), Rejection::Tolerance(error)),
+            let attempted = |error: BlockError| error.with_attempted_time(end);
+            let (factor, failure) = match proposal.map_err(attempted) {
+                Ok((_, error)) if error > 1.0 => {
+                    (growth(error), Rejection::Tolerance { ratio: error, end })
+                }
                 Ok((candidate, error)) => {
                     // The last DOPRI stage is a trial at the endpoint. Evaluate it
                     // afresh in Endpoint phase before any sampled history advances.
@@ -253,7 +258,7 @@ impl AdaptiveState {
                     } else {
                         diagram.commit(end, &candidate, false)
                     };
-                    match accepted {
+                    match accepted.map_err(attempted) {
                         Ok(snapshot) => {
                             if let (Some(overlay), Some(clocks)) = (overlay, clocks) {
                                 overlay.accept(clocks);

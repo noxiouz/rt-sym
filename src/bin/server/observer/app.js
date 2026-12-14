@@ -1,3 +1,4 @@
+import { createJournalView } from "/journal/view.js";
 import { disabledMembership, identifierLabel } from "/editor/model.js";
 import { baselineLimit, baselineSize, captureBaseline, nearestSampleIndex } from "./baseline.js";
 import { createMeasurements } from "./measurements.js";
@@ -46,6 +47,7 @@ const operatorView = createPanelView(byId("operator-panel"), byId("operator-head
 const panelReadback = createPanelReadback(operatorView.update);
 const controlClient = createControlClient(operatorView.updateControls);
 const standalone = location.pathname === "/observer";
+const journalView = createJournalView(byId("journal-view"));
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -106,7 +108,10 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
   }
   setConnection("Connecting…");
   selectProjection(session);
-  if (standalone) loadPanelModel(session);
+  if (standalone) {
+    showWorkspace(session);
+    loadPanelModel(session);
+  }
 }
 
 async function loadPanelModel(session) {
@@ -116,7 +121,7 @@ async function loadPanelModel(session) {
     if (session !== active || !session.token || !panelCards(model).length) return;
     session.instruments = panelPlan(model);
     operatorView.populate(session.instruments, false);
-    byId("observer-workspace-switch").hidden = false;
+    showWorkspace(session);
   } catch {
     // The ordinary trace remains usable when the optional panel configuration is unavailable.
   }
@@ -135,21 +140,40 @@ function updatePanel(session, reset = false) {
   });
 }
 
-function showWorkspace(session) {
-  const visible = Boolean(session?.panelVisible);
-  byId("operator-panel").hidden = !visible;
-  byId("observer-trace").hidden = visible;
-  byId("show-trace").setAttribute("aria-pressed", String(!visible));
-  byId("show-operator-panel").setAttribute("aria-pressed", String(visible));
-  if (!session) byId("observer-workspace-switch").hidden = true;
-  updatePanel(session);
+function updateJournal(session) {
+  journalView.update({
+    session,
+    visible: Boolean(session?.journalVisible && session.token),
+    generation: session?.generation ?? null,
+    read: (query, signal) => read(session, `journal?${query}`, signal),
+  });
 }
 
-function switchWorkspace(showPanel) {
+function showWorkspace(session) {
+  const panel = Boolean(session?.panelVisible);
+  const journal = Boolean(session?.journalVisible);
+  byId("operator-panel").hidden = !panel;
+  byId("journal-view").hidden = !journal;
+  byId("observer-trace").hidden = panel || journal;
+  byId("show-trace").setAttribute("aria-pressed", String(!panel && !journal));
+  byId("show-operator-panel").setAttribute("aria-pressed", String(panel));
+  byId("show-journal").setAttribute("aria-pressed", String(journal));
+  byId("observer-workspace-switch").hidden = !standalone || !session;
+  byId("show-operator-panel").hidden = !session?.instruments;
+  byId("show-journal").hidden = !standalone;
+  updatePanel(session);
+  updateJournal(session);
+}
+
+function switchWorkspace(view) {
   const session = active;
-  if (!session?.token || !session.instruments || Boolean(session.panelVisible) === showPanel) return;
-  session.panelVisible = showPanel;
-  if (!showPanel && session.snapshot) {
+  if (!session?.token || !standalone || (view === "panel" && !session.instruments)) return;
+  const panel = view === "panel";
+  const journal = view === "journal";
+  if (Boolean(session.panelVisible) === panel && Boolean(session.journalVisible) === journal) return;
+  session.panelVisible = panel;
+  session.journalVisible = journal;
+  if (view === "trace" && session.snapshot) {
     showSnapshot(session, session.snapshot);
     render(session);
   }
@@ -165,8 +189,9 @@ function resumeProjection(session) {
   if (!monitorSuspended) poll(session, session.projection);
 }
 
-byId("show-trace").addEventListener("click", () => switchWorkspace(false));
-byId("show-operator-panel").addEventListener("click", () => switchWorkspace(true));
+byId("show-trace").addEventListener("click", () => switchWorkspace("trace"));
+byId("show-operator-panel").addEventListener("click", () => switchWorkspace("panel"));
+byId("show-journal").addEventListener("click", () => switchWorkspace("journal"));
 
 if (location.pathname === "/editor/monitor" && window.parent !== window) {
   document.body.classList.add("embedded-monitor");
@@ -304,8 +329,9 @@ function setGeneration(session, generation) {
   slider.value = "0";
   byId("generation").textContent = generation;
   showFrozenPaths([]);
-  if (session.panelVisible) {
+  if (session.panelVisible || session.journalVisible) {
     updatePanel(session, true);
+    updateJournal(session);
     renderState([], []);
     render(session);
   }
@@ -339,7 +365,7 @@ async function poll(session, projection) {
     setGeneration(session, generation);
     const start = projection.nextIndex;
     const fetched = [];
-    for (let page = 0; !session.panelVisible && page < 4; page += 1) {
+    for (let page = 0; !session.panelVisible && !session.journalVisible && page < 4; page += 1) {
       const index = start + fetched.length;
       const limit = Math.min(256, snapshot.sample_count - index);
       if (limit <= 0) break;
@@ -371,7 +397,9 @@ async function poll(session, projection) {
     projection.nextIndex = start + fetched.length;
     showSnapshot(session, snapshot);
     if (session.panelVisible) updatePanel(session);
+    else if (session.journalVisible) updateJournal(session);
     else render(session);
+    if (standalone) byId("observer-workspace-switch").hidden = false;
     setConnection(`Connected to run ${session.runId}`, false, true);
   } catch (error) {
     if (signal.aborted) return;
@@ -382,6 +410,7 @@ async function poll(session, projection) {
       } else {
         session.token = "";
         session.panelVisible = false;
+        session.journalVisible = false;
         showWorkspace(null);
         byId("observation").hidden = true;
       }
@@ -497,7 +526,7 @@ function showSnapshot(session, snapshot) {
   }
   const disabled = snapshot.disabled_paths ?? [];
   showDisabledPaths(disabled);
-  if (session.panelVisible) {
+  if (session.panelVisible || session.journalVisible) {
     byId("observation").hidden = false;
     return;
   }

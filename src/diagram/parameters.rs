@@ -463,8 +463,12 @@ impl CompiledDiagram {
                     ))),
                     _ => Ok(()),
                 };
-                validate
-                    .map_err(|error| at(format_args!("parameter {}", edit.parameter), error))?;
+                validate.map_err(|error| {
+                    at(
+                        format_args!("parameter {}", edit.parameter),
+                        error.with_member(Arc::new(edit.parameter.clone()), false),
+                    )
+                })?;
             }
             accepted(self)
         })();
@@ -482,9 +486,28 @@ impl CompiledDiagram {
         frozen: &[Vec<String>],
     ) -> Result<f64, BlockError> {
         let reading = match target {
-            ExperimentTarget::ProjectVariable { name } => self
-                .project_variable_setting(name, frozen)
-                .ok_or_else(|| BlockError::new(format!("unknown project variable {name:?}")))?,
+            ExperimentTarget::ProjectVariable { name } => {
+                let value = self
+                    .parameter_registry
+                    .project_values
+                    .get(name)
+                    .ok_or_else(|| BlockError::new(format!("unknown project variable {name:?}")))?;
+                let owner = ParameterOwner::ProjectVariable { name: name.clone() };
+                if let Some(blocker) = self
+                    .parameter_registry
+                    .bindings
+                    .get(&owner)
+                    .and_then(|bindings| blocker(bindings, frozen))
+                {
+                    let message = format!("{target}: {blocker}");
+                    let member = Arc::new(QualifiedName {
+                        instance: blocker.instance,
+                        member: blocker.member,
+                    });
+                    return Err(BlockError::new(message).with_member(member, false));
+                }
+                return Ok(*value);
+            }
             ExperimentTarget::Parameter { .. } => {
                 let parameter = target.parameter().expect("parameter target");
                 self.require_enabled(&parameter.instance)?;
@@ -522,6 +545,10 @@ impl CompiledDiagram {
         let mut targets = Vec::new();
         for &(target, value) in settings {
             previous.push(self.experiment_setting(target, frozen).map_err(|error| {
+                let error = match target.parameter() {
+                    Some(name) => error.with_member(Arc::new(name), false),
+                    None => error,
+                };
                 at(format_args!("experiment write at {time} s"), error).terminal_trial()
             })?);
             let owner = match target {

@@ -11,6 +11,7 @@ from typing import Mapping, Optional, Sequence, Union
 from urllib.parse import urlencode
 
 from .experiment import ExperimentPlan, ExperimentProgress
+from .journal import JournalPage
 from .model import Diagram
 from .transport import ClientError, ProtocolError, TransportError, _Transport
 
@@ -353,6 +354,21 @@ class Observer:
 
     def snapshot(self) -> Snapshot:
         return _decode(Snapshot._parse, self._request("GET", "snapshot"))
+
+    def journal(
+        self, *, generation: Optional[int] = None, sequence: int = 0, limit: int = 128,
+    ) -> JournalPage:
+        """Read committed transition records and current alarm states without reading the trace."""
+        if generation is not None and (type(generation) is not int or generation < 0):
+            raise ValueError("journal generation must be a nonnegative integer")
+        if type(sequence) is not int or sequence < 0:
+            raise ValueError("journal sequence must be a nonnegative integer")
+        if type(limit) is not int or not 1 <= limit <= 128:
+            raise ValueError("journal limit must be an integer between 1 and 128")
+        query = {"sequence": sequence, "limit": limit}
+        if generation is not None:
+            query["generation"] = generation
+        return _decode(JournalPage._parse, self._request("GET", f"journal?{urlencode(query)}"))
 
     def samples(
         self,

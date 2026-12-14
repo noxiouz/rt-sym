@@ -231,18 +231,23 @@ pub(crate) fn advance_numeric(
     diagram.check_sample_start(time)?;
     let state_len = diagram.initial_state().len();
     validate_state("current", state, state_len)?;
-    let mut candidate = stepper.step_to(
-        &|trial_time, trial_state| diagram.derivatives(trial_time, trial_state),
-        time,
-        state,
-        elapsed,
-        end_time,
-    )?;
+    let mut candidate = stepper
+        .step_to(
+            &|trial_time, trial_state| diagram.derivatives(trial_time, trial_state),
+            time,
+            state,
+            elapsed,
+            end_time,
+        )
+        .map_err(|error| error.with_attempted_time(end_time))?;
     if candidate.len() == state_len {
         diagram.restore_dormant_states(state, &mut candidate);
     }
-    validate_state("candidate", &candidate, state_len)?;
-    let snapshot = diagram.commit(end_time, &candidate, false)?;
+    validate_state("candidate", &candidate, state_len)
+        .map_err(|error| error.with_attempted_time(end_time))?;
+    let snapshot = diagram
+        .commit(end_time, &candidate, false)
+        .map_err(|error| error.with_attempted_time(end_time))?;
     Ok((end_time, candidate, snapshot))
 }
 
@@ -259,26 +264,33 @@ pub(crate) fn advance_clocked(
     diagram.check_local_sample_starts(time, overlay)?;
     let state_len = diagram.initial_state().len();
     validate_state("current", state, state_len)?;
-    let step = diagram.frozen_step(overlay, time, end, step_size)?;
+    let attempted = |error: BlockError| error.with_attempted_time(end);
+    let step = diagram
+        .frozen_step(overlay, time, end, step_size)
+        .map_err(attempted)?;
     let widths = diagram.state_widths(overlay, &step);
-    let mut candidate = stepper.step_with_clocks(
-        &|stage, trial| {
-            diagram.clocked_derivatives(step.time(stage), trial, step.activity(overlay, stage))
-        },
-        state,
-        &widths,
-    )?;
+    let mut candidate = stepper
+        .step_with_clocks(
+            &|stage, trial| {
+                diagram.clocked_derivatives(step.time(stage), trial, step.activity(overlay, stage))
+            },
+            state,
+            &widths,
+        )
+        .map_err(attempted)?;
     if candidate.len() == state_len {
         diagram.restore_held_states(overlay, state, &mut candidate);
         diagram.restore_dormant_states(state, &mut candidate);
     }
-    validate_state("candidate", &candidate, state_len)?;
-    let snapshot = diagram.commit_with_activity(
-        end,
-        &candidate,
-        false,
-        step.activity(overlay, ClockStage::Endpoint),
-    )?;
+    validate_state("candidate", &candidate, state_len).map_err(attempted)?;
+    let snapshot = diagram
+        .commit_with_activity(
+            end,
+            &candidate,
+            false,
+            step.activity(overlay, ClockStage::Endpoint),
+        )
+        .map_err(attempted)?;
     overlay.accept(step);
     Ok((end, candidate, snapshot))
 }

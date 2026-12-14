@@ -391,3 +391,24 @@ PYTHONPATH=python python3 -m unittest discover -s tests -p test_python_client.py
 ```
 
 The tests start real server processes on OS-assigned loopback ports and, on Unix, temporary local sockets. Set `RT_SYM_SERVER` to use a server binary outside `target/debug`.
+
+
+## Read the event journal
+
+Load the pump model and its separate experiment plan from the repository root with a server listening on port 8080.
+
+```python
+from rt_sym import Client, Diagram, ExperimentPlan
+
+client = Client(base_url="http://127.0.0.1:8080")
+model = Diagram.load("examples/journal_pumps.json")
+plan = ExperimentPlan.load("examples/journal_pumps_experiment.json")
+run = client.create_run(model, 1, solver="rk4", events=True, experiment=plan)
+run.run_until(time=1, max_steps=4)
+observer = run.observer()
+page = observer.journal()
+for record in page.records:
+    print(record.sequence, record.time, record.kind)
+```
+
+There are 11 records across 0.375, 0.625 and 0.75 s. To page, pass the returned `generation` and `next_sequence` to `journal`. `head_sequence` is the next sequence the server would assign. Check `page.reset` after Restart and `page.gap` if earlier records were evicted. `page.alarms` contains the current named alarm states. Both controllers and read-only observers can call `journal`. [HTTP request and record fields](http-api.md#read-the-event-journal)

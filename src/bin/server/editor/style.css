@@ -495,11 +495,12 @@ label { font-size: .84rem; font-weight: 600; }
 #experiment-dialog h2, #experiment-dialog p, #experiment-dialog .actions { margin-bottom: 6px; }
 .experiment-help, #experiment-search-hint { font-size: .83rem; color: var(--muted); }
 #experiment-dialog-status[data-error] { color: #a73727; }
-#experiment-writes, #experiment-preview { max-height: min(27dvh, 210px); overflow: auto; padding: 4px 4px 4px 23px; margin: 6px 0; }
-#experiment-writes li { margin-bottom: 6px; }
-#experiment-writes li > span { display: block; font-size: .86rem; }
-#experiment-writes li > button { margin: 3px 5px 0 0; min-height: 28px; }
+:is(#experiment-writes, #experiment-alarms, #experiment-preview) { max-height: min(27dvh, 210px); overflow: auto; padding: 4px 4px 4px 23px; margin: 6px 0; }
+:is(#experiment-writes, #experiment-alarms) li { margin-bottom: 6px; }
+:is(#experiment-writes, #experiment-alarms) li > span { display: block; font-size: .86rem; }
+:is(#experiment-writes, #experiment-alarms) li > button { margin: 3px 5px 0 0; min-height: 28px; }
 #experiment-row, #experiment-review { padding: 8px 10px; margin: 8px 0; border: 1px solid var(--edge); border-radius: 7px; }
 #experiment-row label { display: grid; gap: 3px; margin-bottom: 5px; }
-#experiment-row label :is(input, select) { width: 100%; min-width: 0; max-width: 100%; }
+#experiment-row label :is(input, select, textarea) { width: 100%; min-width: 0; max-width: 100%; }
+#experiment-alarm-name { font: inherit; resize: vertical; }
 #experiment-selected-owner { font-size: .83rem; }

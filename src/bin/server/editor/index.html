@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/editor/style.css">
   <link rel="stylesheet" href="/panel/style.css">
   <script type="module" src="/editor/app.js"></script>
+  <link rel="stylesheet" href="/journal/style.css">
 </head>
 <body>
   <main>
@@ -112,6 +113,7 @@
     <div id="workspace-view" class="panel-view-switch" role="group" aria-label="Workspace view">
       <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">Diagram</button>
       <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">Operator panel</button>
+      <button id="show-journal" type="button" aria-pressed="false" aria-controls="journal-view" hidden>Event journal</button>
     </div>
     <section id="block-library" class="panel library" aria-labelledby="library-title">
       <div class="library-heading">
@@ -142,6 +144,17 @@
       <p id="library-status" role="status"></p>
     </section>
     <p id="message" role="status"></p>
+
+    <section id="journal-view" class="panel journal-view" aria-labelledby="journal-heading" hidden>
+      <h2 id="journal-heading" tabindex="-1">Event and alarm journal</h2>
+      <p class="journal-status" role="status"></p>
+      <p class="journal-gap" hidden></p>
+      <section class="journal-alarms" aria-label="Current alarms" hidden>
+        <h3>Current alarms</h3>
+        <ul></ul>
+      </section>
+      <ol class="journal-records" aria-label="Journal records"></ol>
+    </section>
 
     <section id="operator-panel" class="operator-panel" aria-labelledby="operator-heading" hidden>
       <header class="operator-panel-heading"><h2 id="operator-heading">Operator panel</h2>
@@ -460,19 +473,25 @@
   </dialog>
   <dialog id="experiment-dialog" aria-labelledby="experiment-title">
     <h2 id="experiment-title">Experiment plan</h2>
-    <p class="experiment-help">Schedule settings at model times. Plans are saved separately from the diagram.</p>
+    <p class="experiment-help">Schedule settings and name Boolean alarms. Plans are saved separately from the diagram.</p>
     <div class="actions">
       <label class="button file-button">Open plan<input id="open-experiment" type="file" accept=".json,application/json"></label>
       <button id="save-experiment" type="button" disabled>Save plan</button>
       <button id="experiment-add" type="button">Add write</button>
+      <button id="experiment-add-alarm" type="button">Add alarm</button>
     </div>
     <ol id="experiment-writes" aria-label="Scheduled writes" hidden></ol>
+    <ol id="experiment-alarms" aria-label="Alarm declarations" hidden></ol>
     <form id="experiment-row" hidden novalidate aria-label="Scheduled write">
-      <label>Time (s)<input id="experiment-time" type="number" min="0" step="any" required></label>
-      <label>Value<input id="experiment-value" type="number" step="any" required></label>
-      <label>Label (optional)<input id="experiment-label" type="text"></label>
-      <label>Find a parameter owner<input id="experiment-query" type="search" autocomplete="off" spellcheck="false"></label>
-      <label>Parameter owner<select id="experiment-owner" aria-describedby="experiment-selected-owner"></select></label>
+      <div id="experiment-write-fields">
+        <label>Time (s)<input id="experiment-time" type="number" min="0" step="any" required></label>
+        <label>Value<input id="experiment-value" type="number" step="any" required></label>
+        <label>Label (optional)<input id="experiment-label" type="text"></label>
+      </div>
+      <label hidden>Alarm name<textarea id="experiment-alarm-name" rows="2"></textarea></label>
+      <label><span id="experiment-query-caption">Find a parameter owner</span><input id="experiment-query" type="search" autocomplete="off" spellcheck="false"></label>
+      <label><span id="experiment-owner-caption">Parameter owner</span><select id="experiment-owner" aria-describedby="experiment-selected-owner"></select></label>
+      <label hidden>Lane<input id="experiment-alarm-lane" type="number" min="1" step="1" disabled></label>
       <p id="experiment-selected-owner"></p>
       <p id="experiment-search-hint"></p>
       <div class="actions">
@@ -483,7 +502,7 @@
     <section id="experiment-review" aria-label="Review experiment" hidden>
       <h3>Review these parameter owners</h3>
       <ul id="experiment-preview"></ul>
-      <p class="experiment-help">The run will locate events and apply these writes at their scheduled times.</p>
+      <p class="experiment-help">The run will locate events, apply scheduled writes and track alarms.</p>
       <button id="attach-experiment" class="primary" type="button">Attach to draft</button>
     </section>
     <p id="experiment-dialog-status" role="status"></p>

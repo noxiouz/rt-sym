@@ -1960,3 +1960,52 @@ class TestExperimentPlan(unittest.TestCase):
             write, = snapshot.experiment.latest.writes
             self.assertEqual(math.copysign(1, write.previous), -1)
             self.assertEqual(math.copysign(1, write.value), 1)
+
+
+class TestJournal(unittest.TestCase):
+    def test_journal_pages_are_typed_for_both_roles_and_reset_after_restart(self):
+        from rt_sym import ExperimentPlan, JournalPage, JournalRecord
+
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        diagram = Diagram.load(examples / "journal_pumps.json")
+        experiment = ExperimentPlan.load(examples / "journal_pumps_experiment.json")
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "experiment.json"
+            experiment.save(path)
+            reopened = ExperimentPlan.load(path)
+            self.assertEqual(reopened.to_dict(), experiment.to_dict())
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            owner = client.create_run(diagram, 1, solver="rk4", events=True, experiment=reopened)
+            self.assertEqual(owner.journal().records, ())
+            observer = owner.observer()
+            owner.run_until(time=1)
+            snapshot = owner.snapshot()
+            page = observer.journal(limit=4)
+            self.assertIsInstance(page, JournalPage)
+            self.assertEqual((page.next_sequence, page.head_sequence), (4, 11))
+            self.assertIsInstance(page.records[0], JournalRecord)
+            self.assertEqual(page.records[0].group.writes[0].value, 0)
+            self.assertEqual(page.records[1].current.mode, "armed")
+            self.assertEqual(page.records[1].current.deadline, 0.625)
+            self.assertEqual(page.records[3].targets[0].instance, ("Pump / A[1]", "Fallback timer"))
+            self.assertEqual(observer.journal(generation=0, sequence=4).records[-1].alarm, "Standby enabled")
+            self.assertEqual([alarm.state for alarm in page.alarms], ["inactive", "inactive"])
+            self.assertEqual(owner.snapshot().sample_count, snapshot.sample_count)
+            owner.restart()
+            changed = observer.journal(generation=0, sequence=11)
+            self.assertTrue(changed.reset)
+            self.assertEqual((changed.generation, changed.next_sequence), (1, 0))
+            self.assertFalse(changed.records)
+
+    def test_alarms_only_plan_and_invalid_shapes(self):
+        from rt_sym import ExperimentPlan
+
+        alarm = {"name": "🚩 exact ", "signal": {"instance": ["node"], "member": "bus[1]"}}
+        plan = {"kind": "rt-sym-experiment", "version": 1, "writes": [], "alarms": [alarm]}
+        self.assertEqual(ExperimentPlan.from_dict(plan).to_dict(), plan)
+        for declarations in (None, [alarm, alarm], [[alarm["name"], alarm["signal"]]],
+                             [{"name": "💧" * 41, "signal": alarm["signal"]}],
+                             [{"name": "empty", "signal": {"instance": [], "member": "y"}}]):
+            with self.subTest(declarations=declarations), self.assertRaises(ValueError):
+                ExperimentPlan.from_dict({**plan, "alarms": declarations})

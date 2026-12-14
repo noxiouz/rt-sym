@@ -12,6 +12,7 @@ from typing import Mapping, Optional, Union
 
 _MAX_BYTES = 256 * 1024
 _MAX_WRITES = 1024
+_MAX_ALARMS = 128
 _MAX_LABEL = 160
 
 
@@ -84,7 +85,7 @@ class ExperimentPlan:
 
     @staticmethod
     def _validated(data: dict) -> dict:
-        if not isinstance(data, dict) or data.keys() != {"kind", "version", "writes"}:
+        if not isinstance(data, dict) or data.keys() - {"alarms"} != {"kind", "version", "writes"}:
             raise ValueError("experiment plan requires kind, version and writes")
         if data["kind"] != "rt-sym-experiment" or type(data["version"]) is not int or data["version"] != 1:
             raise ValueError("expected a version-1 rt-sym-experiment plan")
@@ -131,6 +132,31 @@ class ExperimentPlan:
             writes.append(write)
         writes.sort(key=lambda write: write["time"])
         result = {"kind": "rt-sym-experiment", "version": 1, "writes": writes}
+        if "alarms" in data:
+            declared = data["alarms"]
+            if not isinstance(declared, list) or len(declared) > _MAX_ALARMS:
+                raise ValueError("experiment alarms must be an array of at most 128 declarations")
+            alarms, names = [], set()
+            for alarm in declared:
+                if not isinstance(alarm, dict) or alarm.keys() != {"name", "signal"}:
+                    raise ValueError("experiment alarm requires a name and a signal")
+                name = _text(alarm["name"], "alarm name")
+                if not name or len(name.encode("utf-8")) > _MAX_LABEL:
+                    raise ValueError("alarm name must contain between 1 and 160 UTF-8 bytes")
+                if name in names:
+                    raise ValueError(f"duplicate alarm name {name!r}")
+                names.add(name)
+                signal = alarm["signal"]
+                if not isinstance(signal, dict) or signal.keys() != {"instance", "member"}:
+                    raise ValueError("alarm signal requires an exact instance path and member")
+                path = signal["instance"]
+                if not isinstance(path, list) or not path:
+                    raise ValueError("alarm signal needs a nonempty instance path")
+                alarms.append({"name": name, "signal": {
+                    "instance": [_text(part, "path segment") for part in path],
+                    "member": _text(signal["member"], "signal member"),
+                }})
+            result["alarms"] = alarms
         if len(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")) > _MAX_BYTES:
             raise ValueError("experiment plan exceeds 256 KiB")
         return result

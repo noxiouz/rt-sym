@@ -5,7 +5,7 @@ use crate::blocks::{
     Values,
 };
 use crate::delay::{histories, DelayHistory, Sample, SamplePhase};
-use crate::discrete::Memory;
+use crate::discrete::{Memory, Mode};
 use crate::equations::{CompiledEquation, EquationInstance};
 use crate::{
     Definition, DefinitionKind, DisabledMode, Document, Endpoint, Graph, Instance,
@@ -293,6 +293,25 @@ struct Compiler<'a> {
 }
 
 impl CompiledDiagram {
+    pub(crate) fn committed_controls(
+        &self,
+    ) -> impl Iterator<Item = (&QualifiedName, &'static str, Mode, Mode)> {
+        self.plan
+            .controls
+            .iter()
+            .enumerate()
+            .map(|(index, control)| {
+                let initial = control.rule.initial();
+                let mode = self
+                    .control_history
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map_or(initial, Memory::mode);
+                (&*control.name, control.rule.kind().name(), initial, mode)
+            })
+    }
+
     /// Validate and compile the model from the root graph.
     pub fn compile(document: &Document) -> Result<Self, BlockError> {
         document
