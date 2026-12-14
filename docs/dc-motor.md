@@ -12,6 +12,14 @@ The **Command** ramps from 0 to 1 rad between 0.125 and 0.375 s. The **Position 
 
 Open **Position Scope (rad)**, **Speed Scope (rad per s)**, and **Current Scope (A)** from their diagram cards. Each tab plots **Setpoint** and **Measured** in the indicated unit. A completed run has 3,073 accepted samples through exactly 3 s.
 
+## Run with adaptive steps
+
+Open the DC motor demo. Before creating a run, choose **Dormand–Prince 5(4)**. Set **Initial step** to `0.03` s and **Maximum step** to `0.08` s. Keep the default minimum of `0.000001` s, absolute tolerance `0.000001`, and relative tolerance `0.001`. Choose **Create run**, set **Steps** to `120`, and select **Start / continue**. The count covers 120 accepted steps and the model time reaches about 2.13 s with these settings.
+
+Open **Position Scope (rad)** and use the sample slider to compare the recorded times of consecutive accepted rows. The widths vary through the command ramp and load change. The run toolbar shows the actual last accepted width and the count of rejected attempts. To see a held local clock, select **DC Motor** and choose **Freeze**, then continue for a few steps. Model time advances while the motor's outputs stay held. Unfreeze it to resume and choose **Restart** to return to time zero with the same solver settings.
+
+With tighter tolerances of `1e-8` absolute and `1e-5` relative, the solver can reach the default minimum near the load change at 1.5 s. A minimum of `1e-8` s lets this example continue with those tolerances. The solver responds to estimated error at its trial times and uses its ordinary accepted endpoints through the load change.
+
 ## Monitor the motor in one panel
 
 In the draft, choose **Operator panel** and add a numeric display for `DC Motor / angle` in `rad`, a gauge for `DC Motor / speed` in `rad/s` with limits 0 and 2, and a lamp for `DC Motor / current` in `A` with threshold 0.3. Use **Save JSON** to keep the panel with the model. Create a Runge–Kutta 4 run at 1/1024 s and set **Steps** to 384. Start from the panel to see all three values at 0.375 s. The speed gauge reads about 2.899 rad/s with the needle at the maximum. The current lamp is on. [Build an operator panel](graphical-editor.md#build-an-operator-panel)

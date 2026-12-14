@@ -172,3 +172,15 @@ td { font-variant-numeric: tabular-nums; }
 #project-variable-values { display: grid; grid-template-columns: minmax(70px, 1fr) minmax(0, 2fr); gap: 3px 8px; }
 #project-variable-values dt, #project-variable-values dd { margin: 0; overflow-wrap: anywhere; }
 #project-variable-values small { display: block; color: var(--muted); }
+@media (min-width: 1050px) {
+  .metrics:has(> #last-adaptive-step:not([hidden])) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (760px < width < 1050px) {
+  .metrics:has(> #last-adaptive-step:not([hidden])) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .metrics:has(> #last-adaptive-step:not([hidden])) > div:nth-child(4) { border-left: 0; }
+  .metrics:has(> #last-adaptive-step:not([hidden])) > div:nth-child(n + 4) { border-top: 1px solid var(--edge); }
+}
+#adaptive-last-step { font-size: 1rem; }
+@media (max-width: 350px) {
+  #adaptive-last-step { font-size: .85rem; }
+}

@@ -111,6 +111,23 @@ class ParameterReading:
 
 
 @dataclass(frozen=True)
+class AdaptiveStatus:
+    initial_step: float
+    min_step: float
+    max_step: float
+    abs_tol: float
+    rel_tol: float
+    last_step: Optional[float]
+    rejected_steps: int
+
+    @classmethod
+    def _parse(cls, payload: dict) -> AdaptiveStatus:
+        return cls(payload["initial_step"], payload["min_step"], payload["max_step"],
+                   payload["abs_tol"], payload["rel_tol"], payload["last_step"],
+                   payload["rejected_steps"])
+
+
+@dataclass(frozen=True)
 class Snapshot:
     time: float
     mode: str
@@ -126,6 +143,7 @@ class Snapshot:
     project_variables: Mapping[str, float] = field(default_factory=dict)
     project_variable_blockers: Mapping[str, ProjectVariableBlocker] = field(default_factory=dict)
     parameters: Mapping[QualifiedName, ParameterReading] = field(default_factory=dict)
+    adaptive: Optional[AdaptiveStatus] = None
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -139,6 +157,7 @@ class Snapshot:
 
     @classmethod
     def _parse(cls, payload: dict) -> Snapshot:
+        adaptive = payload.get("adaptive")
         return cls(
             time=payload["time"],
             mode=payload["mode"],
@@ -161,6 +180,7 @@ class Snapshot:
                 (tuple(record["instance"]), record["member"]): ParameterReading._parse(record)
                 for record in payload.get("parameters", ())
             }),
+            adaptive=None if adaptive is None else AdaptiveStatus._parse(adaptive),
         )
 
 
@@ -234,12 +254,19 @@ class Client:
         self._transport = _Transport(base_url, socket_path, timeout)
 
     def create_run(
-        self, diagram: Diagram, step_size: float, *, solver: Optional[str] = None
+        self, diagram: Diagram, step_size: float, *, solver: Optional[str] = None,
+        min_step: Optional[float] = None, max_step: Optional[float] = None,
+        abs_tol: Optional[float] = None, rel_tol: Optional[float] = None,
     ) -> Controller:
-        """Create a run with the server default or a named fixed-step solver."""
+        """Create a run with a fixed solver or an adaptive solver and its optional bounds."""
         data = {"model": diagram.to_dict(), "step_size": step_size}
         if solver is not None:
             data["solver"] = solver
+        adaptive = {name: value for name, value in (
+            ("min_step", min_step), ("max_step", max_step), ("abs_tol", abs_tol), ("rel_tol", rel_tol),
+        ) if value is not None}
+        if adaptive:
+            data["adaptive"] = adaptive
         result = self._transport.request("POST", "/v1/runs", data=data)
         return _decode(
             lambda data: Controller(

@@ -4,7 +4,7 @@ Start the simulation server with a TCP listener and open `/observer` at the prin
 
 Start a run from Python. Obtain the existing run's observer handle with `run.observer()` and enter its `run_id` and `credential` into the browser form. Use the observer credential for this handoff. The page sends it only in the Authorization header and clears the input after connecting. A page reload requires connecting again.
 
-The readout shows the solver chosen when the run was created. Use `solver="rk4"` in the Python create call to follow a Runge–Kutta 4 run.
+The readout shows the solver chosen when the run was created. Use `solver="rk4"` in the Python create call to follow Runge–Kutta 4, or `solver="dopri5"` for adaptive Dormand–Prince 5(4). Adaptive runs also show the last accepted width and rejected-step count. Their plotted points use the actual recorded times.
 
 Select the signals to plot, such as `reference / y` and `plant / q` for the pilot diagram. The plot uses model time in seconds. Use the sample slider to inspect a recorded timestamp and read the selected values in the table. The zero-based index beside the time identifies that sample within the displayed generation. The table lists live values separately, since a paused edit can change the live observation while the accepted sample stays fixed. The live continuous state table lists every state by its block path and name, including states without output signals.
 

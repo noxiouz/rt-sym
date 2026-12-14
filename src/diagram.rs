@@ -408,6 +408,29 @@ impl CompiledDiagram {
         widths
     }
 
+    pub(crate) fn global_state_widths(&self, elapsed: f64) -> Vec<f64> {
+        let mut widths = vec![0.0; self.initial_state.len()];
+        for derivative in &self.plan.derivatives {
+            widths[derivative.slot] = elapsed;
+        }
+        widths
+    }
+
+    pub(crate) fn adaptive_delay_cap(&self, overlay: Option<&FreezeOverlay>) -> f64 {
+        if let Some(overlay) = overlay {
+            self.plan
+                .delays
+                .iter()
+                .filter(|capture| !overlay.held(capture.leaf))
+                .map(|capture| self.parameters[capture.delay])
+                .fold(f64::INFINITY, f64::min)
+        } else {
+            self.delay_limit
+                .as_ref()
+                .map_or(f64::INFINITY, |(delay, _)| *delay)
+        }
+    }
+
     pub(crate) fn restore_held_states(
         &self,
         overlay: &FreezeOverlay,
@@ -553,7 +576,7 @@ impl CompiledDiagram {
         if !self.plan.delays.is_empty() {
             if restart || self.delay_history.is_empty() {
                 let mut fresh = histories(self.plan.delays.len())
-                    .map_err(|error| BlockError::new(error.to_string()))?;
+                    .map_err(|error| BlockError::new(error.to_string()).terminal_trial())?;
                 self.plan.accept_delays(
                     &mut fresh,
                     time,

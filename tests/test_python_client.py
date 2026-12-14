@@ -1792,3 +1792,30 @@ class TestSubsystemParameters(unittest.TestCase):
         destination.set_project_variable("gain/β[1]", 11)
         self.assertIn("Library copy", destination.import_definition(model, "Library copy"))
         self.assertEqual(destination.to_dict()["required_features"], ["project_variables", "subsystem_parameters"])
+
+
+class TestAdaptiveIntegration(unittest.TestCase):
+    def test_adaptive_status_and_actual_sample_times_survive_python_observation(self):
+        from rt_sym import AdaptiveStatus
+
+        model = Diagram()
+        model.add_equation("decay", "x' = -x\ny = x", outputs=["y"], initial_state={"x": 1})
+        model.root.add_instance("decay", "decay")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(model, 0.5, solver="dopri5", max_step=1, abs_tol=1e-9, rel_tol=1e-6)
+            self.assertIsInstance(run.snapshot().adaptive, AdaptiveStatus)
+            self.assertIsNone(run.snapshot().adaptive.last_step)
+            snapshot = run.advance(17)
+            self.assertEqual(snapshot.solver, "dopri5")
+            self.assertEqual(snapshot.adaptive.min_step, 1e-6)
+            self.assertGreater(snapshot.adaptive.rejected_steps, 0)
+            self.assertEqual(run.observer().snapshot().adaptive, snapshot.adaptive)
+            trace = run.observer().samples(limit=25)
+            widths = [b.time - a.time for a, b in zip(trace.samples, trace.samples[1:])]
+            self.assertGreater(len({round(width, 6) for width in widths}), 3)
+            self.assertEqual(widths[-1], snapshot.adaptive.last_step)
+            self.assertLess(max(abs(sample.signal("decay", "y") - math.exp(-sample.time))
+                                for sample in trace.samples), 1e-6)
+            self.assertIsNone(run.restart().adaptive.last_step)
+            self.assertIsNone(client.create_run(model, 0.5).snapshot().adaptive)

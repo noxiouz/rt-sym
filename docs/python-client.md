@@ -79,7 +79,7 @@ Add a Saturation definition with `diagram.add_builtin("limit", "saturation", inp
 
 Add a Dead Zone definition with `diagram.add_builtin("zone", "dead_zone", inputs=["u"], parameters={"lower": -2, "upper": 1})`. Wire the input to `u` and read the output at `y`. An input of −3, 0, or 3 produces −1, 0, or 2 respectively. A Dead Zone can also have equal limits. For example, both limits at 2 give an output of `u - 2` with zero at 2.
 
-Add a Transport Delay definition with `diagram.add_builtin("lag", "transport_delay", inputs=["u"], parameters={"delay": 0.375, "initial": 0})`. Wire the input to `u` and read the output at `y`. The finite positive `delay` is in model seconds. The finite `initial` value is the output until that duration elapses. The first delayed boundary returns the input sampled at startup. Later outputs use accepted input samples, with linear interpolation for a fractional lookback. Set `step_size` at or below every effective delay, for example 0.25 s with the definition above.
+Add a Transport Delay definition with `diagram.add_builtin("lag", "transport_delay", inputs=["u"], parameters={"delay": 0.375, "initial": 0})`. Wire the input to `u` and read the output at `y`. The finite positive `delay` is in model seconds. The finite `initial` value is the output until that duration elapses. The first delayed boundary returns the input sampled at startup. Later outputs use accepted input samples, with linear interpolation for a fractional lookback. For a fixed solver, set `step_size` at or below every effective delay, for example 0.25 s with the definition above. For an adaptive solver, set `min_step` at or below every enabled delay. Active, unheld delays cap the proposed widths.
 
 Add a Unit Delay definition with `diagram.add_builtin("previous", "unit_delay", inputs=["u"], parameters={"initial": 0})`. Wire `u` and read `y`. The finite `initial` value is the output at startup and restart. Each later accepted sample outputs the input captured at the preceding sample. You can set `initial` on the definition or as an instance override.
 
@@ -242,7 +242,19 @@ integral_state = later.state(("left.axis", "integral"), "x")
 
 A string instance name is one path segment, so `"left.axis"` keeps the dot. A tuple or list specifies multiple segments. Each snapshot includes model time, mode, trace generation, recorded sample count, remaining step budget, any stepping failure, named states and signals, `frozen_paths` as a tuple of exact path tuples, and `disabled_paths` as `(path_tuple, mode)` pairs for explicitly disabled placements.
 
-To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram, step_size=0.001, solver="rk4")`. Omitting `solver` uses forward Euler. `Snapshot.solver` reports `"euler"` or `"rk4"` on controller and observer reads, including completed batch endpoints. Older server observations without a solver field decode as Euler. The choice stays with the run across continuation and restart. Saved diagrams use the same format for either solver.
+To choose classical fixed-step Runge–Kutta 4, call `client.create_run(diagram, step_size=0.001, solver="rk4")`. Omitting `solver` uses forward Euler. `Snapshot.solver` reports `"euler"`, `"rk4"`, or `"dopri5"` on controller and observer reads, including completed batch endpoints. Older server observations without a solver field decode as Euler. The choice stays with the run across continuation and restart. Solver settings belong to the run, independent of the saved diagram.
+
+For adaptive Dormand–Prince 5(4), use `solver="dopri5"` and pass the requested initial width as `step_size`. Optional keyword arguments `min_step`, `max_step`, `abs_tol`, and `rel_tol` default to `1e-6`, `0.1`, `1e-6`, and `1e-3`. The `Snapshot.adaptive` value is an `AdaptiveStatus` with those settings, `initial_step`, `last_step`, and `rejected_steps`. Fixed runs return `None`. A Restart clears the last width and rejected count. The `advance` budget counts accepted steps. Use each sample's actual `time` when analyzing an adaptive trace.
+
+```python
+from rt_sym import Client, Diagram
+
+client = Client(base_url="http://127.0.0.1:8080")
+diagram = Diagram.load("examples/dc_motor.json")
+run = client.create_run(diagram, step_size=0.03, solver="dopri5", max_step=0.08)
+endpoint = run.advance(120)
+print(endpoint.time, endpoint.adaptive.last_step, endpoint.adaptive.rejected_steps)
+```
 
 Read the generation with `snapshot = run.snapshot()`. Then call `run.set_frozen(("left.axis", "integral"), True, generation=snapshot.generation)` to hold the integrator inside `left.axis`. Pass `False` to release it. The returned snapshot gives the acknowledged boundary. Freeze works during a batch or while paused. A successful restart clears all holds. Read the same `frozen_paths` through the observer or a completed batch receipt. [Freeze request rules](http-api.md#freeze-a-block)
 

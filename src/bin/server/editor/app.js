@@ -4614,6 +4614,10 @@ function updateSnapshot(snapshot) {
     option.value === (snapshot.solver ?? "euler"))?.text ?? snapshot.solver;
   byId("run-summary").textContent =
     `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation} · ${solver}`;
+  const summary = byId("run-adaptive-summary");
+  const adaptive = snapshot.adaptive;
+  summary.hidden = !adaptive;
+  summary.textContent = adaptive ? `Last step ${adaptive.last_step === null ? "—" : `${numericText(adaptive.last_step)} s`} · Rejected steps ${adaptive.rejected_steps}` : "";
   if (run.readFailureNotice === messageRevision) message("");
   run.readFailureNotice = undefined;
   if (snapshot.failure) message(snapshot.failure, true);
@@ -4640,6 +4644,41 @@ async function pollRun(current) {
 }
 
 byId("create-run").addEventListener("invalid", clearDiagramCheck, true);
+
+function syncSolverFields() {
+  const adaptive = byId("solver").value === "dopri5";
+  byId("step-size-label").textContent = adaptive ? "Initial step (s)" : "Step (s)";
+  byId("adaptive-settings").hidden = !adaptive;
+  byId("adaptive-settings").disabled = !adaptive;
+  byId("adaptive-settings-status").hidden = true;
+}
+
+byId("solver").addEventListener("change", syncSolverFields);
+for (const control of [byId("adaptive-settings"), byId("step-size")]) {
+  control.addEventListener("input", () => { byId("adaptive-settings-status").hidden = true; });
+}
+
+function configuredAdaptive(initial) {
+  const adaptive = {
+    min_step: byId("adaptive-min-step").valueAsNumber,
+    max_step: byId("adaptive-max-step").valueAsNumber,
+    abs_tol: byId("adaptive-abs-tol").valueAsNumber,
+    rel_tol: byId("adaptive-rel-tol").valueAsNumber,
+  };
+  const { min_step, max_step, abs_tol, rel_tol } = adaptive;
+  let error = "";
+  if (!(min_step > 0 && min_step <= initial && initial <= max_step)) {
+    error = "Set a positive minimum step at or below the initial step, and a maximum step at or above it.";
+  } else if (!(abs_tol > 0 && rel_tol >= 0)) {
+    error = "Enter a positive absolute tolerance and a nonnegative relative tolerance.";
+  }
+  const status = byId("adaptive-settings-status");
+  status.textContent = error;
+  status.hidden = !error;
+  if (error) status.scrollIntoView({ block: "nearest" });
+  return error ? null : adaptive;
+}
+
 byId("create-run").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!canEdit() || editorDialogOpen()) return;
@@ -4656,9 +4695,13 @@ byId("create-run").addEventListener("submit", async (event) => {
   const stepSize = byId("step-size").valueAsNumber;
   try {
     if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
-    const credentials = await request("/v1/runs", "POST", {
-      model: modelWithFeatures(draft), step_size: stepSize, solver: byId("solver").value,
-    });
+    const solver = byId("solver").value;
+    const configuration = { model: modelWithFeatures(draft), step_size: stepSize, solver };
+    if (solver === "dopri5") {
+      configuration.adaptive = configuredAdaptive(stepSize);
+      if (!configuration.adaptive) return;
+    }
+    const credentials = await request("/v1/runs", "POST", configuration);
     const current = {
       id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
       snapshot: null, revision: 0, parameters: new Map(), parameterReadings: new Map(), unconfirmed: new Set(), timer: null,
@@ -4788,6 +4831,7 @@ async function loadStartupExample() {
     for (const [control, initial, suggested] of settings) {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
     }
+    syncSolverFields();
     if (panel) switchWorkspace(true);
     message(panel ? "Create a run, choose Drive, then Start / continue. Set gain to 3 and take another step."
       : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
@@ -4839,5 +4883,6 @@ newSampledSignal.setAttribute("aria-haspopup", "dialog");
 newSampledSignal.append(blockIcon({ kind: "built_in", operation: "sampled_signal" }), element("span", "Sampled Signal"));
 authoring.append(newSampledSignal);
 render();
+syncSolverFields();
 updateRunControls();
 loadStartupExample();

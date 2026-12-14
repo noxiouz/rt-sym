@@ -1924,3 +1924,105 @@ fn optional_panel_metadata_and_blocked_owners_keep_execution_intact() {
     let run = server.create(bad_panel, 0.125);
     assert_eq!(server.read(&run, query)["controls"], json!([]));
 }
+
+#[test]
+fn adaptive_configuration_is_named_and_completed_receipts_keep_adaptive_status() {
+    let server = Server::launch();
+    let model = json!({"version":1,"definitions":{},"root":{"instances":{},"connections":[]}});
+    for adaptive in [
+        json!(null),
+        json!([]),
+        json!({"min_step":"0.01"}),
+        json!({"rel_tol":-1}),
+        json!({"abs_tol":0}),
+        json!({"min_step":0}),
+        json!({"missing":1}),
+        json!({"max_step":0.01}),
+    ] {
+        let (status, error) = server.request(
+            "POST",
+            "/v1/runs",
+            None,
+            Some(json!({
+                "model":model, "step_size":0.02, "solver":"dopri5", "adaptive":adaptive,
+            })),
+        );
+        assert_eq!(status, 422, "{adaptive}: {error}");
+    }
+    for message in [
+        json!([model, 0.02, "dopri5"]),
+        json!([model, 0.02, "dopri5", {}]),
+        json!({"model":model,"step_size":0.02,"solver":"rk4","adaptive":{}}),
+    ] {
+        assert_eq!(
+            server.request("POST", "/v1/runs", None, Some(message)).0,
+            422
+        );
+    }
+    // The existing fixed request shape still takes the legacy positional solver.
+    let fixed = server.create_request(json!([model, 0.02, "rk4"]));
+    assert!(server.read(&fixed, "snapshot").get("adaptive").is_none());
+
+    let run = server.create_request(
+        json!({"model":model,"step_size":0.02,"solver":"dopri5","adaptive":{"rel_tol":0}}),
+    );
+    let initial = server.read(&run, "snapshot");
+    assert_eq!(initial["solver"], "dopri5");
+    assert_eq!(
+        initial["adaptive"],
+        json!({
+            "initial_step":0.02,"min_step":1e-6,"max_step":0.1,"abs_tol":1e-6,"rel_tol":0.0,
+            "last_step":null,"rejected_steps":0
+        })
+    );
+    let start = server.control(&run, "start", Some(json!({"steps":3})), 202);
+    let snapshot = server.wait_snapshot(&run, |snap| snap["mode"] == "paused");
+    assert_eq!(snapshot["sample_count"], 4);
+    let receipt = server.read(
+        &run,
+        &format!(
+            "batches/{}?run_scope={}",
+            start["batch_id"],
+            start["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(receipt["endpoint"], snapshot);
+    let samples = server.read(&run, "samples");
+    let times: Vec<_> = samples["samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["time"].as_f64().unwrap())
+        .collect();
+    assert_eq!(times[0], 0.0);
+    assert_eq!(times[1], 0.02);
+    assert!((times[2] - 0.12).abs() < 1e-15);
+    assert_eq!(
+        snapshot["adaptive"]["last_step"].as_f64().unwrap(),
+        times[3] - times[2]
+    );
+    let restarted = server.control(&run, "restart", None, 200);
+    assert_eq!(restarted["generation"], 1);
+    assert_eq!(restarted["adaptive"], initial["adaptive"]);
+
+    let decay = json!({"version":1,"definitions":{"decay":{"kind":"equation","source":"x' = -x\ny = x",
+        "inputs":[],"outputs":["y"],"parameters":{},"initial_state":{"x":1}}},
+        "root":{"instances":{"decay":{"definition":"decay","parameters":{},"initial_state":{}}},"connections":[]}});
+    let failed = server.create_request(json!({"model":decay,"step_size":1,"solver":"dopri5",
+        "adaptive":{"min_step":1,"max_step":1,"abs_tol":1e-6,"rel_tol":0}}));
+    let start = server.control(&failed, "start", Some(json!({"steps":1})), 202);
+    let failed_snapshot = server.wait_snapshot(&failed, |snap| snap["failure"].is_string());
+    assert_eq!(failed_snapshot["sample_count"], 1);
+    assert_eq!(failed_snapshot["adaptive"]["rejected_steps"], 1);
+    let receipt = server.read(
+        &failed,
+        &format!(
+            "batches/{}?run_scope={}",
+            start["batch_id"],
+            start["run_scope"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(receipt["status"], "failed");
+    assert!(receipt["endpoint"].is_null());
+    assert_eq!(receipt["failure"], failed_snapshot["failure"]);
+}

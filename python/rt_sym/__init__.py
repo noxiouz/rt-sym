@@ -1,6 +1,7 @@
 """Build diagrams and control rt-sym runs from Python."""
 
 from .client import (
+    AdaptiveStatus,
     Batch,
     BatchInterrupted,
     BatchSuperseded,
@@ -23,7 +24,7 @@ from .model import Diagram, Endpoint, Graph, ParameterTarget
 from .transport import ClientError, ProtocolError, ServerError, TransportError
 
 __all__ = [
-    "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
+    "AdaptiveStatus", "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError",
     "Controller", "Cursor", "Diagram", "Endpoint", "Graph",
     "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",
     "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "Sample",

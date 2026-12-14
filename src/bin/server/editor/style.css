@@ -455,3 +455,8 @@ label { font-size: .84rem; font-weight: 600; }
 #subsystem-parameter-preview { display: grid; gap: 5px; }
 #subsystem-parameter-occurrences { max-height: min(30dvh, 220px); overflow: auto; padding-left: 20px; margin: 0; }
 #subsystem-parameter-form > .actions { justify-content: end; }
+#adaptive-settings { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: 5px 12px; margin: 3px 0 0; padding: 6px 9px 9px; min-width: 0; border: 1px solid var(--edge); border-radius: 6px; }
+#adaptive-settings label { display: grid; gap: 3px; flex: 1 1 112px; min-width: 0; }
+#adaptive-settings input { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+#run-adaptive-summary { color: var(--muted); font-size: .82rem; flex-basis: 100%; font-variant-numeric: tabular-nums; }
+#adaptive-settings-status { flex-basis: 100%; color: #902f2a; font-size: .82rem; overflow-wrap: anywhere; }

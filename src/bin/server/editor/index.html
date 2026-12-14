@@ -27,14 +27,23 @@
         <button type="button" id="draft-project-variables" aria-haspopup="dialog">Project variables</button>
       </div>
       <form id="create-run" class="actions" method="post">
-        <label for="step-size">Step (s)</label>
+        <label for="step-size" id="step-size-label">Step (s)</label>
         <input id="step-size" type="number" min="0" step="any" value="0.001" required>
         <label for="solver">Solver</label>
         <select id="solver" name="solver">
           <option value="euler">Forward Euler</option>
           <option value="rk4">Runge–Kutta 4</option>
+          <option value="dopri5">Dormand–Prince 5(4)</option>
         </select>
         <button type="submit" class="primary">Create run</button>
+        <fieldset id="adaptive-settings" hidden disabled>
+          <legend>Adaptive step settings</legend>
+          <p id="adaptive-settings-status" role="status" hidden></p>
+          <label>Minimum step (s)<input id="adaptive-min-step" type="number" min="0" step="any" value="0.000001" required></label>
+          <label>Maximum step (s)<input id="adaptive-max-step" type="number" min="0" step="any" value="0.1" required></label>
+          <label>Absolute tolerance<input id="adaptive-abs-tol" type="number" min="0" step="any" value="0.000001" required></label>
+          <label>Relative tolerance<input id="adaptive-rel-tol" type="number" min="0" step="any" value="0.001" required></label>
+        </fieldset>
       </form>
     </div>
     <section id="diagram-check" class="panel" aria-label="Diagram check" hidden>
@@ -44,6 +53,7 @@
     <section id="run-tools" class="toolbar panel" aria-label="Run controls" hidden>
       <div class="actions">
         <strong id="run-title"></strong><span id="run-summary"></span>
+        <span id="run-adaptive-summary" hidden></span>
       </div>
       <div class="actions">
         <label for="run-steps">Steps</label><input id="run-steps" type="number" min="1" max="10000" value="1000">

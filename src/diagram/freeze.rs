@@ -1,7 +1,7 @@
 //! The activity and clock of each executable leaf in one run.
 
 use crate::blocks::BlockError;
-use crate::solver::{step_endpoint, ClockStage};
+use crate::solver::{clock_floor, fraction_time, step_endpoint, ClockStage};
 
 pub(crate) trait Activity: Copy {
     const RETAIN_HELD_HISTORY: bool = false;
@@ -122,6 +122,16 @@ impl FreezeOverlay {
             }
         }
     }
+
+    pub fn adaptive_clock_floor(&self, global: f64) -> f64 {
+        self.clocks
+            .iter()
+            .filter_map(|clock| match clock {
+                Clock::Shifted(time) => Some(clock_floor(*time)),
+                _ => None,
+            })
+            .fold(clock_floor(global), f64::max)
+    }
 }
 
 /// Evaluate the current boundary, without advancing a clock.
@@ -148,6 +158,25 @@ pub(crate) struct ClockStep {
 }
 
 impl ClockStep {
+    pub fn earlier_than(&self, previous: &Self) -> bool {
+        self.endpoints
+            .iter()
+            .zip(&previous.endpoints)
+            .any(|(trial, old)| trial < old)
+    }
+
+    pub fn fraction<'a>(
+        &'a self,
+        overlay: &'a FreezeOverlay,
+        fraction: f64,
+    ) -> FractionActivity<'a> {
+        FractionActivity {
+            step: self,
+            overlay,
+            fraction,
+        }
+    }
+
     pub fn activity<'a>(
         &'a self,
         overlay: &'a FreezeOverlay,
@@ -174,6 +203,32 @@ impl ClockStep {
             Clock::Shifted(start) => self.endpoints[leaf].expect("shifted clock advances") - start,
             Clock::Held(_) => 0.0,
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct FractionActivity<'a> {
+    step: &'a ClockStep,
+    overlay: &'a FreezeOverlay,
+    fraction: f64,
+}
+
+impl Activity for FractionActivity<'_> {
+    const RETAIN_HELD_HISTORY: bool = true;
+
+    fn time(&self, leaf: usize, global: f64) -> f64 {
+        self.step.endpoints[leaf].map_or_else(
+            || self.overlay.time(leaf, global),
+            |end| fraction_time(self.overlay.time(leaf, self.step.start), end, self.fraction),
+        )
+    }
+
+    fn held(&self, leaf: usize) -> bool {
+        self.overlay.held(leaf)
+    }
+
+    fn output(&self, slot: usize) -> f64 {
+        self.overlay.output(slot)
     }
 }
 

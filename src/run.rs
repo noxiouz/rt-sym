@@ -3,7 +3,10 @@
 use crate::blocks::BlockError;
 use crate::diagram::freeze::{AllActive, FreezeOverlay};
 use crate::diagram::{CompiledDiagram, NumericSnapshot, QualifiedName, SlotNames, Snapshot};
-use crate::solver::{advance_clocked, advance_numeric, step_endpoint, Stepper};
+use crate::solver::{
+    advance_clocked, advance_numeric, step_endpoint, AdaptiveOptions, AdaptiveState,
+    AdaptiveStatus, Stepper,
+};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +45,7 @@ pub struct Run<S, T: ?Sized = Snapshot> {
     record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
     read_signal: fn(&T, &QualifiedName, usize) -> f64,
     freeze: Option<Box<FreezeOverlay>>,
+    adaptive: Option<Box<AdaptiveState>>,
 }
 
 /// A run that records only physical output slots, with shared names for observation.
@@ -54,6 +58,7 @@ impl<S: Stepper> Run<S> {
             diagram,
             stepper,
             step_size,
+            None,
             |diagram, snapshot| Arc::new(diagram.named_snapshot(snapshot)),
             |snapshot, name, _| snapshot.signals[name],
         )
@@ -71,6 +76,26 @@ impl<S: Stepper> CompactRun<S> {
             diagram,
             stepper,
             step_size,
+            None,
+            |_, snapshot| Arc::new(snapshot.signals),
+            |signals, _, slot| signals[slot],
+        )
+    }
+
+    /// Start an adaptive Dormand–Prince run. The supplied stepper is retained for run metadata;
+    /// the adaptive method owns proposal, error control, and acceptance.
+    pub fn new_adaptive_compact(
+        diagram: CompiledDiagram,
+        stepper: S,
+        initial_step: f64,
+        options: AdaptiveOptions,
+    ) -> Result<Self, BlockError> {
+        let adaptive = Box::new(AdaptiveState::new(initial_step, options, &diagram)?);
+        Self::initialize(
+            diagram,
+            stepper,
+            initial_step,
+            Some(adaptive),
             |_, snapshot| Arc::new(snapshot.signals),
             |signals, _, slot| signals[slot],
         )
@@ -120,11 +145,14 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         mut diagram: CompiledDiagram,
         stepper: S,
         step_size: f64,
+        adaptive: Option<Box<AdaptiveState>>,
         record: fn(&CompiledDiagram, NumericSnapshot) -> Arc<T>,
         read_signal: fn(&T, &QualifiedName, usize) -> f64,
     ) -> Result<Self, BlockError> {
         step_endpoint(0.0, step_size)?;
-        diagram.check_delay_step(step_size)?;
+        if adaptive.is_none() {
+            diagram.check_delay_step(step_size)?;
+        }
         let state = diagram.initial_state().to_vec();
         let initial = diagram.commit(0.0, &state, true)?;
         let live = record(&diagram, initial);
@@ -145,6 +173,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
             record,
             read_signal,
             freeze: None,
+            adaptive,
         })
     }
 
@@ -160,9 +189,15 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         &self.state
     }
 
-    /// The stepping algorithm chosen when this run was created.
+    /// The stored stepper. It drives fixed steps or serves as metadata in an adaptive run.
+    /// See [Self::adaptive_status] to identify adaptive integration.
     pub fn stepper(&self) -> &S {
         &self.stepper
+    }
+
+    /// Adaptive settings and counters, when this run uses error-controlled steps.
+    pub fn adaptive_status(&self) -> Option<AdaptiveStatus> {
+        self.adaptive.as_deref().map(AdaptiveState::status)
     }
 
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
@@ -250,7 +285,7 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         if directly_frozen == frozen {
             return Ok(());
         }
-        if !self.stepper.supports_block_clocks() {
+        if self.adaptive.is_none() && !self.stepper.supports_block_clocks() {
             return Err(BlockError::new(
                 "this stepper does not support frozen blocks",
             ));
@@ -280,7 +315,17 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         if self.mode == RunMode::Paused {
             return Err(BlockError::new("cannot advance a paused run"));
         }
-        let (time, state, snapshot) = if let Some(overlay) = self.freeze.as_deref_mut() {
+        let (time, state, snapshot) = if let Some(adaptive) = self.adaptive.as_deref_mut() {
+            self.trace.try_reserve(1).map_err(|error| {
+                BlockError::new(format!("could not reserve an accepted trace row: {error}"))
+            })?;
+            adaptive.advance(
+                &mut self.diagram,
+                self.time,
+                &self.state,
+                self.freeze.as_deref_mut(),
+            )?
+        } else if let Some(overlay) = self.freeze.as_deref_mut() {
             advance_clocked(
                 &mut self.diagram,
                 &self.stepper,
@@ -385,6 +430,9 @@ impl<S: Stepper, T: ?Sized> Run<S, T> {
         self.live = (self.record)(&self.diagram, snapshot);
         self.generation = generation;
         self.freeze = None;
+        if let Some(adaptive) = self.adaptive.as_deref_mut() {
+            adaptive.restart();
+        }
         self.trace.clear();
         self.trace.push(TraceSample {
             time: 0.0,

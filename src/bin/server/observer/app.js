@@ -459,7 +459,14 @@ function showSnapshot(session, snapshot) {
   session.available = snapshot.sample_count;
   byId("mode").textContent = snapshot.mode === "running" ? "Running" : "Paused";
   byId("generation").textContent = snapshot.generation;
-  byId("solver").textContent = snapshot.solver === "rk4" ? "Runge–Kutta 4" : "Forward Euler";
+  const solver = snapshot.solver;
+  byId("solver").textContent = solver === "dopri5" ? "Dormand–Prince 5(4)" : solver === "rk4" ? "Runge–Kutta 4" : "Forward Euler";
+  const adaptive = snapshot.adaptive;
+  byId("last-adaptive-step").hidden = byId("rejected-adaptive-steps").hidden = !adaptive;
+  if (adaptive) {
+    byId("adaptive-last-step").textContent = adaptive.last_step === null ? "—" : `${displayNumber(adaptive.last_step)} s`;
+    byId("adaptive-rejected-steps").textContent = countText(adaptive.rejected_steps);
+  }
   byId("model-time").textContent = displayNumber(snapshot.time);
   showFrozenPaths(snapshot.frozen_paths ?? []);
   showProjectVariables(snapshot.project_variables ?? {}, snapshot.project_variable_blockers ?? {});

@@ -12,9 +12,14 @@ use rt_sym::diagram::{
 };
 use rt_sym::equations::CompiledEquation;
 use rt_sym::run::{CompactRun, RunMode};
-use rt_sym::solver::{ClockedEvaluator, DerivativeEvaluator, ForwardEuler, RungeKutta4, Stepper};
+use rt_sym::solver::{
+    AdaptiveOptions, AdaptiveStatus, ClockedEvaluator, DerivativeEvaluator, ForwardEuler,
+    RungeKutta4, Stepper,
+};
 use rt_sym::Document;
-use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+use serde::de::{
+    value::MapAccessDeserializer, value::SeqAccessDeserializer, MapAccess, SeqAccess, Visitor,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -119,6 +124,7 @@ enum BatchStatus {
 struct BatchEndpoint {
     time: f64,
     solver: Solver,
+    adaptive: Option<AdaptiveStatus>,
     generation: u64,
     sample_count: usize,
     state: Vec<f64>,
@@ -245,6 +251,44 @@ struct Create {
     step_size: f64,
     #[serde(default)]
     solver: Solver,
+    #[serde(default, deserialize_with = "present_object")]
+    adaptive: Option<AdaptiveOptions>,
+}
+
+struct CreateRequest(Create);
+
+impl<'de> Deserialize<'de> for CreateRequest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CreateVisitor;
+        impl<'de> Visitor<'de> for CreateVisitor {
+            type Value = CreateRequest;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("run creation settings")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                Create::deserialize(MapAccessDeserializer::new(map)).map(CreateRequest)
+            }
+
+            fn visit_seq<S: SeqAccess<'de>>(self, seq: S) -> Result<Self::Value, S::Error> {
+                let request = Create::deserialize(SeqAccessDeserializer::new(seq))?;
+                if matches!(request.solver, Solver::Dopri5) || request.adaptive.is_some() {
+                    return Err(serde::de::Error::custom(
+                        "adaptive run creation requires named JSON fields",
+                    ));
+                }
+                Ok(CreateRequest(request))
+            }
+        }
+        deserializer.deserialize_any(CreateVisitor)
+    }
+}
+
+fn present_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    JsonObject::<T>::deserialize(deserializer).map(|JsonObject(value)| Some(value))
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -253,6 +297,7 @@ enum Solver {
     #[default]
     Euler,
     Rk4,
+    Dopri5,
 }
 
 impl<'de> Deserialize<'de> for Solver {
@@ -260,7 +305,11 @@ impl<'de> Deserialize<'de> for Solver {
         match String::deserialize(deserializer)?.as_str() {
             "euler" => Ok(Self::Euler),
             "rk4" => Ok(Self::Rk4),
-            name => Err(serde::de::Error::unknown_variant(name, &["euler", "rk4"])),
+            "dopri5" => Ok(Self::Dopri5),
+            name => Err(serde::de::Error::unknown_variant(
+                name,
+                &["euler", "rk4", "dopri5"],
+            )),
         }
     }
 }
@@ -270,6 +319,7 @@ impl Solver {
         match self {
             Self::Euler => &ForwardEuler,
             Self::Rk4 => &RungeKutta4,
+            Self::Dopri5 => unreachable!("adaptive integration advances through its own run path"),
         }
     }
 }
@@ -321,13 +371,26 @@ struct Created {
 
 async fn create(
     State(server): State<Server>,
-    request: Result<Json<Create>, JsonRejection>,
+    request: Result<Json<CreateRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Json(request) = request.map_err(ApiError::json)?;
+    let Json(CreateRequest(request)) = request.map_err(ApiError::json)?;
     let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
     let diagram = CompiledDiagram::compile(&document).map_err(ApiError::invalid)?;
-    let mut run = CompactRun::new_compact(diagram, request.solver, request.step_size)
-        .map_err(ApiError::invalid)?;
+    let mut run = match request.solver {
+        Solver::Dopri5 => CompactRun::new_adaptive_compact(
+            diagram,
+            request.solver,
+            request.step_size,
+            request.adaptive.unwrap_or_default(),
+        ),
+        _ if request.adaptive.is_some() => {
+            return Err(ApiError::invalid(
+                "adaptive settings require the dopri5 solver",
+            ))
+        }
+        _ => CompactRun::new_compact(diagram, request.solver, request.step_size),
+    }
+    .map_err(ApiError::invalid)?;
     run.pause();
     let panel_controls = operator_controls::Controls::load(&request.model, &document, &run);
 
@@ -892,6 +955,8 @@ fn named_value(name: &QualifiedName, value: f64) -> NamedValue<'_> {
 struct Observation<'a> {
     time: f64,
     solver: Solver,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adaptive: Option<AdaptiveStatus>,
     mode: &'static str,
     generation: u64,
     sample_count: usize,
@@ -915,6 +980,7 @@ impl BatchEndpoint {
         Self {
             time: sample.time,
             solver: *run.stepper(),
+            adaptive: run.adaptive_status(),
             generation: run.trace_generation(),
             sample_count: run.trace().len(),
             state: run.state().to_vec(),
@@ -934,6 +1000,7 @@ impl BatchEndpoint {
         Observation {
             time: self.time,
             solver: self.solver,
+            adaptive: self.adaptive,
             mode: "paused",
             generation: self.generation,
             sample_count: self.sample_count,
@@ -985,6 +1052,7 @@ impl Execution {
         Observation {
             time: self.run.time(),
             solver: *self.run.stepper(),
+            adaptive: self.run.adaptive_status(),
             mode,
             generation: self.run.trace_generation(),
             sample_count: self.run.trace().len(),

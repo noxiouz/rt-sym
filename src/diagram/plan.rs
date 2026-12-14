@@ -451,7 +451,7 @@ impl Plan {
                 .map_err(|error| {
                     at(
                         format_args!("output {}", capture.name),
-                        BlockError::new(error.to_string()),
+                        BlockError::new(error.to_string()).terminal_trial(),
                     )
                 })?;
         }
@@ -642,7 +642,7 @@ impl Assignment {
                 match frame.delays.get(*history) {
                     Some(history) => history
                         .output(frame.time, parameters[*delay], initial)
-                        .map_err(|error| BlockError::new(error.to_string())),
+                        .map_err(|error| BlockError::new(error.to_string()).terminal_trial()),
                     None => Ok(initial),
                 }
             }
@@ -652,7 +652,7 @@ impl Assignment {
                 parameters[*initial],
                 frame.phase,
             )
-            .map_err(|error| BlockError::new(error.to_string())),
+            .map_err(|error| BlockError::new(error.to_string()).terminal_trial()),
             NumericOp::Expression {
                 definition,
                 line,

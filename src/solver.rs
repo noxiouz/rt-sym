@@ -4,7 +4,11 @@ use crate::blocks::BlockError;
 use crate::diagram::freeze::FreezeOverlay;
 use crate::diagram::{CompiledDiagram, NumericSnapshot, Snapshot};
 
+mod adaptive;
 mod rk4;
+
+pub(crate) use adaptive::{clock_floor, fraction_time, AdaptiveState};
+pub use adaptive::{AdaptiveOptions, AdaptiveStatus};
 
 /// A read-only evaluator for derivatives at a trial time and continuous state.
 pub type DerivativeEvaluator<'a> = dyn Fn(f64, &[f64]) -> Result<Vec<f64>, BlockError> + 'a;

@@ -61,6 +61,7 @@ pub enum DiagramDiagnostic {
 pub struct BlockError {
     message: Box<str>,
     diagnostic: Option<Box<DiagramDiagnostic>>,
+    terminal_trial: bool,
 }
 
 impl BlockError {
@@ -68,11 +69,21 @@ impl BlockError {
         Self {
             message: message.into().into_boxed_str(),
             diagnostic: None,
+            terminal_trial: false,
         }
     }
 
     pub fn diagnostic(&self) -> Option<&DiagramDiagnostic> {
         self.diagnostic.as_deref()
+    }
+
+    pub(crate) fn terminal_trial(mut self) -> Self {
+        self.terminal_trial = true;
+        self
+    }
+
+    pub(crate) fn may_retry_trial(&self) -> bool {
+        !self.terminal_trial
     }
 
     pub(crate) fn with_diagnostic(mut self, diagnostic: DiagramDiagnostic) -> Self {
@@ -382,7 +393,8 @@ impl Sample {
                 return Err(error(format_args!(
                     "sample time {time} precedes accepted time {}",
                     previous.time
-                )));
+                ))
+                .terminal_trial());
             }
         }
         let input = input()?;
