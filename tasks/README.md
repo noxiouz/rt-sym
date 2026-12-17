@@ -86,10 +86,10 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0074 · Schedule experimental settings and modeled faults](0074-experiment-schedule.md)
 - [0075 · Show an event and alarm journal](0075-event-alarm-journal.md)
 - [0076 · Demonstrate automatic standby in a pumping station](0076-pumping-station-demo.md)
+- [0077 · Read an accepted frame by model time or index](0077-recorded-frames.md)
 
 ## Playback and operator workspace
 
-- [0077 · Read an accepted frame by model time or index](0077-recorded-frames.md)
 - [0078 · Play recorded model time across simulation views](0078-model-time-playback.md)
 - [0079 · Pace server simulation in model seconds](0079-server-simulation-speed.md)
 - [0080 · Save paused checkpoints and branch from saved history](0080-checkpoint-branches.md)

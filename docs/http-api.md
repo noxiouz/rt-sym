@@ -33,6 +33,8 @@ With a fixed solver, `step_size` must be at most the shortest effective Transpor
 
 Set the optional Boolean `events` to `true` in the named creation object to split at known jumps and timer deadlines or localize bracketed relay crossings. An explicit null, another JSON type or a positional event option returns HTTP 422. Omit it or pass `false` for the default behavior and unchanged response shape. Event-aware snapshots and successful batch endpoints contain `"events": true`. Each positive accepted boundary consumes one batch step. Samples use the existing schema and carry their actual times. Restart keeps the option and starts a fresh generation. [Event-aware integration](design.md#event-aware-server-runs)
 
+Set the optional Boolean `record_states` to `true` in the named creation object to store each accepted continuous-state row, starting at index zero. The default is false. An explicit null, another JSON type or a positional option returns HTTP 422. Observations and completed batch endpoints include `"record_states": true` when enabled. The server allows up to 64 MiB of state payload per run. If a new row would exceed that limit or its storage cannot be reserved, the batch fails at the previous accepted boundary. A successful Restart retains the setting and begins a fresh generation with its initialized states. [Read a recorded frame](#read-a-recorded-frame)
+
 Transport Delay's `delay` and `initial` parameters are fixed for the run. A paused controller request to change either through `POST /v1/runs/{run_id}/parameter` returns HTTP 422. Upstream edits enter delay history at the next accepted step. Restart replaces that history with a fresh time-zero sample.
 
 The `unit_delay` block returns the preceding accepted input and supports any valid step size. Its `initial` parameter is fixed for the run. A paused controller request to change it through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
@@ -168,6 +170,7 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `GET /snapshot` | Either | HTTP 200 with the current observation. |
 | `GET /samples` | Either | HTTP 200 with a page of accepted samples. |
 | `POST /samples/query` | Either | HTTP 200 with a page of accepted samples projected to the requested outputs. |
+| `POST /samples/frame` | Either | HTTP 200 with one projected accepted boundary and its current trace extent. |
 | `POST /start` | Controller | HTTP 202 with an observation at scheduling time, a `batch_id`, and a `run_scope`. Body `{"steps": 3000}` starts or resumes a batch of 1 to 10,000 steps. |
 | `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
@@ -299,6 +302,24 @@ curl -fsS "$base/v1/runs/$run_id/samples/query" \
 ```
 
 Each selector gives the exact instance path segments and output name. A literal dot or slash belongs to its segment. An exposed subsystem output and its internal source are distinct names. Duplicates collapse and signals keep the full page's qualified-name order. An empty selection returns only the timeline, with an empty `signals` array on every sample. An unknown output returns HTTP 400, including at the end of the trace. Changing the selection applies to any requested page, including samples accepted before the selection was made.
+
+### Read a recorded frame
+
+Send `POST /samples/frame` with either bearer credential. Supply the current `generation` and exactly one of a zero-based `index` or a finite model `time` in seconds. A time selects the latest accepted row at or before it. Times outside the extent select its first or last row. Requests at an exact accepted timestamp select that row, including when event boundaries differ by one representable increment.
+
+```sh
+curl -fsS "$base/v1/runs/$run_id/samples/frame" \
+  -H "Authorization: Bearer $observer" -H 'Content-Type: application/json' \
+  -d '{"generation":0,"time":0.125,"signals":[{"instance":["integral"],"member":"y"}],"states":[{"instance":["integral"],"member":"x"}]}'
+```
+
+The creation example uses the default output-only mode, so the state in this request reports `state_not_recorded`. Include `"record_states": true` at creation to read the numeric state.
+
+The result includes `generation`, `index`, `time`, `first_index`, `first_time`, `last_index`, `last_time`, and `record_states`. The extent and both projections come from the same accepted trace at read time. The optional `signals` and `states` arrays use exact `instance` and `member` selectors. Vector members use the same one-based lane notation as sample pages. Each result array is deduplicated and sorted by qualified name. Omitted or empty arrays return no readings in that namespace.
+
+Each reading has `instance`, `member`, and `value`. An unavailable reading returns `value: null` and an `unavailable` reason. `inactive` applies to outputs inside disabled placements and continuous states at or inside those placements. An outermost disabled boundary reports its effective zero or bypass output. `state_not_recorded` applies to otherwise active states when capture is off. Frozen blocks retain numeric readings from the selected row. Paused edits and freeze or thaw commands leave those recorded readings intact.
+
+An unknown name or out-of-range index returns HTTP 400. A stale generation returns HTTP 409 with the current `generation` and an `error` string. An invalid credential returns HTTP 401. Malformed JSON returns HTTP 400 and invalid fields or selector shapes return HTTP 422. The combined arrays may contain up to 512 entries before deduplication. Exceeding that count returns HTTP 400. Exceeding 128 KiB of request JSON or 256 KiB of response JSON returns HTTP 413. Split large projections into smaller requests.
 
 ## Read the event journal
 

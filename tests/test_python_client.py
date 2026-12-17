@@ -16,7 +16,8 @@ from importlib import resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from rt_sym import (
     Batch,
@@ -25,8 +26,10 @@ from rt_sym import (
     BlockLibrary,
     Client,
     Diagram,
+    FrameReading,
     Graph,
     LibraryEntry,
+    RecordedFrame,
     RunFailed,
     ServerError,
     Snapshot,
@@ -989,10 +992,14 @@ class PythonClientTests(unittest.TestCase):
         data["definitions"]["limit"]["parameters"] = {"lower": -h, "upper": h}
         limit = ("actuator", "limit")
         with server() as endpoint:
-            run = Client(base_url=endpoint).create_run(Diagram.from_dict(data), 0.5, solver="euler")
+            run = Client(base_url=endpoint).create_run(
+                Diagram.from_dict(data), 0.5, solver="euler", record_states=True,
+            )
             run.advance(1)
             run.pause()
             accepted = run.samples().samples
+            projection = {"signals": [(limit, "y")], "states": [("ramp", "x")]}
+            frame = run.frame(generation=0, index=1, **projection)
             live = run.edit_parameter(limit, "upper", -h)
             self.assertEqual(live.signal(limit, "y"), h)
             self.assertEqual(live.state("ramp", "x"), 0.5)
@@ -1002,6 +1009,7 @@ class PythonClientTests(unittest.TestCase):
                           str(overflow.exception))
             self.assertEqual(run.snapshot(), live)
             self.assertEqual(run.samples().samples, accepted)
+            self.assertEqual(run.frame(generation=0, index=1, **projection), frame)
 
     def test_saturation_round_trip_and_selected_ramp_with_each_solver(self):
         model = Diagram.load(ROOT / "tests" / "fixtures" / "saturation_ramp.json")
@@ -1895,6 +1903,202 @@ class TestAdaptiveIntegration(unittest.TestCase):
                                 for sample in trace.samples), 1e-6)
             self.assertIsNone(run.restart().adaptive.last_step)
             self.assertIsNone(client.create_run(model, 0.5).snapshot().adaptive)
+
+
+class TestRecordedFrames(unittest.TestCase):
+    def test_adaptive_time_seek_preserves_adjacent_events_and_nested_vector_names(self):
+        model = Diagram()
+        first = 0.25
+        second = math.nextafter(first, math.inf)
+        model.add_starter("step", "step")
+        model.add_equation("decay", "x' = -8*x\ny = x", outputs=["y"], initial_state={"x": 3})
+        model.add_mux("mux", width=2)
+        mux = Graph()
+        mux.add_instance("lane / y", "mux")
+        model.add_subsystem("pack", mux, inputs={"a": [("lane / y", "u1")],
+                            "b": [("lane / y", "u2")]}, outputs={"bus": ("lane / y", "y")})
+        child = Graph()
+        child.add_instance("pack.μ", "pack")
+        model.add_subsystem("assembly", child, inputs={"a": [("pack.μ", "a")],
+                            "b": [("pack.μ", "b")]}, outputs={"bus": ("pack.μ", "bus")})
+        for name, event_time in (("first", first), ("second", second)):
+            model.root.add_instance(name, "step", parameters={"time": event_time, "before": 0, "after": 1})
+        model.root.add_instance("decay", "decay")
+        for name in ("first.axis / 1", "second.axis"):
+            model.root.add_instance(name, "assembly")
+            model.root.connect(("first", "y"), (name, "a"))
+            model.root.connect(("second", "y"), (name, "b"))
+        outputs = [
+            (("first.axis / 1", "pack.μ", "lane / y"), "y[2]"),
+            ("first.axis / 1", "bus[2]"),
+            ("second.axis", "bus[1]"),
+        ]
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(
+                model, 0.5, solver="dopri5", abs_tol=1e-8, rel_tol=1e-6,
+                max_step=0.5, events=True, record_states=True,
+            )
+            observer = run.observer()
+            target = run.run_until(time=0.75, max_steps=200)
+            self.assertTrue(target.endpoint.record_states)
+            self.assertGreater(target.endpoint.adaptive.rejected_steps, 0)
+            self.assertEqual(target.endpoint.time, 0.75)
+            rows = observer.samples(signals=outputs, limit=512).samples
+            self.assertEqual(len(rows), target.endpoint.sample_count)
+            times = [row.time for row in rows]
+            self.assertEqual(times.index(second), times.index(first) + 1)
+            for time, index in [(-1, 0), (first, times.index(first)), (second, times.index(second)),
+                                (0.625, max(i for i, t in enumerate(times) if t <= 0.625)),
+                                (50, len(rows) - 1)]:
+                with self.subTest(time=time):
+                    with patch.object(observer, "_request", wraps=observer._request) as request:
+                        frame = observer.frame(generation=0, time=time, signals=outputs + outputs,
+                                               states=[("decay", "x")])
+                        self.assertEqual(request.call_count, 1)
+                    self.assertIsInstance(frame, RecordedFrame)
+                    self.assertEqual((frame.index, frame.time), (index, times[index]))
+                    self.assertEqual((frame.first_index, frame.first_time), (0, 0))
+                    self.assertEqual((frame.last_index, frame.last_time), (len(rows) - 1, 0.75))
+                    self.assertEqual(list(frame.signals), sorted(rows[index].signals))
+                    self.assertEqual(
+                        {key: reading.value for key, reading in frame.signals.items()}, rows[index].signals,
+                    )
+                    self.assertAlmostEqual(frame.state("decay", "x").value, 3 * math.exp(-8 * frame.time),
+                                           delta=2e-6)
+                    self.assertEqual(frame, run.frame(generation=0, index=index, signals=outputs,
+                                                      states=[("decay", "x")]))
+            old = observer.frame(generation=0, time=first, signals=outputs)
+            with self.assertRaises(TypeError):
+                old.signals[(("unknown",), "y")] = FrameReading(0)
+            immediate = run.run_until(time=0.75, max_steps=1)
+            self.assertEqual(immediate.stop_reason.basis, "live")
+            self.assertEqual(immediate.endpoint.sample_count, len(rows))
+            run.advance(1)
+            extended = observer.frame(generation=0, time=first, signals=outputs)
+            self.assertEqual((extended.index, extended.time, extended.signals),
+                             (old.index, old.time, old.signals))
+            self.assertEqual(extended.last_index, old.last_index + 1)
+            self.assertEqual(observer.sample_at_time(first, tolerance=0, signals=outputs).index, old.index)
+
+    def test_live_edits_and_thaw_leave_frames_and_disabled_reasons_intact(self):
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "disabled_branch.json")
+        model.add_starter("read_gain", "gain", parameters={"gain": 2})
+        model.root.add_instance("Follower", "read_gain")
+        model.root.connect(("Source", "y"), ("Follower", "u"))
+        disabled = ("Shell", "Bypass", "Integral")
+        active = ("Shell", "Active", "Integral")
+        selection = {"signals": [("Follower", "y"), (disabled, "y"), (("Shell", "Delay"), "y"),
+                                 (("Shell", "Bypass"), "out")],
+                     "states": [(active, "x"), (disabled, "x")]}
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(model, 0.25, record_states=True)
+            run.set_frozen("Follower", True, generation=0)
+            run.advance(1)
+            before = run.frame(generation=0, index=1, **selection)
+            self.assertEqual(run.frame(generation=0, time=0.125).index, 0)
+            edited = run.edit_parameter("Source", "value", 5)
+            self.assertEqual(edited.signal("Follower", "y"), 6)
+            thawed = run.set_frozen("Follower", False, generation=0)
+            self.assertEqual(thawed.signal("Follower", "y"), 10)
+            self.assertEqual(run.observer().frame(generation=0, index=1, **selection), before)
+            self.assertEqual(before.signal("Follower", "y"), FrameReading(6))
+            self.assertEqual(before.state(active, "x"), FrameReading(7.75))
+            self.assertEqual(before.signal(disabled, "y"), FrameReading(None, "inactive"))
+            self.assertEqual(before.state(disabled, "x"), FrameReading(None, "inactive"))
+            self.assertEqual(before.signal(("Shell", "Bypass"), "out"), FrameReading(3))
+            self.assertEqual(before.signal(("Shell", "Delay"), "y"), FrameReading(0))
+            plain = client.create_run(model, 0.25)
+            self.assertFalse(plain.snapshot().record_states)
+            frame = plain.frame(generation=0, index=0, **selection)
+            self.assertEqual(frame.state(disabled, "x"), FrameReading(None, "inactive"))
+            self.assertEqual(frame.state(active, "x"), FrameReading(None, "state_not_recorded"))
+            self.assertEqual(plain.sample(0).signal(disabled, "y"), 0)
+            self.assertEqual(plain.sample_at_time(0, tolerance=0), plain.sample(0))
+
+    def test_wire_errors_and_restart_keep_generation_and_projection_coherent(self):
+        on = {"instance": ["plant"], "member": "y"}
+        state = {"instance": ["plant"], "member": "x"}
+        query = {"generation": 0, "index": 1, "signals": [on], "states": [state]}
+        model = Diagram()
+        model.add_equation("plant", "x' = rate\ny = x + rate", outputs=["y"],
+                           initial_state={"x": 3}, parameters={"rate": 2})
+        model.root.add_instance("plant", "plant")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            run = client.create_run(model, 0.25, record_states=True)
+            run.advance(1)
+            observer = run.observer()
+            url = f"{endpoint}/v1/runs/{run.run_id}/samples/frame"
+
+            def post(data, credential=observer.credential):
+                if not isinstance(data, bytes):
+                    data = json.dumps(data).encode()
+                headers = {"Content-Type": "application/json"}
+                if credential is not None:
+                    headers["Authorization"] = f"Bearer {credential}"
+                try:
+                    with urlopen(Request(url, data=data, headers=headers), timeout=3) as response:
+                        return response.status, json.load(response)
+                except HTTPError as error:
+                    with error:
+                        return error.code, json.load(error)
+
+            self.assertEqual(post(query, run.credential), post(query))
+            self.assertEqual(post(query, None)[0], 401)
+            self.assertEqual(post(query, client.create_run(model, 0.25).credential)[0], 401)
+            self.assertEqual(post(b"{")[0], 400)
+            for invalid in (
+                [], {}, {"generation": 0}, {"generation": None, "index": 0},
+                {"generation": 0, "index": 0, "time": 0},
+                {"generation": 0, "index": 0, "time": None},
+                {"generation": 0, "index": -1}, {"generation": 0, "time": "0"},
+                {"generation": 0, "time": False}, {"generation": 0, "index": 0, "states": None},
+                {"generation": 0, "index": 0, "signals": [[["plant"], "y"]]},
+            ):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(post(invalid)[0], 422)
+            for bad in (
+                {"index": 2}, {"signals": [{**on, "member": "x"}]},
+                {"states": [{**state, "member": "y"}]}, {"signals": [on] * 512},
+            ):
+                self.assertEqual(post({**query, **bad})[0], 400)
+            self.assertEqual(post({**query, "signals": [on] * 511}), post(query))
+            prefix = b'{"generation":0,"index":0}'
+            self.assertEqual(post(prefix.ljust(128 * 1024, b" "))[0], 200)
+            status, failure = post(prefix.ljust(128 * 1024 + 1, b" "))
+            self.assertEqual(status, 413)
+            self.assertIn("split the projection", failure["error"])
+            with self.assertRaisesRegex(ValueError, "finite"):
+                observer.frame(generation=0, time=10 ** 400)
+
+            accepted = post(query)
+            run.edit_parameter("plant", "rate", 5)
+            beginning = threading.Event()
+            reads = []
+
+            def read_while_restarting():
+                beginning.set()
+                for _ in range(16):
+                    reads.append(post(query))
+
+            thread = threading.Thread(target=read_while_restarting)
+            thread.start()
+            self.assertTrue(beginning.wait(3))
+            run.restart()
+            thread.join(3)
+            self.assertEqual(len(reads), 16)
+            conflict = (409, {"error": "trace generation changed", "generation": 1})
+            self.assertTrue(all(result in (accepted, conflict) for result in reads))
+            self.assertEqual(post({**query, "index": 99, "states": [{**state, "member": "unknown"}]}),
+                             conflict)
+            with self.assertRaises(TraceResetError) as stale:
+                observer.frame(generation=0, index=1)
+            self.assertEqual((stale.exception.requested, stale.exception.current), (0, 1))
+            reset = observer.frame(generation=1, time=100, signals=[("plant", "y")], states=[("plant", "x")])
+            self.assertEqual((reset.index, reset.time, reset.last_index), (0, 0, 0))
+            self.assertEqual((reset.signal("plant", "y"), reset.state("plant", "x")),
+                             (FrameReading(8), FrameReading(3)))
 
 
 class TestExperimentPlan(unittest.TestCase):

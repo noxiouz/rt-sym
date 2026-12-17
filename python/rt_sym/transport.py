@@ -28,8 +28,11 @@ class ProtocolError(ClientError):
 class ServerError(ClientError):
     """The server rejected a request with an HTTP error status."""
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(
+        self, status: int, message: str, *, generation: Optional[int] = None,
+    ) -> None:
         self.status = status
+        self.generation = generation
         super().__init__(f"HTTP {status}: {message}")
 
 
@@ -181,7 +184,11 @@ class _Transport:
             _bounded_timeout(self._timeout, deadline)
         if not 200 <= status < 300:
             message = payload.get("error") if isinstance(payload, dict) else None
-            raise ServerError(status, message or "server rejected the request")
+            generation = payload.get("generation") if isinstance(payload, dict) else None
+            raise ServerError(
+                status, message or "server rejected the request",
+                generation=generation if type(generation) is int and generation >= 0 else None,
+            )
         if not isinstance(payload, dict):
             raise ProtocolError("expected a JSON object")
         return payload

@@ -4897,7 +4897,9 @@ byId("create-run").addEventListener("submit", async (event) => {
   try {
     if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
     const solver = byId("solver").value;
-    const configuration = { model: modelWithFeatures(draft), step_size: stepSize, solver };
+    const configuration = {
+      model: modelWithFeatures(draft), step_size: stepSize, solver, record_states: byId("record-states").checked,
+    };
     const plan = experiment.runPlan();
     if (byId("locate-events").checked || plan) configuration.events = true;
     if (plan) configuration.experiment = plan;

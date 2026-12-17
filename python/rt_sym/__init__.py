@@ -8,11 +8,13 @@ from .client import (
     Client,
     Controller,
     Cursor,
+    FrameReading,
     Observer,
     ParameterOwner,
     ParameterReading,
     ProjectVariableBlocker,
     QualifiedName,
+    RecordedFrame,
     RunFailed,
     RunUntilResult,
     Sample,
@@ -29,9 +31,9 @@ from .transport import ClientError, ProtocolError, ServerError, TransportError
 
 __all__ = [
     "AdaptiveStatus", "AlarmStatus", "AppliedExperimentWrite", "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError", "ControlMode",
-    "Controller", "Cursor", "Diagram", "Endpoint", "ExperimentPlan", "ExperimentProgress", "ExperimentStamp", "Graph",
+    "Controller", "Cursor", "Diagram", "Endpoint", "ExperimentPlan", "ExperimentProgress", "ExperimentStamp", "FrameReading", "Graph",
     "JournalGap", "JournalPage", "JournalRecord", "JournalTarget",
     "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",
-    "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RunFailed", "RunUntilResult", "Sample",
+    "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RecordedFrame", "RunFailed", "RunUntilResult", "Sample",
     "SamplePage", "ServerError", "Snapshot", "StarterCount", "StopReason", "TraceResetError", "TransportError",
 ]

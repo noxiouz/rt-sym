@@ -1,5 +1,5 @@
 use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
@@ -47,6 +47,8 @@ mod editor;
 mod journal;
 #[path = "server/operator_controls.rs"]
 mod operator_controls;
+#[path = "server/recorded_frames.rs"]
+mod recorded_frames;
 
 #[path = "server/run_until.rs"]
 mod run_until;
@@ -71,6 +73,11 @@ fn router() -> Router {
         .route("/v1/runs/{id}/journal", get(journal::read))
         .route("/v1/runs/{id}/samples", get(samples))
         .route("/v1/runs/{id}/samples/query", post(query_samples))
+        .route(
+            "/v1/runs/{id}/samples/frame",
+            post(recorded_frames::read)
+                .layer(DefaultBodyLimit::max(recorded_frames::REQUEST_BYTES)),
+        )
         .route("/v1/runs/{id}/start", post(start))
         .route("/v1/runs/{id}/batches/{batch}", get(batch_receipt))
         .route("/v1/runs/{id}/pause", post(pause))
@@ -114,6 +121,7 @@ struct HostedRun {
 
 struct Execution {
     run: CompactRun<Solver>,
+    state_frames: Option<recorded_frames::StateFrames>,
     batch: Option<Batch>,
     last_batch_id: u64,
     panel_controls: Option<Box<operator_controls::Controls>>,
@@ -272,6 +280,8 @@ struct Create {
     events: Option<bool>,
     #[serde(default, deserialize_with = "present_experiment")]
     experiment: Option<Box<RawValue>>,
+    #[serde(default, deserialize_with = "present_bool")]
+    record_states: Option<bool>,
 }
 
 fn present_experiment<'de, D: Deserializer<'de>>(
@@ -314,6 +324,11 @@ impl<'de> Deserialize<'de> for CreateRequest {
                 if matches!(request.solver, Solver::Dopri5) || request.adaptive.is_some() {
                     return Err(serde::de::Error::custom(
                         "adaptive run creation requires named JSON fields",
+                    ));
+                }
+                if request.record_states.is_some() {
+                    return Err(serde::de::Error::custom(
+                        "state recording requires named JSON fields",
                     ));
                 }
                 Ok(CreateRequest(request))
@@ -456,6 +471,12 @@ async fn create(
     }
     .map_err(ApiError::invalid)?;
     run.pause();
+    let state_frames = request
+        .record_states
+        .unwrap_or(false)
+        .then(|| recorded_frames::StateFrames::new(run.state()))
+        .transpose()
+        .map_err(ApiError::invalid)?;
     let panel_controls = operator_controls::Controls::load(&request.model, &document, &run);
     let journal = journal::Journal::new(&run);
 
@@ -477,6 +498,7 @@ async fn create(
         names: Arc::clone(run.names()),
         execution: Mutex::new(Execution {
             run,
+            state_frames,
             batch: None,
             last_batch_id: 0,
             panel_controls,
@@ -665,7 +687,11 @@ async fn batch_receipt(
         Some(BatchStatus::Active { .. }) => ("active", None, None, None),
         Some(BatchStatus::Completed(endpoint)) => (
             "completed",
-            Some(endpoint.observation(&run.names, execution.run.disabled_paths())),
+            Some(endpoint.observation(
+                &run.names,
+                execution.run.disabled_paths(),
+                execution.state_frames.is_some(),
+            )),
             None,
             endpoint.reason,
         ),
@@ -689,6 +715,7 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
             let mut execution = run.execution.lock().unwrap();
             let Execution {
                 run,
+                state_frames,
                 batch,
                 panel_controls,
                 journal,
@@ -707,10 +734,13 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
             }
             let remaining = *remaining - 1;
             let before_experiment = run.experiment_applied();
-            let result = match until.as_deref() {
-                Some(until) => until.step(run),
-                None => run.step().map(|_| ()),
-            };
+            let result = state_frames
+                .as_mut()
+                .map_or(Ok(()), recorded_frames::StateFrames::reserve_row)
+                .and_then(|()| match until.as_deref() {
+                    Some(until) => until.step(run),
+                    None => run.step().map(|_| ()),
+                });
             if run.experiment_applied() != before_experiment {
                 if let Some(panel) = panel_controls {
                     panel.revise();
@@ -722,6 +752,9 @@ async fn drive(run: Arc<HostedRun>, batch_id: u64) {
                     BatchStatus::Failed(error.to_string())
                 }
                 Ok(()) => {
+                    if let Some(frames) = state_frames {
+                        frames.append(run.state());
+                    }
                     journal.observe(run, journal::Basis::Accepted);
                     let reason = until
                         .as_deref()
@@ -893,7 +926,13 @@ async fn restart(
     let run = server.authorized_run(&id, &headers, Role::Controller)?;
     let mut execution = run.execution.lock().unwrap();
     // The core restart preserves the mode. Cancel this HTTP batch only after it succeeds.
-    execution.run.restart().map_err(ApiError::invalid)?;
+    let Execution {
+        run, state_frames, ..
+    } = &mut *execution;
+    run.restart().map_err(ApiError::invalid)?;
+    if let Some(frames) = state_frames {
+        frames.reset(run.state());
+    }
     execution.reset_journal();
     if let Some(panel) = &mut execution.panel_controls {
         panel.restart();
@@ -1104,6 +1143,8 @@ struct Observation<'a> {
     adaptive: Option<AdaptiveStatus>,
     #[serde(skip_serializing_if = "is_false")]
     events: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    record_states: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     experiment: Option<std::borrow::Cow<'a, ExperimentProgress>>,
     mode: &'static str,
@@ -1152,12 +1193,14 @@ impl BatchEndpoint {
         &'a self,
         names: &'a SlotNames,
         disabled_paths: &'a [DisabledPlacement],
+        record_states: bool,
     ) -> Observation<'a> {
         Observation {
             time: self.time,
             solver: self.solver,
             adaptive: self.adaptive,
             events: self.events,
+            record_states,
             experiment: self.experiment.as_deref().map(std::borrow::Cow::Borrowed),
             mode: "paused",
             generation: self.generation,
@@ -1221,6 +1264,7 @@ impl Execution {
             solver: *self.run.stepper(),
             adaptive: self.run.adaptive_status(),
             events: self.run.events(),
+            record_states: self.state_frames.is_some(),
             experiment: self.run.experiment_progress().map(std::borrow::Cow::Owned),
             mode,
             generation: self.run.trace_generation(),

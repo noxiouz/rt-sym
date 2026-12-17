@@ -7,13 +7,13 @@ import os
 import time
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Mapping, Optional, Sequence, Union
+from typing import Literal, Mapping, Optional, Sequence, Union
 from urllib.parse import urlencode
 
 from .experiment import ExperimentPlan, ExperimentProgress
 from .journal import JournalPage
 from .model import Diagram
-from .transport import ClientError, ProtocolError, TransportError, _Transport
+from .transport import ClientError, ProtocolError, ServerError, TransportError, _Transport
 
 QualifiedName = tuple[tuple[str, ...], str]
 Path = Union[str, Sequence[str]]
@@ -32,6 +32,19 @@ def _named_values(records: list) -> Mapping[QualifiedName, float]:
     return MappingProxyType(
         {(tuple(record["instance"]), record["member"]): record["value"] for record in records}
     )
+
+
+def _wire_selection(selection: SignalSelection) -> list[dict]:
+    return [{"instance": _segments(path), "member": member} for path, member in selection]
+
+
+def _require_finite(value: Optional[float], name: str) -> None:
+    try:
+        if type(value) in (int, float) and math.isfinite(value):
+            return
+    except OverflowError:
+        pass
+    raise ValueError(f"{name} must be a finite number")
 
 
 def _decode(decoder, payload):
@@ -148,6 +161,7 @@ class Snapshot:
     adaptive: Optional[AdaptiveStatus] = None
     events: bool = False
     experiment: Optional[ExperimentProgress] = None
+    record_states: bool = False
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -188,6 +202,7 @@ class Snapshot:
             adaptive=None if adaptive is None else AdaptiveStatus._parse(adaptive),
             events=payload.get("events", False),
             experiment=None if experiment is None else ExperimentProgress._parse(experiment),
+            record_states=payload.get("record_states", False),
         )
 
 
@@ -271,6 +286,64 @@ class SamplePage:
         )
 
 
+@dataclass(frozen=True)
+class FrameReading:
+    """A recorded number or the reason a known reading is unavailable."""
+
+    value: Optional[float]
+    unavailable: Optional[Literal["inactive", "state_not_recorded"]] = None
+
+    @classmethod
+    def _parse(cls, record: dict) -> FrameReading:
+        value = record["value"]
+        unavailable = record.get("unavailable")
+        if value is None:
+            if unavailable not in ("inactive", "state_not_recorded"):
+                raise ValueError("missing or unknown frame unavailability reason")
+        else:
+            _require_finite(value, "recorded frame value")
+            if unavailable is not None:
+                raise ValueError("a recorded frame value cannot include an unavailable reason")
+        return cls(value, unavailable)
+
+
+@dataclass(frozen=True)
+class RecordedFrame:
+    """A projected accepted boundary and its generation's extent at read time."""
+
+    generation: int
+    index: int
+    time: float
+    first_index: int
+    first_time: float
+    last_index: int
+    last_time: float
+    record_states: bool
+    signals: Mapping[QualifiedName, FrameReading]
+    states: Mapping[QualifiedName, FrameReading]
+
+    def signal(self, path: Path, member: str) -> FrameReading:
+        return self.signals[(_segments(path), member)]
+
+    def state(self, path: Path, member: str) -> FrameReading:
+        return self.states[(_segments(path), member)]
+
+    @classmethod
+    def _parse(cls, payload: dict) -> RecordedFrame:
+        def readings(records: list) -> Mapping[QualifiedName, FrameReading]:
+            return MappingProxyType({
+                (tuple(record["instance"]), record["member"]): FrameReading._parse(record)
+                for record in records
+            })
+
+        return cls(
+            payload["generation"], payload["index"], payload["time"],
+            payload["first_index"], payload["first_time"], payload["last_index"],
+            payload["last_time"], payload["record_states"],
+            readings(payload["signals"]), readings(payload["states"]),
+        )
+
+
 class Client:
     """A connection to an HTTP/JSON server over TCP or a local Unix socket."""
 
@@ -288,11 +361,16 @@ class Client:
         min_step: Optional[float] = None, max_step: Optional[float] = None,
         abs_tol: Optional[float] = None, rel_tol: Optional[float] = None,
         events: bool = False, experiment: Optional[ExperimentPlan] = None,
+        record_states: bool = False,
     ) -> Controller:
         """Create a fixed or adaptive run, optionally locating switching events."""
         if type(events) is not bool:
             raise ValueError("events must be a bool")
+        if type(record_states) is not bool:
+            raise ValueError("record_states must be a bool")
         data = {"model": diagram.to_dict(), "step_size": step_size}
+        if record_states:
+            data["record_states"] = True
         if experiment is not None:
             if not isinstance(experiment, ExperimentPlan):
                 raise ValueError("experiment must be an ExperimentPlan")
@@ -392,12 +470,8 @@ class Observer:
         if signals is None:
             payload = self._request("GET", f"samples?{urlencode(query)}")
         else:
-            selection = [
-                {"instance": _segments(path), "member": member}
-                for path, member in signals
-            ]
             payload = self._request(
-                "POST", "samples/query", data={**query, "signals": selection}
+                "POST", "samples/query", data={**query, "signals": _wire_selection(signals)}
             )
         return _decode(SamplePage._parse, payload)
 
@@ -415,6 +489,35 @@ class Observer:
         if not page.samples:
             raise IndexError(f"accepted sample {index} is not available")
         return page.samples[0]
+
+    def frame(
+        self, *, generation: int, index: Optional[int] = None, time: Optional[float] = None,
+        signals: SignalSelection = (), states: SignalSelection = (),
+    ) -> RecordedFrame:
+        """Read one accepted frame by index or at or before a clamped model time."""
+        if type(generation) is not int or generation < 0:
+            raise ValueError("frame generation must be a nonnegative integer")
+        if (index is None) == (time is None):
+            raise ValueError("provide exactly one frame index or time")
+        data = {"generation": generation}
+        if index is not None:
+            if type(index) is not int or index < 0:
+                raise ValueError("frame index must be a nonnegative integer")
+            data["index"] = index
+        else:
+            _require_finite(time, "frame time")
+            data["time"] = time
+        if signals:
+            data["signals"] = _wire_selection(signals)
+        if states:
+            data["states"] = _wire_selection(states)
+        try:
+            payload = self._request("POST", "samples/frame", data=data, compact_json=True)
+        except ServerError as error:
+            if error.status == 409 and error.generation is not None:
+                raise TraceResetError(generation, error.generation) from error
+            raise
+        return _decode(RecordedFrame._parse, payload)
 
     def sample_at_time(
         self,
@@ -532,10 +635,10 @@ class Controller(Observer):
         if time is not None:
             if threshold is not None or relation != "ge" or locate:
                 raise ValueError("threshold, relation and locate require a signal target")
-            self._validate_stop_number(time, "target time")
+            _require_finite(time, "target time")
             until = {"time": time}
         else:
-            self._validate_stop_number(threshold, "signal threshold")
+            _require_finite(threshold, "signal threshold")
             if relation not in ("ge", "le"):
                 raise ValueError("relation must be ge or le")
             if not isinstance(signal, (tuple, list)) or len(signal) != 2:
@@ -561,15 +664,6 @@ class Controller(Observer):
         if reason is None:
             raise ProtocolError("completed bounded batch has no stop reason")
         return RunUntilResult(endpoint, reason)
-
-    @staticmethod
-    def _validate_stop_number(value: Optional[float], name: str) -> None:
-        try:
-            if type(value) in (int, float) and math.isfinite(value):
-                return
-        except OverflowError:
-            pass
-        raise ValueError(f"{name} must be a finite number")
 
     def wait(
         self, started: Batch, *, timeout: float = 10.0, poll_interval: float = 0.01

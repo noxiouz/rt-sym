@@ -39,6 +39,10 @@
           <option value="dopri5">Dormand–Prince 5(4)</option>
         </select>
         <label class="locate-events"><input id="locate-events" type="checkbox"> Locate events</label>
+        <div class="record-states-setting">
+          <label><input id="record-states" type="checkbox" checked aria-describedby="record-states-help"> Record continuous states</label>
+          <p id="record-states-help">64 MiB state limit per run. Clear for output-only recording.</p>
+        </div>
         <button type="submit" class="primary">Create run</button>
         <fieldset id="adaptive-settings" hidden disabled>
           <legend>Adaptive step settings</legend>

@@ -381,6 +381,26 @@ A cursor carries the trace position and generation. Pass the desired selection o
 
 Read an individual vector output lane with the existing scalar signal methods. For example, `sample.signal("pack", "y[2]")` reads the second lane, and `observer.samples(signals=[("pack", "y[2]")])` projects it. Exposed subsystem outputs use the same suffix at their own path, such as `("assembly", "bus[2]")`. A Demux output such as `y2` keeps its declared scalar name.
 
+### Read an accepted frame
+
+Create a run with `record_states=True` to save continuous states alongside the existing output trace. The default is output-only, and `Snapshot.record_states` confirms the setting. The server allows up to 64 MiB of additional state payload per run. A batch that cannot reserve the next state row raises `RunFailed` and keeps the prior accepted boundary readable.
+
+```python
+run = client.create_run(diagram, 0.001, record_states=True)
+end = run.advance(300)
+frame = run.observer().frame(
+    generation=end.generation,
+    time=0.125,
+    signals=[("left.axis", "position")],
+    states=[(("left.axis", "integral"), "x")],
+)
+print(frame.index, frame.time, frame.state(("left.axis", "integral"), "x").value)
+```
+
+Both controller and observer expose `frame`. Pass a confirmed generation and either `index` or `time`. Time returns the latest accepted row at or before it and clamps to the recorded extent. Use `sample_at_time` for nearest-with-tolerance lookup. A stale frame generation raises `TraceResetError` with the requested and current generations from the single frame request.
+
+`RecordedFrame` contains the selected index and time, the current first and last index and time, and the state recording flag. Its `signals` and `states` are immutable mappings keyed by exact qualified name. Omitted selections return empty mappings. `signal(path, member)` and `state(path, member)` return a `FrameReading` with a number in `value` or a reason in `unavailable`. An inactive slot reports `inactive`. An active state without capture reports `state_not_recorded`. The frame preserves accepted values through edits, holds and releases. A successful Restart starts a fresh frame series at index zero. [Frame HTTP API](http-api.md#read-a-recorded-frame)
+
 HTTP command rejections raise `ServerError` with a `status` field. Connection failures raise `TransportError`. Invalid server responses raise `ProtocolError`. [Simulation HTTP API](http-api.md) documents the endpoint behavior.
 
 ## Run the client tests
