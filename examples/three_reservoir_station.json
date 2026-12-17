@@ -1,0 +1,1916 @@
+{
+  "version": 2,
+  "definitions": {
+    "Tank": {
+      "kind": "equation",
+      "inputs": [
+        "qin",
+        "qout"
+      ],
+      "outputs": [
+        "h"
+      ],
+      "parameters": {
+        "area": 1
+      },
+      "initial_state": {
+        "h": 0.5
+      },
+      "source": "h' = (qin - qout) / area\nh = h",
+      "library_section": "Hydraulics"
+    },
+    "Pump": {
+      "kind": "equation",
+      "inputs": [
+        "command",
+        "head_rise"
+      ],
+      "outputs": [
+        "q"
+      ],
+      "parameters": {
+        "shutoff_head": 3,
+        "r": 1
+      },
+      "initial_state": {},
+      "source": "q = min(1, max(0, command)) * max(0, shutoff_head - max(0, head_rise)) / r",
+      "library_section": "Hydraulics"
+    },
+    "Adjustable valve": {
+      "kind": "equation",
+      "inputs": [
+        "opening",
+        "head_drop"
+      ],
+      "outputs": [
+        "q"
+      ],
+      "parameters": {
+        "r": 2
+      },
+      "initial_state": {},
+      "source": "q = min(1, max(0, opening)) * max(0, head_drop) / r",
+      "library_section": "Hydraulics"
+    },
+    "Positive comparison": {
+      "kind": "built_in",
+      "operation": "comparison",
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "relation": 5
+      },
+      "initial_state": {}
+    },
+    "Boolean AND": {
+      "kind": "built_in",
+      "operation": "logic_and",
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "Boolean NOT": {
+      "kind": "built_in",
+      "operation": "logic_not",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "Receiver high relay": {
+      "kind": "built_in",
+      "operation": "hysteresis_relay",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "lower": 1.55,
+        "upper": 1.7,
+        "initial": 0
+      },
+      "initial_state": {}
+    },
+    "Standby qualification": {
+      "kind": "built_in",
+      "operation": "on_delay_timer",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "duration": 0.5
+      },
+      "initial_state": {}
+    },
+    "Constant": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 0
+      },
+      "initial_state": {}
+    },
+    "Offset reservoir head": {
+      "inputs": [
+        "h"
+      ],
+      "outputs": [
+        "head"
+      ],
+      "parameters": {
+        "bottom": 0
+      },
+      "initial_state": {},
+      "kind": "equation",
+      "source": "head = h + bottom"
+    },
+    "Head difference": {
+      "inputs": [
+        "from",
+        "to"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "from": 1,
+        "to": -1
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "signed_sum"
+    },
+    "Clamp opening": {
+      "inputs": [],
+      "outputs": [
+        "opening"
+      ],
+      "parameters": {
+        "setting": 1
+      },
+      "initial_state": {},
+      "kind": "equation",
+      "source": "opening = min(1, max(0, setting))"
+    },
+    "Sum parallel flows": {
+      "inputs": [
+        "primary",
+        "standby"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "primary": 1,
+        "standby": 1
+      },
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "signed_sum"
+    },
+    "Integrate flow": {
+      "inputs": [
+        "q"
+      ],
+      "outputs": [
+        "volume"
+      ],
+      "parameters": {},
+      "initial_state": {
+        "volume": 0
+      },
+      "kind": "equation",
+      "source": "volume' = q\nvolume = volume"
+    },
+    "Level channels": {
+      "inputs": [
+        "A",
+        "B",
+        "C"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    },
+    "Pump channels": {
+      "inputs": [
+        "P-101",
+        "P-102"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    },
+    "Valve channels": {
+      "inputs": [
+        "XV-201",
+        "XV-301"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    },
+    "Reservoir A": {
+      "inputs": [
+        "qin",
+        "qout"
+      ],
+      "outputs": [
+        "h",
+        "head"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Tank": {
+            "definition": "Tank",
+            "parameters": {
+              "area": 10
+            },
+            "initial_state": {
+              "h": 2.5
+            },
+            "appearance": {
+              "tag": "Tank"
+            }
+          },
+          "Surface head": {
+            "definition": "Offset reservoir head",
+            "parameters": {
+              "bottom": 0
+            },
+            "initial_state": {},
+            "appearance": {
+              "tag": "Head"
+            }
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Tank",
+              "port": "h"
+            },
+            "destination": {
+              "instance": "Surface head",
+              "port": "h"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "qin": [
+            {
+              "instance": "Tank",
+              "port": "qin"
+            }
+          ],
+          "qout": [
+            {
+              "instance": "Tank",
+              "port": "qout"
+            }
+          ]
+        },
+        "outputs": {
+          "h": {
+            "instance": "Tank",
+            "port": "h"
+          },
+          "head": {
+            "instance": "Surface head",
+            "port": "head"
+          }
+        }
+      },
+      "library_section": "Hydraulics"
+    },
+    "Reservoir B": {
+      "inputs": [
+        "qin",
+        "qout"
+      ],
+      "outputs": [
+        "h",
+        "head"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Tank": {
+            "definition": "Tank",
+            "parameters": {
+              "area": 4
+            },
+            "initial_state": {
+              "h": 1.2
+            },
+            "appearance": {
+              "tag": "Tank"
+            }
+          },
+          "Surface head": {
+            "definition": "Offset reservoir head",
+            "parameters": {
+              "bottom": 2.5
+            },
+            "initial_state": {},
+            "appearance": {
+              "tag": "Head"
+            }
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Tank",
+              "port": "h"
+            },
+            "destination": {
+              "instance": "Surface head",
+              "port": "h"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "qin": [
+            {
+              "instance": "Tank",
+              "port": "qin"
+            }
+          ],
+          "qout": [
+            {
+              "instance": "Tank",
+              "port": "qout"
+            }
+          ]
+        },
+        "outputs": {
+          "h": {
+            "instance": "Tank",
+            "port": "h"
+          },
+          "head": {
+            "instance": "Surface head",
+            "port": "head"
+          }
+        }
+      },
+      "library_section": "Hydraulics"
+    },
+    "Reservoir C": {
+      "inputs": [
+        "qin",
+        "qout"
+      ],
+      "outputs": [
+        "h",
+        "head"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Tank": {
+            "definition": "Tank",
+            "parameters": {
+              "area": 6
+            },
+            "initial_state": {
+              "h": 0.7
+            },
+            "appearance": {
+              "tag": "Tank"
+            }
+          },
+          "Surface head": {
+            "definition": "Offset reservoir head",
+            "parameters": {
+              "bottom": 1
+            },
+            "initial_state": {},
+            "appearance": {
+              "tag": "Head"
+            }
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Tank",
+              "port": "h"
+            },
+            "destination": {
+              "instance": "Surface head",
+              "port": "h"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "qin": [
+            {
+              "instance": "Tank",
+              "port": "qin"
+            }
+          ],
+          "qout": [
+            {
+              "instance": "Tank",
+              "port": "qout"
+            }
+          ]
+        },
+        "outputs": {
+          "h": {
+            "instance": "Tank",
+            "port": "h"
+          },
+          "head": {
+            "instance": "Surface head",
+            "port": "head"
+          }
+        }
+      },
+      "library_section": "Hydraulics"
+    },
+    "Pump assembly": {
+      "inputs": [
+        "cmd",
+        "head_in",
+        "head_out"
+      ],
+      "outputs": [
+        "q",
+        "running"
+      ],
+      "parameters": {
+        "shutoff_head": 3,
+        "r": 1
+      },
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Head rise": {
+            "definition": "Head difference",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Lift"
+            }
+          },
+          "Pump curve": {
+            "definition": "Pump",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Pump"
+            }
+          },
+          "Zero flow": {
+            "definition": "Constant",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Zero"
+            }
+          },
+          "Flow positive": {
+            "definition": "Positive comparison",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Running"
+            }
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Head rise",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Pump curve",
+              "port": "head_rise"
+            }
+          },
+          {
+            "source": {
+              "instance": "Pump curve",
+              "port": "q"
+            },
+            "destination": {
+              "instance": "Flow positive",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Zero flow",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Flow positive",
+              "port": "b"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "cmd": [
+            {
+              "instance": "Pump curve",
+              "port": "command"
+            }
+          ],
+          "head_in": [
+            {
+              "instance": "Head rise",
+              "port": "to"
+            }
+          ],
+          "head_out": [
+            {
+              "instance": "Head rise",
+              "port": "from"
+            }
+          ]
+        },
+        "outputs": {
+          "q": {
+            "instance": "Pump curve",
+            "port": "q"
+          },
+          "running": {
+            "instance": "Flow positive",
+            "port": "y"
+          }
+        },
+        "parameters": {
+          "shutoff_head": [
+            {
+              "instance": "Pump curve",
+              "member": "shutoff_head"
+            }
+          ],
+          "r": [
+            {
+              "instance": "Pump curve",
+              "member": "r"
+            }
+          ]
+        }
+      },
+      "appearance": {
+        "symbol": "pump",
+        "binding": {
+          "kind": "output",
+          "member": "running"
+        }
+      },
+      "library_section": "Hydraulics"
+    },
+    "Valve assembly": {
+      "inputs": [
+        "head_in",
+        "head_out"
+      ],
+      "outputs": [
+        "q",
+        "opening"
+      ],
+      "parameters": {
+        "opening": 1,
+        "r": 4
+      },
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Head drop": {
+            "definition": "Head difference",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Drop"
+            }
+          },
+          "Opening limit": {
+            "definition": "Clamp opening",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Limit"
+            }
+          },
+          "Valve flow": {
+            "definition": "Adjustable valve",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Valve"
+            }
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Head drop",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Valve flow",
+              "port": "head_drop"
+            }
+          },
+          {
+            "source": {
+              "instance": "Opening limit",
+              "port": "opening"
+            },
+            "destination": {
+              "instance": "Valve flow",
+              "port": "opening"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "head_in": [
+            {
+              "instance": "Head drop",
+              "port": "from"
+            }
+          ],
+          "head_out": [
+            {
+              "instance": "Head drop",
+              "port": "to"
+            }
+          ]
+        },
+        "outputs": {
+          "q": {
+            "instance": "Valve flow",
+            "port": "q"
+          },
+          "opening": {
+            "instance": "Opening limit",
+            "port": "opening"
+          }
+        },
+        "parameters": {
+          "opening": [
+            {
+              "instance": "Opening limit",
+              "member": "setting"
+            }
+          ],
+          "r": [
+            {
+              "instance": "Valve flow",
+              "member": "r"
+            }
+          ]
+        }
+      },
+      "appearance": {
+        "symbol": "gate_valve",
+        "binding": {
+          "kind": "output",
+          "member": "opening"
+        }
+      },
+      "library_section": "Hydraulics"
+    },
+    "Control assembly": {
+      "inputs": [
+        "level"
+      ],
+      "outputs": [
+        "enabled",
+        "primary_fault",
+        "primary_run",
+        "standby_run",
+        "receiver_high"
+      ],
+      "parameters": {
+        "enable": 1,
+        "primary_available": 1
+      },
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Enable setting": {
+            "definition": "Constant",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Enable"
+            }
+          },
+          "Enable positive": {
+            "definition": "Positive comparison",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Enabled"
+            }
+          },
+          "Primary setting": {
+            "definition": "Constant",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Avail."
+            }
+          },
+          "Primary positive": {
+            "definition": "Positive comparison",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Ready"
+            }
+          },
+          "Zero": {
+            "definition": "Constant",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Zero"
+            }
+          },
+          "Primary fault": {
+            "definition": "Boolean NOT",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Fault"
+            }
+          },
+          "Receiver high relay": {
+            "definition": "Receiver high relay",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "High"
+            }
+          },
+          "Receiver clear": {
+            "definition": "Boolean NOT",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Clear"
+            }
+          },
+          "Station permitted": {
+            "definition": "Boolean AND",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Permit"
+            }
+          },
+          "Primary gate": {
+            "definition": "Boolean AND",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Primary"
+            }
+          },
+          "Outage permitted": {
+            "definition": "Boolean AND",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Allow"
+            }
+          },
+          "Standby timer": {
+            "definition": "Standby qualification",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Delay"
+            }
+          },
+          "Standby gate": {
+            "definition": "Boolean AND",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Reserve"
+            }
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Enable setting",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Enable positive",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary setting",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary positive",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Zero",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Enable positive",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "Zero",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary positive",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary positive",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary fault",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Receiver high relay",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Receiver clear",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Enable positive",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Station permitted",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Receiver clear",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Station permitted",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "Station permitted",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary gate",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary positive",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Primary gate",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "Station permitted",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Outage permitted",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Primary fault",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Outage permitted",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "Outage permitted",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby timer",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Outage permitted",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby gate",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Standby timer",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Standby gate",
+              "port": "b"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "level": [
+            {
+              "instance": "Receiver high relay",
+              "port": "u"
+            }
+          ]
+        },
+        "outputs": {
+          "enabled": {
+            "instance": "Enable positive",
+            "port": "y"
+          },
+          "primary_fault": {
+            "instance": "Primary fault",
+            "port": "y"
+          },
+          "primary_run": {
+            "instance": "Primary gate",
+            "port": "y"
+          },
+          "standby_run": {
+            "instance": "Standby gate",
+            "port": "y"
+          },
+          "receiver_high": {
+            "instance": "Receiver high relay",
+            "port": "y"
+          }
+        },
+        "parameters": {
+          "enable": [
+            {
+              "instance": "Enable setting",
+              "member": "value"
+            }
+          ],
+          "primary_available": [
+            {
+              "instance": "Primary setting",
+              "member": "value"
+            }
+          ]
+        }
+      },
+      "library_section": "Logic"
+    }
+  },
+  "root": {
+    "instances": {
+      "Source reservoir": {
+        "definition": "Reservoir A",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "A",
+          "port_sides": {
+            "inputs": {
+              "qout": "top"
+            },
+            "outputs": {
+              "h": "bottom"
+            }
+          }
+        }
+      },
+      "Receiving reservoir": {
+        "definition": "Reservoir B",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "B",
+          "port_sides": {
+            "inputs": {
+              "qout": "right"
+            },
+            "outputs": {
+              "head": "top"
+            }
+          }
+        }
+      },
+      "Service reservoir": {
+        "definition": "Reservoir C",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "C",
+          "port_sides": {
+            "inputs": {
+              "qin": "right",
+              "qout": "bottom"
+            },
+            "outputs": {
+              "h": "bottom",
+              "head": "left"
+            }
+          }
+        }
+      },
+      "Primary pump": {
+        "definition": "Pump assembly",
+        "parameters": {
+          "r": 1,
+          "shutoff_head": 3
+        },
+        "initial_state": {},
+        "appearance": {
+          "tag": "P-101",
+          "port_sides": {
+            "inputs": {
+              "head_out": "top",
+              "cmd": "top"
+            }
+          }
+        }
+      },
+      "Standby pump": {
+        "definition": "Pump assembly",
+        "parameters": {
+          "r": 1,
+          "shutoff_head": 3
+        },
+        "initial_state": {},
+        "appearance": {
+          "tag": "P-102",
+          "port_sides": {
+            "inputs": {
+              "head_out": "bottom",
+              "cmd": "bottom"
+            }
+          }
+        }
+      },
+      "Transfer valve": {
+        "definition": "Valve assembly",
+        "parameters": {
+          "r": 4,
+          "opening": 1
+        },
+        "initial_state": {},
+        "appearance": {
+          "tag": "XV-201",
+          "port_sides": {
+            "inputs": {
+              "head_in": "top",
+              "head_out": "bottom"
+            },
+            "outputs": {
+              "q": "left"
+            }
+          }
+        }
+      },
+      "Discharge valve": {
+        "definition": "Valve assembly",
+        "parameters": {
+          "r": 5,
+          "opening": 1
+        },
+        "initial_state": {},
+        "appearance": {
+          "tag": "XV-301",
+          "port_sides": {
+            "inputs": {
+              "head_in": "right"
+            },
+            "outputs": {
+              "q": "bottom"
+            }
+          }
+        }
+      },
+      "Zero inflow": {
+        "definition": "Constant",
+        "parameters": {
+          "value": 0
+        },
+        "initial_state": {},
+        "appearance": {
+          "tag": "Zero in"
+        }
+      },
+      "Fixed sink head": {
+        "definition": "Constant",
+        "parameters": {
+          "value": 1
+        },
+        "initial_state": {},
+        "appearance": {
+          "tag": "Sink 1 m"
+        }
+      },
+      "Station control": {
+        "definition": "Control assembly",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "Control",
+          "port_sides": {
+            "outputs": {
+              "primary_run": "top",
+              "standby_run": "top",
+              "primary_fault": "bottom",
+              "receiver_high": "bottom"
+            }
+          }
+        }
+      },
+      "Combined pump flow": {
+        "definition": "Sum parallel flows",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "Total q"
+        }
+      },
+      "Discharged volume": {
+        "definition": "Integrate flow",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "Volume",
+          "port_sides": {
+            "inputs": {
+              "q": "top"
+            }
+          }
+        }
+      },
+      "Reservoir levels (m)": {
+        "definition": "Level channels",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "Levels",
+          "port_sides": {
+            "inputs": {
+              "A": "top",
+              "B": "top",
+              "C": "top"
+            }
+          }
+        }
+      },
+      "Pump flows (m³/s)": {
+        "definition": "Pump channels",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "Pumps",
+          "port_sides": {
+            "inputs": {
+              "P-101": "bottom",
+              "P-102": "bottom"
+            }
+          }
+        }
+      },
+      "Valve flows (m³/s)": {
+        "definition": "Valve channels",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "Valves"
+        }
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "Zero inflow",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Source reservoir",
+          "port": "qin"
+        }
+      },
+      {
+        "source": {
+          "instance": "Combined pump flow",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Source reservoir",
+          "port": "qout"
+        }
+      },
+      {
+        "source": {
+          "instance": "Combined pump flow",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Receiving reservoir",
+          "port": "qin"
+        }
+      },
+      {
+        "source": {
+          "instance": "Primary pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Combined pump flow",
+          "port": "primary"
+        }
+      },
+      {
+        "source": {
+          "instance": "Standby pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Combined pump flow",
+          "port": "standby"
+        }
+      },
+      {
+        "source": {
+          "instance": "Source reservoir",
+          "port": "head"
+        },
+        "destination": {
+          "instance": "Primary pump",
+          "port": "head_in"
+        }
+      },
+      {
+        "source": {
+          "instance": "Source reservoir",
+          "port": "head"
+        },
+        "destination": {
+          "instance": "Standby pump",
+          "port": "head_in"
+        }
+      },
+      {
+        "source": {
+          "instance": "Receiving reservoir",
+          "port": "head"
+        },
+        "destination": {
+          "instance": "Primary pump",
+          "port": "head_out"
+        }
+      },
+      {
+        "source": {
+          "instance": "Receiving reservoir",
+          "port": "head"
+        },
+        "destination": {
+          "instance": "Standby pump",
+          "port": "head_out"
+        }
+      },
+      {
+        "source": {
+          "instance": "Receiving reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Station control",
+          "port": "level"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "primary_run"
+        },
+        "destination": {
+          "instance": "Primary pump",
+          "port": "cmd"
+        }
+      },
+      {
+        "source": {
+          "instance": "Station control",
+          "port": "standby_run"
+        },
+        "destination": {
+          "instance": "Standby pump",
+          "port": "cmd"
+        }
+      },
+      {
+        "source": {
+          "instance": "Receiving reservoir",
+          "port": "head"
+        },
+        "destination": {
+          "instance": "Transfer valve",
+          "port": "head_in"
+        }
+      },
+      {
+        "source": {
+          "instance": "Service reservoir",
+          "port": "head"
+        },
+        "destination": {
+          "instance": "Transfer valve",
+          "port": "head_out"
+        }
+      },
+      {
+        "source": {
+          "instance": "Transfer valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Receiving reservoir",
+          "port": "qout"
+        }
+      },
+      {
+        "source": {
+          "instance": "Transfer valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Service reservoir",
+          "port": "qin"
+        }
+      },
+      {
+        "source": {
+          "instance": "Service reservoir",
+          "port": "head"
+        },
+        "destination": {
+          "instance": "Discharge valve",
+          "port": "head_in"
+        }
+      },
+      {
+        "source": {
+          "instance": "Fixed sink head",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Discharge valve",
+          "port": "head_out"
+        }
+      },
+      {
+        "source": {
+          "instance": "Discharge valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Service reservoir",
+          "port": "qout"
+        }
+      },
+      {
+        "source": {
+          "instance": "Discharge valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Discharged volume",
+          "port": "q"
+        }
+      },
+      {
+        "source": {
+          "instance": "Source reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Reservoir levels (m)",
+          "port": "A"
+        }
+      },
+      {
+        "source": {
+          "instance": "Receiving reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Reservoir levels (m)",
+          "port": "B"
+        }
+      },
+      {
+        "source": {
+          "instance": "Service reservoir",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Reservoir levels (m)",
+          "port": "C"
+        }
+      },
+      {
+        "source": {
+          "instance": "Primary pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Pump flows (m³/s)",
+          "port": "P-101"
+        }
+      },
+      {
+        "source": {
+          "instance": "Standby pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Pump flows (m³/s)",
+          "port": "P-102"
+        }
+      },
+      {
+        "source": {
+          "instance": "Transfer valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Valve flows (m³/s)",
+          "port": "XV-201"
+        }
+      },
+      {
+        "source": {
+          "instance": "Discharge valve",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Valve flows (m³/s)",
+          "port": "XV-301"
+        }
+      }
+    ]
+  },
+  "required_features": [
+    "subsystem_parameters"
+  ],
+  "layout": {
+    "root": {
+      "Zero inflow": {
+        "x": 0,
+        "y": 155
+      },
+      "Source reservoir": {
+        "x": 224,
+        "y": 119
+      },
+      "Primary pump": {
+        "x": 458,
+        "y": 25
+      },
+      "Standby pump": {
+        "x": 458,
+        "y": 240
+      },
+      "Combined pump flow": {
+        "x": 700,
+        "y": 150
+      },
+      "Receiving reservoir": {
+        "x": 932,
+        "y": 127
+      },
+      "Transfer valve": {
+        "x": 1164,
+        "y": 239
+      },
+      "Service reservoir": {
+        "x": 930,
+        "y": 359
+      },
+      "Discharge valve": {
+        "x": 694,
+        "y": 359
+      },
+      "Fixed sink head": {
+        "x": 458,
+        "y": 431
+      },
+      "Discharged volume": {
+        "x": 222,
+        "y": 424
+      },
+      "Reservoir levels (m)": {
+        "x": 0,
+        "y": 402
+      },
+      "Pump flows (m³/s)": {
+        "x": 706,
+        "y": 18
+      },
+      "Valve flows (m³/s)": {
+        "x": 1164,
+        "y": 430
+      },
+      "Station control": {
+        "x": 1165,
+        "y": 31
+      }
+    },
+    "subsystems": {
+      "Reservoir A": {
+        "Tank": {
+          "x": 40,
+          "y": 66
+        },
+        "Surface head": {
+          "x": 315,
+          "y": 74
+        }
+      },
+      "Reservoir B": {
+        "Tank": {
+          "x": 40,
+          "y": 66
+        },
+        "Surface head": {
+          "x": 315,
+          "y": 74
+        }
+      },
+      "Reservoir C": {
+        "Tank": {
+          "x": 40,
+          "y": 66
+        },
+        "Surface head": {
+          "x": 315,
+          "y": 74
+        }
+      },
+      "Pump assembly": {
+        "Head rise": {
+          "x": 38,
+          "y": 66
+        },
+        "Pump curve": {
+          "x": 278,
+          "y": 70
+        },
+        "Flow positive": {
+          "x": 546,
+          "y": 75
+        },
+        "Zero flow": {
+          "x": 277,
+          "y": 230
+        }
+      },
+      "Valve assembly": {
+        "Head drop": {
+          "x": 40,
+          "y": 52
+        },
+        "Valve flow": {
+          "x": 328,
+          "y": 101
+        },
+        "Opening limit": {
+          "x": 40,
+          "y": 204
+        }
+      },
+      "Control assembly": {
+        "Enable setting": {
+          "x": 0,
+          "y": 22
+        },
+        "Enable positive": {
+          "x": 231,
+          "y": 20
+        },
+        "Zero": {
+          "x": 0,
+          "y": 154
+        },
+        "Primary setting": {
+          "x": 0,
+          "y": 304
+        },
+        "Primary positive": {
+          "x": 231,
+          "y": 300
+        },
+        "Primary fault": {
+          "x": 470,
+          "y": 403
+        },
+        "Receiver high relay": {
+          "x": 0,
+          "y": 456
+        },
+        "Receiver clear": {
+          "x": 230,
+          "y": 466
+        },
+        "Station permitted": {
+          "x": 471,
+          "y": 32
+        },
+        "Primary gate": {
+          "x": 721,
+          "y": 38
+        },
+        "Outage permitted": {
+          "x": 721,
+          "y": 255
+        },
+        "Standby timer": {
+          "x": 961,
+          "y": 264
+        },
+        "Standby gate": {
+          "x": 1197,
+          "y": 186
+        }
+      }
+    },
+    "compact": {
+      "root": {
+        "Zero inflow": {
+          "x": 4,
+          "y": 124
+        },
+        "Source reservoir": {
+          "x": 153,
+          "y": 110
+        },
+        "Primary pump": {
+          "x": 329,
+          "y": 34
+        },
+        "Standby pump": {
+          "x": 328,
+          "y": 192
+        },
+        "Combined pump flow": {
+          "x": 504,
+          "y": 112
+        },
+        "Receiving reservoir": {
+          "x": 671,
+          "y": 113
+        },
+        "Transfer valve": {
+          "x": 833,
+          "y": 218
+        },
+        "Service reservoir": {
+          "x": 670,
+          "y": 320
+        },
+        "Discharge valve": {
+          "x": 503,
+          "y": 323
+        },
+        "Fixed sink head": {
+          "x": 325,
+          "y": 363
+        },
+        "Discharged volume": {
+          "x": 152,
+          "y": 359
+        },
+        "Reservoir levels (m)": {
+          "x": 4,
+          "y": 360
+        },
+        "Pump flows (m³/s)": {
+          "x": 508,
+          "y": 7
+        },
+        "Valve flows (m³/s)": {
+          "x": 837,
+          "y": 380
+        },
+        "Station control": {
+          "x": 835,
+          "y": 23
+        }
+      },
+      "subsystems": {
+        "Reservoir A": {
+          "Tank": {
+            "x": 28,
+            "y": 50
+          },
+          "Surface head": {
+            "x": 217,
+            "y": 56
+          }
+        },
+        "Reservoir B": {
+          "Tank": {
+            "x": 28,
+            "y": 50
+          },
+          "Surface head": {
+            "x": 217,
+            "y": 56
+          }
+        },
+        "Reservoir C": {
+          "Tank": {
+            "x": 28,
+            "y": 50
+          },
+          "Surface head": {
+            "x": 217,
+            "y": 56
+          }
+        },
+        "Pump assembly": {
+          "Head rise": {
+            "x": 26,
+            "y": 50
+          },
+          "Pump curve": {
+            "x": 192,
+            "y": 52
+          },
+          "Flow positive": {
+            "x": 377,
+            "y": 56
+          },
+          "Zero flow": {
+            "x": 191,
+            "y": 172
+          }
+        },
+        "Valve assembly": {
+          "Head drop": {
+            "x": 28,
+            "y": 39
+          },
+          "Valve flow": {
+            "x": 226,
+            "y": 76
+          },
+          "Opening limit": {
+            "x": 28,
+            "y": 153
+          }
+        },
+        "Control assembly": {
+          "Enable setting": {
+            "x": 0,
+            "y": 16
+          },
+          "Enable positive": {
+            "x": 159,
+            "y": 15
+          },
+          "Zero": {
+            "x": 0,
+            "y": 116
+          },
+          "Primary setting": {
+            "x": 0,
+            "y": 228
+          },
+          "Primary positive": {
+            "x": 159,
+            "y": 225
+          },
+          "Primary fault": {
+            "x": 324,
+            "y": 302
+          },
+          "Receiver high relay": {
+            "x": 0,
+            "y": 342
+          },
+          "Receiver clear": {
+            "x": 159,
+            "y": 350
+          },
+          "Station permitted": {
+            "x": 325,
+            "y": 24
+          },
+          "Primary gate": {
+            "x": 497,
+            "y": 28
+          },
+          "Outage permitted": {
+            "x": 497,
+            "y": 191
+          },
+          "Standby timer": {
+            "x": 663,
+            "y": 198
+          },
+          "Standby gate": {
+            "x": 826,
+            "y": 140
+          }
+        }
+      }
+    }
+  }
+}

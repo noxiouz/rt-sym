@@ -1,0 +1,59 @@
+{
+  "kind": "rt-sym-experiment",
+  "version": 1,
+  "writes": [
+    {
+      "time": 0.5,
+      "target": {
+        "kind": "parameter",
+        "path": [
+          "Station control"
+        ],
+        "member": "primary_available"
+      },
+      "value": 0,
+      "label": "Primary pump lost"
+    },
+    {
+      "time": 0.75,
+      "target": {
+        "kind": "parameter",
+        "path": [
+          "Station control"
+        ],
+        "member": "primary_available"
+      },
+      "value": 1,
+      "label": "Primary pump restored"
+    }
+  ],
+  "alarms": [
+    {
+      "name": "Primary pump unavailable",
+      "signal": {
+        "instance": [
+          "Station control"
+        ],
+        "member": "primary_fault"
+      }
+    },
+    {
+      "name": "Standby pump running",
+      "signal": {
+        "instance": [
+          "Standby pump"
+        ],
+        "member": "running"
+      }
+    },
+    {
+      "name": "Receiving reservoir high",
+      "signal": {
+        "instance": [
+          "Station control"
+        ],
+        "member": "receiver_high"
+      }
+    }
+  ]
+}

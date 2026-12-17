@@ -43,6 +43,7 @@ from rt_sym import (
 )
 from rt_sym.dc_motor import build_dc_motor
 from rt_sym.pilot import build_pilot
+from rt_sym.three_reservoir_station import RESERVOIRS, verify_station
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = Path(os.environ.get("RT_SYM_SERVER", ROOT / "target" / "debug" / "rt-sym-server")).resolve()
@@ -2920,3 +2921,49 @@ class TestPumpingStation(unittest.TestCase):
         self.assertIn("dopri5", output.getvalue())
         self.assertIn("primary resumed at 0.75 s", output.getvalue())
         self.assertIn("Valve opening 0.5", output.getvalue())
+
+
+class TestThreeReservoirStation(unittest.TestCase):
+    def test_three_reservoir_station_replays_both_fault_plans(self):
+        examples = ROOT / "examples"
+        model = Diagram.load(examples / "three_reservoir_station.json")
+        baseline = ExperimentPlan.load(examples / "three_reservoir_station_experiment.json")
+        short = ExperimentPlan.load(examples / "three_reservoir_station_short_outage.json")
+        with server() as endpoint:
+            reports = verify_station(Client(base_url=endpoint), model, baseline, short)
+        self.assertEqual([(report.plan, report.solver) for report in reports], [
+            ("baseline", "rk4"), ("baseline", "dopri5"), ("short outage", "rk4"), ("short outage", "dopri5"),
+        ])
+        self.assertEqual(reports[0].rows[-1].index, 257)
+        for report in reports[:2]:
+            self.assertAlmostEqual(report.reference_trip, 3.500100503362805, delta=2e-7)
+            self.assertLess(abs(report.journal[-1].time - report.reference_trip), 2e-7)
+            samples = {row.time: row for row in report.rows}
+            for time, levels in ((.5, (2.4159290751, 1.3457946498, .7309993804)),
+                                 (1., (2.4159290751, 1.2812090498, .7616145346)),
+                                 (2.5, (2.2125962707, 1.5884818377, .8552674233)),
+                                 (4., (2.1114508907, 1.6303464002, .9507541735))):
+                for tank, level in zip(RESERVOIRS, levels):
+                    self.assertAlmostEqual(samples[time].signal(tank, "h"), level, delta=2e-7)
+            for name, flow in (("Standby pump", 1.6347200253), ("Transfer valve", .5048986288),
+                               ("Discharge valve", .1523229069)):
+                self.assertAlmostEqual(samples[1.].signal(name, "q"), flow, delta=2e-7)
+        for report in reports[2:]:
+            self.assertAlmostEqual(report.reference_trip, 3.07810466146, delta=2e-7)
+            restored = next(row for row in report.rows if row.time == .75)
+            self.assertAlmostEqual(restored.signal("Primary pump", "q"), 1.6027990767, delta=2e-7)
+            self.assertAlmostEqual(report.rows[-1].signal(RESERVOIRS[1], "h"), 1.5727558174, delta=2e-7)
+
+    def test_three_reservoir_initial_state_edit_stays_local(self):
+        model = Diagram.load(ROOT / "examples" / "three_reservoir_station.json")
+        model.subsystem_graph("Reservoir C").set_initial_state("Tank", "h", .8)
+        with server() as endpoint:
+            run = Client(base_url=endpoint).create_run(model, 1 / 64, solver="rk4", record_states=True)
+            initial = run.snapshot()
+            self.assertEqual(tuple(initial.signal(tank, "h") for tank in RESERVOIRS), (2.5, 1.2, .8))
+            advanced = run.advance(1)
+            self.assertNotEqual(advanced.signal(RESERVOIRS[2], "h"), .8)
+            for sample in (initial, advanced, run.restart()):
+                for tank in RESERVOIRS:
+                    self.assertEqual(sample.signal(tank, "h"), sample.state((tank, "Tank"), "h"))
+            self.assertEqual(tuple(run.snapshot().signal(tank, "h") for tank in RESERVOIRS), (2.5, 1.2, .8))
