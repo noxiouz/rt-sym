@@ -308,6 +308,18 @@ A pipe's **Waypoints** list gives each point's exact X and Y relative to its top
 
 Live values use the current confirmed observation, including a paused edit at the same model time. Playback uses the accepted values at its selected index. The Mimic identifies the basis and time and marks loading, inactive, unrecorded, unavailable, and stale readings. Grouping a placement or renaming an exposed port carries its known bindings forward. Deleting a source clears the binding, and Undo restores both together. [Edit a Mimic in Python](python-client.md#add-a-mimic-artboard)
 
+### Set presentation bindings and preview a rule
+
+Select an item and open **Presentation bindings**. Choose a property, then **Add binding**. A rule starts with the item's equipment source when one exists. Open **Rule source** to select an exact output, vector lane, or continuous state and choose **Use source**. A rule's source is independent of the equipment reading and of the other rules.
+
+To color a valve red when closed and green when fully open, choose **Color** and **Ranges**. Set the default to red and add a green band with **From** at the opening threshold. Leave **To** blank. The valve's state and measured value stay visible. A range includes **From** and excludes **To**. Leave one endpoint blank for an open end. A gap uses the default.
+
+For a fault banner, bind **Visibility** and set the default to **Hidden**. Add a band from the fault threshold with **Band value** set to **Shown**. You can add a **Text** rule to change the message and an offset rule to move it. The **Formatted number** text mode sets the fractional digits and a unit. Horizontal and vertical offsets map a bounded input range to two whole-unit offsets. **Start offset** can be greater than **End offset**. The rendered item stays inside the artboard and the saved base box stays fixed.
+
+Use **Preview default** or enter a **Trial reading** and choose **Preview reading**. Rules on that item sharing the trial source use the reading together. A hidden result remains selectable in the list, and the preview keeps its base outline and handles. **End preview** restores the authored position. **Apply binding** saves the staged change as one Undo step. **Cancel** discards it. [Presentation rule format](python-client.md#bind-mimic-presentation)
+
+A lost or unavailable rule source uses the rule's default. Expand the **presentation fallbacks** notice above the board to find the affected items and properties, including hidden items. During Live or Playback, a pipe with confirmed flow shows a pulse moving along the route. It follows model time and holds at a paused position.
+
 ## Run from a draft
 
 Choose **Check diagram** to validate and compile the draft. If a required input is unwired or the diagram has an instantaneous loop, use the links in the result to select the reported ports. For vector ports, a link names the physical port and its lane. **Back** restores the previous diagram view. Checking keeps the current selection, Undo, Redo, signal pin, and retained Scope available. The result clears when the draft changes or you try to create a run.

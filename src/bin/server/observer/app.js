@@ -240,7 +240,7 @@ async function loadWorkspaceModel(session) {
     if (Object.hasOwn(model, "mimic")) {
       try {
         session.mimic = validateMimic(model.mimic);
-        if (session.mimic.items.some(item => item.source)) session.mimicDocument = model;
+        if (session.mimic.items.some(item => item.source || item.bindings?.length)) session.mimicDocument = model;
       } catch {
         session.mimicUnavailable = true;
       }

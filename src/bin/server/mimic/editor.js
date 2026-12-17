@@ -1,6 +1,7 @@
 import { validateMimic } from "./model.js";
 import { createMimicView } from "./view.js";
 import { findMimicSources, mimicSource, mimicSourceLabel } from "./bindings.js";
+import { createRuleEditor } from "./rule-editor.js";
 
 const defaultBoard = { width: 1200, height: 720, background: "#f4f7fa" };
 const shapes = {
@@ -71,6 +72,7 @@ export function createMimicEditor(root, context, commit) {
           ].map(([field, label]) => `<label class="mimic-field">${label}
             <input id="mimic-item-${field}" type="number" min="${field.length === 1 ? 0 : 1}" max="4096" step="1" data-item-field="${field}">
           </label>`).join("")}</div>
+          <details id="mimic-presentation"></details>
           <div id="mimic-label-fields" hidden>
             <label class="mimic-field">Text <textarea id="mimic-item-text" rows="3" data-item-field="text"></textarea></label>
             <div class="mimic-fields">
@@ -141,6 +143,16 @@ export function createMimicEditor(root, context, commit) {
   const boardFields = [...root.querySelectorAll("[data-board-field]")];
   const listNodes = new Map();
   const art = createMimicView(get("preview"), { interactive: true, select, start });
+  const ruleEditor = createRuleEditor(get("presentation"), {
+    documentNow: () => context().document,
+    commit(bindings, label) {
+      const item = find();
+      if (!item || !replace({ ...item, bindings }, label)) {
+        throw new Error(get("status").textContent || "The selected item is no longer editable.");
+      }
+    },
+    preview: art.previewBindings,
+  });
   let scene = null;
   let editable = false;
   let selected = null;
@@ -235,6 +247,7 @@ export function createMimicEditor(root, context, commit) {
   function syncSelection() {
     const item = find();
     art.select(selected);
+    ruleEditor.sync(item, editable);
     const first = [...layerList.children].find(row => !row.hidden)?.firstElementChild;
     const active = listNodes.get(selected);
     const tabStop = active && !active.hidden ? active.firstElementChild : first;
@@ -320,8 +333,10 @@ export function createMimicEditor(root, context, commit) {
   function update(reset = false) {
     const latest = context();
     if (reset || latest.scene !== scene || !latest.visible || latest.editable !== editable) cancel();
+    if (reset || !latest.visible || !latest.editable) ruleEditor.cancel();
     if (latest.scene !== scene || !latest.editable) status();
     if (reset) {
+      get("presentation").open = false;
       selected = null;
       get("grid").checked = false;
       get("find").value = "";
@@ -391,6 +406,7 @@ export function createMimicEditor(root, context, commit) {
 
   function start(event, id, resize, point) {
     if (!editable || drag) return;
+    ruleEditor.endPreview();
     if (document.activeElement?.matches("[data-item-field], [data-board-field], [data-point-field]")) document.activeElement.blur();
     const item = scene.items.find(item => item.id === id);
     if (!item) return;

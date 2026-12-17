@@ -3,14 +3,20 @@ import { createFrameProjection } from "../playback/cursor.js";
 import { mimicSource } from "./bindings.js";
 
 function planItems(document, scene) {
-  if (!scene?.items.some(item => item.source)) return [];
+  if (!scene?.items.some(item => item.source || item.bindings?.length)) return [];
   const shapes = portShapes(document.definitions);
-  return scene.items.filter(item => item.source).map(item => {
-    const selector = mimicSource(document, item.source, shapes);
-    const state = item.source.kind === "state";
-    return { id: item.id, selector, state, namespace: state ? "states" : "signals",
-      key: selector ? observationKey(selector.instance, selector.member) : null };
-  });
+  const entries = [];
+  function add(id, property, source) {
+    const selector = mimicSource(document, source, shapes);
+    const state = source?.kind === "state";
+    entries.push({ id, property, bound: Boolean(source), selector, state, namespace: state ? "states" : "signals",
+      key: selector ? observationKey(selector.instance, selector.member) : null });
+  }
+  for (const item of scene.items) {
+    if (item.source) add(item.id, null, item.source);
+    for (const rule of item.bindings ?? []) add(item.id, rule.property, rule.source);
+  }
+  return entries;
 }
 
 function inactive(entry, disabled) {
@@ -44,7 +50,7 @@ export function createMimicReadback({ read, publish, rejected }) {
 
   function show() {
     if (!context.visible || !context.session || !plan.length) {
-      publish(new Map(), "");
+      publish(new Map(), "", new Map(), null);
       return;
     }
     const { snapshot, historical, frame, stale, waitingFrame } = context;
@@ -57,9 +63,11 @@ export function createMimicReadback({ read, publish, rejected }) {
       observations = snapshot ? context.observations ?? indexObservation(snapshot) : null;
     }
     const values = new Map();
+    const rules = new Map();
     for (const entry of plan) {
       let item;
-      if (!entry.selector) item = { status: "unavailable" };
+      if (!entry.bound) item = { status: "unbound" };
+      else if (!entry.selector) item = { status: "unavailable" };
       else if (inactive(entry, disabled)) item = { status: "inactive" };
       else if (historical) {
         const raw = recorded?.[entry.namespace].get(entry.key);
@@ -72,9 +80,13 @@ export function createMimicReadback({ read, publish, rejected }) {
         const value = observations[entry.state ? "state" : "output"].get(entry.key);
         item = value === undefined ? { status: "unavailable" } : { status: "current", value };
       }
-      values.set(entry.id, item);
+      if (entry.property === null) values.set(entry.id, item);
+      else {
+        if (!rules.has(entry.id)) rules.set(entry.id, new Map());
+        rules.get(entry.id).set(entry.property, item);
+      }
     }
-    publish(values, basis);
+    publish(values, basis, rules, historical ? frame?.time ?? null : snapshot?.time ?? null);
   }
 
   return {

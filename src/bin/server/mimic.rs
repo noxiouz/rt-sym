@@ -17,6 +17,14 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/mimic/readings.js",
             script(include_str!("mimic/readings.js")),
         )
+        .route(
+            "/mimic/presentation.js",
+            script(include_str!("mimic/presentation.js")),
+        )
+        .route(
+            "/mimic/rule-editor.js",
+            script(include_str!("mimic/rule-editor.js")),
+        )
         .route("/mimic/view.js", script(include_str!("mimic/view.js")))
         .route("/mimic/editor.js", script(include_str!("mimic/editor.js")))
         .route(

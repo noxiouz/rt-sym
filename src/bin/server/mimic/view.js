@@ -1,4 +1,5 @@
-import { paintEquipment, previewEquipment, showEquipmentReading } from "./equipment.js";
+import { paintEquipment, previewEquipment, showEquipmentCaption, showEquipmentReading } from "./equipment.js";
+import { bindingLabels, fallbackLabels, presentedMimicItem, sameMimicSource } from "./presentation.js";
 
 const fittedPadding = 28;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -34,6 +35,10 @@ export function createMimicView(root, hooks = {}) {
         <button id="mimic-center" type="button" hidden>Center item</button>
       </div>
       <p id="mimic-basis" hidden></p>
+      <details id="mimic-fallbacks" hidden>
+        <summary>Presentation fallbacks</summary>
+        <ul id="mimic-fallback-list"></ul>
+      </details>
     </div>
     <div id="mimic-viewport" class="mimic-viewport" tabindex="0" aria-label="Mimic artboard viewport">
       <div class="mimic-stage">
@@ -55,6 +60,11 @@ export function createMimicView(root, hooks = {}) {
   const resizeHandle = get("resize");
   const waypoints = selection.querySelector(".mimic-waypoints");
   const nodes = new Map();
+  const painted = new WeakMap();
+  let publication = { values: new Map(), basis: "", rules: new Map(), time: null };
+  let rulePreview = null;
+  let fallbacks = [];
+  let fallbackKey = "";
   let scene;
   let selected;
   let editable = false;
@@ -142,13 +152,16 @@ export function createMimicView(root, hooks = {}) {
 
   function render(next, { authored = false, active = null, reset = false } = {}) {
     if (reset) {
+      publication = { values: new Map(), basis: "", rules: new Map(), time: null };
+      rulePreview = null;
       cancelPan();
       get("pan").setAttribute("aria-pressed", "false");
       viewport.classList.remove("mimic-panning");
       fitting = true;
     }
     const sizeChanged = scene?.artboard.width !== next?.artboard.width || scene?.artboard.height !== next?.artboard.height;
-    if (scene !== next || editable !== authored) {
+    const replaced = scene !== next || editable !== authored;
+    if (replaced) {
       if (editable !== authored) {
         nodes.clear();
         layer.replaceChildren();
@@ -176,6 +189,7 @@ export function createMimicView(root, hooks = {}) {
         }
         if (editable) node.setAttribute("aria-label", item.name);
         paint(node, item);
+        painted.delete(node);
         if (layer.children[index] !== node) layer.insertBefore(node, layer.children[index] ?? null);
       });
     }
@@ -185,6 +199,7 @@ export function createMimicView(root, hooks = {}) {
       layout();
     }
     select(active);
+    if (replaced) paintReadings();
   }
 
   function preview(item) {
@@ -258,14 +273,96 @@ export function createMimicView(root, hooks = {}) {
   });
   new ResizeObserver(() => { if (fitting) fit(); }).observe(viewport);
 
-  function readings(values, basis) {
+  function paintFallbacks() {
+    const list = get("fallback-list");
+    list.replaceChildren();
+    if (!get("fallbacks").open) return;
+    list.append(...fallbacks.map(({ name, property, status }) => {
+      const row = document.createElement("li");
+      row.textContent = `${name} · ${bindingLabels[property]} · ${fallbackLabels[status] ?? "Unavailable"}`;
+      return row;
+    }));
+  }
+
+  function showFallbacks(next) {
+    const wrapper = get("fallbacks");
+    const key = JSON.stringify(next);
+    if (key === fallbackKey) return;
+    fallbackKey = key;
+    fallbacks = next;
+    wrapper.hidden = !next.length;
+    wrapper.querySelector("summary").textContent =
+      `${next.length} presentation ${next.length === 1 ? "fallback" : "fallbacks"}`;
+    paintFallbacks();
+  }
+
+  get("fallbacks").addEventListener("toggle", paintFallbacks);
+
+  function paintPresentation(node, item, pose) {
+    const { properties, x, y } = pose;
+    const previous = painted.get(node);
+    const hidden = properties.visible === false;
+    const shownX = hidden && editable ? item.x : x;
+    const shownY = hidden && editable ? item.y : y;
+    if (previous?.x !== shownX) node.style.left = `${shownX}px`;
+    if (previous?.y !== shownY) node.style.top = `${shownY}px`;
+    if (previous?.hidden !== hidden || !previous) {
+      node.hidden = hidden && !editable;
+      node.classList.toggle("mimic-rule-ghost", hidden && editable);
+    }
+    const color = properties.color;
+    const caption = properties.text;
+    if (previous?.color !== color || !previous) {
+      if (item.kind === "label") node.style.color = color ?? item.color;
+      else if (item.kind === "rectangle" || item.kind === "separator") node.style.backgroundColor = color ?? item.fill;
+      else if (color !== undefined) node.style.setProperty("--mimic-rule-accent", color);
+      else node.style.removeProperty("--mimic-rule-accent");
+      node.classList.toggle("mimic-rule-accent", color !== undefined);
+    }
+    if (previous?.caption !== caption || !previous) {
+      if (item.kind === "label") node.textContent = caption ?? item.text;
+      else showEquipmentCaption(node, caption ?? item.name);
+    }
+    painted.set(node, { x: shownX, y: shownY, hidden, color, caption });
+  }
+
+  function paintReadings() {
+    const { values, basis, rules, time } = publication;
     const label = get("basis");
     label.hidden = !basis;
     if (label.textContent !== basis) label.textContent = basis;
-    for (const [id, node] of nodes) showEquipmentReading(node, values.get(id) ?? null);
+    const failures = [];
+    for (const item of scene?.items ?? []) {
+      const node = nodes.get(item.id);
+      const trial = editable && rulePreview?.id === item.id ? rulePreview : null;
+      const reading = editable ? null : values.get(item.id) ?? null;
+      const current = trial ? { ...item, bindings: trial.bindings } : item;
+      let hidden = false;
+      if (current.bindings?.length || painted.has(node)) {
+        const pose = editable && !trial ? { properties: {}, fallbacks: [], x: item.x, y: item.y }
+          : presentedMimicItem(current, scene.artboard, binding => trial
+            ? sameMimicSource(binding.source, trial.source) ? trial.reading : null
+            : rules.get(item.id)?.get(binding.property));
+        paintPresentation(node, item, pose);
+        hidden = pose.properties.visible === false;
+        if (!editable) for (const issue of pose.fallbacks) failures.push({ ...issue, name: item.name });
+      }
+      showEquipmentReading(node, reading, { time: hidden || editable ? null : time });
+    }
+    showFallbacks(failures);
   }
 
-  return { viewport, board, render, preview, center, select, cancelPan, readings,
+  function readings(values, basis, rules = new Map(), time = null) {
+    publication = { values, basis, rules, time };
+    paintReadings();
+  }
+
+  function previewBindings(next) {
+    rulePreview = next;
+    paintReadings();
+  }
+
+  return { viewport, board, render, preview, center, select, cancelPan, readings, previewBindings,
     get scale() { return scale; },
     grid(on) { board.classList.toggle("mimic-grid", on); },
     focus(id) { nodes.get(id)?.focus({ preventScroll: true }); },

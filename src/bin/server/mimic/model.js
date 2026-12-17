@@ -14,7 +14,7 @@ function record(value, keys, name, optional = []) {
   }
 }
 
-function decimal(value, name) {
+export function decimal(value, name) {
   const syntax = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/u;
   if (typeof value !== "string" || value.length > 32 || value.match(syntax)?.[0] !== value) {
     throw new Error(`${name} must be an ASCII decimal string of at most 32 bytes.`);
@@ -24,6 +24,78 @@ function decimal(value, name) {
     throw new Error(`${name} is outside the finite binary64 range.`);
   }
   return number;
+}
+
+export function mimicProperties(kind) {
+  const properties = ["color", "visible", "offset_x", "offset_y"];
+  if (kind === "label" || Object.hasOwn(shapes, kind)) properties.splice(1, 0, "text");
+  return properties;
+}
+
+function boundValue(property, value, name) {
+  if (property === "color") return color(value, name);
+  if (property === "text") return text(value, 1024, name, false);
+  if (property === "visible") {
+    if (typeof value !== "boolean") throw new Error(`${name} must be true or false.`);
+    return value;
+  }
+  return whole(value, -4096, 4096, name);
+}
+
+export function validateMimicBinding(binding, kind, where = "Presentation binding") {
+  const property = choice(binding?.property, mimicProperties(kind), `${where} property`);
+  const modes = property === "text" ? ["ranges", "number"] : property.startsWith("offset_") ? ["linear"] : ["ranges"];
+  const mode = choice(binding.mode, modes, `${where} mode`);
+  const fields = { ranges: ["bands"], number: ["precision"], linear: ["minimum", "maximum", "start", "end"] };
+  record(binding, ["property", "mode", "default", ...fields[mode]], where, mode === "number" ? ["source", "unit"] : ["source"]);
+  const rule = { property, mode, default: boundValue(property, binding.default, `${where} default`) };
+  if (Object.hasOwn(binding, "source")) rule.source = source(binding.source, `${where} source`);
+  if (mode === "number") {
+    rule.precision = whole(binding.precision, 0, 9, `${where} precision`);
+    if (Object.hasOwn(binding, "unit")) rule.unit = text(binding.unit, 48, `${where} unit`, false);
+  } else if (mode === "linear") {
+    const low = decimal(binding.minimum, `${where} minimum`);
+    const high = decimal(binding.maximum, `${where} maximum`);
+    if (!(low < high)) throw new Error(`${where} minimum must be below its maximum.`);
+    rule.minimum = binding.minimum;
+    rule.maximum = binding.maximum;
+    rule.start = boundValue(property, binding.start, `${where} start offset`);
+    rule.end = boundValue(property, binding.end, `${where} end offset`);
+  } else {
+    if (!Array.isArray(binding.bands) || binding.bands.length < 1 || binding.bands.length > 8) {
+      throw new Error(`${where} needs 1 to 8 range bands.`);
+    }
+    let previous;
+    rule.bands = Array.from(binding.bands, (band, index) => {
+      const name = `${where}, band ${index + 1}`;
+      record(band, ["value"], name, ["from", "to"]);
+      const hasFrom = Object.hasOwn(band, "from");
+      const hasTo = Object.hasOwn(band, "to");
+      if (!hasFrom && !hasTo) throw new Error(`${name} needs a lower or upper endpoint.`);
+      const from = hasFrom ? decimal(band.from, `${name} lower endpoint`) : -Infinity;
+      const to = hasTo ? decimal(band.to, `${name} upper endpoint`) : Infinity;
+      if (!(from < to) || (previous !== undefined && from < previous)) {
+        throw new Error(`${name} must be ordered and must not overlap another band.`);
+      }
+      previous = to;
+      return { ...(hasFrom ? { from: band.from } : {}), ...(hasTo ? { to: band.to } : {}),
+        value: boundValue(property, band.value, `${name} value`) };
+    });
+  }
+  return rule;
+}
+
+function itemBindings(item, where) {
+  if (!Array.isArray(item.bindings) || item.bindings.length > 5) {
+    throw new Error(`${where} supports an array of up to five presentation bindings.`);
+  }
+  const properties = new Set();
+  return Array.from(item.bindings, (raw, index) => {
+    const rule = validateMimicBinding(raw, item.kind, `${where} binding ${index + 1}`);
+    if (properties.has(rule.property)) throw new Error(`${where} repeats the ${rule.property} binding.`);
+    properties.add(rule.property);
+    return rule;
+  });
 }
 
 function source(value, name) {
@@ -42,7 +114,7 @@ function processItem(item, shape, where) {
   const { kind, width, height } = shape;
   const fields = shapes[kind];
   const required = kind === "lamp" && item.mode === "threshold" ? [...fields, "threshold"] : fields;
-  record(item, [...geometry, ...required], where, ["source", "unit"]);
+  record(item, [...geometry, ...required], where, ["source", "unit", "bindings"]);
   if (Object.hasOwn(item, "source")) shape.source = source(item.source, `${where} source`);
   if (Object.hasOwn(item, "unit")) shape.unit = text(item.unit, 48, `${where} unit`, false);
   if (fields.includes("minimum")) {
@@ -118,7 +190,7 @@ export function validateMimic(scene) {
     const where = `Item ${index + 1}`;
     const kind = choice(item?.kind, ["label", "rectangle", "separator", ...Object.keys(shapes)], `${where} kind`);
     const process = Object.hasOwn(shapes, kind);
-    if (!process) record(item, [...geometry, ...(kind === "label" ? ["text", "color", "font_size", "alignment", "weight"] : ["fill"])], where);
+    if (!process) record(item, [...geometry, ...(kind === "label" ? ["text", "color", "font_size", "alignment", "weight"] : ["fill"])], where, ["bindings"]);
     const id = text(item.id, 96, `${where} ID`);
     if (seen.has(id)) throw new Error(`Duplicate Mimic item ID ${JSON.stringify(id)}.`);
     seen.add(id);
@@ -129,8 +201,7 @@ export function validateMimic(scene) {
       width: whole(item.width, 1, artboard.width - x, `${where} width`),
       height: whole(item.height, 1, artboard.height - y, `${where} height`),
     };
-    if (process) return processItem(item, shape, where);
-    return kind === "label" ? {
+    const normalized = process ? processItem(item, shape, where) : kind === "label" ? {
       ...shape,
       text: text(item.text, 1024, `${where} label`, false),
       color: color(item.color, `${where} color`),
@@ -138,6 +209,11 @@ export function validateMimic(scene) {
       alignment: choice(item.alignment, ["left", "center", "right"], `${where} alignment`),
       weight: choice(item.weight, ["normal", "semibold"], `${where} weight`),
     } : { ...shape, fill: color(item.fill, `${where} fill`) };
+    if (Object.hasOwn(item, "bindings")) {
+      const bindings = itemBindings(item, where);
+      if (bindings.length) normalized.bindings = bindings;
+    }
+    return normalized;
   });
   const normalized = { version: 1, artboard, items };
   if (encoder.encode(JSON.stringify(normalized)).length > limit) {

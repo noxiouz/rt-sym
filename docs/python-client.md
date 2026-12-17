@@ -456,6 +456,35 @@ scene["items"].append({
 diagram.set_mimic(scene)
 ```
 
+### Bind Mimic presentation
+
+An item can save one binding per property in its optional `bindings` array. The properties are `color`, `text`, `visible`, `offset_x`, and `offset_y`. Color applies to the item's existing foreground, fill, or equipment accent. Text applies to labels and equipment captions. The `source` uses the same exact shape as an equipment source. A rule without a source keeps its evaluation settings and uses its `default`.
+
+This example uses the `left.axis` position output from the preceding model.
+
+```python
+source = {"kind": "output", "path": ["left.axis"], "port": "position"}
+position_banner = {
+    "id": "position-high", "name": "Position banner", "kind": "label",
+    "x": 620, "y": 36, "width": 400, "height": 60,
+    "text": "Position above limit", "color": "#A42B36",
+    "font_size": 30, "alignment": "center", "weight": "semibold",
+    "bindings": [
+        {"property": "visible", "mode": "ranges", "source": source,
+         "default": False, "bands": [{"from": "2", "value": True}]},
+        {"property": "offset_x", "mode": "linear", "source": source,
+         "default": 0, "minimum": "1", "maximum": "3", "start": 0, "end": -80},
+    ],
+}
+scene = diagram.mimic
+scene["items"].append(position_banner)
+diagram.set_mimic(scene)
+```
+
+The `ranges` mode uses 1–8 ordered, nonoverlapping bands. Each has a typed `value`, an inclusive `from`, an exclusive `to`, or both endpoints. Omit an open end. Endpoints use the process item's exact decimal-string rules. A gap uses the default.
+
+Text also supports `mode="number"` with `precision` of 0–9 fractional digits and an optional `unit` up to 48 UTF-8 bytes. Readings with magnitude at least 1e9 use scientific notation. Offsets use `mode="linear"`, with ordered decimal strings `minimum` and `maximum` and whole-unit `start` and `end` values. Defaults and band values accept six-digit hexadecimal colors, literal text up to 1,024 UTF-8 bytes, booleans for visibility, and whole-unit offsets from −4,096 to 4,096. An empty bindings array is omitted on save. The artboard's existing size limits include its bindings. [Configure rules in the editor](graphical-editor.md#set-presentation-bindings-and-preview-a-rule)
+
 ### Save and restore a checkpoint
 
 Save a confirmed paused boundary, then use the source controller to open a separate branch. This example branches the bundled pumping station at 0.75 s and compares the reservoir level at 1 s.

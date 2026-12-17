@@ -32,6 +32,8 @@ When the uploaded model contains an artboard, choose **Mimic** beside **Trace**.
 
 Bound equipment shows Live values from the confirmed observation. In Playback, the Mimic shows the accepted index and time and reads that frame's values. Continuous states are available in Playback when the controller enabled state recording. Unavailable or stale readings leave the equipment neutral and describe its status. [Bind process equipment and readings](graphical-editor.md#bind-process-equipment-and-readings)
 
+Saved presentation rules can change a caption, color, visibility, or position. A rule uses its fallback when its source is unavailable. Expand **presentation fallbacks** above the artboard to see the affected properties. The pulse on a pipe follows the confirmed model time and holds when the viewer or simulation pauses. [Set presentation bindings](graphical-editor.md#set-presentation-bindings-and-preview-a-rule)
+
 ## Native host feed
 
 Open the companion's printed **Native observer** address and enter the separate session ID and view credential. The form clears the credential after use. Reopening or reloading the page requires entering it again. See [how to launch an observed C host](standalone-export.md#observe-a-native-host).

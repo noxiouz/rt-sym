@@ -210,3 +210,90 @@
   display: grid; gap: 4px; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end;
 }
 #mimic-points button { padding-inline: 7px; }
+.mimic-artboard .mimic-item[hidden], .mimic-symbol .pipe-pulse[hidden] { display: none; }
+.mimic-artboard .mimic-item.mimic-rule-ghost {
+  opacity: .38;
+  outline: calc(2 * var(--mimic-unit-pixel)) dashed #376873;
+  outline-offset: calc(-2 * var(--mimic-unit-pixel));
+}
+.mimic-symbol :is(.pump-shell, .valve-body) {
+  fill: var(--mimic-rule-accent, var(--mimic-symbol-pale));
+}
+.mimic-symbol :is(.vessel-shell, .lamp-shell) {
+  stroke: var(--mimic-rule-accent, var(--mimic-symbol-ink));
+}
+.mimic-symbol .gauge-track {
+  stroke: var(--mimic-rule-accent, var(--mimic-symbol-pale));
+}
+.mimic-symbol .pipe-line {
+  stroke: var(--mimic-rule-accent, var(--mimic-symbol-accent));
+}
+.mimic-rule-accent .mimic-symbol :is(.pump-running, .pump-stopped, .valve-state) {
+  stroke: #fff;
+  stroke-width: 2;
+  fill: #19313c;
+  paint-order: stroke fill;
+}
+.mimic-rule-accent .mimic-symbol .valve-state {
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 1px #19313c);
+}
+.mimic-symbol .pipe-arrow {
+  fill: var(--mimic-rule-accent, var(--mimic-symbol-accent));
+  stroke: var(--mimic-rule-accent, var(--mimic-symbol-accent));
+}
+.mimic-symbol .pipe-pulse {
+  fill: #fff;
+  stroke: var(--mimic-rule-accent, var(--mimic-symbol-accent));
+  stroke-width: 2.5;
+}
+.mimic-artboard .mimic-item[data-kind=pipe] { overflow: visible; }
+.mimic-rule-accent[data-kind=reading] .mimic-equipment-label {
+  border-inline-start: 5px solid var(--mimic-rule-accent);
+}
+
+#mimic-fallbacks {
+  margin-block: 5px 0;
+  border: 1px solid #c6a064;
+  border-radius: 5px;
+  background: #fff6e6;
+  color: #593d1c;
+  padding: 4px 8px;
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+#mimic-fallbacks summary { cursor: pointer; font-weight: 650; }
+#mimic-fallback-list { max-height: 8rem; overflow: auto; margin: 3px 0 1px; padding-inline-start: 1.35rem; }
+#mimic-bindings, #mimic-rule-bands {
+  display: grid; gap: 6px; padding: 0; list-style: none; margin: 0;
+}
+#mimic-bindings:empty { display: none; }
+#mimic-bindings li {
+  display: grid; gap: 3px; min-width: 0; padding: 6px 7px;
+  background: #f0f6f6; border: 1px solid #c8dadd; border-radius: 6px;
+  color: #33515e; overflow-wrap: anywhere; font-size: .80rem;
+}
+#mimic-binding-count { color: #53727f; font-weight: 500; margin-inline-start: 3px; }
+#mimic-binding-add { align-items: end; }
+#mimic-rule-form {
+  display: grid; gap: 8px; background: #f7faf9; border: 1px solid #b9ced1;
+  border-radius: 7px; padding: 8px; min-width: 0;
+}
+#mimic-rule-form h3 { margin: 0; font-size: .91rem; }
+#mimic-rule-form :is(input, textarea, select) { background: #fff; }
+#mimic-rule-form :is(.actions, .mimic-fields) { min-width: 0; }
+#mimic-rule-ranges { display: grid; gap: 6px; }
+#mimic-rule-ranges > button { justify-self: start; }
+#mimic-rule-bands fieldset {
+  display: grid; gap: 5px; border: 1px solid #bfcfd3; border-radius: 6px;
+  min-width: 0; margin: 0; padding: 5px 7px 7px;
+}
+#mimic-rule-bands legend { padding: 0 3px; font-size: .80rem; font-weight: 600; }
+.mimic-remove-band { justify-self: start; }
+#mimic-rule-source-options { width: 100%; min-width: 0; }
+.mimic-color-input { display: grid; grid-template-columns: minmax(0, 1fr) 38px; align-items: stretch; gap: 4px; }
+.mimic-color-input input[type=color] { width: 100%; min-height: 34px; padding: 3px; }
+.mimic-rule-preview-box { display: grid; gap: 5px; padding-block-start: 6px; border-top: 1px solid #ccdbde; }
+#mimic-rule-preview-result, #mimic-rule-error, .mimic-rule-hint { font-size: .80rem; overflow-wrap: anywhere; }
+#mimic-rule-error { color: #9a3028; }
+#mimic-rule-preview-result:empty { display: none; }

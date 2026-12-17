@@ -50,12 +50,19 @@ function rewrite(scene, transform) {
   if (!scene) return scene;
   const changed = [];
   const items = scene.items.map(item => {
-    if (!item.source) return item;
-    const source = transform(item.source);
-    if (source === item.source) return item;
-    changed.push(item.name);
-    const next = { ...item, source };
-    if (!source) delete next.source;
+    function rewriteSource(owner) {
+      if (!owner.source) return owner;
+      const source = transform(owner.source);
+      if (source === owner.source) return owner;
+      const next = { ...owner, source };
+      if (!source) delete next.source;
+      return next;
+    }
+    const equipment = rewriteSource(item);
+    const bindings = item.bindings?.map(rewriteSource);
+    const edited = bindings?.some((binding, index) => binding !== item.bindings[index]);
+    const next = edited ? { ...equipment, bindings } : equipment;
+    if (next !== item) changed.push(item.name);
     return next;
   });
   if (!changed.length) return scene;
@@ -85,7 +92,7 @@ export function renamedMimic(document, definition, renames) {
 }
 
 export function pruneMimicSources(document) {
-  if (!document.mimic?.items.some(item => item.source)) return;
+  if (!document.mimic?.items.some(item => item.source || item.bindings?.some(rule => rule.source))) return;
   const shapes = portShapes(document.definitions);
   document.mimic = rewrite(document.mimic, source => mimicSource(document, source, shapes) ? source : null);
 }

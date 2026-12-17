@@ -26,6 +26,7 @@ const quality = {
   state_not_recorded: "State not recorded", unavailable: "Unavailable", stale: "Stale",
 };
 const equipmentNodes = new WeakMap();
+const pipeLengths = new WeakMap();
 const svgNode = name => document.createElementNS(svgNS, name);
 const sameReading = (left, right) => left?.status === right?.status && Object.is(left?.value, right?.value);
 
@@ -86,7 +87,8 @@ function pipePath(drawing, item) {
 function labelPosition(item, width, height) {
   const x = Math.max(0, item.width - width);
   const y = Math.max(0, item.height - height);
-  const spots = [[0, y], [x, y], [0, 0], [x, 0], [x / 2, y], [x / 2, 0]];
+  const spots = [[0, y], [x, y], [0, 0], [x, 0], [x / 2, y], [x / 2, 0],
+    [x / 2, y / 2], [0, y / 2], [x, y / 2]];
   const padding = 10;
   function crosses(a, b, left, top) {
     let first = 0;
@@ -143,13 +145,49 @@ function arrow(drawing, item, direction) {
   shape.setAttribute("d", `M${x} ${y}L${baseX + wingX} ${baseY + wingY}L${baseX - wingX} ${baseY - wingY}Z`);
 }
 
+export function flowPulse(points, value, time) {
+  if (!Number.isFinite(value) || value === 0 || !Number.isFinite(time) || !points || points.length < 2) return null;
+  let distance = pipeLengths.get(points);
+  if (!distance) {
+    const ends = [];
+    let total = 0;
+    for (let index = 1; index < points.length; index += 1) {
+      const previous = points[index - 1];
+      total += Math.hypot(points[index].x - previous.x, points[index].y - previous.y);
+      ends.push(total);
+    }
+    distance = { total, ends };
+    pipeLengths.set(points, distance);
+  }
+  if (!distance.total) return null;
+  const remainder = time % 1;
+  const phase = remainder < 0 ? 1 + remainder : remainder;
+  const target = (value < 0 ? 1 - phase : phase) * distance.total;
+  const index = distance.ends.findIndex(end => end >= target);
+  const start = index ? distance.ends[index - 1] : 0;
+  const end = distance.ends[index];
+  const first = points[index];
+  const last = points[index + 1];
+  const fraction = end === start ? 0 : (target - start) / (end - start);
+  return { x: first.x + fraction * (last.x - first.x), y: first.y + fraction * (last.y - first.y) };
+}
+
+function paintPulse(drawing, item, value, time) {
+  const pulse = drawing.querySelector(".pipe-pulse");
+  const position = flowPulse(item.points, value, time);
+  pulse.toggleAttribute("hidden", !position);
+  if (!position) return;
+  pulse.setAttribute("cx", position.x);
+  pulse.setAttribute("cy", position.y);
+}
+
 function makeEquipment(node, kind) {
   const drawing = svgNode("svg");
   drawing.classList.add("mimic-symbol");
   drawing.setAttribute("aria-hidden", "true");
   drawing.setAttribute("viewBox", "0 0 100 76");
   if (kind === "pipe") {
-    drawing.innerHTML = '<polyline class="pipe-line"/><path class="pipe-arrow"/>';
+    drawing.innerHTML = '<polyline class="pipe-line"/><path class="pipe-arrow"/><circle class="pipe-pulse" r="6" hidden=""/>';
   } else if (Object.hasOwn(drawings, kind)) drawing.innerHTML = drawings[kind];
   const label = document.createElement("span");
   const name = document.createElement("span");
@@ -173,15 +211,21 @@ export function paintEquipment(node, item) {
   view.item = item;
   view.scale = { minimum: Number(item.minimum), maximum: Number(item.maximum), threshold: Number(item.threshold) };
   view.reading = null;
-  view.name.textContent = item.name;
-  view.name.title = item.name;
+  showEquipmentCaption(node, item.name);
   view.fontSize = Math.max(9, Math.min(22, item.width / 8, item.height / 7));
   node.style.setProperty("--mimic-label-size", `${view.fontSize}px`);
   if (item.kind === "pipe") {
     pipePath(view.drawing, item);
     placePipeLabel(view, item);
   }
-  showEquipmentReading(node, null, true);
+  showEquipmentReading(node, null, { force: true });
+}
+
+export function showEquipmentCaption(node, caption) {
+  const view = equipmentNodes.get(node);
+  if (!view || view.name.textContent === caption) return;
+  view.name.textContent = caption;
+  view.name.title = caption;
 }
 
 export function previewEquipment(node, item) {
@@ -193,9 +237,15 @@ export function previewEquipment(node, item) {
   }
 }
 
-export function showEquipmentReading(node, reading, force = false) {
+export function showEquipmentReading(node, reading, { force = false, time = null } = {}) {
   const view = equipmentNodes.get(node);
-  if (!view || (!force && sameReading(view.reading, reading))) return;
+  if (!view) return;
+  const changed = force || !sameReading(view.reading, reading);
+  if (view.item.kind === "pipe" && (changed || view.time !== time)) {
+    paintPulse(view.drawing, view.item, reading?.status === "current" ? reading.value : null, time);
+  }
+  view.time = time;
+  if (!changed) return;
   view.reading = reading;
   const { item, drawing, scale } = view;
   const { status, cue, tone, actual, fraction } = processVisual(item, reading, scale);

@@ -88,11 +88,89 @@ def _source(value: object, name: str) -> dict:
     return normalized
 
 
+def _bound_value(property_name: str, value: object, name: str):
+    if property_name == "color":
+        return _color(value, name)
+    if property_name == "text":
+        return _text(value, 1024, name, nonblank=False)
+    if property_name == "visible":
+        if type(value) is not bool:
+            raise ValueError(f"{name} must be true or false.")
+        return value
+    return _whole(value, -4096, 4096, name)
+
+
+def _bands(raw: object, property_name: str, where: str) -> list:
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 8:
+        raise ValueError(f"{where} needs 1 to 8 range bands.")
+    bands = []
+    previous = None
+    for index, band in enumerate(raw, 1):
+        name = f"{where}, band {index}"
+        _record(band, ("value",), name, ("from", "to"))
+        if "from" not in band and "to" not in band:
+            raise ValueError(f"{name} needs a lower or upper endpoint.")
+        low = _decimal(band["from"], f"{name} lower endpoint") if "from" in band else -math.inf
+        high = _decimal(band["to"], f"{name} upper endpoint") if "to" in band else math.inf
+        if not low < high or (previous is not None and low < previous):
+            raise ValueError(f"{name} must be ordered and must not overlap another band.")
+        previous = high
+        bands.append({
+            **{key: band[key] for key in ("from", "to") if key in band},
+            "value": _bound_value(property_name, band["value"], f"{name} value"),
+        })
+    return bands
+
+
+def _bindings(raw: object, kind: str, where: str) -> list:
+    if not isinstance(raw, list) or len(raw) > 5:
+        raise ValueError(f"{where} supports an array of up to five presentation bindings.")
+    properties = ("color", "visible", "offset_x", "offset_y")
+    if kind == "label" or kind in _SHAPES:
+        properties = ("color", "text", "visible", "offset_x", "offset_y")
+    fields = {"ranges": ("bands",), "number": ("precision",), "linear": ("minimum", "maximum", "start", "end")}
+    seen = set()
+    bindings = []
+    for index, rule in enumerate(raw, 1):
+        name = f"{where} binding {index}"
+        raw_property = rule.get("property") if isinstance(rule, Mapping) else None
+        property_name = _choice(raw_property, properties, f"{name} property")
+        if property_name in seen:
+            raise ValueError(f"{where} repeats the {property_name} binding.")
+        seen.add(property_name)
+        modes = ("ranges", "number") if property_name == "text" else (
+            ("linear",) if property_name.startswith("offset_") else ("ranges",)
+        )
+        mode = _choice(rule.get("mode"), modes, f"{name} mode")
+        optional = ("source", "unit") if mode == "number" else ("source",)
+        _record(rule, ("property", "mode", "default") + fields[mode], name, optional)
+        binding = {"property": property_name, "mode": mode,
+                   "default": _bound_value(property_name, rule["default"], f"{name} default")}
+        if "source" in rule:
+            binding["source"] = _source(rule["source"], f"{name} source")
+        if mode == "number":
+            binding["precision"] = _whole(rule["precision"], 0, 9, f"{name} precision")
+            if "unit" in rule:
+                binding["unit"] = _text(rule["unit"], 48, f"{name} unit", nonblank=False)
+        elif mode == "linear":
+            low = _decimal(rule["minimum"], f"{name} minimum")
+            high = _decimal(rule["maximum"], f"{name} maximum")
+            if not low < high:
+                raise ValueError(f"{name} minimum must be below its maximum.")
+            binding.update(minimum=rule["minimum"], maximum=rule["maximum"],
+                           start=_bound_value(property_name, rule["start"], f"{name} start offset"),
+                           end=_bound_value(property_name, rule["end"], f"{name} end offset"))
+        else:
+            binding["bands"] = _bands(rule["bands"], property_name, name)
+        bindings.append(binding)
+    return bindings
+
+
 def _process_item(item: Mapping, shape: dict, where: str) -> None:
     kind = shape["kind"]
     fields = _SHAPES[kind]
     required = fields + ("threshold",) if kind == "lamp" and item.get("mode") == "threshold" else fields
-    _record(item, _GEOMETRY + required, where, ("source", "unit"))
+    _record(item, _GEOMETRY + required, where, ("source", "unit", "bindings"))
     if "source" in item:
         shape["source"] = _source(item["source"], f"{where} source")
     if "unit" in item:
@@ -144,7 +222,7 @@ def normalize_mimic(scene: Mapping) -> dict:
         kind = _choice(item.get("kind") if isinstance(item, Mapping) else None,
                        ("label", "rectangle", "separator", *_SHAPES), f"{where} kind")
         if kind not in _SHAPES:
-            _record(item, _GEOMETRY + (_LABEL if kind == "label" else ("fill",)), where)
+            _record(item, _GEOMETRY + (_LABEL if kind == "label" else ("fill",)), where, ("bindings",))
         elif not set(_GEOMETRY) <= set(item):
             raise ValueError(f"Invalid {where} fields.")
         item_id = _text(item["id"], 96, f"{where} ID")
@@ -170,6 +248,10 @@ def normalize_mimic(scene: Mapping) -> dict:
             )
         else:
             shape["fill"] = _color(item["fill"], f"{where} fill")
+        if "bindings" in item:
+            bindings = _bindings(item["bindings"], kind, where)
+            if bindings:
+                shape["bindings"] = bindings
         items.append(shape)
     normalized = {"version": 1, "artboard": artboard, "items": items}
     encoded = json.dumps(normalized, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

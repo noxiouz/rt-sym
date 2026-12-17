@@ -26,10 +26,12 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 import { createFrameProjection, createPlayback, frameKey } from "../src/bin/server/playback/cursor.js";
 import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
-import { validateMimic } from "../src/bin/server/mimic/model.js";
+import { validateMimic, validateMimicBinding } from "../src/bin/server/mimic/model.js";
 import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
 import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources } from "../src/bin/server/mimic/bindings.js";
-import { processVisual } from "../src/bin/server/mimic/equipment.js";
+import { flowPulse, processVisual } from "../src/bin/server/mimic/equipment.js";
+import { evaluateMimicBinding, presentedMimicItem } from "../src/bin/server/mimic/presentation.js";
+import { createMimicReadback } from "../src/bin/server/mimic/readings.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
@@ -37,6 +39,124 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+test("Mimic uses typed interval rules and distinguishes gaps from unconfirmed input", () => {
+  const source = { kind: "output", path: ["Test / μ"], port: "state[2]", lane: 1 };
+  const color = { property: "color", mode: "ranges", default: "#903030", source,
+    bands: [{ to: "-1.0", value: "#cc0055" }, { from: "0", to: "0.5", value: "#cc8700" },
+      { from: "0.5", value: "#008855" }] };
+  const saved = validateMimicBinding(color, "valve");
+  assert.deepEqual(saved, color);
+  for (const [value, expected] of [[-2, "#cc0055"], [-1, "#903030"], [-0, "#cc8700"], [0.5, "#008855"]]) {
+    assert.deepEqual(evaluateMimicBinding(saved, { status: "current", value }), { value: expected, status: "current" });
+  }
+  assert.deepEqual(evaluateMimicBinding(saved, { status: "stale", value: 1 }), { value: "#903030", status: "stale" });
+  for (const bad of [{ default: "var(--paint)" }, { default: "url(https://example.com)" },
+    { bands: [{ to: "5e-324", value: "#cc0055" }, { from: "4.9e-324", to: "1", value: "#008855" },
+      { from: "0.9", value: "#cc0055" }] },
+    { bands: [{ from: "0", to: "-0.0", value: "#cc0055" }] },
+    { bands: [{ value: "#cc0055" }] }]) {
+    assert.throws(() => validateMimicBinding({ ...color, ...bad }, "valve"));
+  }
+  assert.throws(() => validateMimicBinding({ property: "text", mode: "number", default: "—", precision: 0 }, "separator"));
+  assert.throws(() => validateMimicBinding({ property: "visible", mode: "ranges", default: 0,
+    bands: [{ from: "0", value: true }] }, "pipe"));
+});
+
+test("Mimic formats literal readings and clamps reverse motion on the artboard", () => {
+  const literal = "<img src=x> · Δ💧";
+  const number = validateMimicBinding({ property: "text", mode: "number", default: literal, precision: 3, unit: "m³/s" }, "label");
+  assert.equal(evaluateMimicBinding(number, null).value, literal);
+  assert.equal(evaluateMimicBinding(number, { status: "current", value: -0 }).value, "-0.000 m³/s");
+  assert.equal(evaluateMimicBinding(number, { status: "current", value: 5.25e200 }).value, "5.250e+200 m³/s");
+  assert.equal(evaluateMimicBinding(number, { status: "current", value: -1.25 }).value, "-1.250 m³/s");
+  const x = validateMimicBinding({ property: "offset_x", mode: "linear", minimum: "-1e308",
+    maximum: "1e308", start: 4096, end: -4096, default: 100 }, "pipe");
+  assert.equal(evaluateMimicBinding(x, { status: "current", value: 0 }).value, 0);
+  const item = { kind: "pipe", x: 200, y: 20, width: 100, height: 100, bindings: [x] };
+  const artboard = { width: 320, height: 240 };
+  assert.equal(presentedMimicItem(item, artboard, () => ({ status: "current", value: -1e308 })).x, 220);
+  assert.equal(presentedMimicItem(item, artboard, () => ({ status: "current", value: 1e308 })).x, 0);
+  assert.equal(presentedMimicItem(item, artboard, () => ({ status: "loading" })).x, 220);
+  assert.equal(item.x, 200);
+});
+
+test("Mimic pipe phase follows route length, reverses and withholds stationary or missing flow", () => {
+  const route = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+  assert.deepEqual(flowPulse(route, 1, 0.25), { x: 50, y: 0 });
+  assert.deepEqual(flowPulse(route, 1, 401.75), { x: 100, y: 50 });
+  assert.deepEqual(flowPulse(route, -3, 0.25), { x: 100, y: 50 });
+  assert.deepEqual(flowPulse(route, -3, 0.75), { x: 50, y: 0 });
+  assert.deepEqual(flowPulse(route, 2, 1), { x: 0, y: 0 });
+  assert.deepEqual(flowPulse(route, -2, 1), { x: 100, y: 100 });
+  assert.equal(flowPulse(route, -0, 0.25), null);
+  assert.equal(flowPulse(route, null, 0.25), null);
+  assert.equal(flowPulse(route, 1, null), null);
+});
+
+test("grouping and deleting a property source preserves its evaluator and never revives it", () => {
+  const document = emptyDocument();
+  document.definitions.source = starters.constant;
+  document.root.instances.Source = instance("source");
+  const source = { kind: "output", path: ["Source"], port: "y" };
+  const binding = { property: "text", mode: "ranges", default: "Unavailable",
+    source, bands: [{ from: "1", value: "Warning" }] };
+  document.mimic = { version: 1, artboard: { width: 320, height: 240, background: "#ffffff" },
+    items: [{ id: "banner", name: "Banner", kind: "label", x: 0, y: 0, width: 40, height: 30,
+      text: "Default", color: "#123456", font_size: 12, alignment: "left", weight: "semibold", bindings: [binding] }] };
+  const selected = new Set(["Source"]);
+  assert.throws(() => groupedMimic(document, document.root, selected, "x".repeat(262144)), /Banner/);
+  const rewritten = groupedMimic(document, document.root, selected, "Bay");
+  assert.deepEqual(rewritten.items[0].bindings[0].source.path, ["Bay", "Source"]);
+  assert.deepEqual(document.mimic.items[0].bindings[0], binding);
+  delete document.root.instances.Source;
+  pruneMimicSources(document);
+  document.root.instances.Source = instance("source");
+  const { source: unused, ...detached } = binding;
+  assert.deepEqual(document.mimic.items[0].bindings[0], detached);
+});
+
+test("Mimic publishes one exact projection for shared readings and fences delayed frame replies", async () => {
+  const document = emptyDocument();
+  document.definitions.source = starters.constant;
+  document.root.instances["Feed / μ"] = instance("source");
+  const source = { kind: "output", path: ["Feed / μ"], port: "y" };
+  const rule = { property: "text", mode: "number", default: "Waiting", precision: 1, source };
+  const scene = { items: [
+    { id: "pipe", source, bindings: [rule] },
+    { id: "banner", bindings: [rule] },
+  ] };
+  const session = {};
+  const frame = { generation: 0, index: 1, time: 0.25 };
+  const selector = { instance: source.path, member: source.port };
+  const snapshot = { time: 0.25, state: [], signals: [{ ...selector, value: 7 }], disabled_paths: [] };
+  let released;
+  let result;
+  const requests = [];
+  const client = createMimicReadback({
+    read: (_, request, signal) => {
+      requests.push({ request, signal });
+      return new Promise(resolve => { released = resolve; });
+    },
+    publish: (values, basis, rules, time) => { result = { values, basis, rules, time }; },
+  });
+  const context = { document, scene, session, snapshot, visible: true };
+  client.update({ ...context, view: { session, mode: "playback", frame } });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].request, { generation: 0, index: 1, signals: [selector], states: [] });
+  assert.equal(result.rules.get("banner").get("text").status, "loading");
+  client.update({ ...context, view: { session, mode: "live" } });
+  assert(requests[0].signal.aborted);
+  assert.deepEqual(result.values.get("pipe"), { status: "current", value: 7 });
+  assert.deepEqual(result.rules.get("banner").get("text"), { status: "current", value: 7 });
+  released({ ...frame, signals: [{ ...selector, value: 3 }], states: [] });
+  await new Promise(setImmediate);
+  assert.equal(result.rules.get("banner").get("text").value, 7);
+  assert.equal(result.time, 0.25);
+  client.update({ ...context, visible: false, view: { session, mode: "playback", frame } });
+  assert.equal(requests.length, 1);
+  assert.equal(result.rules.size, 0);
+});
 
 test("Mimic process schema preserves decimal spelling and exact source and waypoint identities", () => {
   const item = { id: "tank", name: "Tank", kind: "tank", x: 10, y: 10, width: 160, height: 170,

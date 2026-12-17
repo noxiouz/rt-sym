@@ -2289,6 +2289,43 @@ class TestRecordedFrames(unittest.TestCase):
 
 
 class TestMimic(unittest.TestCase):
+    def test_presentation_rules_keep_typed_defaults_literal_text_and_exact_source(self):
+        diagram = Diagram()
+        diagram.add_starter("source", "constant")
+        diagram.root.add_instance("Plant / μ", "source")
+        source = {"kind": "output", "path": ["Plant / μ"], "port": "y"}
+        text = {"property": "text", "mode": "number", "default": "<img src=x> · Δ💧",
+                "precision": 9, "unit": "m³/s", "source": source}
+        color = {"property": "color", "mode": "ranges", "default": "#A0043B", "source": source,
+                 "bands": [{"to": "0.0", "value": "#001122"}, {"from": "-0", "value": "#009961"}]}
+        motion = {"property": "offset_y", "mode": "linear", "default": -16, "minimum": "-1e308",
+                  "maximum": "1e308", "start": 4096, "end": -4096}
+        visibility = {"property": "visible", "mode": "ranges", "default": False, "source": source,
+                      "bands": [{"from": "5e-324", "value": True}]}
+        item = {"id": "notice", "name": "Fault notice", "kind": "label",
+                "x": 85, "y": 30, "width": 210, "height": 40, "text": "Plant status", "color": "#335566",
+                "alignment": "left", "weight": "semibold", "font_size": 16,
+                "bindings": [text, color, motion, visibility]}
+        scene = {"version": 1, "artboard": {"width": 320, "height": 240, "background": "#ffffff"},
+                 "items": [item]}
+        diagram.set_mimic(scene)
+        for bindings in ([color, color], [{**text, "precision": 10}], [{**text, "default": "\ud800"}],
+                         [{**visibility, "default": 0}], [{**motion, "start": 4097}],
+                         [{**color, "default": "url(https://example.invalid/)"}],
+                         [{**color, "bands": [{"to": "5e-324", "value": "#123456"},
+                                              {"from": "4.9e-324", "value": "#654321"},
+                                              {"from": "0.3", "value": "#332211"}]}],
+                         [{**color, "bands": [{"from": "-0", "to": "0.0", "value": "#123456"}]}]):
+            with self.subTest(bindings=bindings), self.assertRaises(ValueError):
+                diagram.set_mimic({**scene, "items": [{**item, "bindings": bindings}]})
+        self.assertEqual(diagram.mimic, scene)
+        with TemporaryDirectory() as temporary:
+            file = Path(temporary) / "fault.json"
+            diagram.save(file)
+            self.assertEqual(Diagram.load(file).mimic, scene)
+        diagram.set_mimic({**scene, "items": [{**item, "bindings": []}]})
+        self.assertNotIn("bindings", diagram.mimic["items"][0])
+
     def test_process_metadata_preserves_decimal_spelling_and_qualified_bindings(self):
         diagram = Diagram()
         state = {"kind": "state", "path": ["Reservoir / A.μ", "Tank"], "member": "level"}
