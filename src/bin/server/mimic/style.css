@@ -72,6 +72,54 @@
   outline: calc(2 * var(--mimic-unit-pixel)) solid #a34d13;
   outline-offset: calc(-3 * var(--mimic-unit-pixel));
 }
+.mimic-artboard .mimic-item:is([data-kind=button], [data-kind=switch]) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 7px 9px;
+  color: #16343f;
+  border: 1px solid #8caeaa;
+  border-top: 3px solid #376f65;
+  border-radius: 7px;
+  background: #f7fcfb;
+  font: 500 13px / 1.15 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.mimic-control-name { font-size: 14px; font-weight: 750; }
+.mimic-control-buttons { display: flex; gap: 5px; }
+.mimic-control-buttons > button { flex: 1 1 0; }
+.mimic-control-buttons .mimic-command, .mimic-item .mimic-control-retry {
+  border: 1px solid #397068;
+  border-radius: 5px;
+  box-shadow: none;
+  min-width: 0;
+  min-height: 35px;
+  padding: 3px 5px;
+  color: #183c35;
+  background: #e6f1ee;
+  font: 700 13px / 1.1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+}
+.mimic-control-buttons .mimic-command[aria-pressed=true] { background: #256858; color: #fff; }
+.mimic-control-buttons .mimic-command[aria-disabled=true] { cursor: default; opacity: .78; }
+.mimic-control-buttons .mimic-command:focus-visible, .mimic-item .mimic-control-retry:focus-visible {
+  outline: 2px solid #995315;
+  outline-offset: 1px;
+}
+.mimic-item .mimic-control-retry { justify-self: start; min-height: 25px; }
+.mimic-item :is(.mimic-control-owner, .mimic-control-setting, .mimic-control-status) {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+}
+.mimic-item .mimic-control-owner { color: #45616a; }
+.mimic-item .mimic-control-setting { font-weight: 750; }
+.mimic-item .mimic-control-status[data-error] { color: #963919; }
+#mimic-control-nav:not([hidden]) { display: flex; align-items: center; gap: 5px; max-width: 100%; }
+#mimic-control-focus { width: clamp(7rem, 19vw, 13rem); min-width: 0; text-overflow: ellipsis; }
+#mimic-control-assignment { margin: 0; }
 .mimic-selection {
   position: absolute;
   pointer-events: none;

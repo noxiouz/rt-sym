@@ -1,6 +1,6 @@
 import { portShapes } from "../editor/model.js";
 import { findOutputs, findParameterOwners, resolveTarget } from "../editor/navigation.js";
-import { controlLabel, controlTarget, instrumentKinds, isControl, knobGrid, outputSource, sourceLabel, validSwitch } from "./model.js";
+import { controlLabel, controlTarget, instrumentKinds, isControl, knobGrid, outputSource, sourceLabel, trimPanelLabel, validSwitch } from "./model.js";
 
 export function createInstrumentEditor({ dialog, context, commit, protectKeys }) {
   const lookup = id => dialog.querySelector("#instrument-" + id);
@@ -66,12 +66,25 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
     status.scrollIntoView({ block: "nearest" });
   }
 
+  function rejectDraftChange() {
+    if (active) active.draftConflict = true;
+    reject("The draft changed. Close this editor and try again.");
+  }
+
+  function clearSwitchValidation() {
+    if (active?.mimicItemId && !active.draftConflict) status.textContent = "";
+  }
+
+  form.addEventListener("input", event => {
+    if (event.target.matches("input:not(#instrument-query)")) clearSwitchValidation();
+  });
   query.addEventListener("input", search);
   output.addEventListener("change", () => {
     if (output.value === "") return;
     const option = candidates[Number(output.value)];
     if (!option) return;
     picked = { ...option.source };
+    clearSwitchValidation();
     updateSource();
     if (width !== undefined) {
       picked.lane = 1;
@@ -96,13 +109,14 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
   lookup("clear-source").addEventListener("click", () => {
     picked = null;
     output.value = "";
+    clearSwitchValidation();
     updateSource();
     query.focus();
   });
   lookup("cancel").addEventListener("click", () => dialog.close());
   lookup("remove").addEventListener("click", () => {
     if (active && commit(active, null)) dialog.close();
-    else reject("The draft changed. Close this editor and try again.");
+    else rejectDraftChange();
   });
 
   dialog.addEventListener("keydown", (event) => {
@@ -116,8 +130,8 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!active) return;
-    const label = lookup("label").value.trim();
+    if (!active || (active.mimicItemId && active.draftConflict)) return;
+    const label = trimPanelLabel(lookup("label").value);
     const units = lookup("units").value.trim();
     if (!label) return reject("Enter an instrument label.");
     if (picked && controls && !controlTarget(active.document, picked)) return reject("Choose a parameter owner that still exists.");
@@ -148,28 +162,34 @@ export function createInstrumentEditor({ dialog, context, commit, protectKeys })
     }
     if (value.kind === "switch") {
       for (const position of ["off", "on"]) {
-        value[position] = { label: lookup(`${position}-label`).value.trim(), value: lookup(`${position}-value`).valueAsNumber };
+        value[position] = { label: lookup(`${position}-label`).value, value: lookup(`${position}-value`).valueAsNumber };
       }
       if (!validSwitch(value)) return reject("Enter different position labels and distinct finite values.");
     }
-    if (commit(active, value)) dialog.close();
-    else reject("The draft changed. Close this editor and try again.");
+    try {
+      if (commit(active, value)) dialog.close();
+      else rejectDraftChange();
+    } catch (error) {
+      reject(error.message);
+    }
   });
 
   return {
-    open(index, origin) {
+    open(index, origin, options = {}) {
       if (dialog.open) return;
       const { document, revision, cards } = context();
       const card = cards[index];
-      active = { document, revision, card, index, origin, shapes: portShapes(document.definitions) };
+      active = { document, revision, card, index, origin, mimicItemId: options.mimicItemId,
+        shapes: portShapes(document.definitions) };
       const binding = isControl(card) ? card.target : card?.source;
       picked = binding ? structuredClone(binding) : null;
       form.reset();
-      lookup("title").textContent = card ? "Edit instrument" : "Add instrument";
+      lookup("title").textContent = options.mimicItemId ? "Create saved switch" : card ? "Edit instrument" : "Add instrument";
       lookup("remove").hidden = !card;
-      lookup("label").value = card?.label ?? "";
+      lookup("label").value = card?.label ?? options.label ?? "";
       lookup("units").value = card?.units ?? "";
-      kind.value = card?.kind ?? "numeric";
+      kind.value = options.mimicItemId ? "switch" : card?.kind ?? "numeric";
+      kind.disabled = Boolean(options.mimicItemId);
       lookup("minimum").value = card?.minimum ?? 0;
       lookup("maximum").value = card?.maximum ?? 1;
       lookup("threshold").value = card?.threshold ?? 0;

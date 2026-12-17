@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
+from .subsystem_parameters import incoming_parameter
 
 _GEOMETRY = ("id", "name", "kind", "x", "y", "width", "height")
 _LABEL = ("text", "color", "font_size", "alignment", "weight")
@@ -16,6 +17,7 @@ _SHAPES = {
     "tank": ("minimum", "maximum"), "pump": ("threshold",), "valve": ("minimum", "maximum"),
     "pipe": ("points",), "reading": (), "gauge": ("minimum", "maximum"), "lamp": ("mode",),
 }
+_COMMANDS = ("button", "switch")
 # Unicode White_Space, matching the browser's property escape.
 _WHITESPACE = frozenset(
     "\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680\u2000\u2001\u2002\u2003"
@@ -86,6 +88,165 @@ def _source(value: object, name: str) -> dict:
     if "lane" in value:
         normalized["lane"] = _whole(value["lane"], 1, 2 ** 53 - 1, f"{name} lane")
     return normalized
+
+
+def _target(value: object, name: str) -> dict:
+    kind = _choice(value.get("kind") if isinstance(value, Mapping) else None,
+                   ("project_variable", "parameter"), f"{name} kind")
+    if kind == "project_variable":
+        _record(value, ("kind", "name"), name)
+        return {"kind": kind, "name": _text(value["name"], _LIMIT, name, nonblank=False)}
+    _record(value, ("kind", "path", "member"), name)
+    if not isinstance(value["path"], list) or not value["path"]:
+        raise ValueError(f"{name} needs an instance path.")
+    return {"kind": kind, "path": [_text(part, _LIMIT, name, nonblank=False) for part in value["path"]],
+            "member": _text(value["member"], _LIMIT, name, nonblank=False)}
+
+
+def _switch_label(value: str) -> str:
+    start, end = 0, len(value)
+    while start < end and value[start] in _WHITESPACE:
+        start += 1
+    while end > start and value[end - 1] in _WHITESPACE:
+        end -= 1
+    return value[start:end]
+
+
+def _control(raw: object, name: str) -> dict:
+    _record(raw, ("card_id", "target", "off", "on"), name)
+    control = {"card_id": _text(raw["card_id"], _LIMIT, f"{name} card ID"),
+               "target": _target(raw["target"], f"{name} target")}
+    for key in ("off", "on"):
+        entry = raw[key]
+        _record(entry, ("label", "value"), f"{name} {key} position")
+        _decimal(entry["value"], f"{name} {key} value")
+        control[key] = {"label": _text(entry["label"], _LIMIT, f"{name} {key} label"), "value": entry["value"]}
+    off, on = control["off"], control["on"]
+    if _switch_label(off["label"]) == _switch_label(on["label"]) or float(off["value"]) == float(on["value"]):
+        raise ValueError(f"{name} needs different position labels and values.")
+    return control
+
+
+def _owns_control_target(document: Mapping, target: dict) -> bool:
+    if target["kind"] == "project_variable":
+        variables = document.get("project_variables", {})
+        return isinstance(variables, Mapping) and target["name"] in variables
+    graph = document["root"]
+    bindings = {}
+    for index, name in enumerate(target["path"]):
+        placement = graph["instances"].get(name)
+        identifier = placement.get("definition") if isinstance(placement, Mapping) else None
+        definition = document["definitions"].get(identifier) if isinstance(identifier, str) else None
+        if not isinstance(definition, Mapping):
+            return False
+        if index == len(target["path"]) - 1:
+            member = target["member"]
+            return (member in definition.get("parameters", {}) and member not in placement.get("parameter_refs", {})
+                    and incoming_parameter(bindings, name, member) is None)
+        if definition.get("kind") != "subsystem":
+            return False
+        graph, bindings = definition["graph"], definition["bindings"]
+    return False
+
+
+def _finite_switch_value(value: object) -> float:
+    if type(value) not in (int, float):
+        raise ValueError("Switch positions need finite numeric values.")
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise ValueError("Switch positions need finite numeric values.") from error
+    if not math.isfinite(number):
+        raise ValueError("Switch positions need finite numeric values.")
+    return number
+
+
+def _switch_matches(card: Mapping, mirror: Mapping) -> bool:
+    if card.get("kind") != "switch" or card.get("target") != mirror["target"]:
+        return False
+    try:
+        _text(card.get("label"), _LIMIT, "Switch label")
+        if "units" in card:
+            _text(card["units"], _LIMIT, "Switch units", nonblank=False)
+        for key in ("off", "on"):
+            position = card.get(key)
+            if not isinstance(position, Mapping) or position.get("label") != mirror[key]["label"]:
+                return False
+            value = _finite_switch_value(position.get("value"))
+            if value != float(mirror[key]["value"]) or (value == 0 and (
+                    math.copysign(1, value) < 0 or mirror[key]["value"].startswith("-"))):
+                return False
+    except ValueError:
+        return False
+    return True
+
+
+def detached_mimic_controls(document: Mapping) -> dict | None:
+    """Drop unavailable assignments so reusing an owner or card ID cannot attach them."""
+    scene = document.get("mimic")
+    if scene is None or not any("control" in item for item in scene["items"]):
+        return scene
+    panel = document.get("operator_panel")
+    raw_cards = panel.get("cards") if isinstance(panel, Mapping) else None
+    cards: dict[str, Mapping | None] = {}
+    for card in raw_cards if isinstance(raw_cards, list) else ():
+        identifier = card.get("id") if isinstance(card, Mapping) else None
+        if isinstance(identifier, str):
+            cards[identifier] = None if identifier in cards else card
+    items = []
+    for item in scene["items"]:
+        proof = item.get("control")
+        if proof is not None:
+            card = cards.get(proof["card_id"])
+            if card is None or not _switch_matches(card, proof) or not _owns_control_target(document, proof["target"]):
+                item = {name: value for name, value in item.items() if name != "control"}
+        items.append(item)
+    return {**scene, "items": items}
+
+
+def prepare_mimic_control(document: Mapping, item: Mapping, switch: Mapping) -> tuple[dict, dict]:
+    """Prepare both pieces of a saved command without changing the model."""
+    scene = detached_mimic_controls(document)
+    if scene is None:
+        raise ValueError("Create a Mimic artboard before assigning a control.")
+    if not isinstance(item, Mapping) or item.get("kind") not in _COMMANDS:
+        raise ValueError("Use a Mimic button or switch item.")
+    _record(switch, ("id", "kind", "label", "target", "off", "on"), "saved switch", ("units",))
+    _choice(switch["kind"], ("switch",), "Saved control kind")
+    target = _target(switch["target"], "Switch target")
+    if not _owns_control_target(document, target):
+        raise ValueError("Choose an existing parameter owner for the saved switch.")
+    card = {"id": _text(switch["id"], _LIMIT, "Switch card ID"), "kind": "switch",
+            "label": _text(switch["label"], _LIMIT, "Switch label"), "target": target}
+    if "units" in switch:
+        card["units"] = _text(switch["units"], _LIMIT, "Switch units", nonblank=False)
+    mirror = {"card_id": card["id"], "target": target}
+    for key in ("off", "on"):
+        position = switch[key]
+        _record(position, ("label", "value"), f"switch {key} position")
+        number = _finite_switch_value(position["value"])
+        number = 0.0 if number == 0 else number
+        label = _text(position["label"], _LIMIT, f"Switch {key} label")
+        card[key] = {"label": label, "value": number}
+        mirror[key] = {"label": label, "value": "0" if number == 0 else repr(number)}
+
+    panel = document.get("operator_panel", {"cards": []})
+    if not isinstance(panel, Mapping) or not isinstance(panel.get("cards"), list):
+        raise ValueError("The saved Operator panel needs a cards array.")
+    cards = panel["cards"]
+    matches = [saved for saved in cards if isinstance(saved, Mapping) and saved.get("id") == card["id"]]
+    if matches:
+        if (len(matches) != 1 or not _switch_matches(matches[0], mirror)
+                or matches[0].get("label") != card["label"]
+                or matches[0].get("units", "") != card.get("units", "")):
+            raise ValueError("That panel card ID belongs to a different or duplicate capability.")
+    else:
+        cards = [*cards, card]
+    placement = {**item, "control": mirror}
+    items = [old if old["id"] != item.get("id") else placement for old in scene["items"]]
+    if not any(old is placement for old in items):
+        items.append(placement)
+    return normalize_mimic({**scene, "items": items}), {**panel, "cards": cards}
 
 
 def _bound_value(property_name: str, value: object, name: str):
@@ -220,8 +381,10 @@ def normalize_mimic(scene: Mapping) -> dict:
     for index, item in enumerate(scene["items"], 1):
         where = f"Item {index}"
         kind = _choice(item.get("kind") if isinstance(item, Mapping) else None,
-                       ("label", "rectangle", "separator", *_SHAPES), f"{where} kind")
-        if kind not in _SHAPES:
+                       ("label", "rectangle", "separator", *_COMMANDS, *_SHAPES), f"{where} kind")
+        if kind in _COMMANDS:
+            _record(item, _GEOMETRY + (("position",) if kind == "button" else ()), where, ("control",))
+        elif kind not in _SHAPES:
             _record(item, _GEOMETRY + (_LABEL if kind == "label" else ("fill",)), where, ("bindings",))
         elif not set(_GEOMETRY) <= set(item):
             raise ValueError(f"Invalid {where} fields.")
@@ -236,7 +399,12 @@ def normalize_mimic(scene: Mapping) -> dict:
             "width": _whole(item["width"], 1, artboard["width"] - x, f"{where} width"),
             "height": _whole(item["height"], 1, artboard["height"] - y, f"{where} height"),
         }
-        if kind in _SHAPES:
+        if kind in _COMMANDS:
+            if kind == "button":
+                shape["position"] = _choice(item["position"], ("off", "on"), f"{where} position")
+            if "control" in item:
+                shape["control"] = _control(item["control"], f"{where} control")
+        elif kind in _SHAPES:
             _process_item(item, shape, where)
         elif kind == "label":
             shape.update(

@@ -2,6 +2,7 @@ import { identifierLabel, portShapes } from "../editor/model.js";
 import { findOutputs, findStates, occurrenceLabel, resolveTarget } from "../editor/navigation.js";
 import { groupedSourcePath, outputSource, sourceLabel } from "../panel/model.js";
 import { validateMimic } from "./model.js";
+import { mimicCapabilities, resolveMimicControl } from "./controls.js";
 
 export function mimicSourceLabel(source) {
   return source.kind === "state"
@@ -46,7 +47,7 @@ export function findMimicSources(document, query, namespace) {
   return found;
 }
 
-function rewrite(scene, transform) {
+function rewrite(scene, transform, transformControl = item => item.control) {
   if (!scene) return scene;
   const changed = [];
   const items = scene.items.map(item => {
@@ -61,7 +62,11 @@ function rewrite(scene, transform) {
     const equipment = rewriteSource(item);
     const bindings = item.bindings?.map(rewriteSource);
     const edited = bindings?.some((binding, index) => binding !== item.bindings[index]);
-    const next = edited ? { ...equipment, bindings } : equipment;
+    let next = edited ? { ...equipment, bindings } : equipment;
+    if (item.control) {
+      const control = transformControl(item);
+      if (control !== item.control) next = { ...next, control };
+    }
     if (next !== item) changed.push(item.name);
     return next;
   });
@@ -75,9 +80,15 @@ function rewrite(scene, transform) {
 }
 
 export function groupedMimic(document, graph, selection, wrapper) {
+  const capabilities = document.mimic?.items.some(item => item.control) ? mimicCapabilities(document) : null;
   return rewrite(document.mimic, source => {
     const path = groupedSourcePath(document, graph, selection, wrapper, source.path);
     return path === source.path ? source : { ...source, path };
+  }, item => {
+    const control = item.control;
+    if (control.target.kind !== "parameter" || !resolveMimicControl(item, capabilities)) return control;
+    const path = groupedSourcePath(document, graph, selection, wrapper, control.target.path);
+    return path === control.target.path ? control : { ...control, target: { ...control.target, path } };
   });
 }
 

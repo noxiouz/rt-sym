@@ -1,4 +1,4 @@
-import { gaugeFraction, knobGrid } from "./model.js";
+import { controlNotice, exactControlNumber, gaugeFraction, knobGrid, switchPositions } from "./model.js";
 
 function node(tag, attrs, text) {
   const result = document.createElement(tag);
@@ -59,10 +59,10 @@ export function controlWidget(article, card, { target, duplicate, apply, retry }
       article.append(help);
     }
   } else {
-    for (const position of ["off", "on"]) {
+    for (const position of switchPositions) {
       const { label, value } = card[position];
       const control = node("button", { type: "button", "data-position": position, tabindex: apply ? "0" : "-1" });
-      control.append(node("strong", {}, label), node("span", {}, numeric(value)));
+      control.append(node("strong", {}, label), node("span", {}, exactControlNumber(value)));
       control.addEventListener("click", () => commit({ position }));
       control.addEventListener("keydown", event => {
         if (event.repeat && ["Enter", " "].includes(event.key)) event.preventDefault();
@@ -95,7 +95,7 @@ export function controlWidget(article, card, { target, duplicate, apply, retry }
         : Number.isFinite(confirmed) ? `Confirmed ${confirmed}` : "No setting");
     } else {
       for (const [position, control] of positionButtons) {
-        control.setAttribute("aria-pressed", String(confirmed === card[position].value));
+        control.setAttribute("aria-pressed", String(Object.is(confirmed, card[position].value)));
         control.setAttribute("aria-disabled", String(!writable));
       }
     }
@@ -192,23 +192,29 @@ export function controlWidget(article, card, { target, duplicate, apply, retry }
     if (authorityChanged) cancelPreview();
     confirmed = next;
     revision = current?.revision;
-    const usesGrid = Number.isFinite(next) && (grid ? grid.includes(next) : [...positionButtons.keys()].some(id => card[id].value === next));
+    const selected = !grid && Number.isFinite(next) ? switchPositions.find(id => Object.is(card[id].value, next)) : null;
+    const usesGrid = Number.isFinite(next) && (grid ? grid.includes(next) : Boolean(selected));
     const samePending = pending?.body.card_id === card.id;
     const sameNotice = notice?.card === card.id;
+    const position = samePending && pending.body.setting.position;
+    const action = switchPositions.includes(position) ? card[position] : null;
+    const applying = pending?.phase === "uncertain" ? "Outcome unconfirmed" : "Applying…";
     const description = duplicate ? "Duplicate card ID" : !target ? "Unbound"
-      : samePending ? (pending.phase === "uncertain" ? "Outcome unconfirmed. Readback will check the receipt." : "Applying setting…")
+      : samePending ? action ? `${action.label} · ${exactControlNumber(action.value)} · ${applying}` : applying
       : row?.blocker || (unavailable ? "Setting readback unavailable."
         : state.refreshing ? "Refreshing confirmed settings…"
-        : sameNotice ? notice.text : !session ? "Saved setting · Create run to adjust"
+        : sameNotice ? controlNotice(card, notice) : !session ? "Saved setting · Create run to adjust"
         : !current ? "Waiting for confirmed setting…" : !row ? "Saved control unavailable"
         : usesGrid ? "Confirmed setting" : "Confirmed custom setting");
     const prefix = Number.isFinite(next) && session && (sameNotice || samePending || row?.blocker || unavailable || state.refreshing)
       ? state.refreshing ? "Last confirmed · " : usesGrid ? "Confirmed · " : "Confirmed custom · " : "";
-    setText(value, Number.isFinite(next) ? numeric(next) : "—");
-    value.title = Number.isFinite(next) ? String(next) : "";
+    const exact = Number.isFinite(next) ? exactControlNumber(next) : "";
+    setText(value, selected ? `${card[selected].label} · ${exact}` : exact ? grid ? numeric(next) : exact : "—");
+    value.title = exact;
     setText(status, (!apply && session ? "Read-only · " : "") + prefix + description);
     status.toggleAttribute("data-error", Boolean(row?.blocker || sameNotice && notice.error));
-    retryButton.hidden = !(samePending && pending.phase === "uncertain" && state.canRetry);
+    retryButton.hidden = !(samePending && pending.phase === "uncertain" && state.canRetry && row && !row.blocker && Number.isFinite(next));
+    if (!retryButton.hidden) setText(retryButton, action ? `Retry ${action.label}` : "Retry setting");
     paint();
   };
 }

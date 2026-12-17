@@ -1,7 +1,9 @@
-import { validateMimic } from "./model.js";
+import { isMimicControl, validateMimic } from "./model.js";
 import { createMimicView } from "./view.js";
 import { findMimicSources, mimicSource, mimicSourceLabel } from "./bindings.js";
 import { createRuleEditor } from "./rule-editor.js";
+import { mimicCapabilities, resolveMimicControl } from "./controls.js";
+import { controlLabel } from "../panel/model.js";
 
 const defaultBoard = { width: 1200, height: 720, background: "#f4f7fa" };
 const shapes = {
@@ -13,7 +15,7 @@ const shapes = {
   gauge: ["Gauge", 146, 132, { minimum: "0", maximum: "1" }],
   lamp: ["Lamp", 115, 110, { mode: "boolean" }],
 };
-const kinds = { label: "Label", rectangle: "Rectangle", separator: "Separator",
+const kinds = { label: "Label", rectangle: "Rectangle", separator: "Separator", button: "Button", switch: "Switch",
   ...Object.fromEntries(Object.entries(shapes).map(([kind, [label]]) => [kind, label])) };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -43,7 +45,7 @@ export function mimicItemGeometry(item, artboard, dx, dy, { snap, resize, point 
   };
 }
 
-export function createMimicEditor(root, context, commit) {
+export function createMimicEditor(root, context, commit, commands = {}) {
   root.innerHTML = `
     <div class="mimic-empty" id="mimic-empty">
       <h2>Mimic</h2>
@@ -73,6 +75,21 @@ export function createMimicEditor(root, context, commit) {
             <input id="mimic-item-${field}" type="number" min="${field.length === 1 ? 0 : 1}" max="4096" step="1" data-item-field="${field}">
           </label>`).join("")}</div>
           <details id="mimic-presentation"></details>
+          <section id="mimic-control" aria-label="Control assignment" hidden>
+            <h2>Control assignment</h2>
+            <p id="mimic-control-assignment">Unbound</p>
+            <label id="mimic-position-field" class="mimic-field" hidden>
+              Button position <select id="mimic-item-position" data-item-field="position">
+                <option value="off">Off position</option><option value="on">On position</option>
+              </select>
+            </label>
+            <label class="mimic-field">Saved switch <select id="mimic-control-card"></select></label>
+            <div class="actions">
+              <button id="mimic-attach-control" type="button">Attach switch</button>
+              <button id="mimic-new-control" type="button" aria-haspopup="dialog">Create switch</button>
+              <button id="mimic-clear-control" type="button">Clear assignment</button>
+            </div>
+          </section>
           <div id="mimic-label-fields" hidden>
             <label class="mimic-field">Text <textarea id="mimic-item-text" rows="3" data-item-field="text"></textarea></label>
             <div class="mimic-fields">
@@ -142,7 +159,8 @@ export function createMimicEditor(root, context, commit) {
   const itemFields = [...root.querySelectorAll("[data-item-field]")];
   const boardFields = [...root.querySelectorAll("[data-board-field]")];
   const listNodes = new Map();
-  const art = createMimicView(get("preview"), { interactive: true, select, start });
+  const art = createMimicView(get("preview"), { interactive: true, select, start,
+    applyControl: commands.apply, retryControl: commands.retry });
   const ruleEditor = createRuleEditor(get("presentation"), {
     documentNow: () => context().document,
     commit(bindings, label) {
@@ -163,6 +181,8 @@ export function createMimicEditor(root, context, commit) {
   let invalidField;
   let sourceChoices = [];
   let sourceRevision;
+  let controlRevision;
+  let capabilities = new Map();
 
   function status(text = "", field) {
     const note = get("status");
@@ -244,10 +264,32 @@ export function createMimicEditor(root, context, commit) {
     return scene?.items.find(item => item.id === selected);
   }
 
+  function syncControl(item) {
+    const command = editable && isMimicControl(item);
+    get("control").hidden = !command;
+    if (!command) return;
+    const { document, revision } = context();
+    if (revision !== controlRevision) {
+      capabilities = mimicCapabilities(document);
+      controlRevision = revision;
+    }
+    const match = resolveMimicControl(item, capabilities);
+    get("control-assignment").textContent = match
+      ? `${match.card.label} · ${controlLabel(match.card.target)}`
+      : item.control ? "Saved assignment unavailable" : "Unbound";
+    get("position-field").hidden = item.kind !== "button";
+    const select = get("control-card");
+    select.replaceChildren(new Option("Choose a saved switch", ""),
+      ...Array.from(capabilities.values(), ({ card }) => new Option(`${card.label} · ${controlLabel(card.target)}`, card.id)));
+    select.value = match?.card.id ?? "";
+    get("attach-control").disabled = !select.value;
+    get("clear-control").disabled = !item.control;
+  }
+
   function syncSelection() {
     const item = find();
     art.select(selected);
-    ruleEditor.sync(item, editable);
+    ruleEditor.sync(isMimicControl(item) ? null : item, editable);
     const first = [...layerList.children].find(row => !row.hidden)?.firstElementChild;
     const active = listNodes.get(selected);
     const tabStop = active && !active.hidden ? active.firstElementChild : first;
@@ -260,6 +302,7 @@ export function createMimicEditor(root, context, commit) {
     if (item !== shownItem) {
       const switched = shownItem?.id !== item?.id;
       shownItem = item;
+      syncControl(item);
       if (item) {
         for (const field of itemFields) field.value = item[field.dataset.itemField] ?? "";
         get("label-fields").hidden = item.kind !== "label";
@@ -364,6 +407,7 @@ export function createMimicEditor(root, context, commit) {
       if (shownBoard) for (const field of boardFields) field.value = shownBoard[field.dataset.boardField];
     }
     syncSelection();
+    if (editable && latest.revision !== controlRevision && isMimicControl(shownItem)) syncControl(shownItem);
     if (editable && latest.revision !== sourceRevision && get("source-editor").open
         && Object.hasOwn(shapes, shownItem?.kind)) refreshSources();
     for (const kind in kinds) get(`add-${kind}`).disabled = scene?.items.length >= 256;
@@ -459,15 +503,16 @@ export function createMimicEditor(root, context, commit) {
     const id = newId();
     const { width: boardWidth, height: boardHeight } = scene.artboard;
     const process = shapes[kind];
-    const width = original?.width ?? process?.[1] ?? (kind === "separator" ? 270 : 220);
-    const height = original?.height ?? process?.[2] ?? (kind === "rectangle" ? 126 : kind === "separator" ? 4 : 52);
+    const width = original?.width ?? process?.[1] ?? ({ separator: 270, button: 220, switch: 276 }[kind] ?? 220);
+    const height = original?.height ?? process?.[2] ?? ({ rectangle: 126, separator: 4, button: 155, switch: 155 }[kind] ?? 52);
     const bounds = art.board.getBoundingClientRect();
     const visible = art.viewport.getBoundingClientRect();
     const offset = (scene.items.length % 5 - 2) * 16;
     const middle = (start, end, low, high) => (Math.max(start, low) + Math.min(end, high)) / 2;
     const x = original ? original.x + 16 : (middle(bounds.left, bounds.right, visible.left, visible.right) - bounds.left) / art.scale - width / 2 + offset;
     const y = original ? original.y + 16 : (middle(bounds.top, bounds.bottom, visible.top, visible.bottom) - bounds.top) / art.scale - height / 2 + offset;
-    const properties = original ?? process?.[3] ?? (kind === "label"
+    const properties = original ?? process?.[3] ?? (kind === "button" ? { position: "on" }
+      : kind === "switch" ? {} : kind === "label"
       ? { text: "Label", color: "#234452", font_size: 28, alignment: "left", weight: "semibold" }
       : { fill: kind === "separator" ? "#547887" : "#d9e9ec" });
     const name = original?.name ?? kinds[kind];
@@ -509,6 +554,22 @@ export function createMimicEditor(root, context, commit) {
   get("delete").addEventListener("click", removeItem);
   get("grid").addEventListener("change", event => art.grid(event.target.checked));
   get("find").addEventListener("input", filterList);
+  get("control-card").addEventListener("change", () => { get("attach-control").disabled = !get("control-card").value; });
+  get("attach-control").addEventListener("click", () => {
+    const item = find();
+    const capability = capabilities.get(get("control-card").value);
+    if (editable && isMimicControl(item) && capability) replace({ ...item, control: capability.mirror }, "attach Mimic control");
+  });
+  get("new-control").addEventListener("click", event => {
+    if (editable && isMimicControl(find())) commands.create?.(find(), event.currentTarget);
+  });
+  get("clear-control").addEventListener("click", () => {
+    const item = find();
+    if (!editable || !item?.control) return;
+    const next = { ...item };
+    delete next.control;
+    replace(next, "clear Mimic control");
+  });
   get("source-editor").addEventListener("toggle", () => { if (get("source-editor").open) refreshSources(); });
   get("source-search").addEventListener("input", refreshSources);
   get("source-kind").addEventListener("change", refreshSources);
@@ -608,5 +669,6 @@ export function createMimicEditor(root, context, commit) {
     }
   });
 
-  return { update, cancel, readings: art.readings, get gesturing() { return drag !== null; } };
+  return { update, cancel, readings: art.readings, updateControls: art.updateControls,
+    get gesturing() { return drag !== null; } };
 }

@@ -1,5 +1,7 @@
 import { paintEquipment, previewEquipment, showEquipmentCaption, showEquipmentReading } from "./equipment.js";
 import { bindingLabels, fallbackLabels, presentedMimicItem, sameMimicSource } from "./presentation.js";
+import { isMimicControl } from "./model.js";
+import { createMimicControlView } from "./control-view.js";
 
 const fittedPadding = 28;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -9,9 +11,10 @@ function box(node, item) {
   node.style.left = `${item.x}px`;
   node.style.top = `${item.y}px`;
 }
-function paint(node, item) {
+function paint(node, item, commands, editable) {
   box(node, item);
-  if (item.kind === "label") {
+  if (isMimicControl(item)) commands.populate(node, item, editable);
+  else if (item.kind === "label") {
     node.textContent = item.text;
     node.style.color = item.color;
     node.style.fontSize = `${item.font_size}px`;
@@ -33,6 +36,8 @@ export function createMimicView(root, hooks = {}) {
         <button id="mimic-zoom-in" type="button" aria-label="Zoom in">+</button>
         <button id="mimic-pan" type="button" aria-pressed="false">Pan</button>
         <button id="mimic-center" type="button" hidden>Center item</button>
+        <label id="mimic-control-nav" hidden>Control <select id="mimic-control-focus"></select></label>
+        <button id="mimic-control-zoom" type="button" hidden>Zoom to control</button>
       </div>
       <p id="mimic-basis" hidden></p>
       <details id="mimic-fallbacks" hidden>
@@ -59,6 +64,10 @@ export function createMimicView(root, hooks = {}) {
   const selection = board.querySelector(".mimic-selection");
   const resizeHandle = get("resize");
   const waypoints = selection.querySelector(".mimic-waypoints");
+  const commands = createMimicControlView(viewport, {
+    apply: hooks.applyControl, retry: hooks.retryControl,
+    panning: () => get("pan").getAttribute("aria-pressed") === "true",
+  });
   const nodes = new Map();
   const painted = new WeakMap();
   let publication = { values: new Map(), basis: "", rules: new Map(), time: null };
@@ -71,6 +80,8 @@ export function createMimicView(root, hooks = {}) {
   let scale = 1;
   let fitting = true;
   let pan = null;
+  let capabilities = new Map();
+  let controlState = {};
 
   function layout() {
     if (!scene) return;
@@ -152,6 +163,7 @@ export function createMimicView(root, hooks = {}) {
 
   function render(next, { authored = false, active = null, reset = false } = {}) {
     if (reset) {
+      commands.cancel();
       publication = { values: new Map(), basis: "", rules: new Map(), time: null };
       rulePreview = null;
       cancelPan();
@@ -188,7 +200,7 @@ export function createMimicView(root, hooks = {}) {
           nodes.set(item.id, node);
         }
         if (editable) node.setAttribute("aria-label", item.name);
-        paint(node, item);
+        paint(node, item, commands, editable);
         painted.delete(node);
         if (layer.children[index] !== node) layer.insertBefore(node, layer.children[index] ?? null);
       });
@@ -199,7 +211,17 @@ export function createMimicView(root, hooks = {}) {
       layout();
     }
     select(active);
-    if (replaced) paintReadings();
+    if (replaced) {
+      paintReadings();
+      paintControls();
+      const items = (scene?.items ?? []).filter(isMimicControl);
+      const choices = get("control-focus");
+      const current = choices.value;
+      choices.replaceChildren(...items.map(item => new Option(item.name, item.id)));
+      if (items.some(item => item.id === current)) choices.value = current;
+      get("control-nav").hidden = editable || !items.length;
+      get("control-zoom").hidden = editable || !items.length;
+    }
   }
 
   function preview(item) {
@@ -212,6 +234,7 @@ export function createMimicView(root, hooks = {}) {
   }
 
   function cancelPan(restore = true) {
+    commands.cancel();
     const previous = pan;
     pan = null;
     if (!previous) return;
@@ -223,10 +246,22 @@ export function createMimicView(root, hooks = {}) {
   get("zoom-in").addEventListener("click", () => zoom(1.25));
   get("zoom-out").addEventListener("click", () => zoom(0.8));
   get("center").addEventListener("click", center);
+  get("control-zoom").addEventListener("click", () => {
+    const item = scene?.items.find(item => item.id === get("control-focus").value);
+    if (!item) return;
+    commands.cancel();
+    fitting = false;
+    scale = clamp(Math.min((viewport.clientWidth - 24) / item.width,
+      (viewport.clientHeight - 24) / item.height), 0.125, 1.35);
+    layout();
+    centerAt(item.x + item.width / 2, item.y + item.height / 2);
+  });
   get("pan").addEventListener("click", () => {
+    commands.cancel();
     const on = get("pan").getAttribute("aria-pressed") !== "true";
     get("pan").setAttribute("aria-pressed", String(on));
     viewport.classList.toggle("mimic-panning", on);
+    paintControls();
   });
 
   viewport.addEventListener("pointerdown", event => {
@@ -334,6 +369,7 @@ export function createMimicView(root, hooks = {}) {
     const failures = [];
     for (const item of scene?.items ?? []) {
       const node = nodes.get(item.id);
+      if (isMimicControl(item)) continue;
       const trial = editable && rulePreview?.id === item.id ? rulePreview : null;
       const reading = editable ? null : values.get(item.id) ?? null;
       const current = trial ? { ...item, bindings: trial.bindings } : item;
@@ -362,7 +398,20 @@ export function createMimicView(root, hooks = {}) {
     paintReadings();
   }
 
-  return { viewport, board, render, preview, center, select, cancelPan, readings, previewBindings,
+  function paintControls() {
+    if (editable) return;
+    for (const item of scene?.items ?? []) {
+      if (isMimicControl(item)) commands.render(nodes.get(item.id), item, capabilities, controlState);
+    }
+  }
+
+  function updateControls(next, state) {
+    capabilities = next;
+    controlState = state;
+    paintControls();
+  }
+
+  return { viewport, board, render, preview, center, select, cancelPan, readings, previewBindings, updateControls,
     get scale() { return scale; },
     grid(on) { board.classList.toggle("mimic-grid", on); },
     focus(id) { nodes.get(id)?.focus({ preventScroll: true }); },

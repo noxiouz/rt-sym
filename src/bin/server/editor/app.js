@@ -37,6 +37,8 @@ import { createExperimentEditor, preparePumpingStationExperiment, reflectSchedul
 import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
 import { createMimicEditor } from "../mimic/editor.js";
 import { groupedMimic, pruneMimicSources, renamedMimic } from "../mimic/bindings.js";
+import { detachedMimicControls, mimicCapabilities, mirrorSwitch, resolveMimicControl } from "../mimic/controls.js";
+import { isMimicControl, validateMimic } from "../mimic/model.js";
 import { createMimicReadback } from "../mimic/readings.js";
 
 const byId = (id) => document.getElementById(id);
@@ -192,7 +194,13 @@ const invalidatedScopeWindows = new WeakSet();
 let busy = false;
 const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
   visible: mimicVisible, editable: canEdit(), scene: draft.mimic ?? null, document: draft, revision: draftRevision,
-}), (scene, label) => savePresentation("mimic", scene, label));
+}), (scene, label) => savePresentation("mimic", scene, label), {
+  create: (item, origin) => instrumentEditor.open(undefined, origin, { mimicItemId: item.id, label: item.name }),
+  apply: (id, setting, expected) => mimicVisible && !isPlayback() && !run?.restartPending
+    && controlClient.apply(id, setting, expected),
+  retry: (id, expected) => mimicVisible && !isPlayback() && !run?.restartPending
+    && controlClient.retry(id, expected),
+});
 const mimicReadback = createMimicReadback({
   read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
   publish: mimicEditor.readings,
@@ -423,8 +431,9 @@ function setDocument({ layout, ...document }, name) {
   clipboard = null;
   draft = document;
   pruneMimicSources(draft);
-  mimicEditor.update(true);
   prunePanelSources(draft);
+  if (draft.mimic) draft.mimic = detachedMimicControls(draft);
+  mimicEditor.update(true);
   diagramScroll = [0, 0];
   fileName = name;
   viewport.classList.remove("expanded-example");
@@ -495,19 +504,31 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
 function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope } = {}) {
   if ((topologyChanged || modelChanged) && panelCards(draft).length) prunePanelSources(draft);
   if (topologyChanged || modelChanged) pruneMimicSources(draft);
+  if (draft.mimic && (topologyChanged || modelChanged)) draft.mimic = detachedMimicControls(draft);
   history.record({ state, label, modelChanged, topologyChanged, path: [...path] });
   draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
 }
 
 function savePresentation(field, value, label) {
-  history.record({ presentation: field, state: structuredClone(draft[field]), label });
-  applyPresentation(field, value);
+  savePresentationChanges({ [field]: value }, label);
 }
 
-function applyPresentation(field, value) {
-  if (value == null) delete draft[field];
-  else draft[field] = value;
+function presentationState(fields) {
+  return structuredClone(Object.fromEntries(fields.map(field => [field, draft[field]])));
+}
+
+function savePresentationChanges(values, label) {
+  const presentation = Object.keys(values);
+  history.record({ presentation, state: presentationState(presentation), label });
+  applyPresentation(values);
+}
+
+function applyPresentation(values) {
+  for (const [field, value] of Object.entries(values)) {
+    if (value == null) delete draft[field];
+    else draft[field] = value;
+  }
   draftChanged(false, false);
   updateRunControls();
 }
@@ -542,10 +563,10 @@ function changeHistory(direction) {
   mimicEditor.cancel();
   if (!(direction === "undo" ? history.canUndo : history.canRedo)) return;
   const change = history.step(direction, entry => entry.presentation
-    ? structuredClone(draft[entry.presentation])
+    ? presentationState(entry.presentation)
     : captureDraft(draft, layouts));
   if (change.presentation) {
-    applyPresentation(change.presentation, change.state);
+    applyPresentation(change.state);
   } else {
     ({ draft, layouts } = restoreDraft(change.state));
     draftChanged(change.modelChanged, change.topologyChanged);
@@ -4724,8 +4745,22 @@ const instrumentEditor = createInstrumentEditor({
   context: () => ({ document: draft, revision: draftRevision, cards: panelCards(draft) }),
   protectKeys: protectDialogKeys,
   commit(context, card) {
-    if (!panelVisible || !canEdit() || context.document !== draft || context.revision !== draftRevision) return false;
+    if (!canEdit() || context.document !== draft || context.revision !== draftRevision
+        || (context.mimicItemId ? !mimicVisible : !panelVisible)) return false;
     const cards = panelCards(draft).slice();
+    if (context.mimicItemId) {
+      const item = draft.mimic?.items.find(item => item.id === context.mimicItemId);
+      if (!isMimicControl(item) || !card?.target) throw new Error("Choose a parameter owner for the saved switch.");
+      card.id = availableName(Object.fromEntries(cards.map(row => [row?.id, true])), "instrument");
+      for (const position of ["off", "on"]) if (card[position].value === 0) card[position].value = 0;
+      const mirror = mirrorSwitch(card);
+      if (!mirror) throw new Error("Choose distinct finite switch settings and position labels.");
+      cards.push(card);
+      const mimic = validateMimic({ ...draft.mimic, items: draft.mimic.items.map(row =>
+        row === item ? { ...item, control: mirror } : row) });
+      savePresentationChanges({ operator_panel: updatedPanel(cards), mimic }, "create and assign Mimic switch");
+      return true;
+    }
     if (card && context.card && sameInstrument(context.card, card)) return true;
     if (context.index === undefined) {
       card.id = availableName(Object.fromEntries(cards.map(card => [card?.id, true])), "instrument");
@@ -4744,8 +4779,14 @@ function findInstrumentAction(id, label) {
 }
 
 function saveInstruments(cards, label) {
+  const panel = updatedPanel(cards);
+  const mimic = detachedMimicControls({ ...draft, operator_panel: panel });
+  savePresentationChanges(mimic === draft.mimic ? { operator_panel: panel } : { operator_panel: panel, mimic }, label);
+}
+
+function updatedPanel(cards) {
   const previous = draft.operator_panel;
-  savePresentation("operator_panel", { ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}), cards }, label);
+  return { ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}), cards };
 }
 
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement, {
@@ -4767,11 +4808,16 @@ const operatorView = createPanelView(byId("operator-panel"), byId("operator-head
     (arrow && !arrow.disabled ? arrow : actions[0])?.focus();
   },
 }, {
-  apply: (id, setting) => controlClient.apply(id, setting),
-  retry: id => controlClient.retry(id),
+  apply: (id, setting) => panelVisible && controlClient.apply(id, setting),
+  retry: id => panelVisible && controlClient.retry(id),
 });
 const panelReadback = createPanelReadback(operatorView.update);
-const controlClient = createControlClient(operatorView.updateControls);
+const emptyCapabilities = new Map();
+const controlClient = createControlClient(state => {
+  operatorView.updateControls(panelVisible ? state : {});
+  mimicEditor.updateControls(run?.mimicCapabilities ?? emptyCapabilities, mimicVisible && state.session === run
+    ? state : { playback: state.playback });
+});
 
 async function writePanelControl(session, body, signal) {
   const response = await fetch(`/v1/runs/${session.id}/panel/controls`, {
@@ -4844,9 +4890,12 @@ function updatePanel() {
       AbortSignal.any([signal, AbortSignal.timeout(3000)])),
   });
   const snapshot = session?.restartPending ? null : session?.snapshot;
+  const mimicControls = mimicVisible && session && draft.mimic?.items.some(item =>
+    resolveMimicControl(item, session.mimicCapabilities));
   controlClient.update({
-    session, owner: true, visible: panelVisible && instruments.some(({ card }) => isControl(card)),
-    locked: busy || Boolean(session?.restartPending), suspended: historical, snapshot, generation: snapshot?.generation ?? null, fence: session?.revision,
+    session, owner: true, visible: Boolean(mimicControls || panelVisible && instruments.some(({ card }) => isControl(card))),
+    locked: busy || Boolean(session?.restartPending || session?.equipmentStale), suspended: historical, snapshot,
+    generation: snapshot?.generation ?? null, fence: session?.revision,
     syncHidden: Boolean(controlledLeaves.size),
     confirm: readback => confirmLeafSettings(session, readback),
     read: signal => request(`/v1/runs/${session.id}/panel/controls`, "GET", undefined, session.controller, signal),
@@ -5040,6 +5089,7 @@ function markEquipmentStale(current) {
   updateSimulationSpeed();
   updateEquipmentStates();
   updateMimicReadback();
+  updatePanel();
 }
 
 function waitForRunConfirmation(session) {
@@ -5190,12 +5240,12 @@ function configuredAdaptive(initial) {
   return error ? null : adaptive;
 }
 
-function editorRun(credentials, plan) {
+function editorRun(credentials, plan, capabilities) {
   return {
     id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
     snapshot: null, revision: 0, parameters: new Map(), parameterReadings: new Map(), unconfirmed: new Set(), timer: null,
     readings: null, equipmentTimer: null, equipmentStale: false, restartPending: false,
-    experimentPlan: plan, experimentApplied: 0,
+    experimentPlan: plan, experimentApplied: 0, mimicCapabilities: capabilities,
   };
 }
 
@@ -5214,7 +5264,8 @@ async function checkpointOperation(session, operation) {
 }
 
 async function activateCheckpointRun(source, choice) {
-  const target = choice.id ? choice : runFamily.get(choice.run_id) ?? editorRun(choice, source.experimentPlan);
+  const target = choice.id ? choice : runFamily.get(choice.run_id)
+    ?? editorRun(choice, source.experimentPlan, source.mimicCapabilities);
   const snapshot = await runRequest(target, "snapshot");
   if (source !== run) return;
   clearTimeout(source.timer);
@@ -5264,7 +5315,7 @@ byId("create-run").addEventListener("submit", async (event) => {
       if (!configuration.adaptive) return;
     }
     const credentials = await request("/v1/runs", "POST", configuration);
-    const current = editorRun(credentials, plan);
+    const current = editorRun(credentials, plan, structuredClone(mimicCapabilities(configuration.model)));
     current.snapshot = await runRequest(current, "snapshot");
     retainedObserver = null;
     runFamily.set(current.id, current);

@@ -8,6 +8,7 @@ export const panelCards = (document) => Array.isArray(document?.operator_panel?.
   ? document.operator_panel.cards : [];
 
 const exact = value => typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value);
+export const trimPanelLabel = value => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
 const isKind = value => typeof value === "string" && Object.hasOwn(instrumentKinds, value);
 export const isControl = card => card?.kind === "knob" || card?.kind === "switch";
 
@@ -23,16 +24,27 @@ export function knobGrid({ minimum, increment, increments }) {
   return grid;
 }
 
-export const validSwitch = ({ off, on }) => [off, on].every(position => exact(position?.label) && position.label.trim()
-  && Number.isFinite(position.value)) && off.value !== on.value && off.label.trim() !== on.label.trim();
+export const switchPositions = ["off", "on"];
+export const exactControlNumber = value => Object.is(value, -0) ? "-0" : String(value);
+
+export function controlNotice(card, notice) {
+  const receipt = notice?.receipt;
+  const position = receipt?.setting?.position;
+  if (card.kind !== "switch" || !switchPositions.includes(position) || notice.superseded) return notice?.text;
+  return receipt.error ? `${card[position].label} rejected · ${receipt.error}`
+    : `${card[position].label} acknowledged · Index ${receipt.index} · ${receipt.time} s`;
+}
+
+export const validSwitch = ({ off, on }) => [off, on].every(position => exact(position?.label) && trimPanelLabel(position.label)
+  && Number.isFinite(position.value)) && off.value !== on.value && trimPanelLabel(off.label) !== trimPanelLabel(on.label);
 
 export function instrument(card) {
   if (!card || !exact(card.id) || !card.id || !isKind(card.kind)
-      || !exact(card.label) || !card.label.trim() || (card.units !== undefined && !exact(card.units))) return null;
+      || !exact(card.label) || !trimPanelLabel(card.label) || (card.units !== undefined && !exact(card.units))) return null;
   if (card.kind === "gauge" && (!Number.isFinite(card.minimum) || !Number.isFinite(card.maximum)
       || card.maximum <= card.minimum)) return null;
   if (card.kind === "lamp" && !Number.isFinite(card.threshold)) return null;
-  if (isControl(card) && !card.id.trim()) return null;
+  if (isControl(card) && !trimPanelLabel(card.id)) return null;
   if (card.kind === "knob" && !knobGrid(card)) return null;
   if (card.kind === "switch" && !validSwitch(card)) return null;
   return card;

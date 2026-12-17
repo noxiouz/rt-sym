@@ -13,7 +13,7 @@ from typing import Iterable, Mapping, Optional, Union
 
 from .definition_import import import_saved_definition
 from .library import BlockLibrary, _starter_definition
-from .mimic import normalize_mimic
+from .mimic import detached_mimic_controls, normalize_mimic, prepare_mimic_control
 from .model_features import (
     DisabledMode, check_header, check_mode, check_project_value, check_references,
     model_with_features, omit_empty_refs, saved_graphs,
@@ -180,6 +180,15 @@ class Diagram:
         else:
             self._data["mimic"] = normalize_mimic(scene)
 
+    def set_mimic_control(self, item: Mapping, *, switch: Mapping) -> None:
+        """Save a Mimic command and create or reuse its exact saved panel switch."""
+        scene, panel = prepare_mimic_control(self._data, item, switch)
+        self._data.update(mimic=scene, operator_panel=panel)
+
+    def _detach_unavailable_mimic_controls(self) -> None:
+        if "mimic" in self._data:
+            self._data["mimic"] = detached_mimic_controls(self._data)
+
     @property
     def project_variables(self) -> Mapping[str, float]:
         """Return a detached mapping of the saved project variables."""
@@ -201,6 +210,7 @@ class Diagram:
                     where = "root graph" if owner is None else f"subsystem {owner!r}"
                     raise ValueError(f"project variable {name!r} is referenced by {where}, instance {instance!r}")
         del values[name]
+        self._detach_unavailable_mimic_controls()
 
     def bind_parameter(self, instance: str, member: str, variable: str, *, subsystem: Optional[str] = None) -> None:
         """Bind a declared parameter in the root or saved graph, replacing its literal."""
@@ -214,6 +224,7 @@ class Diagram:
             raise ValueError(f"unknown project variable {variable!r}")
         placement.setdefault("parameter_refs", {})[member] = variable
         placement["parameters"].pop(member, None)
+        self._detach_unavailable_mimic_controls()
 
     def detach_parameter(self, instance: str, member: str, *, subsystem: Optional[str] = None) -> None:
         """Replace a binding with the variable's currently saved value."""
@@ -445,6 +456,7 @@ class Diagram:
         outgoing.pop(name, None)
         if not outgoing:
             subsystem["bindings"].pop("parameters", None)
+        self._detach_unavailable_mimic_controls()
 
     def bind_subsystem_parameter(self, definition: str, name: str, child: str, member: str,
                                  *, replace_existing: bool = False) -> None:
@@ -470,6 +482,7 @@ class Diagram:
         subsystem["bindings"].setdefault("parameters", {}).setdefault(name, []).append(
             {"instance": child, "member": member}
         )
+        self._detach_unavailable_mimic_controls()
 
     def detach_subsystem_parameter(self, definition: str, name: str, child: str, member: str) -> None:
         """Detach one target so its declaration default applies in every occurrence."""
@@ -535,6 +548,7 @@ class Diagram:
                 if isinstance(bindings, dict) and not bindings.get("parameters"):
                     bindings.pop("parameters", None)
         diagram.root = Graph._view(diagram._data["root"])
+        diagram._detach_unavailable_mimic_controls()
         return diagram
 
     def save(self, path: Union[str, Path]) -> None:

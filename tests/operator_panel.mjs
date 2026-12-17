@@ -8,6 +8,9 @@ import {
   prunePanelSources, renamePanelOutputs, sameInstrument,
 } from "../src/bin/server/panel/model.js";
 import { createPanelReadback } from "../src/bin/server/panel/readback.js";
+import { groupedMimic } from "../src/bin/server/mimic/bindings.js";
+import { detachedMimicControls, mimicCapabilities, mirrorSwitch, resolveMimicControl } from "../src/bin/server/mimic/controls.js";
+import { validateMimic } from "../src/bin/server/mimic/model.js";
 
 const leaf = (operation, inputs, outputs) => ({ kind: "built_in", operation, inputs, outputs, parameters: {}, initial_state: {} });
 const placed = definition => ({ definition, parameters: {}, initial_state: {} });
@@ -194,6 +197,79 @@ test("panel controls retain exact declared ownership and never retarget a reused
   assert(!Object.hasOwn(gain, "target"));
   delete edited.parameter_refs;
   assert(!Object.hasOwn(gain, "target"));
+});
+
+test("Mimic capabilities require exact absolute meanings and move together during grouping", () => {
+  const document = JSON.parse(readFileSync(new URL("../examples/operator_panel.json", import.meta.url), "utf8"));
+  const card = { id: "Control / μ[2]", kind: "switch", label: "Actuator", target: document.operator_panel.cards[1].target,
+    off: { label: "Lower", value: 1 }, on: { label: "Raise", value: 1.0000000000000002 } };
+  const proof = mirrorSwitch(card);
+  const first = { id: "a", kind: "button", position: "on", name: "Up", x: 12, y: 12, width: 100, height: 100, control: proof };
+  const second = { ...first, id: "b", kind: "switch" };
+  delete second.position;
+  document.mimic = validateMimic({ version: 1, artboard: { width: 320, height: 240, background: "#FFFFFF" }, items: [first, second] });
+  document.operator_panel.cards.push(card);
+  assert.throws(() => validateMimic({ ...document.mimic, items: [{ ...first, bindings: [] }] }));
+  for (const replacement of [
+    [], [card, { id: card.id }], [{ ...card, on: { ...card.on, label: "raise" } }],
+    [{ ...card, on: { ...card.on, value: 1.0000000000000004 } }],
+    [{ ...card, off: { label: "Lower", value: -0 } }],
+  ]) {
+    const altered = { ...document, operator_panel: { cards: replacement } };
+    assert(detachedMimicControls(altered).items.every(item => !item.control));
+    assert(document.mimic.items.every(item => item.control));
+  }
+  const selected = new Set(["Amplifier"]);
+  const saved = groupedMimic(document, document.root, selected, "Stage / A");
+  const moved = group(document, document.root, null, selected, "Stage / A");
+  movePanelSources(document, document.root, selected, moved);
+  const capabilities = mimicCapabilities(document);
+  for (const item of saved.items) {
+    assert.deepEqual(item.control.target.path, ["Stage / A", "Amplifier"]);
+    assert.equal(resolveMimicControl(item, capabilities)?.card.id, card.id);
+  }
+});
+
+test("a Mimic command and exact retry wait for the shared owner's new readback fence", async () => {
+  const { createControlClient } = await import("../src/bin/server/panel/control-client.js");
+  const session = {};
+  const reads = [];
+  const writes = [];
+  let state;
+  const client = createControlClient(value => { state = value; }, () => "command");
+  const update = (fence, locked = false) => client.update({
+    session, generation: 0, visible: true, owner: true, snapshot: {}, fence, locked,
+    read: signal => new Promise(resolve => reads.push({ signal, resolve })),
+    write: async body => { writes.push(body); throw new Error("Lost reply"); },
+  });
+  const receive = (index, blocker) => reads[index].resolve({ generation: 0, revision: 0, controls: [{ card_id: "a", value: 1, blocker }] });
+  const idle = () => new Promise(resolve => setImmediate(resolve));
+  const expected = { session, generation: 0, revision: 0 };
+  update(0);
+  receive(0);
+  await idle();
+  update(1, true);
+  update(2);
+  assert(reads[1].signal.aborted);
+  receive(1);
+  await idle();
+  assert.equal(state.refreshing, true);
+  assert(!client.apply("a", { position: "on" }, expected));
+  receive(2);
+  await idle();
+  assert(!client.apply("a", { position: "on" }, { ...expected, session: {} }));
+  assert(client.apply("a", { position: "on" }, expected));
+  await idle();
+  receive(3, "Parameter unavailable");
+  await idle();
+  assert(!client.retry("a", { ...expected, request_id: "command" }));
+  update(3);
+  receive(4);
+  await idle();
+  assert(!client.retry("a", { ...expected, request_id: "earlier" }));
+  assert(client.retry("a", { ...expected, request_id: "command" }));
+  await idle();
+  assert.deepEqual(writes, [writes[0], writes[0]]);
 });
 
 test("panel control client fences replies and reconciles exact retry from coherent readback", async () => {

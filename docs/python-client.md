@@ -485,6 +485,39 @@ The `ranges` mode uses 1–8 ordered, nonoverlapping bands. Each has a typed `va
 
 Text also supports `mode="number"` with `precision` of 0–9 fractional digits and an optional `unit` up to 48 UTF-8 bytes. Readings with magnitude at least 1e9 use scientific notation. Offsets use `mode="linear"`, with ordered decimal strings `minimum` and `maximum` and whole-unit `start` and `end` values. Defaults and band values accept six-digit hexadecimal colors, literal text up to 1,024 UTF-8 bytes, booleans for visibility, and whole-unit offsets from −4,096 to 4,096. An empty bindings array is omitted on save. The artboard's existing size limits include its bindings. [Configure rules in the editor](graphical-editor.md#set-presentation-bindings-and-preview-a-rule)
 
+### Save a Mimic command
+
+Use `set_mimic_control(item, switch=card)` to place a command on a saved artboard. This example puts separate commands for the same project variable on the artboard. Open the saved file in the graphical editor and create a run to use the controls.
+
+```python
+from rt_sym import Diagram
+
+controls = Diagram()
+controls.add_starter("constant", "constant")
+controls.root.add_instance("Valve command", "constant")
+controls.set_project_variable("Valve opening", 0.0)
+controls.bind_parameter("Valve command", "value", "Valve opening")
+controls.set_mimic({
+    "version": 1,
+    "artboard": {"width": 600, "height": 300, "background": "#F4F7FA"},
+    "items": [],
+})
+valve = {
+    "id": "intake", "kind": "switch", "label": "Intake valve",
+    "target": {"kind": "project_variable", "name": "Valve opening"},
+    "off": {"label": "Close", "value": 0.0},
+    "on": {"label": "Open", "value": 1.0},
+}
+for position, name, x in [("off", "Close intake", 40), ("on", "Open intake", 320)]:
+    controls.set_mimic_control({
+        "id": position, "name": name, "kind": "button", "position": position,
+        "x": x, "y": 48, "width": 220, "height": 155,
+    }, switch=valve)
+controls.save("valve-controls.json")
+```
+
+A `kind="switch"` item shows both positions and omits `position`. The helper replaces a placement by its exact ID and reuses an identical saved panel switch by its card ID. A switch can also target an exact parameter path and member. Use finite numeric position values in the card. The item's `control` stores the `card_id`, `target`, `off` and `on`, with position values as decimal strings and the same exact labels. New settings normalize signed zero to zero. An existing signed-zero position that would change sign during a browser save stays unavailable. A duplicate card ID, invalid placement, or conflicting saved capability raises `ValueError` and leaves the model intact. An owner that loses its assignment requires explicit reattachment. [Saved operator controls](http-api.md#saved-operator-controls).
+
 ### Save and restore a checkpoint
 
 Save a confirmed paused boundary, then use the source controller to open a separate branch. This example branches the bundled pumping station at 0.75 s and compares the reservoir level at 1 s.

@@ -13,6 +13,7 @@ import { createPanelReadback, showRecordedPanel } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createControlClient } from "../panel/control-client.js";
 import { validateMimic } from "../mimic/model.js";
+import { mimicCapabilities, resolveMimicControl } from "../mimic/controls.js";
 import { createMimicView } from "../mimic/view.js";
 import { createMimicReadback } from "../mimic/readings.js";
 
@@ -51,7 +52,12 @@ const operatorView = createPanelView(byId("operator-panel"), byId("operator-head
 const panelReadback = createPanelReadback(operatorView.update);
 const mimicView = createMimicView(byId("mimic-preview"));
 const traceWorkspace = session => !session?.panelVisible && !session?.journalVisible && !session?.mimicVisible;
-const controlClient = createControlClient(operatorView.updateControls);
+const emptyCapabilities = new Map();
+const controlClient = createControlClient(state => {
+  operatorView.updateControls(state.session?.panelVisible ? state : {});
+  mimicView.updateControls(state.session?.mimicCapabilities ?? emptyCapabilities,
+    state.session?.mimicVisible ? state : { playback: state.playback });
+});
 const standalone = location.pathname === "/observer";
 const embedded = location.pathname === "/editor/monitor" && window.parent !== window;
 const journalView = createJournalView(byId("journal-view"), null,
@@ -240,6 +246,7 @@ async function loadWorkspaceModel(session) {
     if (Object.hasOwn(model, "mimic")) {
       try {
         session.mimic = validateMimic(model.mimic);
+        session.mimicCapabilities = mimicCapabilities(model);
         if (session.mimic.items.some(item => item.source || item.bindings?.length)) session.mimicDocument = model;
       } catch {
         session.mimicUnavailable = true;
@@ -264,7 +271,9 @@ function updatePanel(session, reset = false) {
   });
   controlClient.update({
     session, owner: false, suspended: historical,
-    visible: Boolean(session?.panelVisible && session.instruments.some(({ card }) => isControl(card))),
+    visible: Boolean(session?.panelVisible && session.instruments.some(({ card }) => isControl(card))
+      || session?.mimicVisible && session.mimic?.items.some(item => resolveMimicControl(item, session.mimicCapabilities))),
+    fence: session?.mimicStale,
     snapshot: session?.snapshot, generation: session?.snapshot?.generation ?? null,
     read: signal => read(session, "panel/controls", signal),
   });
@@ -624,7 +633,7 @@ async function poll(session, controller) {
     showSnapshot(session, snapshot);
     playback.observe(session, snapshot);
     updateVisibleFrame(session);
-    if (session.panelVisible) updatePanel(session);
+    if (session.panelVisible || session.mimicVisible) updatePanel(session);
     else if (session.journalVisible) updateJournal(session);
     else if (traceWorkspace(session)) {
       render(session);
@@ -643,6 +652,7 @@ async function poll(session, controller) {
     if (session.panelVisible && playback.view.mode === "live") panelReadback.unavailable();
     session.mimicStale = true;
     updateMimic(session);
+    if (session.panelVisible || session.mimicVisible) updatePanel(session);
     setConnection(`${error.message} Retrying…`, true);
   }
   if (ownsRequest()) session.timer = setTimeout(() => poll(session, controller), 250);

@@ -296,7 +296,7 @@ Select an item in the preview or the list. Drag its artwork to move it and drag 
 
 Use **Duplicate**, **Delete item**, **Bring forward**, and **Send backward** to edit the layer stack. The list shows the front layer first. **Fit**, the zoom buttons, and **Pan** control just the Mimic viewport. Press Escape or switch workspaces to cancel an unfinished gesture. Each finished edit takes one Undo step, including a drag or resize. **Remove artboard** removes the saved scene and can be undone.
 
-Save the diagram to keep its artboard with the model. A saved empty artboard retains its dimensions and background. During a run, the workspace shows the same artwork read-only. The simulation controls and Playback remain available while viewing it. The observer has its own [Mimic view](browser-observer.md#view-a-mimic).
+Save the diagram to keep its artboard with the model. A saved empty artboard retains its dimensions and background. During a run, the artwork layout is fixed and the simulation controls and Playback remain available. The observer has its own [Mimic view](browser-observer.md#view-a-mimic).
 
 ### Bind process equipment and readings
 
@@ -319,6 +319,16 @@ For a fault banner, bind **Visibility** and set the default to **Hidden**. Add a
 Use **Preview default** or enter a **Trial reading** and choose **Preview reading**. Rules on that item sharing the trial source use the reading together. A hidden result remains selectable in the list, and the preview keeps its base outline and handles. **End preview** restores the authored position. **Apply binding** saves the staged change as one Undo step. **Cancel** discards it. [Presentation rule format](python-client.md#bind-mimic-presentation)
 
 A lost or unavailable rule source uses the rule's default. Expand the **presentation fallbacks** notice above the board to find the affected items and properties, including hidden items. During Live or Playback, a pipe with confirmed flow shows a pulse moving along the route. It follows model time and holds at a paused position.
+
+### Place and use Mimic controls
+
+Add a **Button** for one absolute action or a **Switch** for both positions of a saved Operator panel switch. In **Control assignment**, choose a **Saved switch** and **Attach switch**, or choose **Create switch**. The switch editor lets you pick a project variable, a direct parameter, or an exposed subsystem parameter and set two distinct position names and values. Creating and attaching a switch takes one Undo step. For two buttons that open and close a valve, attach the same switch to both and choose the corresponding **Button position** for each. **Clear assignment** keeps the artwork and the saved switch. The captions, placement and availability of these controls cannot use presentation rules.
+
+In Live, use a mouse or touch, or press Enter or Space on a focused action. At small widths, choose the placement beside **Control** and select **Zoom to control**. Turn off **Pan** before operating. Each action shows the saved position name and exact value. The qualified owner and confirmed setting appear below it. A switch highlights the confirmed position. A setting between or beyond the named values appears as **Confirmed custom**.
+
+The Mimic and Operator panel share the same pending write, receipt and setting. An acknowledgement names the position and gives the accepted index and time of the command. If an outcome is uncertain, **Retry** repeats that same action. A setting change on a paused run can update Live readings immediately. The accepted frame keeps its previous values until the next step. In Playback, the action captions and owner stay visible and the Live setting is hidden. Choose **Go Live** and wait for a confirmed setting to operate again.
+
+An assignment detaches when the saved switch is removed or its owner or position changes. Undo restores the earlier switch and its affected placements together. Grouping a placement carries a matching switch and assignment to the new qualified owner path. Deleting a Mimic item leaves the shared switch available to other placements. [Save a Mimic command from Python](python-client.md#save-a-mimic-command).
 
 ## Run from a draft
 

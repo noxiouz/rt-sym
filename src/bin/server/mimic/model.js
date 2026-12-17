@@ -5,6 +5,7 @@ const shapes = {
   tank: ["minimum", "maximum"], pump: ["threshold"], valve: ["minimum", "maximum"],
   pipe: ["points"], reading: [], gauge: ["minimum", "maximum"], lamp: ["mode"],
 };
+export const isMimicControl = item => item?.kind === "button" || item?.kind === "switch";
 
 function record(value, keys, name, optional = []) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -27,9 +28,41 @@ export function decimal(value, name) {
 }
 
 export function mimicProperties(kind) {
+  if (isMimicControl({ kind })) return [];
   const properties = ["color", "visible", "offset_x", "offset_y"];
   if (kind === "label" || Object.hasOwn(shapes, kind)) properties.splice(1, 0, "text");
   return properties;
+}
+
+export function mimicControlTarget(target, name = "Control target") {
+  const kind = choice(target?.kind, ["project_variable", "parameter"], `${name} kind`);
+  if (kind === "project_variable") {
+    record(target, ["kind", "name"], name);
+    return { kind, name: text(target.name, limit, name, false) };
+  }
+  record(target, ["kind", "path", "member"], name);
+  if (!Array.isArray(target.path) || !target.path.length) throw new Error(`${name} needs an instance path.`);
+  return { kind, path: Array.from(target.path, part => text(part, limit, name, false)),
+    member: text(target.member, limit, name, false) };
+}
+
+export function validateMimicControl(control, name = "Mimic control") {
+  record(control, ["card_id", "target", "off", "on"], name);
+  const card_id = text(control.card_id, limit, `${name} card ID`);
+  const target = mimicControlTarget(control.target, `${name} target`);
+  function position(key) {
+    const entry = control[key];
+    record(entry, ["label", "value"], `${name} ${key} position`);
+    decimal(entry.value, `${name} ${key} value`);
+    return { label: text(entry.label, limit, `${name} ${key} label`), value: entry.value };
+  }
+  const off = position("off");
+  const on = position("on");
+  const trim = label => label.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+  if (trim(off.label) === trim(on.label) || Number(off.value) === Number(on.value)) {
+    throw new Error(`${name} needs different position labels and values.`);
+  }
+  return { card_id, target, off, on };
 }
 
 function boundValue(property, value, name) {
@@ -188,9 +221,11 @@ export function validateMimic(scene) {
   const seen = new Set();
   const items = Array.from(scene.items, (item, index) => {
     const where = `Item ${index + 1}`;
-    const kind = choice(item?.kind, ["label", "rectangle", "separator", ...Object.keys(shapes)], `${where} kind`);
+    const kind = choice(item?.kind, ["label", "rectangle", "separator", "button", "switch", ...Object.keys(shapes)], `${where} kind`);
     const process = Object.hasOwn(shapes, kind);
-    if (!process) record(item, [...geometry, ...(kind === "label" ? ["text", "color", "font_size", "alignment", "weight"] : ["fill"])], where, ["bindings"]);
+    const command = isMimicControl(item);
+    if (command) record(item, kind === "button" ? [...geometry, "position"] : geometry, where, ["control"]);
+    else if (!process) record(item, [...geometry, ...(kind === "label" ? ["text", "color", "font_size", "alignment", "weight"] : ["fill"])], where, ["bindings"]);
     const id = text(item.id, 96, `${where} ID`);
     if (seen.has(id)) throw new Error(`Duplicate Mimic item ID ${JSON.stringify(id)}.`);
     seen.add(id);
@@ -201,6 +236,11 @@ export function validateMimic(scene) {
       width: whole(item.width, 1, artboard.width - x, `${where} width`),
       height: whole(item.height, 1, artboard.height - y, `${where} height`),
     };
+    if (command) {
+      if (kind === "button") shape.position = choice(item.position, ["off", "on"], `${where} position`);
+      if (Object.hasOwn(item, "control")) shape.control = validateMimicControl(item.control, `${where} control`);
+      return shape;
+    }
     const normalized = process ? processItem(item, shape, where) : kind === "label" ? {
       ...shape,
       text: text(item.text, 1024, `${where} label`, false),

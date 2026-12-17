@@ -2289,6 +2289,92 @@ class TestRecordedFrames(unittest.TestCase):
 
 
 class TestMimic(unittest.TestCase):
+    def test_place_shared_commands_and_keep_detached_proofs_from_reviving(self):
+        diagram = Diagram()
+        instance = "Valve / α.1 [2]"
+        diagram.add_starter("constant", "constant")
+        diagram.root.add_instance(instance, "constant")
+        diagram.set_mimic({"version": 1, "artboard": {"width": 600, "height": 300, "background": "#ffffff"},
+                           "items": []})
+        target = {"kind": "parameter", "path": [instance], "member": "value"}
+        card = {"id": "Exact / μ[2]", "kind": "switch", "label": "Valve", "target": target,
+                "off": {"label": "Low", "value": 100000000000000020000},
+                "on": {"label": "High", "value": 100000000000000000000}}
+        first = {"id": "low", "name": "Lower", "kind": "button", "position": "off",
+                 "x": 30, "y": 40, "width": 220, "height": 155}
+        second = {"id": "switch", "name": "Valve", "kind": "switch",
+                  "x": 315, "y": 40, "width": 220, "height": 155}
+        diagram.set_mimic_control(first, switch=card)
+        decoded = diagram.to_dict()
+        decoded["operator_panel"]["cards"] = [card]
+        diagram = Diagram.from_dict(decoded)
+        diagram.set_mimic_control(second, switch=decoded["operator_panel"]["cards"][0])
+        saved = diagram.to_dict()
+        self.assertEqual(len(saved["operator_panel"]["cards"]), 1)
+        self.assertEqual(saved["mimic"]["items"][0]["control"], saved["mimic"]["items"][1]["control"])
+        self.assertEqual(float(saved["mimic"]["items"][0]["control"]["off"]["value"]), float(card["off"]["value"]))
+        for change in ({**card, "off": {**card["off"], "value": 3}}, {**card, "on": {**card["on"], "value": True}}):
+            with self.assertRaises(ValueError):
+                diagram.set_mimic_control(first, switch=change)
+            self.assertEqual(diagram.to_dict(), saved)
+        with self.assertRaises(ValueError):
+            diagram.set_mimic_control({**second, "bindings": []}, switch=card)
+        self.assertEqual(diagram.to_dict(), saved)
+        missing = Diagram.from_dict({**saved, "operator_panel": {"cards": []}})
+        missing.set_mimic_control(first, switch=card)
+        self.assertIn("control", missing.mimic["items"][0])
+        self.assertNotIn("control", missing.mimic["items"][1])
+        duplicate = Diagram.from_dict({**saved, "operator_panel": {"cards": [card, {"id": card["id"]}]}})
+        self.assertTrue(all("control" not in item for item in duplicate.mimic["items"]))
+
+        variable = "Valve / setting"
+        diagram.set_project_variable(variable, 0)
+        diagram.bind_parameter(instance, "value", variable)
+        diagram.detach_parameter(instance, "value")
+        self.assertTrue(all("control" not in item for item in diagram.mimic["items"]))
+        zero = {**card, "id": "zero", "target": {"kind": "project_variable", "name": variable},
+                "off": {"label": "Stop", "value": -0.0}, "on": {"label": "Enable", "value": 1}}
+        diagram.set_mimic_control(second, switch=zero)
+        self.assertEqual(diagram.mimic["items"][1]["control"]["off"]["value"], "0")
+        reopened = diagram.to_dict()
+        reopened["operator_panel"]["cards"][1]["off"]["value"] = -0.0
+        self.assertNotIn("control", Diagram.from_dict(reopened).mimic["items"][1])
+        diagram.remove_project_variable(variable)
+        diagram.set_project_variable(variable, 0)
+        self.assertNotIn("control", diagram.mimic["items"][1])
+
+    def test_mimic_commands_share_authorized_receipts_but_not_accepted_history(self):
+        diagram = Diagram()
+        diagram.add_starter("constant", "constant", parameters={"value": 0})
+        diagram.root.add_instance("Opening", "constant")
+        diagram.set_mimic({"version": 1, "artboard": {"width": 320, "height": 240, "background": "#ffffff"},
+                           "items": []})
+        card = {"id": "intake", "kind": "switch", "label": "Intake",
+                "target": {"kind": "parameter", "path": ["Opening"], "member": "value"},
+                "off": {"label": "Close", "value": 0}, "on": {"label": "Open", "value": 1}}
+        diagram.set_mimic_control({"id": "open", "name": "Open", "kind": "button", "position": "on",
+                                   "x": 0, "y": 0, "width": 220, "height": 155}, switch=card)
+        with server() as url:
+            run = Client(base_url=url).create_run(diagram, .125)
+            observer = run.observer()
+            request = {"card_id": "intake", "setting": {"position": "on"},
+                       "generation": 0, "expected_revision": 0, "request_id": "mimic-test"}
+            with self.assertRaises(ServerError) as forbidden:
+                observer._request("POST", "panel/controls", data=request)
+            self.assertEqual(forbidden.exception.status, 403)
+            acknowledged = run._request("POST", "panel/controls", data=request)
+            self.assertEqual((acknowledged["revision"], acknowledged["index"], acknowledged["time"]), (1, 0, 0))
+            self.assertEqual(run._request("POST", "panel/controls", data=request), acknowledged)
+            reader = observer._request("GET", "panel/controls")
+            self.assertNotIn("receipt", reader)
+            self.assertEqual(reader["controls"][0]["value"], 1)
+            self.assertEqual(run.snapshot().signal("Opening", "y"), 1)
+            opening = (("Opening",), "y")
+            frame = observer.frame(generation=0, index=0, signals=[opening])
+            self.assertEqual(frame.signal("Opening", "y").value, 0)
+            self.assertEqual(run.advance(1, timeout=1).signal("Opening", "y"), 1)
+            self.assertEqual(observer.frame(generation=0, index=1, signals=[opening]).signal("Opening", "y").value, 1)
+
     def test_presentation_rules_keep_typed_defaults_literal_text_and_exact_source(self):
         diagram = Diagram()
         diagram.add_starter("source", "constant")
