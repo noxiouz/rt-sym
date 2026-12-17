@@ -308,6 +308,14 @@ A pipe's **Waypoints** list gives each point's exact X and Y relative to its top
 
 Live values use the current confirmed observation, including a paused edit at the same model time. Playback uses the accepted values at its selected index. The Mimic identifies the basis and time and marks loading, inactive, unrecorded, unavailable, and stale readings. Grouping a placement or renaming an exposed port carries its known bindings forward. Deleting a source clears the binding, and Undo restores both together. [Edit a Mimic in Python](python-client.md#add-a-mimic-artboard)
 
+### Import a custom Mimic symbol
+
+Create an artboard in **Mimic**. Under **Symbols**, choose **Import SVG** and open the [sample actuated valve](../examples/mimic-actuated-valve.svg). The editor names the symbol from the file, adds it to the library, and shows its preview. Use **Place symbol** twice to reuse the drawing. Move and resize each placement with the usual item tools. The drawing keeps its proportions and its original viewBox origin within each box.
+
+Set each placement's **Tint** to a six-digit hex color. The sample's valve body uses the tint. Its pipe, actuator, outlines and fixed highlights keep their original colors. To drive the tint from the pumping station, bind **Color** to the exact `Outlet valve / opening` output. Set a neutral gray default, add an amber band with **To** set to `0.5`, and add a green band with **From** set to `0.5`. The colors show values below and at or above the threshold. A missing reading uses the gray default. The same binding uses current readings in Live and the chosen accepted frame in Playback.
+
+The library shows how many items use the selected symbol. Delete its placements before choosing **Remove symbol**. Import, placement and removal each support Undo. Saving the model carries the library and its placements to another browser or to Python. The supported SVG subset and file limits are described in the [symbol format](python-client.md#import-a-mimic-symbol).
+
 ### Set presentation bindings and preview a rule
 
 Select an item and open **Presentation bindings**. Choose a property, then **Add binding**. A rule starts with the item's equipment source when one exists. Open **Rule source** to select an exact output, vector lane, or continuous state and choose **Use source**. A rule's source is independent of the equipment reading and of the other rules.

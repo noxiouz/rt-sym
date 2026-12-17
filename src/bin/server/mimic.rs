@@ -6,6 +6,14 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/mimic/model.js", script(include_str!("mimic/model.js")))
         .route(
+            "/mimic/symbol-svg.js",
+            script(include_str!("mimic/symbol-svg.js")),
+        )
+        .route(
+            "/mimic/symbol-view.js",
+            script(include_str!("mimic/symbol-view.js")),
+        )
+        .route(
             "/mimic/bindings.js",
             script(include_str!("mimic/bindings.js")),
         )

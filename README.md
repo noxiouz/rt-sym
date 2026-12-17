@@ -13,6 +13,7 @@ The first pilot follows a position controller from a change in its setpoint to t
 - [Cascaded DC motor demo](docs/dc-motor.md) runs three feedback loops and compares the position response before and after a gain edit.
 - [Operator panel example](docs/graphical-editor.md#adjust-a-run-from-the-panel) adjusts a command and gain with a saved switch and knob.
 - [Pumping station demo](docs/pumping-station.md) follows a primary pump outage, automatic standby, and an outlet valve adjustment.
+- [Custom Mimic symbols](docs/graphical-editor.md#import-a-custom-mimic-symbol) shows how to import a sample valve drawing and reuse it on an artboard.
 - [Phase portrait example](docs/graphical-editor.md#plot-a-phase-portrait) shows position versus velocity for a damped oscillator.
 - [Standalone native export](docs/standalone-export.md) shows how to export and run a model in a C host with optional browser observation and control.
 - [Standalone WebAssembly export](docs/wasm-export.md) runs a compiled model in Node.js or a browser.

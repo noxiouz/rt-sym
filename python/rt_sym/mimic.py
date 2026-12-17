@@ -18,6 +18,13 @@ _SHAPES = {
     "pipe": ("points",), "reading": (), "gauge": ("minimum", "maximum"), "lamp": ("mode",),
 }
 _COMMANDS = ("button", "switch")
+SYMBOL_BYTE_LIMIT = 32 * 1024
+SYMBOL_GEOMETRY = {
+    "line": ("x1", "y1", "x2", "y2"), "rect": ("x", "y", "width", "height"),
+    "circle": ("cx", "cy", "r"), "ellipse": ("cx", "cy", "rx", "ry"),
+    "path": ("commands",), "polygon": ("points",), "polyline": ("points",),
+}
+PATH_ARITY = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
 # Unicode White_Space, matching the browser's property escape.
 _WHITESPACE = frozenset(
     "\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680\u2000\u2001\u2002\u2003"
@@ -70,6 +77,82 @@ def _decimal(value: object, name: str) -> float:
     if not math.isfinite(number) or (number == 0 and re.search("[1-9]", significand)):
         raise ValueError(f"{name} is outside the finite binary64 range.")
     return number
+
+
+def _symbol_number(token: object, name: str, minimum: float = -16384, maximum: float = 16384,
+                   *, strict: bool = False) -> str:
+    value = _decimal(token, name)
+    if (value <= minimum if strict else value < minimum) or value > maximum:
+        raise ValueError(f"{name} must be {'above' if strict else 'at least'} {minimum} and at most {maximum}.")
+    return token
+
+
+def _symbol_command(command: object, name: str) -> list:
+    letter = command[0] if isinstance(command, list) and command else None
+    if (not isinstance(letter, str) or not re.fullmatch(r"[A-Za-z]", letter)
+            or letter.upper() not in PATH_ARITY or len(command) != PATH_ARITY[letter.upper()] + 1):
+        raise ValueError(f"{name} has an invalid letter or operand count.")
+    arc = letter.upper() == "A"
+    operands = []
+    for index, token in enumerate(command[1:]):
+        if arc and index in (3, 4):
+            operands.append(_choice(token, ("0", "1"), f"{name} arc flag"))
+        else:
+            operands.append(_symbol_number(token, name, 0 if arc and index < 2 else -16384))
+    return [letter, *operands]
+
+
+def _symbol_shape(raw: object, name: str) -> dict:
+    kind = _choice(raw.get("kind") if isinstance(raw, Mapping) else None, tuple(SYMBOL_GEOMETRY), f"{name} kind")
+    fields = SYMBOL_GEOMETRY[kind]
+    corners = ("rx", "ry") if kind == "rect" else ()
+    _record(raw, ("kind", "fill", "stroke", "stroke_width", "fill_rule", *fields), name, corners)
+    leaf = {"kind": kind}
+    for key in ("fill", "stroke"):
+        paint = raw[key]
+        leaf[key] = paint if paint in ("none", "currentColor") else _color(paint, f"{name} {key}").upper()
+    leaf["stroke_width"] = _symbol_number(raw["stroke_width"], f"{name} stroke width", 0, 64)
+    leaf["fill_rule"] = _choice(raw["fill_rule"], ("nonzero", "evenodd"), f"{name} fill rule")
+    if kind == "path":
+        commands = raw["commands"]
+        if (not isinstance(commands, list) or not 1 <= len(commands) <= 128 or not isinstance(commands[0], list)
+                or not commands[0] or commands[0][0] not in ("M", "m")):
+            raise ValueError(f"{name} needs a move followed by at most 127 more path commands.")
+        leaf["commands"] = [_symbol_command(command, f"{name} path command {index}")
+                            for index, command in enumerate(commands, 1)]
+    elif kind in ("polygon", "polyline"):
+        minimum = 3 if kind == "polygon" else 2
+        if not isinstance(raw["points"], list) or not minimum <= len(raw["points"]) <= 128:
+            raise ValueError(f"{name} needs {minimum} to 128 point pairs.")
+        leaf["points"] = []
+        for point in raw["points"]:
+            if not isinstance(point, list) or len(point) != 2:
+                raise ValueError(f"{name} needs point pairs.")
+            leaf["points"].append([_symbol_number(token, f"{name} point") for token in point])
+    else:
+        for key in (*fields, *corners):
+            if key in raw:
+                size = key in ("width", "height", "r", "rx", "ry")
+                leaf[key] = _symbol_number(raw[key], f"{name} {key}", 0 if size else -16384,
+                                           strict=size and key not in corners)
+    return leaf
+
+
+def normalize_mimic_symbol(raw: object, name: str = "Symbol") -> dict:
+    _record(raw, ("id", "name", "view_box", "shapes"), name)
+    if not isinstance(raw["view_box"], list) or len(raw["view_box"]) != 4:
+        raise ValueError(f"{name} viewBox needs four coordinates.")
+    if not isinstance(raw["shapes"], list) or not 1 <= len(raw["shapes"]) <= 64:
+        raise ValueError(f"{name} needs 1 to 64 drawable shapes.")
+    symbol = {
+        "id": _text(raw["id"], 96, f"{name} ID"), "name": _text(raw["name"], 96, f"{name} name"),
+        "view_box": [_symbol_number(token, f"{name} viewBox", -16384 if index < 2 else .001)
+                     for index, token in enumerate(raw["view_box"])],
+        "shapes": [_symbol_shape(shape, f"{name} shape {index}") for index, shape in enumerate(raw["shapes"], 1)],
+    }
+    if len(json.dumps(symbol, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > SYMBOL_BYTE_LIMIT:
+        raise ValueError(f"{name} must fit in 32 KiB of compact UTF-8 JSON.")
+    return symbol
 
 
 def _source(value: object, name: str) -> dict:
@@ -365,7 +448,7 @@ def _process_item(item: Mapping, shape: dict, where: str) -> None:
 
 
 def normalize_mimic(scene: Mapping) -> dict:
-    _record(scene, ("version", "artboard", "items"), "Mimic")
+    _record(scene, ("version", "artboard", "items"), "Mimic", ("symbols",))
     _whole(scene["version"], 1, 1, "Mimic version")
     board = scene["artboard"]
     _record(board, ("width", "height", "background"), "artboard")
@@ -376,16 +459,29 @@ def normalize_mimic(scene: Mapping) -> dict:
     }
     if not isinstance(scene["items"], list) or len(scene["items"]) > 256:
         raise ValueError("Mimic must have an array of at most 256 items.")
+    library = {}
+    if "symbols" in scene:
+        if not isinstance(scene["symbols"], list) or len(scene["symbols"]) > 32:
+            raise ValueError("Mimic supports up to 32 symbols.")
+        for index, raw in enumerate(scene["symbols"], 1):
+            symbol = normalize_mimic_symbol(raw, f"Symbol {index}")
+            identifier = symbol["id"]
+            if identifier in library:
+                raise ValueError(f"Duplicate Mimic symbol ID {identifier!r}.")
+            entries = sum(len(shape.get("commands", shape.get("points", ()))) for shape in symbol["shapes"])
+            library[identifier] = (symbol, entries)
     items = []
     seen = set()
+    leaves = entries = 0
     for index, item in enumerate(scene["items"], 1):
         where = f"Item {index}"
         kind = _choice(item.get("kind") if isinstance(item, Mapping) else None,
-                       ("label", "rectangle", "separator", *_COMMANDS, *_SHAPES), f"{where} kind")
+                       ("label", "rectangle", "separator", "symbol", *_COMMANDS, *_SHAPES), f"{where} kind")
         if kind in _COMMANDS:
             _record(item, _GEOMETRY + (("position",) if kind == "button" else ()), where, ("control",))
         elif kind not in _SHAPES:
-            _record(item, _GEOMETRY + (_LABEL if kind == "label" else ("fill",)), where, ("bindings",))
+            fields = _LABEL if kind == "label" else ("symbol_id", "tint") if kind == "symbol" else ("fill",)
+            _record(item, _GEOMETRY + fields, where, ("bindings",))
         elif not set(_GEOMETRY) <= set(item):
             raise ValueError(f"Invalid {where} fields.")
         item_id = _text(item["id"], 96, f"{where} ID")
@@ -406,6 +502,16 @@ def normalize_mimic(scene: Mapping) -> dict:
                 shape["control"] = _control(item["control"], f"{where} control")
         elif kind in _SHAPES:
             _process_item(item, shape, where)
+        elif kind == "symbol":
+            identifier = _text(item["symbol_id"], 96, f"{where} symbol ID")
+            if identifier not in library:
+                raise ValueError(f"{where} references a missing Mimic symbol.")
+            shape.update(symbol_id=identifier, tint=_color(item["tint"], f"{where} tint"))
+            definition, count = library[identifier]
+            leaves += len(definition["shapes"])
+            entries += count
+            if leaves > 4096 or entries > 16384:
+                raise ValueError("Mimic placements exceed 4,096 symbol shapes or 16,384 path commands and points.")
         elif kind == "label":
             shape.update(
                 text=_text(item["text"], 1024, f"{where} label", nonblank=False),
@@ -422,6 +528,8 @@ def normalize_mimic(scene: Mapping) -> dict:
                 shape["bindings"] = bindings
         items.append(shape)
     normalized = {"version": 1, "artboard": artboard, "items": items}
+    if library:
+        normalized["symbols"] = [symbol for symbol, entries in library.values()]
     encoded = json.dumps(normalized, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > _LIMIT:
         raise ValueError("Mimic must fit in 256 KiB of compact UTF-8 JSON.")

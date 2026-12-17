@@ -5,6 +5,13 @@ const shapes = {
   tank: ["minimum", "maximum"], pump: ["threshold"], valve: ["minimum", "maximum"],
   pipe: ["points"], reading: [], gauge: ["minimum", "maximum"], lamp: ["mode"],
 };
+export const symbolGeometry = {
+  line: ["x1", "y1", "x2", "y2"], rect: ["x", "y", "width", "height"],
+  circle: ["cx", "cy", "r"], ellipse: ["cx", "cy", "rx", "ry"],
+  path: ["commands"], polygon: ["points"], polyline: ["points"],
+};
+export const pathArity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+export const symbolByteLimit = 32 * 1024;
 export const isMimicControl = item => item?.kind === "button" || item?.kind === "switch";
 
 function record(value, keys, name, optional = []) {
@@ -25,6 +32,81 @@ export function decimal(value, name) {
     throw new Error(`${name} is outside the finite binary64 range.`);
   }
   return number;
+}
+
+function symbolNumber(token, name, minimum = -16384, maximum = 16384, strict = false) {
+  const value = decimal(token, name);
+  if ((strict ? value <= minimum : value < minimum) || value > maximum) {
+    throw new Error(`${name} must be ${strict ? "above" : "at least"} ${minimum} and at most ${maximum}.`);
+  }
+  return token;
+}
+
+function symbolPaint(value, name) {
+  return value === "none" || value === "currentColor" ? value : color(value, name).toUpperCase();
+}
+
+function symbolShape(raw, where) {
+  const kind = choice(raw?.kind, Object.keys(symbolGeometry), `${where} kind`);
+  const geometry = symbolGeometry[kind];
+  const corners = kind === "rect" ? ["rx", "ry"] : [];
+  record(raw, ["kind", "fill", "stroke", "stroke_width", "fill_rule", ...geometry], where, corners);
+  const leaf = {
+    kind, fill: symbolPaint(raw.fill, `${where} fill`), stroke: symbolPaint(raw.stroke, `${where} stroke`),
+    stroke_width: symbolNumber(raw.stroke_width, `${where} stroke width`, 0, 64),
+    fill_rule: choice(raw.fill_rule, ["nonzero", "evenodd"], `${where} fill rule`),
+  };
+  if (kind === "path") {
+    const first = raw.commands?.[0]?.[0];
+    if (!Array.isArray(raw.commands) || raw.commands.length > 128 || !["M", "m"].includes(first)) {
+      throw new Error(`${where} needs a move followed by at most 127 more path commands.`);
+    }
+    leaf.commands = Array.from(raw.commands, (command, index) => {
+      const name = `${where} path command ${index + 1}`;
+      const letter = command?.[0];
+      const upper = typeof letter === "string" && letter.toUpperCase();
+      if (!Array.isArray(command) || !/^[A-Za-z]$/u.test(letter) || !Object.hasOwn(pathArity, upper)
+          || command.length !== 1 + pathArity[upper]) throw new Error(`${name} has an invalid letter or operand count.`);
+      return Array.from(command, (token, offset) => {
+        if (!offset) return letter;
+        if (upper === "A" && (offset === 4 || offset === 5)) return choice(token, ["0", "1"], `${name} arc flag`);
+        return symbolNumber(token, name, upper === "A" && offset <= 2 ? 0 : -16384);
+      });
+    });
+  } else if (kind === "polygon" || kind === "polyline") {
+    const minimum = kind === "polygon" ? 3 : 2;
+    if (!Array.isArray(raw.points) || raw.points.length < minimum || raw.points.length > 128) {
+      throw new Error(`${where} needs ${minimum} to 128 point pairs.`);
+    }
+    leaf.points = Array.from(raw.points, point => {
+      if (!Array.isArray(point) || point.length !== 2) throw new Error(`${where} needs point pairs.`);
+      return Array.from(point, coordinate => symbolNumber(coordinate, `${where} point`));
+    });
+  } else {
+    for (const key of [...geometry, ...corners]) {
+      if (!Object.hasOwn(raw, key)) continue;
+      const size = ["width", "height", "r", "rx", "ry"].includes(key);
+      leaf[key] = symbolNumber(raw[key], `${where} ${key}`, size ? 0 : -16384, 16384, size && !corners.includes(key));
+    }
+  }
+  return leaf;
+}
+
+export function validateMimicSymbol(raw, where = "Symbol") {
+  record(raw, ["id", "name", "view_box", "shapes"], where);
+  if (!Array.isArray(raw.view_box) || raw.view_box.length !== 4) throw new Error(`${where} viewBox needs four coordinates.`);
+  if (!Array.isArray(raw.shapes) || !raw.shapes.length || raw.shapes.length > 64) {
+    throw new Error(`${where} needs 1 to 64 drawable shapes.`);
+  }
+  const symbol = {
+    id: text(raw.id, 96, `${where} ID`), name: text(raw.name, 96, `${where} name`),
+    view_box: Array.from(raw.view_box, (token, index) => symbolNumber(token, `${where} viewBox`, index < 2 ? -16384 : .001)),
+    shapes: Array.from(raw.shapes, (shape, index) => symbolShape(shape, `${where} shape ${index + 1}`)),
+  };
+  if (encoder.encode(JSON.stringify(symbol)).length > symbolByteLimit) {
+    throw new Error(`${where} must fit in 32 KiB of compact UTF-8 JSON.`);
+  }
+  return symbol;
 }
 
 export function mimicProperties(kind) {
@@ -207,7 +289,7 @@ function choice(value, choices, name) {
 }
 
 export function validateMimic(scene) {
-  record(scene, ["version", "artboard", "items"], "Mimic");
+  record(scene, ["version", "artboard", "items"], "Mimic", ["symbols"]);
   whole(scene.version, 1, 1, "Mimic version");
   record(scene.artboard, ["width", "height", "background"], "artboard");
   const artboard = {
@@ -218,14 +300,30 @@ export function validateMimic(scene) {
   if (!Array.isArray(scene.items) || scene.items.length > 256) {
     throw new Error("Mimic must have an array of at most 256 items.");
   }
+  const library = new Map();
+  if (Object.hasOwn(scene, "symbols")) {
+    if (!Array.isArray(scene.symbols) || scene.symbols.length > 32) throw new Error("Mimic supports up to 32 symbols.");
+    for (const [index, raw] of scene.symbols.entries()) {
+      const symbol = validateMimicSymbol(raw, `Symbol ${index + 1}`);
+      if (library.has(symbol.id)) throw new Error(`Duplicate Mimic symbol ID ${JSON.stringify(symbol.id)}.`);
+      const entries = symbol.shapes.reduce((total, leaf) => total + (leaf.commands?.length ?? leaf.points?.length ?? 0), 0);
+      library.set(symbol.id, { symbol, entries });
+    }
+  }
   const seen = new Set();
+  let leaves = 0;
+  let entries = 0;
   const items = Array.from(scene.items, (item, index) => {
     const where = `Item ${index + 1}`;
-    const kind = choice(item?.kind, ["label", "rectangle", "separator", "button", "switch", ...Object.keys(shapes)], `${where} kind`);
+    const kind = choice(item?.kind, ["label", "rectangle", "separator", "button", "switch", "symbol", ...Object.keys(shapes)], `${where} kind`);
     const process = Object.hasOwn(shapes, kind);
     const command = isMimicControl(item);
     if (command) record(item, kind === "button" ? [...geometry, "position"] : geometry, where, ["control"]);
-    else if (!process) record(item, [...geometry, ...(kind === "label" ? ["text", "color", "font_size", "alignment", "weight"] : ["fill"])], where, ["bindings"]);
+    else if (!process) {
+      const fields = kind === "label" ? ["text", "color", "font_size", "alignment", "weight"]
+        : kind === "symbol" ? ["symbol_id", "tint"] : ["fill"];
+      record(item, [...geometry, ...fields], where, ["bindings"]);
+    }
     const id = text(item.id, 96, `${where} ID`);
     if (seen.has(id)) throw new Error(`Duplicate Mimic item ID ${JSON.stringify(id)}.`);
     seen.add(id);
@@ -241,6 +339,15 @@ export function validateMimic(scene) {
       if (Object.hasOwn(item, "control")) shape.control = validateMimicControl(item.control, `${where} control`);
       return shape;
     }
+    if (kind === "symbol") {
+      shape.symbol_id = text(item.symbol_id, 96, `${where} symbol ID`);
+      shape.tint = color(item.tint, `${where} tint`);
+      const drawing = library.get(shape.symbol_id);
+      if (!drawing) throw new Error(`${where} references a missing Mimic symbol.`);
+      leaves += drawing.symbol.shapes.length;
+      entries += drawing.entries;
+      if (leaves > 4096 || entries > 16384) throw new Error("Mimic placements exceed 4,096 symbol shapes or 16,384 path commands and points.");
+    }
     const normalized = process ? processItem(item, shape, where) : kind === "label" ? {
       ...shape,
       text: text(item.text, 1024, `${where} label`, false),
@@ -248,7 +355,7 @@ export function validateMimic(scene) {
       font_size: whole(item.font_size, 10, 96, `${where} font size`),
       alignment: choice(item.alignment, ["left", "center", "right"], `${where} alignment`),
       weight: choice(item.weight, ["normal", "semibold"], `${where} weight`),
-    } : { ...shape, fill: color(item.fill, `${where} fill`) };
+    } : kind === "symbol" ? shape : { ...shape, fill: color(item.fill, `${where} fill`) };
     if (Object.hasOwn(item, "bindings")) {
       const bindings = itemBindings(item, where);
       if (bindings.length) normalized.bindings = bindings;
@@ -256,6 +363,7 @@ export function validateMimic(scene) {
     return normalized;
   });
   const normalized = { version: 1, artboard, items };
+  if (library.size) normalized.symbols = Array.from(library.values(), ({ symbol }) => symbol);
   if (encoder.encode(JSON.stringify(normalized)).length > limit) {
     throw new Error("Mimic must fit in 256 KiB of compact UTF-8 JSON.");
   }

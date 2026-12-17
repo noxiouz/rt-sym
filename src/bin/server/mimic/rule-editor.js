@@ -49,7 +49,7 @@ function initialRule(item, property) {
     return { property, mode: "linear", default: 0, minimum: "0", maximum: "1", start: 0, end: 100, ...source };
   }
   const value = property === "color"
-    ? item.color ?? item.fill ?? "#A42B36" : property === "text" ? item.text ?? item.name : false;
+    ? item.color ?? item.fill ?? item.tint ?? "#A42B36" : property === "text" ? item.text ?? item.name : false;
   const active = property === "color" ? "#18814E" : property === "visible" ? true : value;
   const threshold = property === "color" && item.kind === "valve" ? item.maximum : item.threshold ?? "0.5";
   return { property, mode: "ranges", default: value, bands: [{ from: threshold, value: active }], ...source };

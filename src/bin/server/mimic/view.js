@@ -2,6 +2,7 @@ import { paintEquipment, previewEquipment, showEquipmentCaption, showEquipmentRe
 import { bindingLabels, fallbackLabels, presentedMimicItem, sameMimicSource } from "./presentation.js";
 import { isMimicControl } from "./model.js";
 import { createMimicControlView } from "./control-view.js";
+import { drawMimicSymbol } from "./symbol-view.js";
 
 const fittedPadding = 28;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -11,7 +12,7 @@ function box(node, item) {
   node.style.left = `${item.x}px`;
   node.style.top = `${item.y}px`;
 }
-function paint(node, item, commands, editable) {
+function paint(node, item, commands, editable, drawing) {
   box(node, item);
   if (isMimicControl(item)) commands.populate(node, item, editable);
   else if (item.kind === "label") {
@@ -22,6 +23,13 @@ function paint(node, item, commands, editable) {
     node.style.fontWeight = item.weight === "semibold" ? "600" : "400";
   } else if (item.kind === "rectangle" || item.kind === "separator") {
     node.style.backgroundColor = item.fill;
+  } else if (item.kind === "symbol") {
+    node.style.color = item.tint;
+    if (!editable) {
+      node.setAttribute("role", "img");
+      node.setAttribute("aria-label", item.name);
+    }
+    if (drawing) node.replaceChildren(drawing);
   } else paintEquipment(node, item);
 }
 
@@ -70,6 +78,7 @@ export function createMimicView(root, hooks = {}) {
   });
   const nodes = new Map();
   const painted = new WeakMap();
+  const drawnSymbols = new WeakMap();
   let publication = { values: new Map(), basis: "", rules: new Map(), time: null };
   let rulePreview = null;
   let fallbacks = [];
@@ -181,6 +190,7 @@ export function createMimicView(root, hooks = {}) {
       editable = authored;
       scene = next;
       const items = scene?.items ?? [];
+      const library = new Map((scene?.symbols ?? []).map(symbol => [symbol.id, { symbol, key: JSON.stringify(symbol) }]));
       const alive = new Set(items.map(item => item.id));
       for (const [id, node] of nodes) {
         if (!alive.has(id)) {
@@ -200,7 +210,10 @@ export function createMimicView(root, hooks = {}) {
           nodes.set(item.id, node);
         }
         if (editable) node.setAttribute("aria-label", item.name);
-        paint(node, item, commands, editable);
+        const definition = library.get(item.symbol_id);
+        const drawing = definition && drawnSymbols.get(node) !== definition.key ? drawMimicSymbol(definition.symbol) : null;
+        if (drawing) drawnSymbols.set(node, definition.key);
+        paint(node, item, commands, editable, drawing);
         painted.delete(node);
         if (layer.children[index] !== node) layer.insertBefore(node, layer.children[index] ?? null);
       });
@@ -349,6 +362,7 @@ export function createMimicView(root, hooks = {}) {
     const caption = properties.text;
     if (previous?.color !== color || !previous) {
       if (item.kind === "label") node.style.color = color ?? item.color;
+      else if (item.kind === "symbol") node.style.color = color ?? item.tint;
       else if (item.kind === "rectangle" || item.kind === "separator") node.style.backgroundColor = color ?? item.fill;
       else if (color !== undefined) node.style.setProperty("--mimic-rule-accent", color);
       else node.style.removeProperty("--mimic-rule-accent");

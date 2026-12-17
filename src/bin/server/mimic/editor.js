@@ -1,5 +1,7 @@
-import { isMimicControl, validateMimic } from "./model.js";
+import { isMimicControl, symbolByteLimit, validateMimic } from "./model.js";
 import { createMimicView } from "./view.js";
+import { importMimicSvg } from "./symbol-svg.js";
+import { drawMimicSymbol } from "./symbol-view.js";
 import { findMimicSources, mimicSource, mimicSourceLabel } from "./bindings.js";
 import { createRuleEditor } from "./rule-editor.js";
 import { mimicCapabilities, resolveMimicControl } from "./controls.js";
@@ -19,6 +21,17 @@ const kinds = { label: "Label", rectangle: "Rectangle", separator: "Separator", 
   ...Object.fromEntries(Object.entries(shapes).map(([kind, [label]]) => [kind, label])) };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+const symbolTint = "#23695F";
+
+function symbolName(filename) {
+  const encoder = new TextEncoder();
+  let name = "";
+  for (const character of filename.replace(/\.svg$/iu, "").trim()) {
+    if (encoder.encode(name + character).length > 96) break;
+    name += character;
+  }
+  return /[^\p{White_Space}]/u.test(name) ? name : "Imported symbol";
+}
 
 export function mimicItemGeometry(item, artboard, dx, dy, { snap, resize, point = null }) {
   const { width, height } = artboard;
@@ -55,6 +68,21 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     <div class="mimic-editor" id="mimic-editor" hidden>
       <div id="mimic-preview" class="mimic-preview"></div>
       <aside id="mimic-inspector" class="mimic-inspector" aria-label="Mimic authoring">
+        <section id="mimic-symbols" aria-label="Symbols">
+          <div class="mimic-heading"><h2>Symbols <span id="mimic-symbol-cap" hidden>32 / 32</span></h2>
+            <button id="mimic-import-symbol" type="button">Import SVG</button></div>
+          <input id="mimic-symbol-file" type="file" accept=".svg,image/svg+xml" hidden>
+          <div id="mimic-symbol-library" hidden>
+            <label class="mimic-field">Saved symbol <select id="mimic-symbol-list"></select></label>
+            <div id="mimic-symbol-preview" role="img"></div>
+            <p id="mimic-symbol-usage"></p>
+            <div class="actions">
+              <button id="mimic-symbol-place" type="button">Place symbol</button>
+              <button id="mimic-symbol-remove" type="button" aria-describedby="mimic-symbol-usage">Remove symbol</button>
+            </div>
+          </div>
+          <p id="mimic-symbol-status" class="mimic-status" role="status" hidden></p>
+        </section>
         <section id="mimic-palette">
           <div class="mimic-heading"><h2>Items <span id="mimic-cap" hidden>256 / 256</span></h2>
             <label><input id="mimic-grid" type="checkbox"> Grid and snap</label></div>
@@ -104,6 +132,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
             </div>
           </div>
           <label id="mimic-fill-field" class="mimic-field">Fill color <input id="mimic-item-fill" type="text" data-item-field="fill" spellcheck="false"></label>
+          <label id="mimic-tint-field" class="mimic-field" hidden>Tint <input id="mimic-item-tint" type="text" data-item-field="tint" spellcheck="false"></label>
           <div id="mimic-process-fields" hidden>
             <div class="mimic-fields">
               ${[["unit","Unit"],["minimum","Minimum"],["maximum","Maximum"],["threshold","Threshold"]].map(([field, label]) =>
@@ -183,6 +212,10 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   let sourceRevision;
   let controlRevision;
   let capabilities = new Map();
+  let symbolSelection = "";
+  let listedSymbols;
+  let previewedSymbol;
+  let importSequence = 0;
 
   function status(text = "", field) {
     const note = get("status");
@@ -307,6 +340,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
         for (const field of itemFields) field.value = item[field.dataset.itemField] ?? "";
         get("label-fields").hidden = item.kind !== "label";
         get("fill-field").hidden = !Object.hasOwn(item, "fill");
+        get("tint-field").hidden = item.kind !== "symbol";
         get("process-fields").hidden = !Object.hasOwn(shapes, item.kind);
         for (const key of ["minimum", "maximum", "threshold", "mode"]) {
           get(`${key}-field`).hidden = !Object.hasOwn(item, key);
@@ -332,6 +366,38 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     selected = id;
     if (invalidField?.dataset.itemField || invalidField?.dataset.pointField) status();
     syncSelection();
+  }
+
+  function symbolStatus(text = "") {
+    const note = get("symbol-status");
+    note.textContent = text;
+    note.hidden = !text;
+  }
+
+  function syncSymbols() {
+    const library = scene?.symbols;
+    const select = get("symbol-list");
+    if (library !== listedSymbols) {
+      select.replaceChildren(...(library ?? []).map(symbol => new Option(symbol.name, symbol.id)));
+      listedSymbols = library;
+    }
+    const symbol = library?.find(entry => entry.id === symbolSelection) ?? library?.[0];
+    symbolSelection = symbol?.id ?? "";
+    select.value = symbolSelection;
+    get("symbol-library").hidden = !symbol;
+    if (symbol !== previewedSymbol) {
+      const preview = get("symbol-preview");
+      preview.replaceChildren(...(symbol ? [drawMimicSymbol(symbol)] : []));
+      if (symbol) preview.setAttribute("aria-label", `${symbol.name} preview`);
+      previewedSymbol = symbol;
+    }
+    const used = symbol ? scene.items.filter(item => item.symbol_id === symbol.id).length : 0;
+    get("symbol-usage").textContent = used ? `Used by ${used} ${used === 1 ? "item" : "items"}.` : "No placements yet.";
+    get("symbol-remove").disabled = !symbol || used > 0;
+    get("symbol-place").disabled = !symbol || scene.items.length >= 256;
+    const full = (library?.length ?? 0) >= 32;
+    get("import-symbol").disabled = full;
+    get("symbol-cap").hidden = !full;
   }
 
   function syncList() {
@@ -375,12 +441,17 @@ export function createMimicEditor(root, context, commit, commands = {}) {
 
   function update(reset = false) {
     const latest = context();
+    if (reset || !latest.visible || !latest.editable || latest.scene !== scene) {
+      importSequence += 1;
+      symbolStatus();
+    }
     if (reset || latest.scene !== scene || !latest.visible || latest.editable !== editable) cancel();
     if (reset || !latest.visible || !latest.editable) ruleEditor.cancel();
     if (latest.scene !== scene || !latest.editable) status();
     if (reset) {
       get("presentation").open = false;
       selected = null;
+      symbolSelection = "";
       get("grid").checked = false;
       get("find").value = "";
       art.grid(false);
@@ -401,6 +472,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     art.render(scene, { authored: editable, active: selected, reset });
     art.grid(editable && get("grid").checked);
     get("inspector").hidden = !editable;
+    if (editable) syncSymbols();
     if (scene !== listedScene || reset) syncList();
     if (scene?.artboard !== shownBoard) {
       shownBoard = scene?.artboard;
@@ -413,14 +485,14 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     for (const kind in kinds) get(`add-${kind}`).disabled = scene?.items.length >= 256;
   }
 
-  function apply(proposal, label, selection = selected, field) {
+  function apply(proposal, label, selection = selected, field, report = status) {
     const latest = context();
     if (!latest.editable || !latest.visible || latest.scene !== scene) return false;
     let next;
     try {
       next = proposal === null ? null : validateMimic(proposal);
     } catch (error) {
-      status(error.message, field);
+      report(error.message, field);
       return false;
     }
     if (JSON.stringify(next) === JSON.stringify(scene)) {
@@ -489,22 +561,23 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     document.addEventListener(type, event => { if (drag?.pointer === event.pointerId) cancel(); });
   }
 
-  function newId() {
+  function newId(kind = "item") {
     let id;
+    const existing = kind === "symbol" ? scene.symbols ?? [] : scene.items;
     do {
-      id = `item-${Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      id = `${kind}-${Array.from(crypto.getRandomValues(new Uint8Array(16)),
         byte => byte.toString(16).padStart(2, "0")).join("")}`;
-    } while (scene.items.some(item => item.id === id));
+    } while (existing.some(item => item.id === id));
     return id;
   }
 
-  function add(kind, original) {
+  function add(kind, original, symbol) {
     if (!editable || !scene || scene.items.length >= 256) return;
     const id = newId();
     const { width: boardWidth, height: boardHeight } = scene.artboard;
     const process = shapes[kind];
     const width = original?.width ?? process?.[1] ?? ({ separator: 270, button: 220, switch: 276 }[kind] ?? 220);
-    const height = original?.height ?? process?.[2] ?? ({ rectangle: 126, separator: 4, button: 155, switch: 155 }[kind] ?? 52);
+    const height = original?.height ?? process?.[2] ?? ({ rectangle: 126, separator: 4, button: 155, switch: 155, symbol: 130 }[kind] ?? 52);
     const bounds = art.board.getBoundingClientRect();
     const visible = art.viewport.getBoundingClientRect();
     const offset = (scene.items.length % 5 - 2) * 16;
@@ -512,14 +585,16 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     const x = original ? original.x + 16 : (middle(bounds.left, bounds.right, visible.left, visible.right) - bounds.left) / art.scale - width / 2 + offset;
     const y = original ? original.y + 16 : (middle(bounds.top, bounds.bottom, visible.top, visible.bottom) - bounds.top) / art.scale - height / 2 + offset;
     const properties = original ?? process?.[3] ?? (kind === "button" ? { position: "on" }
+      : symbol ? { symbol_id: symbol.id, tint: symbolTint }
       : kind === "switch" ? {} : kind === "label"
       ? { text: "Label", color: "#234452", font_size: 28, alignment: "left", weight: "semibold" }
       : { fill: kind === "separator" ? "#547887" : "#d9e9ec" });
-    const name = original?.name ?? kinds[kind];
+    const name = original?.name ?? symbol?.name ?? kinds[kind];
     const item = { ...properties, id, name, kind, width, height,
       x: clamp(Math.round(x), 0, boardWidth - width),
       y: clamp(Math.round(y), 0, boardHeight - height) };
-    if (apply({ ...scene, items: [...scene.items, item] }, original ? "duplicate Mimic item" : "add Mimic item", id)) {
+    if (apply({ ...scene, items: [...scene.items, item] }, original ? "duplicate Mimic item" : "add Mimic item",
+      id, undefined, symbol ? symbolStatus : status)) {
       if (listNodes.get(id)?.hidden) {
         get("find").value = "";
         filterList();
@@ -550,6 +625,49 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     });
   }
   for (const kind in kinds) get(`add-${kind}`).addEventListener("click", () => add(kind));
+  get("import-symbol").addEventListener("click", () => {
+    if (editable && scene) get("symbol-file").click();
+  });
+  get("symbol-file").addEventListener("change", async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    const initial = context();
+    const sequence = ++importSequence;
+    if (!file || !initial.visible || !initial.editable || !initial.scene) return;
+    symbolStatus();
+    function current() {
+      const latest = context();
+      return sequence === importSequence && latest.visible && latest.editable && latest.document === initial.document
+        && latest.revision === initial.revision && latest.scene === initial.scene;
+    }
+    try {
+      if (file.size > symbolByteLimit) throw new Error("SVG file must fit in 32 KiB.");
+      const bytes = await file.arrayBuffer();
+      if (!current()) return;
+      const symbol = importMimicSvg(bytes, { id: newId("symbol"), name: symbolName(file.name) });
+      const previous = symbolSelection;
+      symbolSelection = symbol.id;
+      if (!apply({ ...scene, symbols: [...(scene.symbols ?? []), symbol] }, "import Mimic symbol",
+        selected, undefined, symbolStatus)) symbolSelection = previous;
+    } catch (error) {
+      if (current()) symbolStatus(error.message);
+    }
+  });
+  get("symbol-list").addEventListener("change", event => {
+    symbolSelection = event.target.value;
+    symbolStatus();
+    syncSymbols();
+  });
+  get("symbol-place").addEventListener("click", () => {
+    const symbol = scene?.symbols?.find(entry => entry.id === symbolSelection);
+    if (symbol) add("symbol", undefined, symbol);
+  });
+  get("symbol-remove").addEventListener("click", () => {
+    if (!scene?.symbols?.some(entry => entry.id === symbolSelection) || scene.items.some(item => item.symbol_id === symbolSelection)) return;
+    if (apply({ ...scene, symbols: scene.symbols.filter(entry => entry.id !== symbolSelection) }, "remove Mimic symbol")) {
+      (scene.symbols?.length ? get("symbol-list") : get("import-symbol")).focus();
+    }
+  });
   get("duplicate").addEventListener("click", () => { const item = find(); if (item) add(item.kind, item); });
   get("delete").addEventListener("click", removeItem);
   get("grid").addEventListener("change", event => art.grid(event.target.checked));

@@ -144,6 +144,21 @@
 .mimic-inspector { padding: 12px; display: grid; gap: 12px; overflow-wrap: anywhere; }
 .mimic-inspector h2 { font-size: .99rem; margin: 0; }
 .mimic-inspector section { display: grid; gap: 7px; min-width: 0; }
+#mimic-symbol-library:not([hidden]) { display: grid; gap: 7px; min-width: 0; }
+#mimic-symbol-library select { overflow: hidden; text-overflow: ellipsis; }
+#mimic-symbol-preview {
+  position: relative;
+  height: 88px;
+  color: #23695f;
+  background: #edf4f5;
+  border: 1px solid #cbd9df;
+  border-radius: 6px;
+}
+.mimic-symbol-drawing { display: block; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+.mimic-item > .mimic-symbol-drawing { position: absolute; inset: 0; }
+#mimic-symbol-preview > .mimic-symbol-drawing { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); }
+#mimic-symbol-usage, #mimic-symbol-status { margin: 0; }
+#mimic-symbol-status:not([hidden]) { padding-top: 0; color: #a73727; }
 .mimic-inspector section + section, .mimic-inspector details { border-top: 1px solid #d8e3e7; padding-top: 10px; }
 .mimic-inspector summary { cursor: pointer; font-size: .9rem; font-weight: 650; }
 .mimic-inspector details > :not(summary) { margin-top: 7px; }
@@ -162,7 +177,7 @@
 #mimic-items-empty { margin: 0; }
 .mimic-status { color: #a73727; padding-top: 7px; font-size: .85rem; overflow-wrap: anywhere; }
 #mimic-notices:empty { display: none; }
-#mimic-cap { margin-inline-start: 4px; color: #49606e; font-size: .77rem; font-weight: 500; }
+#mimic-cap, #mimic-symbol-cap { margin-inline-start: 4px; color: #49606e; font-size: .77rem; font-weight: 500; }
 .mimic-field .mimic-status { padding: 0; margin: 0; color: #a73727; font-weight: 500; }
 @media (max-width: 760px) {
   .mimic-editor { grid-template-columns: minmax(0, 1fr); }

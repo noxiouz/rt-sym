@@ -26,12 +26,43 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 import { createFrameProjection, createPlayback, frameKey } from "../src/bin/server/playback/cursor.js";
 import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
-import { validateMimic, validateMimicBinding } from "../src/bin/server/mimic/model.js";
+import { validateMimic, validateMimicBinding, validateMimicSymbol } from "../src/bin/server/mimic/model.js";
 import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
 import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources } from "../src/bin/server/mimic/bindings.js";
 import { flowPulse, processVisual } from "../src/bin/server/mimic/equipment.js";
 import { evaluateMimicBinding, presentedMimicItem } from "../src/bin/server/mimic/presentation.js";
 import { createMimicReadback } from "../src/bin/server/mimic/readings.js";
+
+test("saved Mimic symbols admit only bounded static geometry and count expanded placements", () => {
+  const leaf = { kind: "path", fill: "currentColor", stroke: "#12ABCD", stroke_width: "1", fill_rule: "evenodd",
+    commands: [["M", "0", "0"], ["S", "0", "1", "1", "1"], ["a", "0", "2", "0", "0", "1", "1", "0"]] };
+  const symbol = { id: "instrument / 🔧", name: "Actuated valve", view_box: ["-20", "-10", "100", "50"], shapes: [leaf] };
+  assert.deepEqual(validateMimicSymbol(symbol), symbol);
+  for (const invalid of [
+    { ...leaf, href: "https://invalid.example/" }, { ...leaf, fill: "url(#hidden)" },
+    { ...leaf, commands: [leaf.commands[0], ["ſ", "0", "1", "1", "1"]] },
+    { ...leaf, commands: [leaf.commands[0], ["A", "1", "1", "0", "01", "0", "1", "1"]] },
+    { ...leaf, commands: [["M", "0e-8", "0"], ["A", "-1", "1", "0", "0", "0", "1", "1"]] },
+    { ...leaf, commands: [["M", "1e-900", "0"]] },
+  ]) assert.throws(() => validateMimicSymbol({ ...symbol, shapes: [invalid] }));
+
+  const placement = { kind: "symbol", id: "one", name: "One", symbol_id: symbol.id, tint: "#AB0205",
+    x: 0, y: 0, width: 100, height: 100, bindings: [{ property: "visible", mode: "ranges",
+      default: false, bands: [{ from: "0", value: false }] }] };
+  const scene = { version: 1, artboard: { width: 320, height: 240, background: "#FFFFFF" }, items: [placement], symbols: [symbol] };
+  assert.deepEqual(validateMimic(scene), scene);
+  assert.throws(() => validateMimic({ ...scene, symbols: [] }), /missing Mimic symbol/);
+  assert.throws(() => validateMimic({ ...scene, symbols: [symbol, symbol] }), /Duplicate/);
+  const points = { ...leaf, kind: "polyline", points: Array.from({ length: 128 }, (_, i) => [String(i), "0"]) };
+  delete points.commands;
+  const items = Array.from({ length: 129 }, (_, i) => ({ ...placement, id: String(i) }));
+  const expanded = { ...scene, symbols: [{ ...symbol, shapes: [points] }], items };
+  assert.equal(validateMimic({ ...expanded, items: items.slice(1) }).items.length, 128);
+  assert.throws(() => validateMimic(expanded), /16,384/);
+  const leaves = { ...scene, symbols: [{ ...symbol, shapes: Array(64).fill(leaf) }], items: items.slice(0, 65) };
+  assert.equal(validateMimic({ ...leaves, items: leaves.items.slice(1) }).items.length, 64);
+  assert.throws(() => validateMimic(leaves), /4,096/);
+});
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });

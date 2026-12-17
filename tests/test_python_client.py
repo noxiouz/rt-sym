@@ -2288,6 +2288,94 @@ class TestRecordedFrames(unittest.TestCase):
                              (FrameReading(8), FrameReading(3)))
 
 
+class TestMimicSvg(unittest.TestCase):
+    def diagram(self):
+        diagram = Diagram()
+        diagram.set_mimic({"version": 1, "artboard": {"width": 320, "height": 240, "background": "#ffffff"}, "items": []})
+        return diagram
+
+    def test_shared_svg_corpus_and_exact_effective_paint(self):
+        cases = json.loads((ROOT / "tests" / "fixtures" / "mimic_svg.json").read_text(encoding="utf-8"))
+        diagram = self.diagram()
+        for index, case in enumerate(cases):
+            with self.subTest(name=case["label"]):
+                if case["valid"]:
+                    diagram.import_mimic_svg(case["source"], symbol_id=str(index), name="Valve / μ")
+                else:
+                    before = diagram.mimic
+                    with self.assertRaises(ValueError):
+                        diagram.import_mimic_svg(case["source"], symbol_id=str(index), name="Valve / μ")
+                    self.assertEqual(diagram.mimic, before)
+        definition = diagram.mimic["symbols"][0]
+        self.assertEqual(definition["view_box"], ["-20", "-10", "1e2", "50"])
+        path, rect, ellipse, line, polygon, polyline, circle = definition["shapes"]
+        self.assertEqual((path["fill"], path["stroke"], path["stroke_width"], path["fill_rule"]),
+                         ("currentColor", "#112233", "0.125", "evenodd"))
+        self.assertEqual(path["commands"][:2], [["M", "0.10e1", "-0.5"], ["L", "1", "2"]])
+        self.assertEqual(path["commands"][-3:], [["A", "1", "2", "30", "0", "1", "3", "4"], ["z"], ["m", "0", "0"]])
+        self.assertEqual((rect["x"], rect["rx"], ellipse["fill"], line["y2"], len(polygon["points"]), polyline["stroke"], circle["fill"]),
+                         ("0", "0.5", "#DDEEFF", "0", 3, "none", "#AABBCC"))
+        clean = "<svg viewBox='0 0 1 1'><line/></svg>"
+        for raw in (clean.encode("utf-16le"), clean.encode("utf-16be"), b"\xff", b"\xef\xbb\xbf" * 2 + clean.encode()):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                diagram.import_mimic_svg(raw, symbol_id="bad", name="Bad")
+        before = diagram.mimic
+        with self.assertRaisesRegex(ValueError, "Duplicate Mimic symbol ID"):
+            diagram.import_mimic_svg(clean, symbol_id="0", name="Duplicate")
+        self.assertEqual(diagram.mimic, before)
+        crafted = diagram.to_dict()
+        crafted["mimic"]["symbols"][0]["shapes"][0]["onload"] = "run()"
+        with self.assertRaises(ValueError):
+            Diagram.from_dict(crafted)
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "symbols.json"
+            diagram.save(path)
+            self.assertEqual(Diagram.load(path).mimic, diagram.mimic)
+
+    def test_import_and_expanded_limits_leave_the_scene_intact(self):
+        def svg(markup):
+            return f'<svg viewBox="0 0 1 1">{markup}</svg>'
+
+        diagram = self.diagram()
+        paths = lambda count: svg('<path d="M0 0' + ' 1 1' * (count - 1) + '"/>')
+        points = lambda count: svg('<polyline points="' + '0,0 ' * count + '"/>')
+        depth = lambda count: svg('<g>' * count + '<line/>' + '</g>' * count)
+        leaves = lambda count: svg('<line/>' * count)
+        elements = lambda count: svg('<g/>' * (count - 65) + '<line/>' * 64)
+        file = lambda size: svg('<line/>').ljust(size).encode()
+        coordinate = ".123456789012345678901234567890"
+        encoded = lambda count: svg(('<polyline points="' + (coordinate + ',' + coordinate + ' ') * count + '"/>') * 4)
+        limits = [(paths(128), paths(129)), (points(128), points(129)), (depth(5), depth(6)),
+                  (leaves(64), leaves(65)), (elements(128), elements(129)),
+                  (file(32768), file(32769)), (encoded(110), encoded(120))]
+        self.assertLess(len(encoded(120).encode()), 32768)
+        for index, (within, over) in enumerate(limits):
+            with self.subTest(limit=index):
+                diagram.import_mimic_svg(within, symbol_id=str(index), name="Valve")
+                before = diagram.mimic
+                with self.assertRaises(ValueError):
+                    diagram.import_mimic_svg(over, symbol_id="over", name="Valve")
+                self.assertEqual(diagram.mimic, before)
+
+        for identifier, maximum, error in (("1", 128, "16,384"), ("3", 64, "4,096")):
+            scene = diagram.mimic
+            scene["items"] = [{"id": str(i), "name": "Valve", "kind": "symbol", "symbol_id": identifier,
+                               "x": 0, "y": 0, "width": 50, "height": 100, "tint": "#BC3200"}
+                              for i in range(maximum)]
+            diagram.set_mimic(scene)
+            before = diagram.mimic
+            scene["items"].append({**scene["items"][0], "id": "extra"})
+            with self.assertRaisesRegex(ValueError, error):
+                diagram.set_mimic(scene)
+            self.assertEqual(diagram.mimic, before)
+        for index in range(len(limits), 32):
+            diagram.import_mimic_svg(leaves(1), symbol_id=str(index), name="Valve")
+        before = diagram.mimic
+        with self.assertRaises(ValueError):
+            diagram.import_mimic_svg(leaves(1), symbol_id="duplicate", name="Valve")
+        self.assertEqual(diagram.mimic, before)
+
+
 class TestMimic(unittest.TestCase):
     def test_place_shared_commands_and_keep_detached_proofs_from_reviving(self):
         diagram = Diagram()

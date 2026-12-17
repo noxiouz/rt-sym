@@ -36,6 +36,8 @@ Saved buttons and switches show their action, qualified owner, and confirmed set
 
 Saved presentation rules can change a caption, color, visibility, or position. A rule uses its fallback when its source is unavailable. Expand **presentation fallbacks** above the artboard to see the affected properties. The pulse on a pipe follows the confirmed model time and holds when the viewer or simulation pauses. [Set presentation bindings](graphical-editor.md#set-presentation-bindings-and-preview-a-rule)
 
+Custom symbols use the saved drawing and each placement's tint. Their color, visibility and position rules follow the current Live observation or accepted Playback frame. The Trace workspace remains available if the attached model has an invalid symbol scene. [Custom Mimic symbols](graphical-editor.md#import-a-custom-mimic-symbol)
+
 ## Native host feed
 
 Open the companion's printed **Native observer** address and enter the separate session ID and view credential. The form clears the credential after use. Reopening or reloading the page requires entering it again. See [how to launch an observed C host](standalone-export.md#observe-a-native-host).

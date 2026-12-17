@@ -485,6 +485,53 @@ The `ranges` mode uses 1–8 ordered, nonoverlapping bands. Each has a typed `va
 
 Text also supports `mode="number"` with `precision` of 0–9 fractional digits and an optional `unit` up to 48 UTF-8 bytes. Readings with magnitude at least 1e9 use scientific notation. Offsets use `mode="linear"`, with ordered decimal strings `minimum` and `maximum` and whole-unit `start` and `end` values. Defaults and band values accept six-digit hexadecimal colors, literal text up to 1,024 UTF-8 bytes, booleans for visibility, and whole-unit offsets from −4,096 to 4,096. An empty bindings array is omitted on save. The artboard's existing size limits include its bindings. [Configure rules in the editor](graphical-editor.md#set-presentation-bindings-and-preview-a-rule)
 
+### Import a Mimic symbol
+
+`Diagram.import_mimic_svg(svg, symbol_id=…, name=…)` adds one definition to an existing artboard. Pass UTF-8 bytes or Unicode text. IDs and names use the same 96-byte rule as artboard items. A duplicate ID or invalid import raises `ValueError` and leaves the previous scene intact. Use the detached `mimic` scene to add placements or remove an unused definition.
+
+```python
+from pathlib import Path
+from rt_sym import Diagram
+
+station = Diagram.load("examples/pumping_station.json")
+station.set_mimic({
+    "version": 1,
+    "artboard": {"width": 600, "height": 300, "background": "#F4F7FA"},
+    "items": [],
+})
+station.import_mimic_svg(Path("examples/mimic-actuated-valve.svg").read_bytes(),
+                         symbol_id="actuated-valve", name="Actuated valve")
+scene = station.mimic
+for identifier, x, width, tint in [("outlet", 50, 200, "#237462"), ("bypass", 330, 150, "#A3452C")]:
+    scene["items"].append({
+        "id": identifier, "name": identifier.title(), "kind": "symbol",
+        "x": x, "y": 50, "width": width, "height": 150,
+        "symbol_id": "actuated-valve", "tint": tint,
+    })
+station.set_mimic(scene)
+station.save("station-symbols.json")
+```
+
+The source must fit in 32 KiB, including any initial UTF-8 BOM. Use one unprefixed `svg` root with a four-number `viewBox` and either the standard SVG default namespace or no namespace. An initial XML 1.0 declaration may declare UTF-8. Comments and XML whitespace are allowed. Namespace declarations below the root, entity references, additional declarations and processing instructions are rejected. Optional root width and height must be positive finite unitless or pixel values. The import uses the viewBox to size and position the drawing.
+
+Use untransformed groups and the following drawing shapes.
+
+| Element | Geometry |
+| --- | --- |
+| `path` | Begin with a move. The commands are `M L H V C S Q T A Z` and their lowercase relative forms. Repeated operands expand to separate commands. Arc radii must be nonnegative and each arc flag is a separate `0` or `1`. |
+| `line` | Endpoints `x1`, `y1`, `x2`, and `y2` default to zero. |
+| `polyline`, `polygon` | At least two or three point pairs, respectively. |
+| `rect` | `x` and `y` default to zero. Width and height are positive. Optional `rx` and `ry` are nonnegative. |
+| `circle`, `ellipse` | `cx` and `cy` default to zero. Radius `r` or radii `rx` and `ry` are positive. |
+
+Numbers use ASCII digits, an optional sign, decimal point, and exponent. XML whitespace or a single comma separates coordinate operands. In paths, a leading sign can also separate adjacent numbers. Coordinates and viewBox values are limited to ±16,384. The viewBox width and height must be at least 0.001. A path supports up to 128 commands and a polygon or polyline up to 128 points. The incoming SVG supports up to 128 elements including the root, six levels below the root, and 1–64 drawable shapes.
+
+The root, groups and shapes can specify inherited `fill`, `stroke`, `stroke-width` and `fill-rule`. Paints can be three- or six-digit hex colors, `none`, or `currentColor`. The defaults are black fill, no stroke, width one and `nonzero`. Stroke width is 0–64 and `evenodd` is also a valid fill rule. Styles, transforms, references, links, text, images and other elements or attributes are rejected.
+
+The version-1 scene stores an optional ordered `symbols` array. Each definition has `id`, `name`, a `view_box` array of four decimal strings, and `shapes`. Each shape has `kind`, effective `fill`, `stroke`, `stroke_width` and `fill_rule`. Paths use `commands` such as `["M", "0", "1"]`. Polylines and polygons use `points` such as `["2", "4"]`. The other shapes use their coordinate attribute names as fields. Hex paints expand to six digits and numbers use the Mimic decimal-string grammar, including a 32-byte limit, while preserving their fractional digits. The model stores this data and renders it with the placement's `tint` wherever the paint is `currentColor`. Placements accept color, visibility and offset rules.
+
+The library supports 32 definitions of up to 32 KiB of compact UTF-8 JSON each. The existing 256 KiB limit covers the whole scene. All symbol placements together can draw up to 4,096 shapes and 16,384 path commands and points. Hidden placements and repeated uses of a definition count toward these totals. [Import and place symbols in the editor](graphical-editor.md#import-a-custom-mimic-symbol)
+
 ### Save a Mimic command
 
 Use `set_mimic_control(item, switch=card)` to place a command on a saved artboard. This example puts separate commands for the same project variable on the artboard. Open the saved file in the graphical editor and create a run to use the controls.

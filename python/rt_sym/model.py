@@ -14,6 +14,7 @@ from typing import Iterable, Mapping, Optional, Union
 from .definition_import import import_saved_definition
 from .library import BlockLibrary, _starter_definition
 from .mimic import detached_mimic_controls, normalize_mimic, prepare_mimic_control
+from .mimic_svg import import_mimic_svg
 from .model_features import (
     DisabledMode, check_header, check_mode, check_project_value, check_references,
     model_with_features, omit_empty_refs, saved_graphs,
@@ -184,6 +185,14 @@ class Diagram:
         """Save a Mimic command and create or reuse its exact saved panel switch."""
         scene, panel = prepare_mimic_control(self._data, item, switch)
         self._data.update(mimic=scene, operator_panel=panel)
+
+    def import_mimic_svg(self, svg: Union[bytes, str], *, symbol_id: str, name: str) -> None:
+        """Append one static SVG symbol to an existing Mimic artboard."""
+        scene = self._data.get("mimic")
+        if scene is None:
+            raise ValueError("Create a Mimic artboard before importing a symbol.")
+        symbol = import_mimic_svg(svg, symbol_id, name)
+        self.set_mimic({**scene, "symbols": [*scene.get("symbols", ()), symbol]})
 
     def _detach_unavailable_mimic_controls(self) -> None:
         if "mimic" in self._data:

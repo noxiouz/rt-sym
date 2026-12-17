@@ -1,0 +1,317 @@
+[
+  {
+    "label": "mixed curves and decimal forms",
+    "source": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!-- details: &token; and <?test ?> -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100px\" height=\"+.50\" viewBox=\"-20,-10 1E+002,50\" fill=\"#aBc\">\n<g fill=\"currentColor\" stroke=\"#123\" stroke-width=\".125\">\n<path d=\"M+00.10E+001-.5 1. 2 h3 V4 C1 2 3 4 5 6 s1 2 3 4 Q1 2 3 4 t1 2 A1 2 30 0 1 3 4z m0 0\" fill-rule=\"evenodd\"/>\n<rect width=\"4\" height=\"5\" rx=\".5\"/><ellipse rx=\"2\" ry=\"3\" fill=\"#dEf\"/><line/>\n<polygon points=\"1,2 3,4 5,6\"/><polyline points=\"-1,-2 -3,4\" stroke=\"none\"/>\n</g><circle r=\"1\"/></svg>",
+    "valid": true
+  },
+  {
+    "label": "all absolute commands",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 L1 1 H4 V1 C1 2 3 4 5 6 S1 2 3 4 Q1 2 3 4 T5 6 A0 0 -10 1 0 2 3 Z\"/></svg>",
+    "valid": true
+  },
+  {
+    "label": "all relative commands",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"m0 0 l1 1 h4 v1 c1 2 3 4 5 6 s1 2 3 4 q1 2 3 4 t5 6 a0 0 -10 1 0 2 3 z\"/></svg>",
+    "valid": true
+  },
+  {
+    "label": "finite extrema",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line x1=\"-16384\" y1=\"+16384\" x2=\"5e-324\" y2=\"-0\" stroke-width=\"64\"/></svg>",
+    "valid": true
+  },
+  {
+    "label": "minimal rectangle",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><rect width=\"2\" height=\"3\" rx=\"0\"/></svg>",
+    "valid": true
+  },
+  {
+    "label": "single BOM",
+    "source": "﻿<svg viewBox=\"-20 -10 100 50\" ><circle r=\"1\"/></svg>",
+    "valid": true
+  },
+  {
+    "label": "ignored script",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><script>test</script></svg>",
+    "valid": false
+  },
+  {
+    "label": "foreign element",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><a href=\"https://invalid.example/\"><line/></a></svg>",
+    "valid": false
+  },
+  {
+    "label": "embedded image",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><image href=\"https://invalid.example/x\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "foreign declaration on group",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><g xmlns:f=\"https://invalid.example/\"><line/></g></svg>",
+    "valid": false
+  },
+  {
+    "label": "namespace reset",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><g xmlns=\"\"><line/></g></svg>",
+    "valid": false
+  },
+  {
+    "label": "event handler",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 1\" onclick=\"test\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "style declaration",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line style=\"stroke:#123\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "transform",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><g transform=\"scale(2)\"><line/></g></svg>",
+    "valid": false
+  },
+  {
+    "label": "url paint",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><rect width=\"1\" height=\"1\" fill=\"url(#pattern)\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "reference paint",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><circle r=\"1\" stroke=\"red\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "unknown attribute",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line thickness=\"2\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "nested shape",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line><circle r=\"4\"/></line></svg>",
+    "valid": false
+  },
+  {
+    "label": "non-whitespace text",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><g>hello<line/></g></svg>",
+    "valid": false
+  },
+  {
+    "label": "CDATAs",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><![CDATA[ ]]><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "entity syntax",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line x1=\"&#49;\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "float underflow",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><circle r=\"1e-350\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "out of bounds",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line x2=\"16385\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "negative rectangle radius",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><rect width=\"1\" height=\"1\" ry=\"-1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "zero circle radius",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><circle r=\"0\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "negative ellipse radius",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><ellipse rx=\"-1\" ry=\"1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "zero width",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><rect width=\"0\" height=\"1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "large stroke",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line stroke-width=\"65\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "negative stroke",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line stroke-width=\"-0.1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "invalid fill-rule inherited",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><g fill-rule=\"else\"><line fill-rule=\"evenodd\"/></g></svg>",
+    "valid": false
+  },
+  {
+    "label": "missing move",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"L0 1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "malformed path number",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M1e 0\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "long-s command",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 ſ1 1 2 2\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "unsupported command",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 R2 2\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "operand after close",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 Z1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "too few operands",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 C0 0 1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "packed arc flags",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 A1 1 0 01 0 2 3\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "signed arc flag",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 A1 1 0 0 +1 2 3\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "negative arc radius",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0 A-1 1 0 0 1 2 3\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "repeated commas",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0, ,0 Z\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "trailing comma",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 0,\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "point count",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><polygon points=\"0,0 1,1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "odd points",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><polyline points=\"0,0 1,1 2\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "unseparated points",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><polyline points=\"0-1 1 1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "non XML space",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><path d=\"M0 1\"/></svg>",
+    "valid": false
+  },
+  {
+    "label": "processing instruction",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><?test thing?><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "forms mismatch",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><g><line/></svg></svg>",
+    "valid": false
+  },
+  {
+    "label": "doctype",
+    "source": "<!DOCTYPE svg SYSTEM \"https://invalid.example/data\"><svg viewBox=\"-20 -10 100 50\" ><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "entity declaration",
+    "source": "<!DOCTYPE svg [<!ENTITY x SYSTEM \"https://invalid.example/data\">]><svg viewBox=\"-20 -10 100 50\" ><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "bad declaration",
+    "source": "<?xml version=\"1.1\"?><svg viewBox=\"-20 -10 100 50\" ><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "leading declaration space",
+    "source": " <?xml version=\"1.0\"?><svg viewBox=\"-20 -10 100 50\" ><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "declared non UTF-8",
+    "source": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><svg viewBox=\"-20 -10 100 50\" ><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "reserved prefix",
+    "source": "<svg viewBox=\"-20 -10 100 50\" xmlns:xml=\"http://www.w3.org/XML/1998/namespace\"><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "unused prefix",
+    "source": "<svg viewBox=\"-20 -10 100 50\" xmlns:p=\"http://www.w3.org/2000/svg\"><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "empty root declaration",
+    "source": "<svg viewBox=\"-20 -10 100 50\" xmlns=\"\"><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "root foreign namespace",
+    "source": "<svg viewBox=\"-20 -10 100 50\" xmlns=\"https://invalid.example/\"><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "root attribute",
+    "source": "<svg viewBox=\"-20 -10 100 50\" width=\"1em\"><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "bad viewBox width",
+    "source": "<svg viewBox=\"0 0 .0001 1\"><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "bad viewBox origin",
+    "source": "<svg viewBox=\"-16385 0 1 1\"><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "double BOM",
+    "source": "﻿﻿<svg viewBox=\"-20 -10 100 50\" ><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "nul text",
+    "source": "<\u0000s\u0000v\u0000g\u0000 \u0000v\u0000i\u0000e\u0000w\u0000B\u0000o\u0000x\u0000=\u0000\"\u0000-\u00002\u00000\u0000 \u0000-\u00001\u00000\u0000 \u00001\u00000\u00000\u0000 \u00005\u00000\u0000\"\u0000 \u0000>\u0000<\u0000l\u0000i\u0000n\u0000e\u0000/\u0000>\u0000<\u0000/\u0000s\u0000v\u0000g\u0000>\u0000",
+    "valid": false
+  },
+  {
+    "label": "malformed comment",
+    "source": "<!--bad--comment--><svg viewBox=\"-20 -10 100 50\" ><line/></svg>",
+    "valid": false
+  },
+  {
+    "label": "trailing text",
+    "source": "<svg viewBox=\"-20 -10 100 50\" ><line/></svg>x",
+    "valid": false
+  }
+]
