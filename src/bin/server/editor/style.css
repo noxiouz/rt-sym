@@ -133,6 +133,11 @@ label { font-size: .84rem; font-weight: 600; }
 .block-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
 .block-icon text { fill: currentColor; text-anchor: middle; font: 600 17px system-ui, sans-serif; }
 .block-icon text.compact { font: 700 9px ui-monospace, monospace; }
+.block-type:has(> [data-equipment-symbol="tank"]) { position: relative; }
+.block-type:has(> [data-equipment-symbol="tank"]:only-of-type) { padding-left: 32px; }
+.block-type:has(> [data-equipment-symbol="tank"]) > .block-icon:not([data-equipment-symbol="tank"]) { visibility: hidden; }
+.block-type > [data-equipment-symbol="tank"] { position: absolute; left: 5px; height: 20px; }
+.block-icon .tank-shell { fill: #f1f4f5; stroke: #294b5b; stroke-width: 1.5; }
 .equipment-state-background { fill: white; }
 .block-icon .equipment-state-mark { stroke-width: 1.45; stroke-linecap: round; }
 .block[data-equipment-status="Open"] [data-equipment-symbol],
@@ -234,6 +239,9 @@ label { font-size: .84rem; font-weight: 600; }
 .comparison-choice select { width: 100%; min-width: 0; }
 #runtime-comparison-relation { text-align: end; }
 #equipment-binding { min-width: 0; max-width: 60%; }
+#tank-scale fieldset { min-width: 0; margin: 6px 0 0; border: 1px solid var(--edge); border-radius: 7px; }
+#tank-scale-status { color: #9b3729; margin-bottom: 0; }
+#tank-scale-status:empty { display: none; }
 .live-values { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 9px; font-size: .81rem; margin: 6px 0; }
 .live-values dd { margin: 0; font-variant-numeric: tabular-nums; }
 .equipment-values { grid-template-columns: repeat(2, minmax(0,1fr)); }

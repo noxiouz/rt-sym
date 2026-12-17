@@ -97,6 +97,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0085 · Import a restricted SVG symbol into the Mimic](0085-mimic-custom-symbols.md)
 - [0086 · Model and verify a three-reservoir station](0086-three-reservoir-model.md)
 - [0087 · Open and operate the three-reservoir example](0087-three-reservoir-operator-demo.md)
+- [0088 · Show measured water level on tank icons](0088-tank-level-icons.md)
 
 ## Writing a task
 

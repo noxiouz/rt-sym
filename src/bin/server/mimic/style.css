@@ -68,7 +68,7 @@
   background: transparent;
 }
 .mimic-artboard button.mimic-item { touch-action: none; cursor: move; }
-.mimic-artboard button.mimic-item:focus-visible {
+.mimic-artboard .mimic-item:focus-visible {
   outline: calc(2 * var(--mimic-unit-pixel)) solid #a34d13;
   outline-offset: calc(-3 * var(--mimic-unit-pixel));
 }
@@ -217,9 +217,16 @@
 .mimic-symbol :is(.vessel-shell, .pump-shell, .valve-body, .lamp-shell) {
   stroke: var(--mimic-symbol-ink); fill: var(--mimic-symbol-pale);
 }
-.mimic-symbol :is(.vessel-liquid, .pump-running, .pump-stopped, .lamp-dot, .symbol-pivot) {
+.mimic-symbol :is(.pump-running, .pump-stopped, .lamp-dot, .symbol-pivot) {
   fill: var(--mimic-symbol-accent);
 }
+.mimic-symbol .vessel-shell { fill: #f1f4f5; }
+.tank-background { fill: #f1f4f5; }
+.tank-water { fill: #65b8eb; }
+.tank-waterline { stroke: #075486; stroke-width: 5; }
+.tank-unavailable { stroke: #586d78; stroke-width: 8; stroke-dasharray: 11 8; }
+.tank-interior:not([data-level-known]) :is(.tank-water, .tank-waterline),
+.tank-interior[data-level-known] .tank-unavailable { display: none; }
 .mimic-symbol :is(.pump-running, .pump-stopped, .valve-state, .lamp-dot) { visibility: hidden; }
 [data-tone=active] .mimic-symbol :is(.pump-running, .lamp-dot),
 [data-tone=off] .mimic-symbol :is(.pump-stopped, .valve-state),

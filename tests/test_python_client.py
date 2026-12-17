@@ -92,6 +92,21 @@ def server(*, tcp=True, socket_path=None):
 
 
 class TestBlockLibrary(unittest.TestCase):
+    def test_tank_starter_display_range_survives_diagram_interchange(self):
+        model = Diagram()
+        model.add_starter("storage", "hydraulic_tank", parameters={"area": 2}, initial_state={"h": 1})
+        model.root.add_instance("basin / A", "storage")
+        saved = model.to_dict()
+        self.assertEqual(saved["version"], 1)
+        definition = saved["definitions"]["storage"]
+        self.assertEqual(definition["appearance"], {
+            "symbol": "tank", "binding": {"kind": "output", "member": "h"},
+            "tank_scale": {"minimum": "0", "maximum": "3", "unit": "m"},
+        })
+        self.assertEqual(definition["parameters"], {"area": 2})
+        self.assertEqual(definition["initial_state"], {"h": 1})
+        self.assertEqual(Diagram.from_dict(saved).to_dict(), saved)
+
     def test_offline_catalog_matches_packaged_defaults_and_count_options(self):
         diagram = Diagram()
         self.assertIsInstance(diagram.library, BlockLibrary)

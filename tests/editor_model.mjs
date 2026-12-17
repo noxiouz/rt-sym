@@ -12,7 +12,7 @@ import {
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, parameterOwner, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, prepareSubsystemParameters, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
   rectangleBetween, rectanglesOverlap,
-  removeParameterTargets, restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEntry, setParameterReference, setPortEdge, subsystemParameterRows, subsystemPortRows, transferDefinition, updatePlacedPortSides, variableReference, wire,
+  parseTankScale, removeParameterTargets, restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEquipmentBinding, setEntry, setParameterReference, setPortEdge, subsystemParameterRows, subsystemPortRows, tankScale, transferDefinition, updatePlacedPortSides, variableReference, wire,
 } from "../src/bin/server/editor/model.js";
 import { materializeStarter } from "../src/bin/server/editor/library.js";
 import catalog from "../python/rt_sym/block_library.json" with { type: "json" };
@@ -30,7 +30,7 @@ import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
 import { validateMimic, validateMimicBinding, validateMimicSymbol } from "../src/bin/server/mimic/model.js";
 import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
 import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources } from "../src/bin/server/mimic/bindings.js";
-import { flowPulse, processVisual } from "../src/bin/server/mimic/equipment.js";
+import { flowPulse, processVisual, showTankLevel } from "../src/bin/server/mimic/equipment.js";
 import { evaluateMimicBinding, presentedMimicItem } from "../src/bin/server/mimic/presentation.js";
 import { createMimicReadback } from "../src/bin/server/mimic/readings.js";
 
@@ -223,6 +223,32 @@ test("Mimic shows unclamped actual values and uses underlying thresholds at fini
   assert.equal(visual("gauge", 0, { minimum: "-1e308" }).fraction, 0.5);
   assert.equal(visual("tank", 1.0057824033322802, { maximum: "1" }).actual, "1.0057824033322802 m³/s");
   assert.equal(visual("tank", 1.0057824033322802, { maximum: "1" }).cue, "Above scale");
+});
+
+test("Tank fill and waterline agree at the clamped surface and clear for unavailable readings", () => {
+  const attributes = new Map();
+  const interior = {
+    toggleAttribute: (key, present) => attributes.set(key, present),
+    querySelector: selector => ({ setAttribute: (key, value) => attributes.set(`${selector} ${key}`, value) }),
+  };
+  const drawing = { querySelector: () => interior };
+  const tank = { kind: "tank", minimum: "0", maximum: "3", unit: "m" };
+  for (const [status, value, fraction, cue] of [
+    ["current", -1, 0, "Below scale"], ["current", 0, 0, ""], ["current", 1.5, .5, ""],
+    ["current", 3, 1, ""], ["current", 7, 1, "Above scale"], ["unavailable", undefined, undefined, "Unavailable"],
+  ]) {
+    const visual = processVisual(tank, { status, value });
+    assert.equal(visual.fraction, fraction);
+    assert.equal(visual.cue, cue);
+    assert.equal(visual.actual, value === undefined ? "" : `${value} m`);
+    showTankLevel(drawing, visual.fraction);
+    const height = 100 * (fraction ?? 0);
+    assert.equal(attributes.get("data-level-known"), fraction !== undefined);
+    assert.equal(attributes.get(".tank-water height"), height);
+    for (const boundary of [".tank-water y", ".tank-waterline y1", ".tank-waterline y2"]) {
+      assert.equal(attributes.get(boundary), 100 - height);
+    }
+  }
 });
 
 test("Mimic search separates vector lanes and distinct exact occurrences and preflights grouping", () => {
@@ -1074,6 +1100,45 @@ test("equipment appearance normalizes recognized fields and preserves extensions
   setAppearance(draft.root.instances.good, "tag", "");
   assert.deepEqual(draft.definitions.valid.appearance, { future: { a: 1 } });
   assert.deepEqual(draft.root.instances.good.appearance, { future: true });
+});
+
+test("Tank display ranges are finite, optional and independent of execution metadata", () => {
+  const raw = { minimum: "-2.5e-3", maximum: "1.5", unit: "🛠".repeat(12) };
+  assert.deepEqual(parseTankScale(raw), { minimum: -.0025, maximum: 1.5, unit: raw.unit });
+  assert.deepEqual(parseTankScale({ minimum: "0", maximum: "3" }), { minimum: 0, maximum: 3, unit: "" });
+  for (const invalid of [null, [], { ...raw, minimum: 0 }, { ...raw, maximum: "0e0\n" },
+    { ...raw, minimum: "1e-999" }, { ...raw, maximum: "1e309" }, { ...raw, minimum: raw.maximum },
+    { ...raw, minimum: "2" }, { ...raw, unit: "🛠".repeat(13) }, { ...raw, unit: "m\u2028s" },
+    { ...raw, unit: "\ud800" }, { ...raw, unit: null }]) {
+    assert.throws(() => parseTankScale(invalid), /Tank|tank/);
+  }
+  const document = emptyDocument();
+  const appearance = { symbol: "tank", binding: { kind: "output", member: "y" },
+    tank_scale: { minimum: "bad", maximum: "3" }, extension: true };
+  document.definitions.tank = { ...starters.constant, appearance };
+  const definition = readDocument(JSON.stringify(document)).definitions.tank;
+  assert.equal(equipmentSymbol(definition), "tank");
+  assert.equal(tankScale(definition), null);
+  assert.deepEqual(definition.appearance, appearance);
+  setEquipmentBinding(definition, null);
+  assert.deepEqual(definition.appearance, { symbol: "tank", extension: true });
+  assert.deepEqual(modelWithFeatures(document).features, document.features);
+});
+
+test("known Tank source renames keep the scale while source removal clears it", () => {
+  const document = emptyDocument();
+  const tank = subsystem({ source: instance("constant") }, {}, { level: endpoint("source", "y") });
+  const scale = { minimum: "0", maximum: "4", unit: "m" };
+  tank.appearance = { symbol: "tank", binding: { kind: "output", member: "level" }, tank_scale: scale, custom: true };
+  document.definitions = { tank, constant: starters.constant };
+  document.root.instances.basin = instance("tank");
+  const rows = subsystemPortRows(tank);
+  rows.outputs[0].name = "depth / local";
+  commitSubsystemPorts(document, prepareSubsystemPorts(document, "tank", rows));
+  assert.deepEqual(tank.appearance.binding, { kind: "output", member: "depth / local" });
+  assert.deepEqual(tank.appearance.tank_scale, scale);
+  commitSubsystemPorts(document, prepareSubsystemPorts(document, "tank", { inputs: [], outputs: [] }));
+  assert.deepEqual(tank.appearance, { symbol: "tank", custom: true });
 });
 
 test("equipment tags find exact placed occurrences, survive grouping, and clear only on the pasted placement", () => {

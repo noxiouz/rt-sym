@@ -11,7 +11,8 @@ import {
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
   restoreLayouts, routingWidth, sampledSignalData, saveLayout, shapeLabel, parameterOwner, variableReference,
   commitSubsystemParameters, draftParameterReading, enclosingParameter, removeParameterTargets,
-  commitSubsystemPorts, sameInputDriver, setAppearance, setEntry, setParameterReference, setPortEdge, updatePlacedPortSides, wouldRecurse,
+  commitSubsystemPorts, parseTankScale, sameInputDriver, setAppearance, setEquipmentBinding, setEntry,
+  setParameterReference, setPortEdge, tankScale, updatePlacedPortSides, wouldRecurse,
 } from "./model.js";
 import { materializeStarter } from "./library.js";
 import { equationEditor } from "./equation.js";
@@ -27,7 +28,7 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 import { projectVariablesEditor } from "./project-variables.js";
 import { subsystemParameterEditor } from "./subsystem-parameter-editor.js";
-import { isControl, movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
+import { gaugeFraction, isControl, movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
 import { createPanelReadback, showRecordedPanel } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
@@ -40,6 +41,7 @@ import { groupedMimic, pruneMimicSources, renamedMimic } from "../mimic/bindings
 import { detachedMimicControls, mimicCapabilities, mirrorSwitch, resolveMimicControl } from "../mimic/controls.js";
 import { isMimicControl, validateMimic } from "../mimic/model.js";
 import { createMimicReadback } from "../mimic/readings.js";
+import { formatMimicNumber, showTankLevel, tankInterior } from "../mimic/equipment.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -153,7 +155,12 @@ const playback = createPlayback({
   change(view, previous) {
     renderTransport(view, { visible: !run?.restartPending });
     updateMimicReadback();
-    if (!run || (view.mode === previous.mode && view.frame === previous.frame && view.generation === previous.generation)) return;
+    if (!run) return;
+    if (view.mode === previous.mode && view.frame === previous.frame && view.generation === previous.generation) {
+      const seeking = cursor => Boolean(cursor.pending && !cursor.pending.automatic);
+      if (seeking(view) !== seeking(previous)) updateEquipmentStates();
+      return;
+    }
     refreshEditorFrame();
     if (view.mode !== previous.mode) {
       updateFrozenCards();
@@ -1638,7 +1645,9 @@ for (const control of modeControls) {
 namesControl.addEventListener("change", updateViewControls);
 
 const identityControl = (target) => target instanceof Element
-  ? target.closest("button.block-name, button.port") : null;
+  ? target.closest("button.block-name, button.port")
+    ?? target.closest('.block-type [data-equipment-symbol="tank"]')?.closest(".block")?.querySelector(".block-name")
+  : null;
 const focusedIdentity = (target) => {
   const control = identityControl(target);
   return control?.matches(":focus-visible") ? control : null;
@@ -3147,7 +3156,6 @@ const equipmentMarks = {
 };
 
 const hydraulicStarterMarks = new Map([
-  ["hydraulic_tank", { path: "M4 3V18H20V3M5 11C7 8 10 8 12 11C14 14 17 14 19 11" }],
   ["hydraulic_pump", equipmentMarks.pump],
   ["hydraulic_valve", equipmentMarks.gate_valve],
   ["hydraulic_resistance", { path: "M2 11H5L7 6L10 16L13 6L16 16L19 11H22" }],
@@ -3163,8 +3171,17 @@ const equipmentStateMarks = {
   Stale: "M20 13.5V17.5L23 19M16.5 17.5a3.5 3.5 0 1 1 7 0a3.5 3.5 0 1 1-7 0",
 };
 
+function tankBlockIcon() {
+  const icon = svg("svg", { class: "block-icon", viewBox: "0 0 24 22", "aria-hidden": "true" });
+  icon.dataset.equipmentSymbol = "tank";
+  icon.innerHTML = `<rect class="tank-shell" x="3" y="3" width="18" height="16" rx="2"/>
+    ${tankInterior(4.5, 4.5, 15, 13)}<path d="M12 1v2m0 16v2"/>`;
+  return icon;
+}
+
 function blockIcon(definition, compact = false, relation, starter) {
   const symbol = compact ? equipmentSymbol(definition) : "";
+  if (symbol === "tank" || starter === "hydraulic_tank") return tankBlockIcon();
   const comparison = !symbol && isComparison(definition);
   const mark = equipmentMarks[symbol] || hydraulicStarterMarks.get(starter) || (comparison
     ? { text: relation ?? comparisonRelation(definition.parameters.relation)?.[0] ?? "?" }
@@ -3232,27 +3249,44 @@ function bindingAvailable(definitionId, binding) {
     shapeFor(definitionId, "outputs", member));
 }
 
-function equipmentStatus(definitionId, path) {
+function equipmentState(definitionId, path) {
   const definition = draft.definitions[definitionId];
   const symbol = equipmentSymbol(definition);
-  if (!symbol) return "";
+  if (!symbol) return { status: "" };
+  const tank = symbol === "tank";
   const binding = equipmentBinding(definition);
-  if (!run || !binding || !bindingAvailable(definitionId, binding)) return "Unknown";
-  if (run.restartPending) return "Waiting for run";
+  if (!binding) return { status: tank ? "Unbound" : "Unknown" };
+  if (!bindingAvailable(definitionId, binding)) return { status: tank ? "Source unavailable" : "Unknown" };
+  if (!run) return { status: tank ? "Preview" : "Unknown" };
+  if (run.restartPending) return { status: "Waiting for run" };
+  const key = observationKey(path, binding.member);
+  const disabled = blockDisabled(path);
+  let value;
   if (isPlayback()) {
-    const disabled = blockDisabled(path);
-    if (disabled && (!disabled.direct || binding.kind === "state")) return "Inactive";
+    if (disabled && (!disabled.direct || binding.kind === "state")) return { status: "Inactive" };
+    if (tank && playback.view.pending && !playback.view.pending.automatic) return { status: "Waiting for frame" };
     const values = binding.kind === "state" ? recorded?.states : recorded?.signals;
-    const reading = values?.get(observationKey(path, binding.member));
-    if (reading?.unavailable === "state_not_recorded") return "State not recorded";
-    if (reading?.unavailable === "inactive") return "Inactive";
-    if (reading?.unavailable || projectionError) return "Unavailable";
-    if (!reading && projectionPending) return "Waiting for frame";
-    return equipmentReading(symbol, reading?.value);
+    const reading = values?.get(key);
+    if (reading?.unavailable === "state_not_recorded") return { status: "State not recorded" };
+    if (reading?.unavailable === "inactive") return { status: "Inactive" };
+    if (reading?.unavailable || projectionError) return { status: "Unavailable" };
+    if (!reading && (projectionPending || (tank && !playback.view.frame))) return { status: "Waiting for frame" };
+    value = reading?.value;
+  } else {
+    if (disabled && (!tank || !disabled.direct || binding.kind === "state")) {
+      return { status: tank ? "Inactive" : "Unknown" };
+    }
+    if (run.equipmentStale) return { status: "Stale" };
+    value = run.readings?.[binding.kind].get(key);
   }
-  if (blockDisabled(path)) return "Unknown";
-  if (run.equipmentStale || run.restartPending) return "Stale";
-  return equipmentReading(symbol, run.readings?.[binding.kind].get(observationKey(path, binding.member)));
+  if (!tank) return { status: equipmentReading(symbol, value) };
+  if (!Number.isFinite(value)) return { status: "Unavailable" };
+  const scale = tankScale(definition);
+  const level = `Level ${formatMimicNumber(value)}${scale?.unit ? ` ${scale.unit}` : ""}`;
+  if (!scale) return { status: `${level} · Set a display range` };
+  const { minimum, maximum } = scale;
+  const limit = value < minimum ? " · Below scale" : value > maximum ? " · Above scale" : "";
+  return { status: level + limit, fraction: gaugeFraction(value, minimum, maximum) };
 }
 
 const pathStartsWith = (path, prefix) =>
@@ -3278,13 +3312,16 @@ function freezeMembership(path) {
 }
 
 function updateFrozenCards() {
+  const { graph } = currentGraph();
   for (const block of byId("blocks").children) {
-    const kind = freezeMembership([...scope, block.dataset.instance])?.kind;
+    const id = block.dataset.instance;
+    const path = [...scope, id];
+    const kind = freezeMembership(path)?.kind;
     const frozen = kind === "direct" || kind === "inherited" ? kind : "";
     if (frozen === (block.dataset.frozen ?? "")) continue;
     if (frozen) block.dataset.frozen = frozen;
     else delete block.dataset.frozen;
-    showEquipmentState(block, block.dataset.equipmentStatus ?? "", true);
+    showEquipmentState(block, equipmentState(graph.instances[id].definition, path), true);
   }
   if (identityTarget) showIdentity();
 }
@@ -3327,12 +3364,14 @@ function updateFreezeFields() {
   return membership;
 }
 
-function showEquipmentState(block, status, appearanceChanged = false) {
+function showEquipmentState(block, { status, fraction }, appearanceChanged = false) {
   if (status === (block.dataset.equipmentStatus ?? "") && !appearanceChanged) return;
   if (status) block.dataset.equipmentStatus = status;
   else delete block.dataset.equipmentStatus;
   const name = block.querySelector(".block-name");
   name.querySelector(".equipment-state-mark")?.setAttribute("d", equipmentStateMarks[status] ?? equipmentStateMarks.Unknown);
+  const tank = block.querySelector('[data-equipment-symbol="tank"]');
+  if (tank) showTankLevel(tank, fraction);
   const detail = equipmentDescription(block.dataset);
   if (presentation === "compact" || detail) {
     name.removeAttribute("title");
@@ -3349,24 +3388,24 @@ function updateEquipmentStates() {
   for (const block of byId("blocks").children) {
     if (!block.dataset.equipmentStatus) continue;
     const id = block.dataset.instance;
-    showEquipmentState(block, equipmentStatus(graph.instances[id].definition, [...scope, id]));
+    showEquipmentState(block, equipmentState(graph.instances[id].definition, [...scope, id]));
   }
   const field = byId("equipment-state");
   const chosen = singleSelection();
   if (field && chosen !== null) {
-    const status = equipmentStatus(graph.instances[chosen].definition, [...scope, chosen]);
+    const { status } = equipmentState(graph.instances[chosen].definition, [...scope, chosen]);
     if (field.textContent !== status) field.textContent = status;
   }
   if (identityTarget) showIdentity();
 }
 
-function showBlockAppearance(block, id, instance, definition, status = equipmentStatus(instance.definition, [...scope, id])) {
+function showBlockAppearance(block, id, instance, definition, state = equipmentState(instance.definition, [...scope, id])) {
   const tag = equipmentTag(instance);
   if (tag) block.dataset.equipmentTag = tag;
   else delete block.dataset.equipmentTag;
   const name = block.querySelector(".block-name");
+  const symbol = equipmentSymbol(definition);
   if (presentation === "compact") {
-    const symbol = equipmentSymbol(definition);
     const icon = name.querySelector(".block-icon");
     if (!icon || (icon.dataset.equipmentSymbol ?? "") !== symbol) {
       const replacement = blockIcon(definition, true, block.dataset.comparison);
@@ -3374,8 +3413,13 @@ function showBlockAppearance(block, id, instance, definition, status = equipment
       else name.prepend(replacement);
     }
     name.querySelector(".compact-name").textContent = tag || id;
+  } else {
+    const type = block.querySelector(".block-type");
+    const tank = type.querySelector('[data-equipment-symbol="tank"]');
+    if (symbol === "tank" && !tank) type.prepend(tankBlockIcon());
+    else if (symbol !== "tank") tank?.remove();
   }
-  showEquipmentState(block, status, true);
+  showEquipmentState(block, state, true);
 }
 
 function blockElement(id, instance, position, preview) {
@@ -3455,7 +3499,7 @@ function blockElement(id, instance, position, preview) {
   if (!compact) block.append(blockType(definition, instance.definition, block.dataset.comparison));
   block.append(ports);
   if (bottom.childElementCount) block.append(bottom);
-  if (preview) showBlockAppearance(block, id, instance, definition, equipmentSymbol(definition) ? "Unknown" : "");
+  if (preview) showBlockAppearance(block, id, instance, definition, { status: equipmentSymbol(definition) ? "Unknown" : "" });
   else {
     showBlockAppearance(block, id, instance, definition);
     attachDrag(name, id);
@@ -4303,9 +4347,14 @@ function appearanceFields(id, instance, definition) {
       element("dt", "Equipment tag"), element("dd", tag || "—"));
     if (symbol) {
       const binding = equipmentBinding(definition);
-      const status = element("dd", equipmentStatus(instance.definition, [...scope, id]));
+      const status = element("dd", equipmentState(instance.definition, [...scope, id]).status);
       status.id = "equipment-state";
       values.append(element("dt", "State source"), element("dd", binding ? caption(binding) : "Unbound"));
+      if (symbol === "tank") {
+        const scale = tankScale(definition);
+        const range = scale ? `${scale.minimum} to ${scale.maximum}${scale.unit ? ` ${scale.unit}` : ""}` : "Unset";
+        values.append(element("dt", "Display range"), element("dd", range));
+      }
       values.append(element("dt", "Equipment state"), status);
     }
     inspector.append(values);
@@ -4313,7 +4362,8 @@ function appearanceFields(id, instance, definition) {
   }
   function apply(owner, field, value, label) {
     const before = beforeDraftEdit();
-    setAppearance(owner, field, value);
+    if (field === "binding") setEquipmentBinding(owner, value);
+    else setAppearance(owner, field, value);
     const { graph } = currentGraph();
     for (const block of byId("blocks").children) {
       const name = block.dataset.instance;
@@ -4344,7 +4394,8 @@ function appearanceFields(id, instance, definition) {
     apply(definition, "symbol", value, "change equipment symbol");
     if (value && !previous) fillBindings();
     bindingLabel.hidden = statusLabel.hidden = !value;
-    status.textContent = equipmentStatus(instance.definition, [...scope, id]);
+    status.textContent = equipmentState(instance.definition, [...scope, id]).status;
+    showTankScaleFields();
     message("Updated the shared equipment symbol.");
   });
   const tagField = element("input");
@@ -4428,15 +4479,74 @@ function appearanceFields(id, instance, definition) {
       return;
     }
     apply(definition, "binding", next, "change equipment state source");
+    status.textContent = equipmentState(instance.definition, [...scope, id]).status;
+    showTankScaleFields();
     message("Updated the shared equipment state source.");
   });
   const statusLabel = element("p", "Equipment state · ");
-  const status = element("span", equipmentStatus(instance.definition, [...scope, id]));
+  const status = element("span", equipmentState(instance.definition, [...scope, id]).status);
   status.id = "equipment-state";
   bindingLabel.hidden = statusLabel.hidden = !symbol;
   bindingLabel.append(bindingField);
   statusLabel.append(status);
   inspector.append(bindingLabel, statusLabel);
+
+  const scaleForm = element("form");
+  scaleForm.id = "tank-scale";
+  const fields = element("fieldset");
+  fields.append(element("legend", "Tank display range"));
+  const inputs = new Map();
+  for (const [field, text] of [["minimum", "Minimum"], ["maximum", "Maximum"], ["unit", "Unit (optional)"]]) {
+    const label = element("label", text, "inspect-value");
+    const input = element("input");
+    input.type = "text";
+    input.id = `tank-${field}`;
+    input.setAttribute("aria-describedby", "tank-scale-status");
+    input.addEventListener("input", () => { notice.textContent = ""; });
+    inputs.set(field, input);
+    label.append(input);
+    fields.append(label);
+  }
+  const save = element("button", "Save range");
+  save.type = "submit";
+  save.id = "save-tank-scale";
+  const clear = button("Clear range", () => saveScale(null));
+  clear.id = "clear-tank-scale";
+  const actions = element("div", undefined, "actions");
+  actions.append(save, clear);
+  const notice = element("p");
+  notice.id = "tank-scale-status";
+  notice.setAttribute("role", "status");
+  fields.append(actions, notice);
+  scaleForm.append(fields);
+  inspector.append(scaleForm);
+
+  function showTankScaleFields() {
+    scaleForm.hidden = equipmentSymbol(definition) !== "tank";
+    const saved = definition.appearance?.tank_scale;
+    for (const [key, input] of inputs) input.value = typeof saved?.[key] === "string" ? saved[key] : "";
+    clear.disabled = !Object.hasOwn(definition.appearance ?? {}, "tank_scale");
+    notice.textContent = clear.disabled || tankScale(definition) ? "" : "The saved display range is invalid.";
+  }
+  function saveScale(scale) {
+    if (!canEdit() || !scaleForm.isConnected || equipmentSymbol(definition) !== "tank") return;
+    const saved = definition.appearance?.tank_scale;
+    if (scale && tankScale(definition) && [...inputs.keys()].every(key => scale[key] === saved[key])) return;
+    apply(definition, "tank_scale", scale, scale ? "change tank display range" : "clear tank display range");
+    showTankScaleFields();
+  }
+  scaleForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const scale = Object.fromEntries([...inputs].map(([key, input]) => [key, input.value]));
+    if (!scale.unit) delete scale.unit;
+    try {
+      parseTankScale(scale);
+      saveScale(scale);
+    } catch (error) {
+      notice.textContent = error.message;
+    }
+  });
+  showTankScaleFields();
 }
 
 function disabledFields(path, instance, definition, disabled) {

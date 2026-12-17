@@ -1,10 +1,35 @@
 import { gaugeFraction } from "../panel/model.js";
 
 const svgNS = "http://www.w3.org/2000/svg";
+
+export function tankInterior(x, y, width, height) {
+  return `<svg class="tank-interior" x="${x}" y="${y}" width="${width}" height="${height}"
+      viewBox="0 0 100 100" preserveAspectRatio="none">
+    <rect class="tank-background" width="100" height="100"/>
+    <rect class="tank-water" width="100"/>
+    <line class="tank-waterline" x1="0" x2="100"/>
+    <line class="tank-unavailable" x1="32" x2="68" y1="50" y2="50"/>
+  </svg>`;
+}
+
+export function showTankLevel(drawing, fraction) {
+  const interior = drawing.querySelector(".tank-interior");
+  const known = Number.isFinite(fraction);
+  interior.toggleAttribute("data-level-known", known);
+  const height = known ? 100 * fraction : 0;
+  const surface = 100 - height;
+  const water = interior.querySelector(".tank-water");
+  water.setAttribute("height", height);
+  water.setAttribute("y", surface);
+  const line = interior.querySelector(".tank-waterline");
+  line.setAttribute("y1", surface);
+  line.setAttribute("y2", surface);
+}
+
 const drawings = {
   tank: `<rect class="vessel-shell" x="23" y="11" width="54" height="51" rx="5"/>
-    <rect class="vessel-liquid" x="26" y="59" width="48" height="0"/>
-    <path class="symbol-lines" d="M23 20h54M29 32h8m-8 10h8m-8 10h8M50 2v9m0 51v10m-21-10v7m42-7v7"/>`,
+    ${tankInterior(26, 14, 48, 45)}
+    <path class="symbol-lines" d="M50 2v9m0 51v10m-21-10v7m42-7v7"/>`,
   pump: `<path class="symbol-lines" d="M2 42h21m54 0h21M41 64l-7 9h32l-7-9"/>
     <circle class="pump-shell" cx="50" cy="42" r="26"/>
     <path class="pump-running" d="M45 29l20 13-20 13z"/>
@@ -226,6 +251,7 @@ export function showEquipmentCaption(node, caption) {
   if (!view || view.name.textContent === caption) return;
   view.name.textContent = caption;
   view.name.title = caption;
+  if (view.item.kind === "tank" && node.getAttribute("role") === "img") node.setAttribute("aria-label", caption);
 }
 
 export function previewEquipment(node, item) {
@@ -263,10 +289,8 @@ export function showEquipmentReading(node, reading, { force = false, time = null
   else delete node.dataset.readingValue;
   view.value.hidden = !actual;
   if (item.kind === "tank") {
-    const height = 45 * (fraction ?? 0);
-    const liquid = drawing.querySelector(".vessel-liquid");
-    liquid.setAttribute("height", height);
-    liquid.setAttribute("y", 59 - height);
+    showTankLevel(drawing, fraction);
+    node.title = [cue, actual].filter(Boolean).join(" · ");
   } else if (item.kind === "gauge") {
     const needle = drawing.querySelector(".gauge-needle");
     needle.toggleAttribute("hidden", fraction == null);

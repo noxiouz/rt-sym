@@ -497,7 +497,19 @@
           "h": 0.5
         },
         "source": "h' = (qin - qout) / area\nh = h",
-        "library_section": "Hydraulics"
+        "library_section": "Hydraulics",
+        "appearance": {
+          "symbol": "tank",
+          "binding": {
+            "kind": "output",
+            "member": "h"
+          },
+          "tank_scale": {
+            "minimum": "0",
+            "maximum": "3",
+            "unit": "m"
+          }
+        }
       }
     },
     {

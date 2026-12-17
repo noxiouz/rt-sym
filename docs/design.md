@@ -40,9 +40,11 @@ Full and Compact show the same graph with independent block positions. Compact u
 
 A signal pin follows an exact output through subsystem aliases and bindings to its receiving inputs. It stays highlighted through navigation, including at bound terminals without a local wire. A vector is one signal, and traversal ends at each receiving block. Topology edits clear the pin. Layout, view, and parameter changes preserve it. [Pinned signal path](../tasks/0044-pin-signal-path.md)
 
-Compact diagrams can show a pump or gate-valve symbol for a shared definition and a short tag for each placement. Full instance IDs remain available on the diagram and through Find. The saved appearance leaves executable fields and observations intact. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md)
+Compact diagrams can show a pump, gate-valve or tank symbol for a shared definition and a short tag for each placement. Full also shows Tank symbols. Full instance IDs remain available on the diagram and through Find. The saved appearance leaves executable fields and observations intact. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md)
 
 A shared equipment definition can bind a scalar output or continuous state. Each placement reads its own value from the editor's current observation, including an exposed scalar output on a subsystem. Compact draws distinct states in the existing icon space. A confirmed pause keeps the last reading. A failed read, an uncertain command outcome, or two seconds without confirmation while running marks the state stale until the next confirmed observation. [Live equipment states](../tasks/0046-live-symbol-states.md)
+
+A Tank definition can save a display range and unit. The editor places its waterline from the exact occurrence's confirmed Live or accepted Playback reading. The diagram and Mimic share the waterline drawing and reuse their existing readings. They keep the exact value available when the drawing reaches a scale bound, and show a neutral vessel for unavailable readings. [Tank display range](graphical-editor.md#live-equipment-states)
 
 The editor can undo and redo the last 50 completed changes to the current draft, including model edits and block movements. New and Open start a new history when they replace the draft. The history is local to the editor session. [Draft undo and redo](../tasks/0022-draft-undo-redo.md)
 

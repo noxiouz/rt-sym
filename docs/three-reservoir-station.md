@@ -19,6 +19,8 @@ In Full, follow the heads out of each reservoir and the flow lines into its `qin
 
 Select a reservoir or pump, then choose **Open subsystem** in the inspector. Use **Back** to return to the station. Each reservoir has its own Tank initial state and area. All three use the same Tank and head-offset definitions. The exact local level is both the Tank state and the reservoir's `h` output. The `head` output adds the reservoir's bottom elevation.
 
+The reservoir icons show local depth `h` in Full, Compact and Mimic. A uses a display range of 0 to 3 m. B and C use 0 to 2.2 m. Compare the water surfaces at 0 and 4 s to see A fall as B and C rise. Focus or hover over a tank to read the exact level. Playback updates the water surfaces at the selected accepted index in the editor and the independent Mimic observer.
+
 | Tag | Role | Area | Initial level | Bottom elevation |
 | --- | --- | ---: | ---: | ---: |
 | A | Source | 10 m² | 2.5 m | 0 m |

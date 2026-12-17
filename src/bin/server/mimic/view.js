@@ -207,6 +207,10 @@ export function createMimicView(root, hooks = {}) {
           node.dataset.itemId = item.id;
           node.dataset.kind = item.kind;
           if (editable) node.type = "button";
+          else if (item.kind === "tank") {
+            node.tabIndex = 0;
+            node.setAttribute("role", "img");
+          }
           nodes.set(item.id, node);
         }
         if (editable) node.setAttribute("aria-label", item.name);

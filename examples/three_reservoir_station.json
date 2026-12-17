@@ -316,7 +316,19 @@
           }
         }
       },
-      "library_section": "Hydraulics"
+      "library_section": "Hydraulics",
+      "appearance": {
+        "symbol": "tank",
+        "binding": {
+          "kind": "output",
+          "member": "h"
+        },
+        "tank_scale": {
+          "minimum": "0",
+          "maximum": "3",
+          "unit": "m"
+        }
+      }
     },
     "Reservoir B": {
       "inputs": [
@@ -394,7 +406,19 @@
           }
         }
       },
-      "library_section": "Hydraulics"
+      "library_section": "Hydraulics",
+      "appearance": {
+        "symbol": "tank",
+        "binding": {
+          "kind": "output",
+          "member": "h"
+        },
+        "tank_scale": {
+          "minimum": "0",
+          "maximum": "2.2",
+          "unit": "m"
+        }
+      }
     },
     "Reservoir C": {
       "inputs": [
@@ -472,7 +496,19 @@
           }
         }
       },
-      "library_section": "Hydraulics"
+      "library_section": "Hydraulics",
+      "appearance": {
+        "symbol": "tank",
+        "binding": {
+          "kind": "output",
+          "member": "h"
+        },
+        "tank_scale": {
+          "minimum": "0",
+          "maximum": "2.2",
+          "unit": "m"
+        }
+      }
     },
     "Pump assembly": {
       "inputs": [

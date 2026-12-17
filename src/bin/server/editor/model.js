@@ -1,4 +1,4 @@
-import { validateMimic } from "../mimic/model.js";
+import { decimal, validateMimic } from "../mimic/model.js";
 
 export function identifierLabel(id) {
   if (/^[\p{L}\p{M}\p{N}_.+'()-]+(?: [\p{L}\p{M}\p{N}_.+'()-]+)*$/u.test(id)) return id;
@@ -209,7 +209,7 @@ export function matchLibrary(query) {
   };
 }
 
-export const equipmentSymbols = new Map([["pump", "Pump"], ["gate_valve", "Gate valve"]]);
+export const equipmentSymbols = new Map([["pump", "Pump"], ["gate_valve", "Gate valve"], ["tank", "Tank"]]);
 
 export function equipmentTagValue(value) {
   if (typeof value !== "string" || /[\r\n\v\f\u0085\u2028\u2029]/u.test(value)) return null;
@@ -227,6 +227,31 @@ export function equipmentBinding(definition) {
   const binding = definition.appearance?.binding;
   return object(binding) && (binding.kind === "output" || binding.kind === "state")
     && typeof binding.member === "string" ? binding : null;
+}
+
+const unitEncoder = new TextEncoder();
+
+export function parseTankScale(scale) {
+  if (!object(scale)) throw new Error("Enter a tank display range.");
+  const minimum = decimal(scale.minimum, "Tank minimum");
+  const maximum = decimal(scale.maximum, "Tank maximum");
+  if (minimum >= maximum) throw new Error("Tank maximum must be greater than minimum.");
+  const unit = owns(scale, "unit") ? scale.unit : "";
+  if (typeof unit !== "string" || /[\r\n\v\f\u0085\u2028\u2029\uD800-\uDFFF]/u.test(unit)
+      || unitEncoder.encode(unit).length > 48) {
+    throw new Error("Enter a tank unit on one line using up to 48 UTF-8 bytes.");
+  }
+  return { minimum, maximum, unit };
+}
+
+export function tankScale(definition) {
+  const scale = definition.appearance?.tank_scale;
+  if (!object(scale)) return null;
+  try {
+    return parseTankScale(scale);
+  } catch {
+    return null;
+  }
 }
 
 export function canBindEquipment(definition, binding, outputShape) {
@@ -260,6 +285,11 @@ export function setAppearance(item, field, value) {
   else delete appearance[field];
   if (Object.keys(appearance).length) item.appearance = appearance;
   else delete item.appearance;
+}
+
+export function setEquipmentBinding(definition, binding) {
+  setAppearance(definition, "binding", binding);
+  setAppearance(definition, "tank_scale", null);
 }
 
 export const portEdges = ["left", "right", "top", "bottom"];
@@ -1462,7 +1492,7 @@ function editPortInterface(definition, graph, definitions, rows) {
     const next = renames.outputs.get(symbol.member);
     if (next === undefined) {
       cleared = symbol.member;
-      setAppearance(candidate, "binding", null);
+      setEquipmentBinding(candidate, null);
     } else if (next !== symbol.member) setAppearance(candidate, "binding", { ...symbol, member: next });
   }
   return { candidate, renames, changes, cleared };

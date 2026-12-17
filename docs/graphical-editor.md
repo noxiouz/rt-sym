@@ -114,21 +114,25 @@ The pin follows the whole vector on a vector wire and stops at each receiving bl
 
 ## Equipment symbols and tags
 
-Select a block in draft view. In its inspector, choose **Default**, **Pump**, or **Gate valve** under **Equipment symbol**. This applies to every placement of the same definition. Enter an optional **Equipment tag**, such as `P-101` or `XV-12`, for that placement. Tags have one line and up to 24 characters after trimming. A tag on a block inside a shared subsystem appears in each use of that subsystem.
+Select a block in draft view. In its inspector, choose **Default**, **Pump**, **Gate valve**, or **Tank** under **Equipment symbol**. This applies to every placement of the same definition. Enter an optional **Equipment tag**, such as `P-101` or `XV-12`, for that placement. Tags have one line and up to 24 characters after trimming. A tag on a block inside a shared subsystem appears in each use of that subsystem.
 
 Compact shows the equipment symbol and uses the tag in place of the short instance name when **Names** is on and zoom is at least 75%. Hover or focus the card or one of its ports to see the full identity and tag. **Find** accepts tags without matching case and lists a separate path for each matching placement. During a run, the inspector shows the saved symbol and tag.
 
 Grouping carries the tags on the moved blocks. Pasted blocks use their existing shared definitions and start without a tag on the new placement. Tags on blocks inside a referenced subsystem still appear. Changing a symbol or tag takes one Undo step and preserves retained Scopes and pinned signals.
 
-**Save JSON** stores the optional symbol as `appearance.symbol` on the definition (`pump` or `gate_valve`) and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections, and calculations intact.
+**Save JSON** stores the optional symbol as `appearance.symbol` on the definition (`pump`, `gate_valve`, or `tank`) and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections, and calculations intact.
 
 ### Live equipment states
 
 Choose a symbol and use **State source** in the draft inspector to bind it to a scalar output or continuous state on the shared definition. A subsystem can use one of its exposed scalar outputs. Each placement displays its own reading. For example, bind a valve to an opening state between 0 and 1. Its symbol shows **Closed** at 0, **Open** at 1, and **Partly open** between them. A pump shows **Stopped** at 0 and **Running** at 1.
 
-Compact uses different marks and colors for each state. Hover or focus the card or its ports, or select the card and read **Equipment state** in the inspector, even with **Names** off. **Unknown** covers drafts, missing or unbound properties, and readings outside the symbol's range. A confirmed pause keeps its reading. After a failed read, an uncertain command acknowledgement, or two seconds without confirmation while running, the symbol shows **Stale** until the next confirmed observation.
+Compact uses different marks and colors for each state. Hover or focus the card or its ports, or select the card and read **Equipment state** in the inspector, even with **Names** off. For pumps and valves, **Unknown** covers drafts, missing or unbound properties, and readings outside the symbol's range. A confirmed pause keeps its reading. After a failed read, an uncertain command acknowledgement, or two seconds without confirmation while running, the symbol shows **Stale** until the next confirmed observation.
 
 The definition saves this choice as `appearance.binding` with `kind` (`output` or `state`) and the exact `member` name. Bindings survive a Python round trip and ordinary definition edits. Removing a member leaves its binding available to inspect and change. Binding edits can be undone and leave the retained Scope and its baseline available.
+
+Choose **Tank** to show a blue water surface in Full and Compact. Set **State source**, then enter the shared **Tank display range** and choose **Save range**. The minimum and maximum are finite decimal strings, with the maximum greater than the minimum. The optional unit is one line of up to 48 UTF-8 bytes. **Clear range** returns the vessel to an unset scale. Changing the source clears the scale and unit in the same Undo step. A known port rename carries the source and scale together. The definition stores the range as `appearance.tank_scale`. New hydraulic Tank starters set it to `0` through `3` m on output `h`.
+
+The water rises from the bottom in proportion to the reading. Hover or focus the Tank card, or use **Equipment state** in the inspector, to read the exact value and unit. Below- and above-scale readings keep their measured values while the drawing stops at the range bounds. A dash in the vessel indicates an unavailable level, including unrecorded states in Playback. Live uses the confirmed reading and Playback uses the selected accepted frame. The display range leaves integration and fluid limits unchanged.
 
 ## Share parameters with project variables
 
@@ -302,7 +306,7 @@ Save the diagram to keep its artboard with the model. A saved empty artboard ret
 
 Add a **Tank**, **Pump**, **Valve**, **Pipe**, **Reading**, **Gauge**, or **Lamp** from the Mimic palette. Select an item and open **Reading source**. Choose **Output** or **Continuous state**, search by a placed instance or member, then choose **Bind source**. The result includes the full instance path. To find a particular vector output lane, add a phrase such as `lane 2` to the search. **Clear source** keeps the item as neutral artwork.
 
-Set a unit and the scale or threshold where available. Tanks and gauges clamp their fill or needle at the configured bounds and report values beyond the scale. Pumps use their threshold to show **Running** or **Stopped**. Valves use their bounds to show **Closed**, **Partly open**, or **Open**. A Boolean lamp expects 0 or 1. Switch it to threshold mode to turn it on at or above a chosen value. A displayed number can be shortened to fit. Its full value is available in the tooltip.
+Set a unit and the scale or threshold where available. A Tank shows a blue surface at the measured fraction, with a dash when the reading is unavailable. Tanks and gauges clamp their fill or needle at the configured bounds and report values beyond the scale. Pumps use their threshold to show **Running** or **Stopped**. Valves use their bounds to show **Closed**, **Partly open**, or **Open**. A Boolean lamp expects 0 or 1. Switch it to threshold mode to turn it on at or above a chosen value. A displayed number can be shortened to fit. Hover over a Tank or focus it in a run to read its exact value and unit.
 
 A pipe's **Waypoints** list gives each point's exact X and Y relative to its top-left box. Edit the fields or drag a waypoint handle in the artboard. Use **Add waypoint** and **Remove** to adjust the route. Moving the box translates the entire pipe. Resizing keeps its points at their authored local coordinates. Enable **Grid and snap** for 10-unit snapping while dragging. The flow cue reads **Forward**, **Stopped**, or **Reverse**. An arrow indicates direction along the pipe when there is room.
 

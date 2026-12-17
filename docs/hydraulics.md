@@ -11,6 +11,8 @@ Choose **Hydraulics** in the editor's Block library. Place **Tank**, **Pump**, *
 
 Tank integrates the difference between inlet and outlet flow divided by the surface area. Use a positive area and a physically meaningful initial level. Keep the level within the tank's operating range. The ideal storage equation has no empty-tank or overflow clamp.
 
+New Tank starters bind the water surface to `h` with a display range of 0 to 3 m. The fill and drain example starts one third full and approaches two thirds full. Change the range in the draft inspector to suit another operating range. Saved diagrams keep the range when opened from Python. [Tank display settings](graphical-editor.md#live-equipment-states)
+
 Pump scales its linear flow curve by `command` clamped to 0–1. It treats negative head rise as zero and delivers zero flow at or above shutoff head. Use positive resistance and nonnegative shutoff head. The adjustable valve clamps its opening to 0–1 and closes against reverse head. Linear resistance allows reverse flow. Both use positive resistance. Connect scalar heads and flows explicitly. The library does not solve a pressure or flow network. A direct instantaneous loop of flow blocks fails **Check diagram**. A tank breaks this feedback through its stored level. A zero area or resistance causes the ordinary qualified equation error.
 
 ## Fill and drain a tank
