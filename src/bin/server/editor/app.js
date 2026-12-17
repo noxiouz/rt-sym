@@ -203,6 +203,7 @@ let busy = false;
 const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
   visible: mimicVisible, editable: canEdit(), scene: draft.mimic ?? null, document: draft, revision: draftRevision,
 }), (scene, label) => savePresentation("mimic", scene, label), {
+  inspect: (selection, retry) => mimicReadback.select(selection, retry),
   create: (item, origin) => instrumentEditor.open(undefined, origin, { mimicItemId: item.id, label: item.name }),
   apply: (id, setting, expected) => mimicVisible && !isPlayback() && !run?.restartPending
     && controlClient.apply(id, setting, expected),
@@ -211,11 +212,15 @@ const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
 });
 const mimicReadback = createMimicReadback({
   read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
+  readHistory: (session, body, signal) => readRecorded(session, "samples/query", signal, body),
   publish: mimicEditor.readings,
+  publishCard: mimicEditor.equipmentReadings,
+  publishHistory: mimicEditor.equipmentHistory,
   rejected: (error, session) => playback.rejectGeneration(error, session),
 });
 
 function updateMimicReadback() {
+  mimicEditor.equipmentContext(mimicVisible ? run : null);
   mimicReadback.update({
     visible: mimicVisible, session: run, document: draft, scene: draft.mimic, revision: draftRevision,
     view: playback.view, snapshot: run?.restartPending ? null : run?.snapshot,

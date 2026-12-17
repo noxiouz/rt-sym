@@ -13,6 +13,20 @@ export const symbolGeometry = {
 export const pathArity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
 export const symbolByteLimit = 32 * 1024;
 export const isMimicControl = item => item?.kind === "button" || item?.kind === "switch";
+export const equipmentDetailLimit = 3;
+export const primaryEquipmentLabels = Object.freeze({ tank: "Level", pump: "Running status", valve: "Opening" });
+export const supportsEquipmentDetails = kind => kind === "symbol" || Object.hasOwn(primaryEquipmentLabels, kind);
+export const opensEquipmentCard = item => supportsEquipmentDetails(item.kind) &&
+  (Boolean(item.details?.length) || item.kind !== "symbol" && Boolean(item.source));
+
+export function equipmentReadings(item) {
+  const rows = [];
+  if (Object.hasOwn(primaryEquipmentLabels, item.kind)) {
+    rows.push({ id: "primary", label: primaryEquipmentLabels[item.kind], source: item.source, unit: item.unit });
+  }
+  for (const [index, row] of (item.details ?? []).entries()) rows.push({ id: `detail-${index}`, ...row });
+  return rows;
+}
 
 function record(value, keys, name, optional = []) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -225,11 +239,26 @@ function source(value, name) {
   return normalized;
 }
 
+function equipmentDetails(details, where) {
+  if (!Array.isArray(details) || details.length > equipmentDetailLimit) {
+    throw new Error(`${where} supports up to ${equipmentDetailLimit} supplemental readings.`);
+  }
+  return Array.from(details, (row, index) => {
+    const name = `${where} reading ${index + 1}`;
+    record(row, ["label"], name, ["source", "unit"]);
+    const result = { label: text(row.label, 96, `${name} label`) };
+    if (Object.hasOwn(row, "source")) result.source = source(row.source, `${name} source`);
+    if (Object.hasOwn(row, "unit")) result.unit = text(row.unit, 48, `${name} unit`, false);
+    return result;
+  });
+}
+
 function processItem(item, shape, where) {
   const { kind, width, height } = shape;
   const fields = shapes[kind];
   const required = kind === "lamp" && item.mode === "threshold" ? [...fields, "threshold"] : fields;
-  record(item, [...geometry, ...required], where, ["source", "unit", "bindings"]);
+  record(item, [...geometry, ...required], where, ["source", "unit", "bindings",
+    ...(supportsEquipmentDetails(kind) ? ["details"] : [])]);
   if (Object.hasOwn(item, "source")) shape.source = source(item.source, `${where} source`);
   if (Object.hasOwn(item, "unit")) shape.unit = text(item.unit, 48, `${where} unit`, false);
   if (fields.includes("minimum")) {
@@ -322,7 +351,7 @@ export function validateMimic(scene) {
     else if (!process) {
       const fields = kind === "label" ? ["text", "color", "font_size", "alignment", "weight"]
         : kind === "symbol" ? ["symbol_id", "tint"] : ["fill"];
-      record(item, [...geometry, ...fields], where, ["bindings"]);
+      record(item, [...geometry, ...fields], where, kind === "symbol" ? ["bindings", "details"] : ["bindings"]);
     }
     const id = text(item.id, 96, `${where} ID`);
     if (seen.has(id)) throw new Error(`Duplicate Mimic item ID ${JSON.stringify(id)}.`);
@@ -359,6 +388,10 @@ export function validateMimic(scene) {
     if (Object.hasOwn(item, "bindings")) {
       const bindings = itemBindings(item, where);
       if (bindings.length) normalized.bindings = bindings;
+    }
+    if (Object.hasOwn(item, "details")) {
+      const details = equipmentDetails(item.details, where);
+      if (details.length) normalized.details = details;
     }
     return normalized;
   });

@@ -18,6 +18,7 @@ _SHAPES = {
     "pipe": ("points",), "reading": (), "gauge": ("minimum", "maximum"), "lamp": ("mode",),
 }
 _COMMANDS = ("button", "switch")
+_DETAIL_KINDS = ("tank", "pump", "valve", "symbol")
 SYMBOL_BYTE_LIMIT = 32 * 1024
 SYMBOL_GEOMETRY = {
     "line": ("x1", "y1", "x2", "y2"), "rect": ("x", "y", "width", "height"),
@@ -414,7 +415,8 @@ def _process_item(item: Mapping, shape: dict, where: str) -> None:
     kind = shape["kind"]
     fields = _SHAPES[kind]
     required = fields + ("threshold",) if kind == "lamp" and item.get("mode") == "threshold" else fields
-    _record(item, _GEOMETRY + required, where, ("source", "unit", "bindings"))
+    optional = ("source", "unit", "bindings") + (("details",) if kind in _DETAIL_KINDS else ())
+    _record(item, _GEOMETRY + required, where, optional)
     if "source" in item:
         shape["source"] = _source(item["source"], f"{where} source")
     if "unit" in item:
@@ -445,6 +447,22 @@ def _process_item(item: Mapping, shape: dict, where: str) -> None:
                 raise ValueError(f"{where} has consecutive waypoints at the same position.")
             points.append(point)
         shape["points"] = points
+
+
+def _equipment_details(details: object, where: str) -> list[dict]:
+    if not isinstance(details, list) or len(details) > 3:
+        raise ValueError(f"{where} supports up to 3 supplemental readings.")
+    readings = []
+    for index, row in enumerate(details, 1):
+        name = f"{where} reading {index}"
+        _record(row, ("label",), name, ("source", "unit"))
+        normalized = {"label": _text(row["label"], 96, f"{name} label")}
+        if "source" in row:
+            normalized["source"] = _source(row["source"], f"{name} source")
+        if "unit" in row:
+            normalized["unit"] = _text(row["unit"], 48, f"{name} unit", nonblank=False)
+        readings.append(normalized)
+    return readings
 
 
 def normalize_mimic(scene: Mapping) -> dict:
@@ -481,7 +499,7 @@ def normalize_mimic(scene: Mapping) -> dict:
             _record(item, _GEOMETRY + (("position",) if kind == "button" else ()), where, ("control",))
         elif kind not in _SHAPES:
             fields = _LABEL if kind == "label" else ("symbol_id", "tint") if kind == "symbol" else ("fill",)
-            _record(item, _GEOMETRY + fields, where, ("bindings",))
+            _record(item, _GEOMETRY + fields, where, ("bindings", "details") if kind == "symbol" else ("bindings",))
         elif not set(_GEOMETRY) <= set(item):
             raise ValueError(f"Invalid {where} fields.")
         item_id = _text(item["id"], 96, f"{where} ID")
@@ -526,6 +544,10 @@ def normalize_mimic(scene: Mapping) -> dict:
             bindings = _bindings(item["bindings"], kind, where)
             if bindings:
                 shape["bindings"] = bindings
+        if "details" in item:
+            details = _equipment_details(item["details"], where)
+            if details:
+                shape["details"] = details
         items.append(shape)
     normalized = {"version": 1, "artboard": artboard, "items": items}
     if library:

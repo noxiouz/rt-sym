@@ -27,12 +27,105 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 import { createFrameProjection, createPlayback, frameKey } from "../src/bin/server/playback/cursor.js";
 import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
-import { validateMimic, validateMimicBinding, validateMimicSymbol } from "../src/bin/server/mimic/model.js";
+import { equipmentReadings, validateMimic, validateMimicBinding, validateMimicSymbol } from "../src/bin/server/mimic/model.js";
 import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
-import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources } from "../src/bin/server/mimic/bindings.js";
+import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources, renamedMimic } from "../src/bin/server/mimic/bindings.js";
 import { flowPulse, processVisual, showTankLevel } from "../src/bin/server/mimic/equipment.js";
 import { evaluateMimicBinding, presentedMimicItem } from "../src/bin/server/mimic/presentation.js";
 import { createMimicReadback } from "../src/bin/server/mimic/readings.js";
+import { createEquipmentHistory, equipmentHistoryPage } from "../src/bin/server/mimic/equipment-history.js";
+
+test("Mimic equipment cards carry supplemental selectors through grouping, rename and detach", () => {
+  const document = emptyDocument();
+  document.definitions.basin = { kind: "equation", inputs: [], outputs: ["depth", "depth / outer"],
+    parameters: {}, initial_state: { h: 1 }, source: "h' = 0\ndepth = h\ndepth / outer = h" };
+  document.root.instances["Unit / 1"] = instance("basin");
+  const source = { kind: "output", path: ["Unit / 1"], port: "depth" };
+  const item = { id: "receiver", name: "Receiver", kind: "tank", x: 10, y: 30, width: 150, height: 160,
+    minimum: "0", maximum: "2", source, unit: "m", details: [
+      { label: "Depth exact", source }, { label: "State", source: { kind: "state", path: source.path, member: "h" } },
+      { label: "Retired", unit: "m" },
+    ] };
+  const scene = { version: 1, artboard: { width: 320, height: 240, background: "#FFFFFF" }, items: [item] };
+  document.mimic = validateMimic(scene);
+  assert.deepEqual(document.mimic, scene);
+  assert.deepEqual(equipmentReadings(item).map(row => row.label), ["Level", "Depth exact", "State", "Retired"]);
+  assert.deepEqual(groupedMimic(document, document.root, new Set(["Unit / 1"]), "Group").items[0].details[1].source.path,
+    ["Group", "Unit / 1"]);
+  document.mimic = renamedMimic(document, "basin", new Map([["depth", "local depth"]]));
+  assert.equal(document.mimic.items[0].details[0].source.port, "local depth");
+  const before = captureDraft(document, restoreLayouts(document));
+  pruneMimicSources(document);
+  assert.deepEqual(document.mimic.items[0].details[0], { label: "Depth exact" });
+  document.definitions.basin.outputs.push("local depth");
+  pruneMimicSources(document);
+  assert.deepEqual(document.mimic.items[0].details[0], { label: "Depth exact" });
+  assert.equal(restoreDraft(before).draft.mimic.items[0].details[0].source.port, "local depth");
+  for (const details of [null, [...item.details, { label: "Fourth" }], [{ label: "\u0085" }],
+    [{ label: "🔧".repeat(25) }], [{ label: "Unit", unit: "🔧".repeat(13) }],
+    [{ label: "Null", source: null }], [{ label: "Unknown", inferred: true }]]) {
+    assert.throws(() => validateMimic({ ...scene, items: [{ ...item, details }] }));
+  }
+  assert.throws(() => validateMimic({ ...scene, items: [{ ...item, kind: "gauge" }] }));
+});
+
+test("Mimic equipment history coalesces requests, preserves real times and discards incompatible pages", async () => {
+  const starts = [];
+  const publications = [];
+  let scheduled = null;
+  let clock = 0;
+  const signal = { instance: ["Line / 1", "tank"], member: "h[2]" };
+  const session = {};
+  const history = createEquipmentHistory({
+    read(session, body, signal) {
+      return new Promise(resolve => starts.push({ at: clock, body, signal, resolve }));
+    },
+    publish: (...args) => publications.push(args), now: () => clock,
+    schedule(callback, wait) { scheduled = { callback, wait }; return scheduled; },
+    cancel() { scheduled = null; },
+  });
+  const target = { session, selector: signal, generation: 3, index: 699, key: "tank level" };
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  const page = ({ body }) => ({ generation: body.generation, reset: false,
+    next_index: body.index + body.limit, samples: Array.from({ length: body.limit }, (_, offset) => ({
+      index: body.index + offset, time: .75 + offset ** 2 / 4096,
+      signals: offset === 2 ? [] : [{ ...signal, value: -offset }],
+    })) });
+  history.update(target);
+  await turn();
+  assert.deepEqual(starts[0].body, { generation: 3, index: 188, limit: 512, signals: [signal] });
+  history.update({ ...target, index: 701 });
+  await turn();
+  assert.equal(starts.length, 1);
+  const accepted = page(starts[0]);
+  starts[0].resolve(accepted);
+  await turn();
+  const [rows, pending] = publications.at(-1);
+  assert.equal(pending, true);
+  assert.equal(rows.at(-1).index, 699);
+  assert.equal(rows[0].time, .75);
+  assert.equal(rows[2].value, null);
+  assert.throws(() => equipmentHistoryPage({ ...accepted, next_index: 0 }, starts[0].body));
+  assert.equal(scheduled.wait, 250);
+  clock = 250;
+  scheduled.callback();
+  await turn();
+  assert.equal(starts.length, 2);
+  history.update(null);
+  history.update({ ...target, generation: 4, index: 0 });
+  assert.equal(starts[1].signal.aborted, true);
+  starts[1].resolve(page(starts[1]));
+  await turn();
+  assert.equal(publications.at(-1)[0], null);
+  assert.equal(scheduled.wait, 250);
+  clock = 500;
+  scheduled.callback();
+  await turn();
+  assert.deepEqual(starts[2].body, { generation: 4, index: 0, limit: 1, signals: [signal] });
+  starts[2].resolve(page(starts[2]));
+  await turn();
+  assert.equal(publications.at(-1)[0][0].index, 0);
+});
 
 test("saved Mimic symbols admit only bounded static geometry and count expanded placements", () => {
   const leaf = { kind: "path", fill: "currentColor", stroke: "#12ABCD", stroke_width: "1", fill_rule: "evenodd",
@@ -161,7 +254,7 @@ test("Mimic publishes one exact projection for shared readings and fences delaye
   const session = {};
   const frame = { generation: 0, index: 1, time: 0.25 };
   const selector = { instance: source.path, member: source.port };
-  const snapshot = { time: 0.25, state: [], signals: [{ ...selector, value: 7 }], disabled_paths: [] };
+  const snapshot = { generation: 0, time: 0.25, state: [], signals: [{ ...selector, value: 7 }], disabled_paths: [] };
   let released;
   let result;
   const requests = [];

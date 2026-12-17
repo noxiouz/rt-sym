@@ -125,6 +125,7 @@ export function drawObservationChart(canvas, empty, datasets, series, inspected,
   range = null,
   overlay = null,
   playback = false,
+  labels,
 } = {}) {
   const { width, height } = size;
   if (width === 0 || height === 0) {
@@ -180,7 +181,7 @@ export function drawObservationChart(canvas, empty, datasets, series, inspected,
     overlay?.(null, null);
     return { transform, drawable };
   }
-  drawAxes(ctx, transform);
+  drawAxes(ctx, transform, labels);
 
   const { left, right, top, bottom, x, y } = transform;
   ctx.save();

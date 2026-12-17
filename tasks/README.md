@@ -98,6 +98,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0086 · Model and verify a three-reservoir station](0086-three-reservoir-model.md)
 - [0087 · Open and operate the three-reservoir example](0087-three-reservoir-operator-demo.md)
 - [0088 · Show measured water level on tank icons](0088-tank-level-icons.md)
+- [0089 · Inspect equipment readings and history on the Mimic](0089-mimic-equipment-cards.md)
 
 ## Writing a task
 

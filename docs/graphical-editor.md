@@ -312,6 +312,14 @@ A pipe's **Waypoints** list gives each point's exact X and Y relative to its top
 
 Live values use the current confirmed observation, including a paused edit at the same model time. Playback uses the accepted values at its selected index. The Mimic identifies the basis and time and marks loading, inactive, unrecorded, unavailable, and stale readings. Grouping a placement or renaming an exposed port carries its known bindings forward. Deleting a source clears the binding, and Undo restores both together. [Edit a Mimic in Python](python-client.md#add-a-mimic-artboard)
 
+### Inspect equipment cards
+
+During a run, click a bound Tank, Pump, Valve, or a custom symbol with readings. You can also choose it under **Equipment** and activate **Inspect**. The card opens beside or below the artboard. **Close** or Escape returns focus to the opening control. The card stays open while you seek or choose **Go Live**, and it closes when you leave the Mimic or switch runs.
+
+The top of the card shows the exact reading, unit and its Live time or accepted frame. **Accepted trend** selects one reading and shows up to 512 accepted values ending at the current trace head or the selected Playback frame. The axes use model seconds and the selected reading's unit. The endpoint shows its own accepted index, time and value. A paused edit can change the Live value at the same time while the accepted endpoint stays fixed. A continuous state can be read in Playback if recorded. Choose an output for its trend. Use Scope to compare multiple accepted curves together.
+
+To configure a card, select the item in the draft Mimic and expand **Equipment card**. Choose **New reading**, enter the label and optional unit, and search for an exact output, vector lane or continuous state. Select a result, choose **Use selected source**, then **Save reading**. Add up to three supplemental readings. A Tank, Pump or Valve also shows its regular process reading. Custom symbols use the supplemental readings, independently of their presentation bindings. A deleted target leaves its caption **Unbound**, and Undo restores its saved source.
+
 ### Import a custom Mimic symbol
 
 Create an artboard in **Mimic**. Under **Symbols**, choose **Import SVG** and open the [sample actuated valve](../examples/mimic-actuated-valve.svg). The editor names the symbol from the file, adds it to the library, and shows its preview. Use **Place symbol** twice to reuse the drawing. Move and resize each placement with the usual item tools. The drawing keeps its proportions and its original viewBox origin within each box.

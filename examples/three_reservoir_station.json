@@ -2447,7 +2447,31 @@
         },
         "unit": "m",
         "minimum": "0",
-        "maximum": "3"
+        "maximum": "3",
+        "details": [
+          {
+            "label": "Inflow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Zero inflow"
+              ],
+              "port": "y"
+            },
+            "unit": "m³/s"
+          },
+          {
+            "label": "Outflow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Combined pump flow"
+              ],
+              "port": "y"
+            },
+            "unit": "m³/s"
+          }
+        ]
       },
       {
         "id": "primary-pump",
@@ -2464,7 +2488,20 @@
           ],
           "port": "running"
         },
-        "threshold": "0.5"
+        "threshold": "0.5",
+        "details": [
+          {
+            "label": "Flow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Primary pump"
+              ],
+              "port": "q"
+            },
+            "unit": "m³/s"
+          }
+        ]
       },
       {
         "id": "standby-pump",
@@ -2481,7 +2518,20 @@
           ],
           "port": "running"
         },
-        "threshold": "0.5"
+        "threshold": "0.5",
+        "details": [
+          {
+            "label": "Flow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Standby pump"
+              ],
+              "port": "q"
+            },
+            "unit": "m³/s"
+          }
+        ]
       },
       {
         "id": "reservoir-b",
@@ -2500,7 +2550,31 @@
         },
         "unit": "m",
         "minimum": "0",
-        "maximum": "2.2"
+        "maximum": "2.2",
+        "details": [
+          {
+            "label": "Inflow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Combined pump flow"
+              ],
+              "port": "y"
+            },
+            "unit": "m³/s"
+          },
+          {
+            "label": "Outflow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Transfer valve"
+              ],
+              "port": "q"
+            },
+            "unit": "m³/s"
+          }
+        ]
       },
       {
         "id": "receiver-gauge",
@@ -2573,6 +2647,29 @@
               }
             ]
           }
+        ],
+        "details": [
+          {
+            "label": "Flow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Transfer valve"
+              ],
+              "port": "q"
+            },
+            "unit": "m³/s"
+          },
+          {
+            "label": "Opening",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Transfer valve"
+              ],
+              "port": "opening"
+            }
+          }
         ]
       },
       {
@@ -2640,7 +2737,31 @@
         },
         "unit": "m",
         "minimum": "0",
-        "maximum": "2.2"
+        "maximum": "2.2",
+        "details": [
+          {
+            "label": "Inflow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Transfer valve"
+              ],
+              "port": "q"
+            },
+            "unit": "m³/s"
+          },
+          {
+            "label": "Outflow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Discharge valve"
+              ],
+              "port": "q"
+            },
+            "unit": "m³/s"
+          }
+        ]
       },
       {
         "id": "discharge-valve",
@@ -2658,7 +2779,20 @@
           "port": "opening"
         },
         "minimum": "0",
-        "maximum": "1"
+        "maximum": "1",
+        "details": [
+          {
+            "label": "Flow",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Discharge valve"
+              ],
+              "port": "q"
+            },
+            "unit": "m³/s"
+          }
+        ]
       },
       {
         "id": "volume",

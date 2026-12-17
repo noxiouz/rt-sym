@@ -34,6 +34,8 @@ When the uploaded model contains an artboard, choose **Mimic** beside **Trace**.
 
 Bound equipment shows Live values from the confirmed observation. In Playback, the Mimic shows the accepted index and time and reads that frame's values. Continuous states are available in Playback when the controller enabled state recording. Unavailable or stale readings leave the equipment neutral and describe its status. [Bind process equipment and readings](graphical-editor.md#bind-process-equipment-and-readings)
 
+Click bound equipment to inspect its exact readings and accepted trend. At narrow widths, choose the item under **Equipment** and activate **Inspect**. The card uses this observer's local cursor and remains read-only. [Equipment cards](graphical-editor.md#inspect-equipment-cards)
+
 Saved buttons and switches show their action, qualified owner, and confirmed setting in Live. The observer is read-only and has no receipt or retry action. In Playback the Live setting is hidden. Choose a placement beside **Control** and use **Zoom to control** to read its details on a narrow screen. [Mimic controls](graphical-editor.md#place-and-use-mimic-controls).
 
 Saved presentation rules can change a caption, color, visibility, or position. A rule uses its fallback when its source is unavailable. Expand **presentation fallbacks** above the artboard to see the affected properties. The pulse on a pipe follows the confirmed model time and holds when the viewer or simulation pauses. [Set presentation bindings](graphical-editor.md#set-presentation-bindings-and-preview-a-rule)

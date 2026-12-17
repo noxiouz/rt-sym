@@ -2393,6 +2393,34 @@ class TestMimicSvg(unittest.TestCase):
 
 
 class TestMimic(unittest.TestCase):
+    def test_equipment_details_round_trip_without_changing_other_metadata(self):
+        example = Path(__file__).resolve().parents[1] / "examples" / "three_reservoir_station.json"
+        diagram = Diagram.load(example)
+        scene = diagram.mimic
+        self.assertEqual(sum(bool(item.get("details")) for item in scene["items"]), 7)
+        valve = next(item for item in scene["items"] if item["id"] == "transfer-valve")
+        previous_bindings = valve["bindings"]
+        valve["details"] = [
+            {"label": "Lane 🔧", "unit": "m³/s",
+             "source": {"kind": "output", "path": ["Unit / A", "Mux"], "port": "y", "lane": 2}},
+            {"label": "Recorded state", "source": {"kind": "state", "path": ["A.β"], "member": "h"}},
+            {"label": "Former reading"},
+        ]
+        diagram.set_mimic(scene)
+        expected = diagram.to_dict()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "station.json"
+            diagram.save(path)
+            self.assertEqual(Diagram.load(path).to_dict(), expected)
+        saved_valve = next(item for item in expected["mimic"]["items"] if item["id"] == "transfer-valve")
+        self.assertEqual(saved_valve["bindings"], previous_bindings)
+        for invalid in (None, [*valve["details"], {"label": "Fourth"}], [{"label": "é" * 49}],
+                        [{"label": "Unit", "unit": "🔧" * 13}], [{"label": "Bad source", "source": None}]):
+            valve["details"] = invalid
+            with self.assertRaises(ValueError):
+                diagram.set_mimic(scene)
+            self.assertEqual(diagram.to_dict(), expected)
+
     def test_place_shared_commands_and_keep_detached_proofs_from_reviving(self):
         diagram = Diagram()
         instance = "Valve / α.1 [2]"

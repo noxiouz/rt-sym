@@ -50,7 +50,7 @@ const phaseView = scopeWindow ? createPhaseView(() => {
 }) : null;
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement);
 const panelReadback = createPanelReadback(operatorView.update);
-const mimicView = createMimicView(byId("mimic-preview"));
+const mimicView = createMimicView(byId("mimic-preview"), { inspect: (selection, retry) => mimicReadback.select(selection, retry) });
 const traceWorkspace = session => !session?.panelVisible && !session?.journalVisible && !session?.mimicVisible;
 const emptyCapabilities = new Map();
 const controlClient = createControlClient(state => {
@@ -113,11 +113,15 @@ const frameProjection = createFrameProjection({
 });
 const mimicReadback = createMimicReadback({
   read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
+  readHistory: (session, body, signal) => readRecorded(session, "samples/query", signal, body),
   publish: mimicView.readings,
+  publishCard: mimicView.equipmentReadings,
+  publishHistory: mimicView.equipmentHistory,
   rejected: (error, session) => playback.rejectGeneration(error, session),
 });
 
 function updateMimic(session) {
+  mimicView.equipmentContext(session?.mimicVisible ? session : null);
   const snapshot = session?.snapshot;
   const running = snapshot?.mode === "running";
   const elapsed = running ? performance.now() - session.mimicConfirmed : 0;

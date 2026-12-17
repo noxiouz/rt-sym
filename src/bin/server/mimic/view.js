@@ -1,7 +1,8 @@
 import { paintEquipment, previewEquipment, showEquipmentCaption, showEquipmentReading } from "./equipment.js";
 import { bindingLabels, fallbackLabels, presentedMimicItem, sameMimicSource } from "./presentation.js";
-import { isMimicControl } from "./model.js";
+import { isMimicControl, opensEquipmentCard } from "./model.js";
 import { createMimicControlView } from "./control-view.js";
+import { createEquipmentCard } from "./equipment-card.js";
 import { drawMimicSymbol } from "./symbol-view.js";
 
 const fittedPadding = 28;
@@ -25,7 +26,7 @@ function paint(node, item, commands, editable, drawing) {
     node.style.backgroundColor = item.fill;
   } else if (item.kind === "symbol") {
     node.style.color = item.tint;
-    if (!editable) {
+    if (!editable && !opensEquipmentCard(item)) {
       node.setAttribute("role", "img");
       node.setAttribute("aria-label", item.name);
     }
@@ -46,6 +47,8 @@ export function createMimicView(root, hooks = {}) {
         <button id="mimic-center" type="button" hidden>Center item</button>
         <label id="mimic-control-nav" hidden>Control <select id="mimic-control-focus"></select></label>
         <button id="mimic-control-zoom" type="button" hidden>Zoom to control</button>
+        <label id="mimic-equipment-nav" hidden>Equipment <select id="mimic-equipment-select"></select></label>
+        <button id="mimic-open-equipment" type="button" hidden>Inspect</button>
       </div>
       <p id="mimic-basis" hidden></p>
       <details id="mimic-fallbacks" hidden>
@@ -53,6 +56,7 @@ export function createMimicView(root, hooks = {}) {
         <ul id="mimic-fallback-list"></ul>
       </details>
     </div>
+    <div class="mimic-surface">
     <div id="mimic-viewport" class="mimic-viewport" tabindex="0" aria-label="Mimic artboard viewport">
       <div class="mimic-stage">
         <div id="mimic-artboard" class="mimic-artboard" aria-label="Mimic artboard">
@@ -63,6 +67,8 @@ export function createMimicView(root, hooks = {}) {
           </div>
         </div>
       </div>
+    </div>
+    <section id="mimic-equipment-card" aria-labelledby="mimic-card-title" hidden></section>
     </div>`;
   const get = id => root.querySelector(`#mimic-${id}`);
   const viewport = get("viewport");
@@ -77,6 +83,20 @@ export function createMimicView(root, hooks = {}) {
     panning: () => get("pan").getAttribute("aria-pressed") === "true",
   });
   const nodes = new Map();
+  const card = createEquipmentCard(get("equipment-card"), {
+    select(next, retry) {
+      for (const node of nodes.values()) {
+        if (node.hasAttribute("data-equipment-card")) node.setAttribute("aria-expanded", String(node.dataset.itemId === next?.item));
+      }
+      if (fitting) fit();
+      hooks.inspect?.(next, retry);
+    },
+    returnFocus(origin) {
+      const element = origin?.isConnected && !origin.hidden ? origin
+        : !get("equipment-nav").hidden ? get("equipment-select") : get("fit");
+      element.focus();
+    },
+  });
   const painted = new WeakMap();
   const drawnSymbols = new WeakMap();
   let publication = { values: new Map(), basis: "", rules: new Map(), time: null };
@@ -89,6 +109,9 @@ export function createMimicView(root, hooks = {}) {
   let scale = 1;
   let fitting = true;
   let pan = null;
+  let equipmentPress = null;
+  let equipmentSession = null;
+  let menuItems = "";
   let capabilities = new Map();
   let controlState = {};
 
@@ -171,6 +194,7 @@ export function createMimicView(root, hooks = {}) {
   }
 
   function render(next, { authored = false, active = null, reset = false } = {}) {
+    if (reset || scene !== next || authored) card.close();
     if (reset) {
       commands.cancel();
       publication = { values: new Map(), basis: "", rules: new Map(), time: null };
@@ -200,18 +224,25 @@ export function createMimicView(root, hooks = {}) {
       }
       items.forEach((item, index) => {
         let node = nodes.get(item.id);
-        if (!node || node.dataset.kind !== item.kind) {
+        const inspectable = !editable && opensEquipmentCard(item);
+        if (!node || node.dataset.kind !== item.kind || inspectable !== node.hasAttribute("data-equipment-card")) {
           node?.remove();
-          node = document.createElement(editable ? "button" : "div");
+          node = document.createElement(editable || inspectable ? "button" : "div");
           node.className = "mimic-item";
           node.dataset.itemId = item.id;
           node.dataset.kind = item.kind;
-          if (editable) node.type = "button";
+          if (editable || inspectable) node.type = "button";
           else if (item.kind === "tank") {
             node.tabIndex = 0;
             node.setAttribute("role", "img");
           }
           nodes.set(item.id, node);
+        }
+        if (inspectable) {
+          node.dataset.equipmentCard = "";
+          node.setAttribute("aria-label", `Inspect ${item.name}`);
+          node.setAttribute("aria-expanded", "false");
+          node.setAttribute("aria-controls", "mimic-equipment-card");
         }
         if (editable) node.setAttribute("aria-label", item.name);
         const definition = library.get(item.symbol_id);
@@ -252,6 +283,7 @@ export function createMimicView(root, hooks = {}) {
 
   function cancelPan(restore = true) {
     commands.cancel();
+    equipmentPress = null;
     const previous = pan;
     pan = null;
     if (!previous) return;
@@ -289,8 +321,12 @@ export function createMimicView(root, hooks = {}) {
       viewport.setPointerCapture(event.pointerId);
       return;
     }
-    if (!editable) return;
     const item = event.target.closest(".mimic-item");
+    if (!editable) {
+      equipmentPress = item?.hasAttribute("data-equipment-card")
+        ? { item, id: event.pointerId, x: event.clientX, y: event.clientY, moved: false } : null;
+      return;
+    }
     const point = event.target.closest("[data-point-index]");
     if (item || point || event.target === resizeHandle) {
       hooks.start?.(event, item?.dataset.itemId ?? selected, event.target === resizeHandle,
@@ -299,6 +335,8 @@ export function createMimicView(root, hooks = {}) {
   });
   viewport.addEventListener("pointermove", event => {
     if (pan?.id === event.pointerId) viewport.scrollTo(pan.left + pan.x - event.clientX, pan.top + pan.y - event.clientY);
+    if (equipmentPress?.id === event.pointerId &&
+        Math.hypot(event.clientX - equipmentPress.x, event.clientY - equipmentPress.y) >= 5) equipmentPress.moved = true;
   });
   viewport.addEventListener("pointerup", event => {
     if (pan?.id === event.pointerId) cancelPan(false);
@@ -306,6 +344,7 @@ export function createMimicView(root, hooks = {}) {
   for (const type of ["lostpointercapture", "pointercancel"]) {
     viewport.addEventListener(type, event => {
       if (pan?.id === event.pointerId) cancelPan();
+      if (type === "pointercancel" && equipmentPress?.id === event.pointerId) equipmentPress = null;
     });
   }
   viewport.addEventListener("keydown", event => {
@@ -317,7 +356,14 @@ export function createMimicView(root, hooks = {}) {
   });
   layer.addEventListener("click", event => {
     const item = event.target.closest(".mimic-item");
-    if (editable && item) hooks.select?.(item.dataset.itemId);
+    if (!item) return;
+    if (editable) hooks.select?.(item.dataset.itemId);
+    else if (item.hasAttribute("data-equipment-card")) {
+      const press = equipmentPress;
+      equipmentPress = null;
+      if (get("pan").getAttribute("aria-pressed") === "true" || event.detail && (press?.item !== item || press.moved)) return;
+      openEquipment(item.dataset.itemId, item);
+    }
   });
   layer.addEventListener("focusin", event => {
     const item = event.target.closest(".mimic-item");
@@ -404,6 +450,41 @@ export function createMimicView(root, hooks = {}) {
       showEquipmentReading(node, reading, { time: hidden || editable ? null : time });
     }
     showFallbacks(failures);
+    updateEquipmentMenu();
+  }
+
+  function openEquipment(id, origin) {
+    const node = nodes.get(id);
+    const item = scene?.items.find(item => item.id === id);
+    if (!equipmentSession || !item || !node?.hasAttribute("data-equipment-card") || node.hidden) return;
+    get("equipment-select").value = id;
+    card.open(item, origin);
+  }
+
+  function updateEquipmentMenu() {
+    const items = !editable && equipmentSession ? (scene?.items ?? []).filter(item => {
+      const node = nodes.get(item.id);
+      return node?.hasAttribute("data-equipment-card") && !node.hidden;
+    }) : [];
+    const choices = get("equipment-select");
+    const ids = JSON.stringify(items.map(item => [item.id, item.name]));
+    if (ids !== menuItems) {
+      const previous = choices.value;
+      choices.replaceChildren(...items.map(item => new Option(item.name, item.id)));
+      if (items.some(item => item.id === previous)) choices.value = previous;
+      menuItems = ids;
+    }
+    get("equipment-nav").hidden = get("open-equipment").hidden = !items.length;
+    if (card.item && !items.includes(card.item)) card.close(true);
+  }
+
+  get("open-equipment").addEventListener("click", event => openEquipment(get("equipment-select").value, event.currentTarget));
+
+  function equipmentContext(session) {
+    if (equipmentSession === session) return;
+    equipmentSession = session;
+    card.close();
+    updateEquipmentMenu();
   }
 
   function readings(values, basis, rules = new Map(), time = null) {
@@ -430,6 +511,7 @@ export function createMimicView(root, hooks = {}) {
   }
 
   return { viewport, board, render, preview, center, select, cancelPan, readings, previewBindings, updateControls,
+    equipmentContext, equipmentReadings: card.readings, equipmentHistory: card.history,
     get scale() { return scale; },
     grid(on) { board.classList.toggle("mimic-grid", on); },
     focus(id) { nodes.get(id)?.focus({ preventScroll: true }); },

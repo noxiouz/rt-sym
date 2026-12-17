@@ -456,6 +456,22 @@ scene["items"].append({
 diagram.set_mimic(scene)
 ```
 
+Tank, Pump, Valve and custom symbol items can also save up to three supplemental equipment card `details`. Each row has a nonblank `label` of up to 96 UTF-8 bytes, an optional `unit` of up to 48 UTF-8 bytes, and the same exact `source` shape as other Mimic readings. Omit `source` to keep a visible unbound row. The artboard byte limit includes these rows. [Equipment cards](graphical-editor.md#inspect-equipment-cards)
+
+```python
+from rt_sym import Diagram
+
+station = Diagram.load("examples/three_reservoir_station.json")
+scene = station.mimic
+receiver = next(item for item in scene["items"] if item["id"] == "reservoir-b")
+receiver["details"] = [
+    {"label": "Delivery to C", "unit": "m³/s",
+     "source": {"kind": "output", "path": ["Transfer valve"], "port": "q"}},
+]
+station.set_mimic(scene)
+station.save("station-delivery.json")
+```
+
 ### Bind Mimic presentation
 
 An item can save one binding per property in its optional `bindings` array. The properties are `color`, `text`, `visible`, `offset_x`, and `offset_y`. Color applies to the item's existing foreground, fill, or equipment accent. Text applies to labels and equipment captions. The `source` uses the same exact shape as an equipment source. A rule without a source keeps its evaluation settings and uses its `default`.

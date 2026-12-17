@@ -4,6 +4,7 @@ import { importMimicSvg } from "./symbol-svg.js";
 import { drawMimicSymbol } from "./symbol-view.js";
 import { findMimicSources, mimicSource, mimicSourceLabel } from "./bindings.js";
 import { createRuleEditor } from "./rule-editor.js";
+import { createDetailEditor } from "./detail-editor.js";
 import { mimicCapabilities, resolveMimicControl } from "./controls.js";
 import { controlLabel } from "../panel/model.js";
 
@@ -159,6 +160,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
               </div>
             </details>
           </div>
+          <details id="mimic-equipment-details" hidden></details>
           <section id="mimic-pipe-editor" hidden aria-label="Pipe waypoints">
             <h2>Waypoints</h2>
             <ol id="mimic-points"></ol>
@@ -189,7 +191,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   const boardFields = [...root.querySelectorAll("[data-board-field]")];
   const listNodes = new Map();
   const art = createMimicView(get("preview"), { interactive: true, select, start,
-    applyControl: commands.apply, retryControl: commands.retry });
+    applyControl: commands.apply, retryControl: commands.retry, inspect: commands.inspect });
   const ruleEditor = createRuleEditor(get("presentation"), {
     documentNow: () => context().document,
     commit(bindings, label) {
@@ -199,6 +201,14 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       }
     },
     preview: art.previewBindings,
+  });
+  const detailEditor = createDetailEditor(get("equipment-details"), {
+    documentNow: () => context().document,
+    commit(item, details, label) {
+      if (item !== find() || !replace({ ...item, details }, label)) {
+        throw new Error(get("status").textContent || "The selected item is no longer editable.");
+      }
+    },
   });
   let scene = null;
   let editable = false;
@@ -332,6 +342,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       button.tabIndex = button === tabStop ? 0 : -1;
     }
     get("item-inspector").hidden = !item;
+    detailEditor.update(editable ? item : null, context().revision);
     if (item !== shownItem) {
       const switched = shownItem?.id !== item?.id;
       shownItem = item;
@@ -788,5 +799,6 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   });
 
   return { update, cancel, readings: art.readings, updateControls: art.updateControls,
+    equipmentContext: art.equipmentContext, equipmentReadings: art.equipmentReadings, equipmentHistory: art.equipmentHistory,
     get gesturing() { return drag !== null; } };
 }
