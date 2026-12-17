@@ -17,6 +17,7 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+pub(crate) mod checkpoint;
 mod disable;
 pub(crate) mod events;
 pub(crate) mod freeze;
@@ -55,7 +56,7 @@ pub struct Snapshot {
 }
 
 /// Qualified output and state names ordered as they appear in observations.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct SlotNames {
     pub signals: BTreeMap<Arc<QualifiedName>, usize>,
     pub states: BTreeMap<Arc<QualifiedName>, usize>,

@@ -3,7 +3,7 @@ const scale = 1_000_000;
 
 export const simulationSpeedLabel = speed => speed === "max" || speed === undefined ? "Max" : `×${speed}`;
 
-export function mountPlaybackTransport(root, cursor, { onFollow } = {}) {
+export function mountPlaybackTransport(root, cursor, { onFollow, showOrigin = true } = {}) {
   root.innerHTML = `
     <div class="playback-meta">
       <strong id="playback-mode">Live</strong>
@@ -18,6 +18,7 @@ export function mountPlaybackTransport(root, cursor, { onFollow } = {}) {
       <button id="playback-live" type="button">Go Live</button>
       <label id="playback-follow-label" hidden><input id="playback-follow" type="checkbox" checked> Follow editor</label>
     </div>
+    <p id="playback-origin" hidden></p>
     <div class="playback-timeline">
       <div class="playback-position-controls">
         <button id="playback-first" type="button">Beginning</button>
@@ -98,6 +99,9 @@ export function mountPlaybackTransport(root, cursor, { onFollow } = {}) {
     wording("server-status", snapshot
       ? `Run ${snapshot.mode === "running" ? "running" : "paused"} at ${snapshot.time} s · ${simulationSpeedLabel(snapshot.speed)}${snapshot.pace_pending ? " · Final pacing wait" : ""}`
       : "Waiting for run status");
+    const origin = showOrigin && snapshot?.origin;
+    el("origin").hidden = !origin;
+    wording("origin", origin ? `Branched from Run ${origin.source_run_id} at ${origin.time} s · ${origin.label}` : "");
     wording("extent", extent ? `Recorded ${extent.first_time}–${extent.last_time} s · indices ${extent.first_index}–${extent.last_index}` : "");
     wording("play", playing ? "Pause playback" : "Play");
     const seeking = pending && !pending.automatic ? ("time" in pending

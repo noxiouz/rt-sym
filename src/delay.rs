@@ -107,6 +107,23 @@ pub(crate) fn histories(count: usize) -> Result<Vec<DelayHistory>, DelayError> {
 }
 
 impl DelayHistory {
+    pub(crate) fn checkpoint_bytes(&self) -> Option<usize> {
+        self.samples.len().checked_mul(std::mem::size_of::<Input>())
+    }
+
+    pub(crate) fn copy_for_checkpoint(&self) -> Result<Self, DelayError> {
+        let mut samples = VecDeque::new();
+        samples
+            .try_reserve_exact(self.samples.len())
+            .map_err(DelayError::Reservation)?;
+        samples.extend(self.samples.iter().copied());
+        Ok(Self {
+            samples,
+            first: self.first,
+            accepted_output: self.accepted_output,
+        })
+    }
+
     pub(crate) fn latest_time(&self) -> Option<f64> {
         self.samples.back().map(|sample| sample.time)
     }

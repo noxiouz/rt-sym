@@ -34,6 +34,7 @@ import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
 import { createRunUntil } from "./run-until.js";
 import { createExperimentEditor, preparePumpingStationExperiment, reflectScheduledParameters } from "./experiment.js";
+import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -132,6 +133,7 @@ let placementPress = null;
 let insertionPressResult = null;
 let pendingWire = null;
 let run = null;
+const runFamily = new Map();
 let retainedObserver = null;
 let playbackMessage = 0;
 let recorded = null;
@@ -163,7 +165,7 @@ const playback = createPlayback({
     waitForRunConfirmation(session);
   },
 });
-const renderTransport = mountPlaybackTransport(byId("playback-transport"), playback);
+const renderTransport = mountPlaybackTransport(byId("playback-transport"), playback, { showOrigin: false });
 const isPlayback = () => playback.view.mode === "playback";
 const frameProjection = createFrameProjection({
   read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
@@ -183,6 +185,19 @@ const frameProjection = createFrameProjection({
 const scopeWindows = new Map();
 const invalidatedScopeWindows = new WeakSet();
 let busy = false;
+const checkpointTools = createCheckpointTools({
+  context() {
+    const locked = busy || Boolean(run?.restartPending) || editorDialogOpen();
+    return { session: run, family: runFamily, locked,
+      canSave: !locked && !isPlayback() && run?.snapshot.mode === "paused" && !run.equipmentStale };
+  },
+  read: runRequest, operate: checkpointOperation, activate: activateCheckpointRun,
+  seek: checkpoint => playback.seek({ index: checkpoint.index }, checkpoint.source_generation),
+});
+const leafReadback = createLeafReadback(runRequest, () => {
+  const session = run?.authoritativeLeaves && !run.restartPending && !isPlayback() ? run : null;
+  return { session, busy, fields: inspector.querySelectorAll(".runtime-parameter") };
+}, updateRunControls);
 const experiment = createExperimentEditor({
   context: () => ({ draft, canEdit: canEdit() }), protectKeys: protectDialogKeys, refresh: updateRunControls,
 });
@@ -4413,6 +4428,7 @@ function disabledFields(path, instance, definition, disabled) {
 
 function renderInspector() {
   inspector.replaceChildren();
+  leafReadback.update();
   refreshEditorFrame();
   const chosen = singleSelection();
   if (chosen === null) {
@@ -4516,14 +4532,17 @@ function renderInspector() {
           continue;
         }
         const unconfirmed = run.unconfirmed.has(key);
-        const effective = run.parameters.get(key) ?? effectiveDraft;
+        const authoritative = run.authoritativeLeaves;
+        const effective = authoritative ? undefined : run.parameters.get(key) ?? effectiveDraft;
         const visible = () => Array.from(inspector.querySelectorAll(".runtime-parameter"))
           .some((input) => input.dataset.parameterKey === key);
         const field = numberField(inspector, "Runtime parameter", name, unconfirmed ? undefined : effective, undefined, (number, control) => {
-          if (number === undefined || run.snapshot.mode !== "paused" || busy
+          if (number === undefined || control.dataset.leafConfirmed === "false" || run.snapshot.mode !== "paused" || busy
               || freezeMembership(path)) return false;
           const thisRun = run;
-          return command("parameter", { instance: path, member: name, value: number }, () => {
+          return command("parameter", {
+            instance: path, member: name, value: number, generation: thisRun.snapshot.generation,
+          }, () => {
             thisRun.parameters.set(key, number);
             if (control.isConnected) control.dataset.parameterConfirmed = Object.is(number, -0) ? "-0" : String(number);
             if ((thisRun.unconfirmed.delete(key) || !control.isConnected) && visible()) renderInspector();
@@ -4538,7 +4557,7 @@ function renderInspector() {
         field.dataset.parameterKey = key;
         field.dataset.savedParameter = Object.is(effectiveDraft, -0) ? "-0" : String(effectiveDraft);
         field.dataset.parameterConfirmed = field.value;
-        if (unconfirmed) {
+        if (unconfirmed && !authoritative) {
           field.placeholder = "Unconfirmed";
           const help = element("p", "Enter a value while paused to confirm this parameter.");
           help.id = `unconfirmed-parameter-${inspector.childElementCount}`;
@@ -4639,8 +4658,8 @@ checkDiagramButton.addEventListener("click", async () => {
   }
 });
 
-function runRequest(current, action, method = "GET", data) {
-  return request(`/v1/runs/${current.id}/${action}`, method, data, current.controller);
+function runRequest(current, action, method = "GET", data, signal) {
+  return request(`/v1/runs/${current.id}/${action}`, method, data, current.controller, signal);
 }
 
 const instrumentEditor = createInstrumentEditor({
@@ -4711,6 +4730,14 @@ async function writePanelControl(session, body, signal) {
 
 function confirmLeafSettings(session, readback) {
   if (session !== run || session.restartPending || isPlayback()) return;
+  if (session.authoritativeLeaves) {
+    const revision = `${readback.generation}/${readback.revision}`;
+    if (session.leafRevision !== revision) {
+      session.leafRevision = revision;
+      updateRunControls();
+    }
+    return;
+  }
   let refreshInspector = false;
   for (const { card_id, value } of readback.controls) {
     const leaf = controlledLeaves.get(card_id);
@@ -4904,6 +4931,8 @@ function updateRunControls() {
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
   updateSimulationSpeed();
+  checkpointTools.update();
+  leafReadback.update();
   runUntil.update(run, locked);
   byId("monitor-section").hidden = run === null || !diagramVisible() || Boolean(run.restartPending);
   byId("show-journal").hidden = run === null;
@@ -4932,7 +4961,7 @@ function updateRunControls() {
   const membership = updateFreezeFields();
   const held = membership?.kind === "direct" || membership?.kind === "inherited";
   inspector.querySelectorAll(".runtime-parameter").forEach((field) => {
-    field.disabled = locked || mode !== "paused" || held;
+    field.disabled = locked || mode !== "paused" || held || field.dataset.leafConfirmed === "false";
   });
   const instruction = byId("runtime-parameter-help");
   const text = membership?.kind === "inherited" ? `Unfreeze ${namePath(membership.target)} to edit this instance.`
@@ -5009,7 +5038,8 @@ function updateSnapshot(snapshot) {
   const wasWaiting = run.restartPending;
   const before = run.snapshot.frozen_paths ?? [];
   const after = snapshot.frozen_paths ?? [];
-  const confirmedSchedule = reflectScheduledParameters(run, snapshot);
+  const confirmedSchedule = run.authoritativeLeaves ? null : reflectScheduledParameters(run, snapshot);
+  if (run.authoritativeLeaves) run.experimentApplied = snapshot.experiment?.applied_writes ?? 0;
   run.snapshot = snapshot;
   run.speedUncertain = false;
   run.expectedGeneration = undefined;
@@ -5046,8 +5076,8 @@ function updateSnapshot(snapshot) {
   return true;
 }
 
-async function pollRun(current) {
-  if (current !== run) return;
+async function pollRun(current, loop = current.pollLoop = Symbol()) {
+  if (current !== run || current.pollLoop !== loop) return;
   const revision = current.revision;
   try {
     const snapshot = await runRequest(current, "snapshot");
@@ -5059,7 +5089,7 @@ async function pollRun(current) {
       current.readFailureNotice = message(`${error.message} Retrying…`, true);
     }
   }
-  if (current === run) current.timer = setTimeout(() => pollRun(current), 240);
+  if (current === run && current.pollLoop === loop) current.timer = setTimeout(() => pollRun(current, loop), 240);
 }
 
 byId("create-run").addEventListener("invalid", clearDiagramCheck, true);
@@ -5098,6 +5128,52 @@ function configuredAdaptive(initial) {
   return error ? null : adaptive;
 }
 
+function editorRun(credentials, plan) {
+  return {
+    id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
+    snapshot: null, revision: 0, parameters: new Map(), parameterReadings: new Map(), unconfirmed: new Set(), timer: null,
+    readings: null, equipmentTimer: null, equipmentStale: false, restartPending: false,
+    experimentPlan: plan, experimentApplied: 0,
+  };
+}
+
+async function checkpointOperation(session, operation) {
+  if (session !== run || busy || session.restartPending || editorDialogOpen()) return;
+  busy = true;
+  session.revision += 1;
+  updateRunControls();
+  try {
+    await operation();
+  } finally {
+    session.revision += 1;
+    busy = false;
+    updateRunControls();
+  }
+}
+
+async function activateCheckpointRun(source, choice) {
+  const target = choice.id ? choice : runFamily.get(choice.run_id) ?? editorRun(choice, source.experimentPlan);
+  const snapshot = await runRequest(target, "snapshot");
+  if (source !== run) return;
+  clearTimeout(source.timer);
+  source.pollLoop = null;
+  clearTimeout(source.equipmentTimer);
+  source.revision += 1;
+  target.revision += 1;
+  target.authoritativeLeaves = true;
+  target.expectedGeneration = undefined;
+  target.snapshot = snapshot;
+  runFamily.set(target.id, target);
+  run = target;
+  message("");
+  byId("run-title").textContent = `Editor run ${run.id}`;
+  updateSnapshot(snapshot);
+  render();
+  monitorSession();
+  sendScopeWindows();
+  pollRun(target);
+}
+
 byId("create-run").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!canEdit() || editorDialogOpen()) return;
@@ -5126,14 +5202,10 @@ byId("create-run").addEventListener("submit", async (event) => {
       if (!configuration.adaptive) return;
     }
     const credentials = await request("/v1/runs", "POST", configuration);
-    const current = {
-      id: credentials.run_id, controller: credentials.controller, observer: credentials.observer,
-      snapshot: null, revision: 0, parameters: new Map(), parameterReadings: new Map(), unconfirmed: new Set(), timer: null,
-      readings: null, equipmentTimer: null, equipmentStale: false, restartPending: false,
-      experimentPlan: plan, experimentApplied: 0,
-    };
+    const current = editorRun(credentials, plan);
     current.snapshot = await runRequest(current, "snapshot");
     retainedObserver = null;
+    runFamily.set(current.id, current);
     run = current;
     setScope([]);
     byId("run-title").textContent = `Editor run ${run.id}`;
@@ -5198,13 +5270,15 @@ byId("return-draft").addEventListener("click", () => {
     playback.observe(null, null);
     refreshEditorFrame();
     if (journalVisible) switchWorkspace("diagram");
-    clearTimeout(previous.timer);
-    clearTimeout(previous.equipmentTimer);
-    previous.controller = "";
     retainedObserver = {
       id: previous.id, credential: previous.observer, generation: snapshot.generation,
     };
-    previous.observer = "";
+    for (const member of runFamily.values()) {
+      clearTimeout(member.timer);
+      clearTimeout(member.equipmentTimer);
+      member.controller = member.observer = "";
+    }
+    runFamily.clear();
     monitorSession();
     sendScopeWindows();
     setScope([]);

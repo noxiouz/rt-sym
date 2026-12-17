@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 pub(super) const REQUEST_BYTES: usize = 128 * 1024;
 const RESPONSE_BYTES: usize = 256 * 1024;
-const MAX_SELECTORS: usize = 512;
+pub(super) const MAX_SELECTORS: usize = 512;
 const STATE_VALUES: usize = 64 * 1024 * 1024 / size_of::<f64>();
 
 pub(super) struct StateFrames {
@@ -251,7 +251,7 @@ pub(super) fn generation_conflict(generation: u64) -> Response {
         .into_response()
 }
 
-fn selection(selectors: Vec<JsonObject<SignalSelector>>) -> BTreeSet<QualifiedName> {
+pub(super) fn selection(selectors: Vec<JsonObject<SignalSelector>>) -> BTreeSet<QualifiedName> {
     selectors
         .into_iter()
         .map(|JsonObject(SignalSelector { instance, member })| QualifiedName { instance, member })

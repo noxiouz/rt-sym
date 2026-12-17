@@ -184,7 +184,7 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 
 Each path segment inside `instance` is one exact instance identifier. A name such as `"axis.left"` stays in one segment. A parameter edit targets the placed block or subsystem that owns the member.
 
-The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including time zero, `remaining_steps`, `frozen_paths` (exact instance path arrays for direct holds), `disabled_paths` (entries with exact `path` arrays and `mode`), `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its solver and the frozen paths at completion. Disabled paths are fixed for the run and list explicitly disabled placements. A descendant inherits inactivity from its outermost disabled path.
+The observation has `time`, `mode` (`running` or `paused`), `solver`, `generation`, `sample_count` including the first accepted row, `remaining_steps`, `frozen_paths` (exact instance path arrays for direct holds), `disabled_paths` (entries with exact `path` arrays and `mode`), `failure` (a string or null), `state` (the named continuous states), and `signals`. Each state and signal has `instance`, `member`, and `value`. The fields reflect one coherent accepted boundary, with the live values from any successful paused edits. A completed batch's endpoint reports its solver and the frozen paths at completion. Disabled paths are fixed for the run and list explicitly disabled placements. A descendant inherits inactivity from its outermost disabled path.
 
 Each step accepts one endpoint using the elapsed interval represented by its floating-point start and end times. RK4 evaluates trial rates at the start, twice at the midpoint, and at the endpoint. Trials leave sampled history untouched. A Step block supplies its after value for any trial at or after the switch time. The solver takes no extra steps at discontinuities.
 
@@ -290,6 +290,27 @@ The relations are `ge` (≥) and `le` (≤). Omit `locate` to check only accepte
 The absolute target time must be finite and at least the current time. Mutually exclusive target shapes, missing generation, and invalid signals or conditions return HTTP 422. An active batch or stale generation returns HTTP 409. The owner receives the usual HTTP 202 acknowledgement and reads the receipt through the batch endpoint.
 
 A completed target batch adds `stop_reason` with `kind` of `time_reached`, `condition_met` or `step_limit`. Its `basis` is `live` for a target already satisfied at admission, or `accepted` for a newly accepted sample. A live completion records no new sample. Later edits do not change the receipt. A target reached on the last allowed step takes precedence over the budget.
+
+## Save and restore checkpoints
+
+Use the source run's controller credential for each checkpoint request. These paths are relative to `/v1/runs/{id}`.
+
+| Request | Result |
+| --- | --- |
+| `POST /checkpoints` | Send `{"label":"Before tuning","generation":0,"index":24}` using the exact accepted boundary of the paused run. HTTP 201 returns a descriptor with `checkpoint_id`, `source_run_id`, `source_generation`, `index`, `time`, and `label`. |
+| `GET /checkpoints` | HTTP 200 returns `{"checkpoints":[...]}` in capture order, including earlier generations of the source. |
+| `POST /checkpoints/{checkpoint_id}/restore` | Send `{"attempt_id":"before-tuning-01"}`. HTTP 201 returns `run_id`, `controller`, `observer`, and `origin` for the new branch. |
+| `DELETE /checkpoints/{checkpoint_id}` | HTTP 200 returns `{"deleted":true}`. Previously restored branches remain available. |
+
+Each source can hold eight checkpoints. The server has a shared 64 MiB archive budget. Checkpoints last until deletion or the server process stops. Labels must be nonblank and at most 160 UTF-8 bytes. Saving at a changed boundary, from a running batch, or without archive capacity returns HTTP 409. Deleting or restoring an unknown checkpoint returns HTTP 404.
+
+Use 1 to 64 ASCII letters, digits, underscores or hyphens for `attempt_id`. Repeat the same ID after an uncertain restore to recover the same run and credentials, including when the first request is still in progress. Each checkpoint allows eight distinct successful restore attempts. A new attempt beyond that limit returns HTTP 409. Deleting a checkpoint removes its retry receipts.
+
+A branch begins paused at local generation 0 and index 0. Its first accepted row is the saved row. Its Live observation includes any paused edits made before capture. The branch inherits its numerical histories, frozen blocks, schedule progress and state recording choice. Its journal starts with the saved alarm and control baseline. Future events and schedule positions use the new run's indices. An ordinary Restart begins a new generation at zero with the configured initial state.
+
+Branch observations and completed endpoints carry `origin` with the source descriptor and an optional `source_schedule` containing `run_id`, `generation`, `index`, `time`, and `group_index` for the last applied group in the source lineage. A branch created from another branch can inherit that earlier ancestor's position. `experiment.latest` reports groups applied locally. The optional `trace_start_time` gives the first trace time when it differs from zero. Origin remains available after a branch restarts.
+
+To read current ordinary leaf settings, send `POST /parameters/query` with the controller credential and `{"generation":0,"parameters":[{"instance":["reference"],"member":"value"}]}` for a placed Constant named `reference`. HTTP 200 returns the generation and a `parameters` array of exact selectors with their current `value`. The request is limited to 128 KiB and 512 selectors. Unknown names and members resolved through an owner binding return HTTP 400. A stale generation returns HTTP 409 with the current generation.
 
 ## Read accepted samples
 

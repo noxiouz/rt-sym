@@ -14,6 +14,9 @@ use crate::solver::{
 };
 use std::sync::Arc;
 
+mod checkpoint;
+pub use checkpoint::CompactCheckpoint;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunMode {
     Running,
@@ -218,6 +221,11 @@ impl<S: Stepper> CompactRun<S> {
     ) -> Option<crate::diagram::ParameterSetting> {
         self.diagram
             .parameter_setting(parameter, self.frozen_paths())
+    }
+
+    /// Read a direct leaf setting, excluding exposed and forwarded parameters.
+    pub fn direct_parameter_value(&self, parameter: &QualifiedName) -> Option<f64> {
+        self.diagram.direct_parameter_value(parameter)
     }
 
     /// Read one project variable and its current write blocker.

@@ -415,6 +415,37 @@ Both controller and observer expose `frame`. Pass a confirmed generation and eit
 
 HTTP command rejections raise `ServerError` with a `status` field. Connection failures raise `TransportError`. Invalid server responses raise `ProtocolError`. [Simulation HTTP API](http-api.md) documents the endpoint behavior.
 
+### Save and restore a checkpoint
+
+Save a confirmed paused boundary, then use the source controller to open a separate branch. This example branches the bundled pumping station at 0.75 s and compares the reservoir level at 1 s.
+
+```python
+from uuid import uuid4
+from rt_sym import Diagram, ExperimentPlan
+
+station = Diagram.load("examples/pumping_station.json")
+plan = ExperimentPlan.load("examples/pumping_station_experiment.json")
+source = client.create_run(station, 0.015625, solver="rk4", events=True,
+                           experiment=plan, record_states=True)
+paused = source.run_until(time=0.75).endpoint
+saved = source.save_checkpoint(
+    "Waiting for standby", generation=paused.generation, index=paused.sample_count - 1,
+)
+attempt = uuid4().hex
+branch = source.restore_checkpoint(saved.checkpoint_id, attempt_id=attempt)
+print(branch.origin.label, branch.snapshot().trace_start_time)
+reference = source.run_until(time=1).endpoint
+comparison = branch.run_until(time=1).endpoint
+assert reference.signal("Reservoir", "h") == comparison.signal("Reservoir", "h")
+print(comparison.signal("Reservoir", "h"))
+assert source.checkpoints() == (saved,)
+source.delete_checkpoint(saved.checkpoint_id)
+```
+
+The branch opens at local index zero with fresh credentials. Use `branch.observer()` for its read-only handle. A snapshot or completed endpoint has `origin` and `trace_start_time`. An ordinary run has no origin and begins at zero. The saved accepted row and any paused Live edits are both available at the branch's start. A normal Restart starts its next generation at zero.
+
+If the restore result is uncertain, pass the same `attempt_id` again to recover the same branch. Use a new ID for a separate branch. A source may hold eight checkpoints and each permits eight distinct successful attempts. The server allocates up to 64 MiB for the archive across all runs. Checkpoints survive Restart and last until deletion or server shutdown. Deleting a checkpoint leaves its existing branches available. [Checkpoint HTTP API](http-api.md#save-and-restore-checkpoints)
+
 ## Run the client tests
 
 ```sh

@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from importlib import resources
 from pathlib import Path
@@ -27,6 +28,7 @@ from rt_sym import (
     BlockLibrary,
     Client,
     Diagram,
+    ExperimentPlan,
     FrameReading,
     Graph,
     LibraryEntry,
@@ -36,6 +38,7 @@ from rt_sym import (
     Snapshot,
     StarterCount,
     TraceResetError,
+    TransportError,
 )
 from rt_sym.dc_motor import build_dc_motor
 from rt_sym.pilot import build_pilot
@@ -2282,6 +2285,180 @@ class TestRecordedFrames(unittest.TestCase):
             self.assertEqual((reset.index, reset.time, reset.last_index), (0, 0, 0))
             self.assertEqual((reset.signal("plant", "y"), reset.state("plant", "x")),
                              (FrameReading(8), FrameReading(3)))
+
+
+class TestCheckpointBranches(unittest.TestCase):
+    def test_adaptive_branch_replays_after_a_shortened_step(self):
+        diagram = Diagram.load(ROOT / "examples" / "pumping_station.json")
+        plan = ExperimentPlan.load(ROOT / "examples" / "pumping_station_experiment.json")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            source = client.create_run(
+                diagram, 1 / 64, solver="dopri5", max_step=0.125,
+                events=True, experiment=plan, record_states=True,
+            )
+            boundary = source.run_until(time=0.75).endpoint
+            saved = source.save_checkpoint("Recovery μ", generation=0, index=boundary.sample_count - 1)
+            shortened = source.run_until(time=0.7501).endpoint
+            self.assertEqual(shortened.sample_count, boundary.sample_count + 1)
+            source.save_checkpoint("Short step", generation=0, index=shortened.sample_count - 1)
+            source_at_one = source.run_until(time=1).endpoint
+            final = source.run_until(time=3.5).endpoint
+
+            replay = source.restore_checkpoint(saved.checkpoint_id, attempt_id="exact")
+            changed = source.restore_checkpoint(saved.checkpoint_id, attempt_id="different")
+            first = replay.snapshot()
+            self.assertEqual((first.time, first.trace_start_time, first.sample_count), (0.75, 0.75, 1))
+            self.assertEqual(first.adaptive, boundary.adaptive)
+            self.assertIsNone(first.experiment.latest)
+            self.assertEqual(first.origin.source_schedule.run_id, source.run_id)
+            self.assertEqual(first.origin.source_schedule.index, boundary.experiment.latest.index)
+            replay.run_until(time=0.7501)
+            replay.run_until(time=1)
+            replay_final = replay.run_until(time=3.5).endpoint
+            self.assertEqual(replay_final.adaptive, final.adaptive)
+            self.assertEqual(replay_final.experiment.latest.index + saved.index,
+                             final.experiment.latest.index)
+            self.assertEqual(replay_final.sample_count + saved.index, final.sample_count)
+            for index in range(replay_final.sample_count):
+                selectors = {"signals": [("Reservoir", "h"), ("Outlet valve", "q")],
+                             "states": [(("Reservoir", "Tank"), "h")]}
+                original = source.frame(generation=0, index=saved.index + index, **selectors)
+                actual = replay.frame(generation=0, index=index, **selectors)
+                self.assertEqual((actual.time, actual.signals, actual.states),
+                                 (original.time, original.signals, original.states))
+            changed.edit_parameter("Outlet valve", "opening", 0.5, generation=0)
+            alternate = changed.run_until(time=1).endpoint
+            self.assertNotEqual(alternate.signal("Reservoir", "h"), source_at_one.signal("Reservoir", "h"))
+
+    def test_saves_at_one_index_keep_accepted_and_live_settings_distinct(self):
+        diagram = Diagram()
+        diagram.add_equation("plant", "x' = 1\ny = sqrt(x-p)", outputs=["y"],
+                             initial_state={"x": 1}, parameters={"p": 0})
+        diagram.root.add_instance("plant.μ", "plant")
+        with server() as endpoint:
+            source = Client(base_url=endpoint).create_run(diagram, 0.25, record_states=True)
+            source.advance(4)
+            before = source.save_checkpoint("Before", generation=0, index=4)
+            source.edit_parameter("plant.μ", "p", 2)
+            after = source.save_checkpoint("After", generation=0, index=4)
+            with self.assertRaises(ServerError):
+                source.restart()
+            original = source.restore_checkpoint(before.checkpoint_id, attempt_id="before")
+            edited = source.restore_checkpoint(after.checkpoint_id, attempt_id="after")
+            reading = edited.frame(generation=0, index=0, signals=[("plant.μ", "y")],
+                                   states=[("plant.μ", "x")])
+            self.assertEqual((reading.time, reading.signal("plant.μ", "y").value,
+                              reading.state("plant.μ", "x").value), (1, math.sqrt(2), 2))
+            self.assertEqual(original.snapshot().signal("plant.μ", "y"), math.sqrt(2))
+            self.assertEqual(edited.snapshot().signal("plant.μ", "y"), 0)
+            query = {"generation": 0, "parameters": [{"instance": ["plant.μ"], "member": "p"}]}
+            result = edited._request("POST", "parameters/query", data=query)
+            self.assertEqual(result["parameters"], [{**query["parameters"][0], "value": 2}])
+            with self.assertRaises(ServerError) as denied:
+                edited.observer()._request("POST", "parameters/query", data=query)
+            self.assertEqual(denied.exception.status, 403)
+            self.assertEqual(edited.advance(1).signal("plant.μ", "y"), 0.5)
+            source.edit_parameter("plant.μ", "p", 0)
+            self.assertEqual(source.restart().generation, 1)
+            self.assertEqual(source.checkpoints(), (before, after))
+
+    def test_alarm_baseline_and_last_valid_truth_survive_restore(self):
+        diagram = Diagram()
+        diagram.add_starter("source", "constant", parameters={"value": 1})
+        diagram.root.add_instance("source", "source")
+        plan = ExperimentPlan.from_dict({
+            "kind": "rt-sym-experiment", "version": 1, "writes": [],
+            "alarms": [{"name": "High", "signal": {"instance": ["source"], "member": "y"}}],
+        })
+        with server() as endpoint:
+            source = Client(base_url=endpoint).create_run(diagram, 0.25, events=True, experiment=plan)
+            source.advance(1)
+            source.edit_parameter("source", "value", 0.5)
+            saved = source.save_checkpoint("Unavailable", generation=0, index=1)
+            branch = source.restore_checkpoint(saved.checkpoint_id, attempt_id="alarm")
+            self.assertEqual(branch.journal().records, ())
+            self.assertEqual(branch.journal().alarms[0].state, "unavailable")
+            historical = branch.observer()._request("GET", "journal/alarms?generation=0&index=0")
+            self.assertEqual(historical["alarms"], [{
+                "name": "High", "signal": {"instance": ["source"], "member": "y"}, "state": "active",
+            }])
+            branch.edit_parameter("source", "value", 1)
+            self.assertEqual(branch.journal().records, ())
+            branch.edit_parameter("source", "value", 0)
+            record, = branch.journal().records
+            self.assertEqual((record.kind, record.index, record.time), ("alarm_cleared", 0, 0.25))
+
+    def test_lost_restore_reply_retries_once_and_deleted_checkpoint_stays_deleted(self):
+        diagram = Diagram()
+        diagram.add_starter("source", "constant")
+        diagram.root.add_instance("source", "source")
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            source = client.create_run(diagram, 0.25)
+            saved = source.save_checkpoint("Shared retry", generation=0, index=0)
+            request = source._request
+            published = []
+
+            def lose_reply(*args, **kwargs):
+                published.append(request(*args, **kwargs))
+                raise TransportError("lost successful response")
+
+            with patch.object(source, "_request", side_effect=lose_reply), self.assertRaises(TransportError):
+                source.restore_checkpoint(saved.checkpoint_id, attempt_id="stable")
+            retry = threading.Barrier(4)
+
+            def restore():
+                retry.wait()
+                return source.restore_checkpoint(saved.checkpoint_id, attempt_id="stable")
+
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                branches = list(workers.map(lambda _: restore(), range(4)))
+            branch = branches[0]
+            self.assertEqual({restored.run_id for restored in branches}, {published[0]["run_id"]})
+            self.assertEqual({restored.credential for restored in branches}, {branch.credential})
+            self.assertEqual({restored.observer().credential for restored in branches},
+                             {branch.observer().credential})
+            for credential in (source.credential, source.observer().credential):
+                with self.assertRaises(ServerError) as denied:
+                    client.observer(branch.run_id, credential).snapshot()
+                self.assertEqual(denied.exception.status, 401)
+            raw = source._request("GET", "checkpoints")["checkpoints"][0]
+            self.assertEqual(set(raw), {"checkpoint_id", "source_run_id", "source_generation",
+                                        "index", "time", "label"})
+            source.delete_checkpoint(saved.checkpoint_id)
+            self.assertEqual(source.checkpoints(), ())
+            with self.assertRaises(ServerError) as deleted:
+                source.restore_checkpoint(saved.checkpoint_id, attempt_id="stable")
+            self.assertEqual(deleted.exception.status, 404)
+            self.assertEqual(branch.advance(1).time, 0.25)
+
+    def test_boundary_and_archive_rejections_preserve_the_source_and_existing_receipts(self):
+        diagram = Diagram()
+        diagram.add_starter("source", "constant")
+        diagram.root.add_instance("source", "source")
+        with server() as endpoint:
+            source = Client(base_url=endpoint).create_run(diagram, 0.25)
+            with self.assertRaises(ServerError) as stale:
+                source.save_checkpoint("Stale", generation=1, index=0)
+            self.assertEqual(stale.exception.status, 409)
+            captures = [source.save_checkpoint(str(index), generation=0, index=0) for index in range(8)]
+            with self.assertRaises(ServerError) as full:
+                source.save_checkpoint("Ninth", generation=0, index=0)
+            self.assertEqual(full.exception.status, 409)
+            self.assertEqual(source.checkpoints(), tuple(captures))
+            source.delete_checkpoint(captures[-1].checkpoint_id)
+            replacement = source.save_checkpoint("Replacement", generation=0, index=0)
+            self.assertGreater(replacement.checkpoint_id, captures[-1].checkpoint_id)
+            branches = [source.restore_checkpoint(replacement.checkpoint_id, attempt_id=str(index))
+                        for index in range(8)]
+            self.assertEqual(len({branch.run_id for branch in branches}), 8)
+            with self.assertRaises(ServerError) as attempts:
+                source.restore_checkpoint(replacement.checkpoint_id, attempt_id="ninth")
+            self.assertEqual(attempts.exception.status, 409)
+            repeated = source.restore_checkpoint(replacement.checkpoint_id, attempt_id="0")
+            self.assertEqual(repeated.run_id, branches[0].run_id)
+            self.assertEqual((source.snapshot().generation, source.snapshot().time), (0, 0))
 
 
 class TestExperimentPlan(unittest.TestCase):

@@ -45,7 +45,7 @@
 .playback-position-controls { flex: 1 1 205px; flex-wrap: nowrap; }
 .playback-seek-form { flex: 0 1 auto; font-size: .84rem; }
 #playback-time { box-sizing: border-box; width: 9em; min-width: 0; font-variant-numeric: tabular-nums; }
-#playback-extent, #playback-follow-status, #playback-pending, #playback-status {
+#playback-extent, #playback-origin, #playback-follow-status, #playback-pending, #playback-status {
   margin: 0;
   color: #496160;
   font-size: .82rem;

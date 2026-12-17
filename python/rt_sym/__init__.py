@@ -5,6 +5,9 @@ from .client import (
     Batch,
     BatchInterrupted,
     BatchSuperseded,
+    Checkpoint,
+    CheckpointOrigin,
+    CheckpointSchedulePosition,
     Client,
     Controller,
     Cursor,
@@ -30,7 +33,8 @@ from .model import Diagram, Endpoint, Graph, ParameterTarget
 from .transport import ClientError, ProtocolError, ServerError, TransportError
 
 __all__ = [
-    "AdaptiveStatus", "AlarmStatus", "AppliedExperimentWrite", "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Client", "ClientError", "ControlMode",
+    "AdaptiveStatus", "AlarmStatus", "AppliedExperimentWrite", "Batch", "BatchInterrupted", "BatchSuperseded", "BlockLibrary", "Checkpoint", "CheckpointOrigin",
+    "CheckpointSchedulePosition", "Client", "ClientError", "ControlMode",
     "Controller", "Cursor", "Diagram", "Endpoint", "ExperimentPlan", "ExperimentProgress", "ExperimentStamp", "FrameReading", "Graph",
     "JournalGap", "JournalPage", "JournalRecord", "JournalTarget",
     "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",

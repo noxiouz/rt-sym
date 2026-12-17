@@ -140,10 +140,28 @@ struct AlarmStatus<'a> {
     state: AlarmState,
 }
 
+#[derive(Clone, Copy)]
 struct Alarm {
     slot: Option<usize>,
     state: AlarmState,
     last_valid: Option<bool>,
+}
+
+pub(super) struct JournalBaseline {
+    controls: Vec<ControlMode>,
+    alarms: Vec<Alarm>,
+    groups: usize,
+}
+
+fn copy<T: Copy>(values: &[T]) -> Result<Vec<T>, BlockError> {
+    let mut result = Vec::new();
+    result.try_reserve_exact(values.len()).map_err(|error| {
+        BlockError::new(format!(
+            "could not reserve checkpoint journal data: {error}"
+        ))
+    })?;
+    result.extend_from_slice(values);
+    Ok(result)
 }
 
 pub(super) struct Journal {
@@ -156,6 +174,31 @@ pub(super) struct Journal {
 }
 
 impl Journal {
+    pub(super) fn checkpoint_bytes(&self) -> Option<usize> {
+        size_of::<JournalBaseline>()
+            .checked_add(self.controls.len().checked_mul(size_of::<ControlMode>())?)?
+            .checked_add(self.alarms.len().checked_mul(size_of::<Alarm>())?)
+    }
+
+    pub(super) fn checkpoint(&self) -> Result<JournalBaseline, BlockError> {
+        Ok(JournalBaseline {
+            controls: copy(&self.controls)?,
+            alarms: copy(&self.alarms)?,
+            groups: self.groups,
+        })
+    }
+
+    pub(super) fn from_checkpoint(saved: &JournalBaseline) -> Result<Self, BlockError> {
+        Ok(Self {
+            entries: VecDeque::new(),
+            bytes: 0,
+            head: 0,
+            controls: copy(&saved.controls)?,
+            alarms: copy(&saved.alarms)?,
+            groups: saved.groups,
+        })
+    }
+
     pub fn new(run: &CompactRun<Solver>) -> Self {
         let mut journal = Self {
             entries: VecDeque::new(),

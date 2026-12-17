@@ -1,6 +1,7 @@
 //! The activity and clock of each executable leaf in one run.
 
 use crate::blocks::BlockError;
+use crate::checkpoint::{collect, copy, string, Size};
 use crate::solver::{clock_floor, fraction_time, step_endpoint, ClockStage};
 
 pub(crate) trait Activity: Copy {
@@ -56,6 +57,32 @@ pub(crate) struct FreezeOverlay {
 }
 
 impl FreezeOverlay {
+    pub(crate) fn checkpoint_size(&self, size: &mut Size) -> Result<(), BlockError> {
+        size.array::<Self>(1)?;
+        size.array::<Clock>(self.clocks.len())?;
+        size.array::<f64>(self.outputs.len())?;
+        size.array::<Vec<String>>(self.targets.len())?;
+        for target in &self.targets {
+            size.array::<String>(target.len())?;
+            for name in target {
+                size.add(name.len())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn copy_for_checkpoint(&self) -> Result<Self, BlockError> {
+        Ok(Self {
+            clocks: copy(&self.clocks)?,
+            outputs: copy(&self.outputs)?,
+            targets: collect(
+                self.targets
+                    .iter()
+                    .map(|target| collect(target.iter().map(|name| string(name)))),
+            )?,
+        })
+    }
+
     pub fn new(leaves: usize, outputs: usize) -> Self {
         Self {
             clocks: vec![Clock::Global; leaves],

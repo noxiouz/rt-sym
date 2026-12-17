@@ -39,6 +39,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/editor/history.js", get(history_script))
         .route("/editor/run-until.js", get(run_until_script))
+        .route("/editor/checkpoints.js", get(checkpoint_script))
         .route("/editor/experiment.js", get(experiment_script))
         .route("/editor/model.js", get(model_script))
         .route("/editor/library.js", get(library_script))
@@ -226,6 +227,13 @@ async fn run_until_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/run-until.js"),
+    )
+}
+
+async fn checkpoint_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/checkpoints.js"),
     )
 }
 

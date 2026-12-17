@@ -143,6 +143,53 @@ class AdaptiveStatus:
 
 
 @dataclass(frozen=True)
+class Checkpoint:
+    """A checkpoint saved at an exact accepted boundary."""
+
+    checkpoint_id: int
+    source_run_id: int
+    source_generation: int
+    index: int
+    time: float
+    label: str
+
+    @classmethod
+    def _parse(cls, payload: dict, **fields) -> Checkpoint:
+        return cls(payload["checkpoint_id"], payload["source_run_id"], payload["source_generation"],
+                   payload["index"], payload["time"], payload["label"], **fields)
+
+
+@dataclass(frozen=True)
+class CheckpointSchedulePosition:
+    """The last applied schedule group in its original run and generation."""
+
+    run_id: int
+    generation: int
+    group_index: int
+    index: int
+    time: float
+
+    @classmethod
+    def _parse(cls, payload: dict) -> CheckpointSchedulePosition:
+        return cls(payload["run_id"], payload["generation"], payload["group_index"],
+                   payload["index"], payload["time"])
+
+
+@dataclass(frozen=True)
+class CheckpointOrigin(Checkpoint):
+    """The saved boundary from which an independent run was restored."""
+
+    source_schedule: Optional[CheckpointSchedulePosition] = None
+
+    @classmethod
+    def _parse(cls, payload: dict) -> CheckpointOrigin:
+        source = payload.get("source_schedule")
+        return super()._parse(
+            payload, source_schedule=None if source is None else CheckpointSchedulePosition._parse(source),
+        )
+
+
+@dataclass(frozen=True)
 class Snapshot:
     time: float
     mode: str
@@ -164,6 +211,8 @@ class Snapshot:
     record_states: bool = False
     speed: Union[float, Literal["max"]] = "max"
     pace_pending: bool = False
+    trace_start_time: float = 0
+    origin: Optional[CheckpointOrigin] = None
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -179,6 +228,7 @@ class Snapshot:
     def _parse(cls, payload: dict) -> Snapshot:
         adaptive = payload.get("adaptive")
         experiment = payload.get("experiment")
+        origin = payload.get("origin")
         return cls(
             time=payload["time"],
             mode=payload["mode"],
@@ -207,6 +257,8 @@ class Snapshot:
             record_states=payload.get("record_states", False),
             speed=payload.get("speed", "max"),
             pace_pending=payload.get("pace_pending", False),
+            trace_start_time=payload.get("trace_start_time", 0),
+            origin=None if origin is None else CheckpointOrigin._parse(origin),
         )
 
 
@@ -566,9 +618,11 @@ class Controller(Observer):
         run_id: int,
         credential: str,
         observer_credential: Optional[str] = None,
+        origin: Optional[CheckpointOrigin] = None,
     ) -> None:
         super().__init__(transport, run_id, credential)
         self._observer_credential = observer_credential
+        self.origin = origin
 
     def observer(self) -> Observer:
         if self._observer_credential is None:
@@ -627,6 +681,43 @@ class Controller(Observer):
 
     def restart(self) -> Snapshot:
         return self._control("restart")
+
+    def checkpoints(self) -> tuple[Checkpoint, ...]:
+        """List the saved checkpoints for this source run in capture order."""
+        return _decode(
+            lambda payload: tuple(Checkpoint._parse(item) for item in payload["checkpoints"]),
+            self._request("GET", "checkpoints"),
+        )
+
+    def save_checkpoint(self, label: str, *, generation: int, index: int) -> Checkpoint:
+        """Save the current paused boundary if its generation and index still match."""
+        if not isinstance(label, str) or not label.strip() or len(label.encode("utf-8")) > 160:
+            raise ValueError("checkpoint label must be nonblank and at most 160 UTF-8 bytes")
+        if type(generation) is not int or generation < 0 or type(index) is not int or index < 0:
+            raise ValueError("checkpoint generation and index must be nonnegative integers")
+        return _decode(Checkpoint._parse, self._request("POST", "checkpoints", data={
+            "label": label, "generation": generation, "index": index,
+        }))
+
+    def delete_checkpoint(self, checkpoint_id: int) -> None:
+        """Delete saved checkpoint data while leaving any restored runs available."""
+        if type(checkpoint_id) is not int or checkpoint_id < 1:
+            raise ValueError("checkpoint_id must be a positive integer")
+        self._request("DELETE", f"checkpoints/{checkpoint_id}")
+
+    def restore_checkpoint(self, checkpoint_id: int, *, attempt_id: str) -> Controller:
+        """Restore a paused branch. Reuse attempt_id after an uncertain result."""
+        if type(checkpoint_id) is not int or checkpoint_id < 1:
+            raise ValueError("checkpoint_id must be a positive integer")
+        if (not isinstance(attempt_id, str) or not 1 <= len(attempt_id) <= 64
+                or not attempt_id.isascii()
+                or not all(char.isalnum() or char in "_-" for char in attempt_id)):
+            raise ValueError("attempt_id must contain 1 to 64 ASCII letters, digits, underscores or hyphens")
+        return _decode(
+            lambda data: Controller(self._transport, data["run_id"], data["controller"],
+                                    data["observer"], CheckpointOrigin._parse(data["origin"])),
+            self._request("POST", f"checkpoints/{checkpoint_id}/restore", data={"attempt_id": attempt_id}),
+        )
 
     def advance(
         self, steps: int, *, timeout: float = 10.0, poll_interval: float = 0.01

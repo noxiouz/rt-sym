@@ -306,6 +306,14 @@ The trace panel uses the read-only observer for accepted samples. Select signals
 
 **Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
 
+### Save and branch from an accepted boundary
+
+Pause the run in Live and open **Checkpoints**. Enter a label and choose **Save checkpoint** to capture the current accepted boundary and its current settings. A numbered marker identifies the exact frame. Select the marker to inspect it in Playback, or choose **Restore branch** in the checkpoint list to continue in a new run. The branch opens paused and Live at the saved time with its own accepted index zero. Choose **Beginning** in Playback to inspect that row. It can differ from the branch's initial Live observations when the source settings changed after the row was accepted.
+
+Use **Run family** to switch to the source or another branch. Switching leaves other runs in their current modes. Following Scope windows switch with the editor and independently attached observers keep their own runs. The branch identity shows the source run, time and label. A confirmed Restart clears the current trace and starts at zero. Earlier checkpoints stay in the list and can still be restored.
+
+If opening a branch is unconfirmed, choose **Retry restore** to recover the same attempt. Choose **Delete checkpoint** to free a saved entry. Existing branches remain available. Checkpoints last until deletion or server shutdown. **Return to draft** pauses the selected run and closes the run family in this editor. Reloading also closes the family. Model files store the draft and its layout. [Checkpoint HTTP API](http-api.md#save-and-restore-checkpoints)
+
 ### Schedule settings and modeled faults
 
 Use **Experiment plan** to add timed writes or open a separate plan file. Choose **Review attachment**, check the exact owners, then choose **Attach to draft**. Attachment selects **Locate events**. New or Open diagram detaches the plan. Ownership changes require another review, including after Undo or Redo. Numeric values and layout edits keep the attachment. [Experiment walkthrough](experiments.md)

@@ -69,6 +69,7 @@ pub struct AdaptiveStatus {
     pub rejected_steps: u64,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct AdaptiveState {
     status: AdaptiveStatus,
     proposal: f64,

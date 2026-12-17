@@ -42,6 +42,8 @@ mod transport;
 #[path = "server/observer.rs"]
 mod observer;
 
+#[path = "server/checkpoints.rs"]
+mod checkpoints;
 #[path = "server/editor.rs"]
 mod editor;
 #[path = "server/journal.rs"]
@@ -77,6 +79,23 @@ fn router() -> Router {
         .route("/v1/runs", post(create))
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
+        .route(
+            "/v1/runs/{id}/parameters/query",
+            post(checkpoints::parameters)
+                .layer(DefaultBodyLimit::max(recorded_frames::REQUEST_BYTES)),
+        )
+        .route(
+            "/v1/runs/{id}/checkpoints",
+            get(checkpoints::list).post(checkpoints::save),
+        )
+        .route(
+            "/v1/runs/{id}/checkpoints/{checkpoint}",
+            axum::routing::delete(checkpoints::delete),
+        )
+        .route(
+            "/v1/runs/{id}/checkpoints/{checkpoint}/restore",
+            post(checkpoints::restore),
+        )
         .route("/v1/runs/{id}/journal", get(journal::read))
         .route("/v1/runs/{id}/journal/alarms", get(journal::read_alarms))
         .route("/v1/runs/{id}/samples", get(samples))
@@ -117,16 +136,18 @@ fn router() -> Router {
 #[derive(Clone, Default)]
 struct Server {
     runs: Arc<Mutex<BTreeMap<usize, Arc<HostedRun>>>>,
+    checkpoint_budget: checkpoints::Budget,
 }
 
 struct HostedRun {
     controller: String,
     observer: String,
     scope: String,
-    model: Box<RawValue>,
+    model: Arc<RawValue>,
     names: Arc<SlotNames>,
     execution: Mutex<Execution>,
     drive_changed: Notify,
+    checkpoints: Mutex<checkpoints::Archive>,
 }
 
 struct Execution {
@@ -137,6 +158,7 @@ struct Execution {
     last_batch_id: u64,
     panel_controls: Option<Box<operator_controls::Controls>>,
     journal: journal::Journal,
+    origin: Option<Arc<checkpoints::Origin>>,
 }
 
 struct Batch {
@@ -181,6 +203,7 @@ impl InterruptedBoundary {
 
 struct BatchEndpoint {
     time: f64,
+    trace_start_time: f64,
     reason: Option<StopReason>,
     experiment: Option<Box<ExperimentProgress>>,
     solver: Solver,
@@ -459,6 +482,8 @@ struct Created {
     run_id: usize,
     controller: String,
     observer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<checkpoints::Origin>,
 }
 
 async fn create(
@@ -519,44 +544,60 @@ async fn create(
     let panel_controls = operator_controls::Controls::load(&request.model, &document, &run);
     let journal = journal::Journal::new(&run);
 
-    let controller = token()?;
-    let observer = token()?;
-    let scope = token()?;
-    // A run must never grant its observer the controller's authority.
-    if controller == observer || scope == controller || scope == observer {
-        return Err(ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "could not create distinct credentials",
-        ));
-    }
-    let hosted = HostedRun {
-        controller: controller.clone(),
-        observer: observer.clone(),
-        scope,
-        model: request.model,
-        names: Arc::clone(run.names()),
-        drive_changed: Notify::new(),
-        execution: Mutex::new(Execution {
+    let hosted = HostedRun::prepare(
+        request.model.into(),
+        Execution {
             run,
             state_frames,
+            panel_controls,
+            journal,
+            origin: None,
             speed: Speed::default(),
             batch: None,
             last_batch_id: 0,
-            panel_controls,
-            journal,
-        }),
-    };
-    let mut runs = server.runs.lock().unwrap();
-    let run_id = runs.len() + 1;
-    runs.insert(run_id, Arc::new(hosted));
-    Ok((
-        StatusCode::CREATED,
-        Json(Created {
-            run_id,
+        },
+    )?;
+    Ok((StatusCode::CREATED, Json(server.publish(hosted))))
+}
+
+impl HostedRun {
+    fn prepare(model: Arc<RawValue>, execution: Execution) -> Result<Self, ApiError> {
+        let controller = token()?;
+        let observer = token()?;
+        let scope = token()?;
+        if controller == observer || scope == controller || scope == observer {
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not create distinct credentials",
+            ));
+        }
+        Ok(Self {
             controller,
             observer,
-        }),
-    ))
+            scope,
+            model,
+            names: Arc::clone(execution.run.names()),
+            drive_changed: Notify::new(),
+            execution: Mutex::new(execution),
+            checkpoints: Mutex::default(),
+        })
+    }
+}
+
+impl Server {
+    fn publish(&self, hosted: HostedRun) -> Created {
+        let origin = hosted.execution.lock().unwrap().origin.as_deref().cloned();
+        let mut runs = self.runs.lock().unwrap();
+        let run_id = runs.len() + 1;
+        let created = Created {
+            run_id,
+            controller: hosted.controller.clone(),
+            observer: hosted.observer.clone(),
+            origin,
+        };
+        runs.insert(run_id, Arc::new(hosted));
+        created
+    }
 }
 
 fn token() -> Result<String, ApiError> {
@@ -746,6 +787,7 @@ async fn batch_receipt(
                     &run.names,
                     execution.run.disabled_paths(),
                     execution.state_frames.is_some(),
+                    execution.origin.as_deref(),
                 )),
                 None,
                 endpoint.reason,
@@ -1150,6 +1192,10 @@ fn named_value(name: &QualifiedName, value: f64) -> NamedValue<'_> {
 #[derive(Serialize)]
 struct Observation<'a> {
     time: f64,
+    #[serde(skip_serializing_if = "zero_time")]
+    trace_start_time: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'a checkpoints::Origin>,
     solver: Solver,
     #[serde(skip_serializing_if = "Option::is_none")]
     speed: Option<f64>,
@@ -1177,6 +1223,10 @@ struct Observation<'a> {
     signals: Vec<NamedValue<'a>>,
 }
 
+fn zero_time(time: &f64) -> bool {
+    *time == 0.0
+}
+
 impl BatchEndpoint {
     fn capture(run: &CompactRun<Solver>, speed: Speed, reason: Option<StopReason>) -> Box<Self> {
         let sample = run
@@ -1185,6 +1235,7 @@ impl BatchEndpoint {
             .expect("completed batch has an accepted sample");
         Box::new(Self {
             time: sample.time,
+            trace_start_time: run.trace()[0].time,
             reason,
             experiment: run.experiment_progress().map(Box::new),
             solver: *run.stepper(),
@@ -1211,9 +1262,12 @@ impl BatchEndpoint {
         names: &'a SlotNames,
         disabled_paths: &'a [DisabledPlacement],
         record_states: bool,
+        origin: Option<&'a checkpoints::Origin>,
     ) -> Observation<'a> {
         Observation {
             time: self.time,
+            trace_start_time: self.trace_start_time,
+            origin,
             solver: self.solver,
             speed: self.speed.rate(),
             pace_pending: false,
@@ -1411,6 +1465,8 @@ impl Execution {
         };
         Observation {
             time: self.run.time(),
+            trace_start_time: self.run.trace()[0].time,
+            origin: self.origin.as_deref(),
             solver: *self.run.stepper(),
             speed: self.speed.rate(),
             pace_pending: self

@@ -1,12 +1,14 @@
 //! A checked schedule of exact parameter-owner writes for an event-aware run.
 
 use crate::blocks::BlockError;
+use crate::checkpoint::Size;
 use crate::diagram::{CompiledDiagram, QualifiedName};
 use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 const MAX_PLAN_BYTES: usize = 256 * 1024;
 const MAX_WRITES: usize = 1024;
@@ -38,6 +40,19 @@ impl ExperimentTarget {
                 member: member.clone(),
             }),
             Self::ProjectVariable { .. } => None,
+        }
+    }
+
+    fn checkpoint_size(&self, size: &mut Size) -> Result<(), BlockError> {
+        match self {
+            Self::ProjectVariable { name } => size.add(name.capacity()),
+            Self::Parameter { path, member } => {
+                size.array::<String>(path.capacity())?;
+                for name in path {
+                    size.add(name.capacity())?;
+                }
+                size.add(member.capacity())
+            }
         }
     }
 }
@@ -245,9 +260,26 @@ pub struct ExperimentProgress {
     pub latest: Option<ExperimentStamp>,
 }
 
+/// The accepted position of an experiment group, without repeating its writes.
+#[derive(Clone, Copy, Serialize)]
+pub struct ExperimentPosition {
+    pub generation: u64,
+    pub group_index: usize,
+    pub index: usize,
+    pub time: f64,
+}
+
+pub(crate) struct ExperimentCheckpoint {
+    plan: Arc<ExperimentPlan>,
+    baseline: Arc<BTreeMap<ExperimentTarget, f64>>,
+    applied: usize,
+    applied_groups: usize,
+    pub(crate) position: Option<ExperimentPosition>,
+}
+
 pub(crate) struct RuntimeExperiment {
-    plan: ExperimentPlan,
-    baseline: BTreeMap<ExperimentTarget, f64>,
+    plan: Arc<ExperimentPlan>,
+    baseline: Arc<BTreeMap<ExperimentTarget, f64>>,
     applied: usize,
     applied_groups: usize,
     latest: Option<ExperimentStamp>,
@@ -272,8 +304,8 @@ impl RuntimeExperiment {
             }
         }
         Ok(Self {
-            plan,
-            baseline,
+            plan: Arc::new(plan),
+            baseline: Arc::new(baseline),
             applied: 0,
             applied_groups: 0,
             latest: None,
@@ -362,5 +394,57 @@ impl RuntimeExperiment {
 
     pub fn applied(&self) -> usize {
         self.applied
+    }
+
+    pub(crate) fn checkpoint_size(&self, size: &mut Size) -> Result<(), BlockError> {
+        size.array::<ExperimentCheckpoint>(1)?;
+        size.array::<ExperimentPlan>(1)?;
+        size.array::<ExperimentWrite>(self.plan.writes.capacity())?;
+        for write in &self.plan.writes {
+            write.target.checkpoint_size(size)?;
+            if let Some(label) = &write.label {
+                size.add(label.capacity())?;
+            }
+        }
+        size.array::<ExperimentAlarm>(self.plan.alarms.capacity())?;
+        for alarm in &self.plan.alarms {
+            size.add(alarm.name.capacity())?;
+            size.add(alarm.signal.member.capacity())?;
+            size.array::<String>(alarm.signal.instance.capacity())?;
+            for name in &alarm.signal.instance {
+                size.add(name.capacity())?;
+            }
+        }
+        // Allow a whole tree node per baseline owner, including internal nodes.
+        size.array::<[u8; 1024]>(self.baseline.len())?;
+        for target in self.baseline.keys() {
+            target.checkpoint_size(size)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn checkpoint(&self) -> ExperimentCheckpoint {
+        ExperimentCheckpoint {
+            plan: Arc::clone(&self.plan),
+            baseline: Arc::clone(&self.baseline),
+            applied: self.applied,
+            applied_groups: self.applied_groups,
+            position: self.latest.as_ref().map(|stamp| ExperimentPosition {
+                generation: stamp.generation,
+                group_index: stamp.group_index,
+                index: stamp.index,
+                time: stamp.time,
+            }),
+        }
+    }
+
+    pub(crate) fn restore_checkpoint(saved: &ExperimentCheckpoint) -> Self {
+        Self {
+            plan: Arc::clone(&saved.plan),
+            baseline: Arc::clone(&saved.baseline),
+            applied: saved.applied,
+            applied_groups: saved.applied_groups,
+            latest: None,
+        }
     }
 }

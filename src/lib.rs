@@ -1,6 +1,7 @@
 //! The versioned block diagram and scalar block evaluation for rt-sym clients.
 
 pub mod blocks;
+mod checkpoint;
 mod delay;
 pub mod diagram;
 mod discrete;

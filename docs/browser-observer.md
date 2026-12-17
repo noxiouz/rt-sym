@@ -14,6 +14,8 @@ Use **Playback** to inspect a recorded position across Trace, Operator panel and
 
 The selected frame can appear before the chart retrieves its earlier pages. Changing the plotted signals keeps the selected position. Clear all signals to inspect just the timeline. In Playback, the state table uses recorded states when the run was created with `record_states=True` and identifies states that were unavailable at the selected frame. Each observer has its own cursor.
 
+To observe a checkpoint branch, connect with the new branch's run ID and observer credential. The transport shows its source run, saved time and label. **Beginning** goes to the branch's accepted index zero at the saved time. An observer attached to the source keeps its original run. [Checkpoint workflow](graphical-editor.md#save-and-branch-from-an-accepted-boundary)
+
 Pause and continue from Python to stop and extend the trace. A restart begins a new generation at time zero. The browser replaces the previous plot and keeps the same signal selection. The observer page uses read requests throughout. If a response times out, the page keeps the last displayed values and retries from its accepted sample cursor.
 
 When the controller freezes a block in a server run, expand **Frozen blocks** to see the exact held placements. Observation continues and the plot still shows accepted samples. Control remains with the editor or Python controller. Expand **Disabled placements** to see draft-configured zero and bypass modes. The observer labels internal signals and continuous states inactive and displays effective boundary outputs. A Scope inside a disabled subsystem labels its connected channels inactive.

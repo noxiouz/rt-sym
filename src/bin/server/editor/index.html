@@ -60,6 +60,7 @@
       <ul id="diagram-check-targets" aria-label="Diagnostic targets"></ul>
     </section>
     <section id="playback-transport" aria-label="Recorded playback" hidden></section>
+    <div id="checkpoint-markers" class="actions" role="group" aria-label="Checkpoints in this trace" hidden></div>
     <section id="run-tools" class="toolbar panel" aria-label="Server run controls" hidden>
       <div class="actions">
         <strong id="run-title"></strong><span id="run-summary"></span>
@@ -125,6 +126,26 @@
       </form>
       <p id="run-until-status" role="status" hidden></p>
       <p id="experiment-progress" role="status" hidden></p>
+    </section>
+    <section id="checkpoint-tools" class="panel" aria-label="Run family and checkpoints" hidden>
+      <div class="actions">
+        <label for="run-family-select">Run family</label>
+        <select id="run-family-select"></select>
+        <p id="run-origin" hidden></p>
+      </div>
+      <details id="checkpoint-list">
+        <summary>Checkpoints</summary>
+        <form id="checkpoint-form" class="actions">
+          <label for="checkpoint-label">Checkpoint label</label>
+          <input id="checkpoint-label" type="text" required>
+          <button id="save-checkpoint" type="submit">Save checkpoint</button>
+        </form>
+        <p id="checkpoint-save-note" hidden></p>
+        <p class="checkpoint-lifetime">Checkpoints last until the server stops. The editor’s run family ends when you return to the draft or reload.</p>
+        <ul id="checkpoint-entries"></ul>
+        <p id="checkpoint-empty">No checkpoints for this run.</p>
+      </details>
+      <p id="checkpoint-status" role="status" hidden></p>
     </section>
     <div id="workspace-view" class="panel-view-switch" role="group" aria-label="Workspace view">
       <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">Diagram</button>

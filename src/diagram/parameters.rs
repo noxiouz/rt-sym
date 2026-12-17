@@ -130,6 +130,36 @@ impl ParameterRegistry {
         }
     }
 
+    pub(super) fn checkpoint_values(
+        &self,
+    ) -> (
+        impl ExactSizeIterator<Item = &f64>,
+        impl ExactSizeIterator<Item = &f64>,
+    ) {
+        (self.project_values.values(), self.subsystem_values.values())
+    }
+
+    pub(super) fn restore_values(
+        &mut self,
+        projects: &[f64],
+        subsystems: &[f64],
+    ) -> Result<(), BlockError> {
+        if self.project_values.len() != projects.len()
+            || self.subsystem_values.len() != subsystems.len()
+        {
+            return Err(BlockError::new(
+                "checkpoint has a different parameter owner layout",
+            ));
+        }
+        for (slot, value) in self.project_values.values_mut().zip(projects) {
+            *slot = *value;
+        }
+        for (slot, value) in self.subsystem_values.values_mut().zip(subsystems) {
+            *slot = *value;
+        }
+        Ok(())
+    }
+
     fn project_source(&self, name: &str) -> ResolvedParameter {
         ResolvedParameter {
             value: self.project_values[name],
@@ -330,6 +360,15 @@ fn blocker(bindings: &[Binding], frozen: &[Vec<String>]) -> Option<ProjectVariab
 }
 
 impl CompiledDiagram {
+    pub(crate) fn direct_parameter_value(&self, parameter: &QualifiedName) -> Option<f64> {
+        if self.parameter_registry.members.contains_key(parameter) {
+            return None;
+        }
+        let group = self.parameter_slots.get(&parameter.instance)?;
+        let slot = group.slots.get(&parameter.member)?;
+        Some(self.parameters[*slot])
+    }
+
     pub(crate) fn project_variable_setting(
         &self,
         name: &str,

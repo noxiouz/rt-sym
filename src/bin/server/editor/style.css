@@ -511,3 +511,20 @@ label { font-size: .84rem; font-weight: 600; }
 #simulation-pacing { gap: 5px 8px; }
 #simulation-speed-confirmed, #simulation-speed-pending { color: var(--muted); font-size: .83rem; }
 .run-confirmation-pending #simulation-pacing { display: none; }
+#checkpoint-tools { padding: 9px 13px; margin-block: 10px; min-width: 0; }
+#checkpoint-tools[hidden], #checkpoint-tools [hidden], #checkpoint-markers[hidden] { display: none; }
+#run-family-select { min-width: 0; max-width: 100%; }
+#run-origin, #checkpoint-save-note, #checkpoint-status, #checkpoint-empty, .checkpoint-lifetime {
+  color: var(--muted); font-size: .84rem; overflow-wrap: anywhere;
+}
+#checkpoint-status[data-error] { color: #95372d; }
+#checkpoint-list { margin-top: 5px; }
+#checkpoint-list summary { cursor: pointer; font-weight: 650; padding-block: 4px; }
+#checkpoint-form { margin-block: 6px; }
+#checkpoint-label { width: 15rem; max-width: 100%; min-width: 0; }
+#checkpoint-entries { list-style: none; margin: 7px 0; padding: 0; display: grid; gap: 5px; }
+#checkpoint-entries li { border: 1px solid var(--edge); border-radius: 6px; padding: 7px;
+  display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+#checkpoint-entries li > span { color: var(--muted); font-size: .82rem; }
+#checkpoint-markers { margin-block: 0 10px; }
+.checkpoint-marker { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .84rem; }

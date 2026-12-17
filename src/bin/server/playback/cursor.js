@@ -63,7 +63,8 @@ export function createPlayback({ read, change, generationChanged,
         pending: null, following: false, message: "" } : {}),
       snapshot,
       extent: snapshot && (!known || snapshot.sample_count - 1 > known.last_index)
-        ? { first_index: 0, first_time: 0, last_index: snapshot.sample_count - 1, last_time: snapshot.time }
+        ? { first_index: 0, first_time: snapshot.trace_start_time ?? 0,
+          last_index: snapshot.sample_count - 1, last_time: snapshot.time }
         : known,
     });
   }
