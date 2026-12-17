@@ -439,6 +439,23 @@ Items render in back-to-front order. Each ID is unique within the artboard. A se
 
 IDs and names require nonblank Unicode text up to 96 UTF-8 bytes. A label's plain text can be empty and has a 1,024-byte limit. The artboard supports up to 256 items and 256 KiB of compact UTF-8 JSON. An empty items list still saves the artboard settings. [Author a Mimic artboard](graphical-editor.md#author-a-mimic-artboard)
 
+The process item kinds are `tank`, `pump`, `valve`, `pipe`, `reading`, `gauge`, and `lamp`. Each uses the same box and optional `unit` of up to 48 UTF-8 bytes. Add a `source` to display a reading. Use `{"kind": "output", "path": ["left.axis"], "port": "position"}` for an output. Add a one-based integer `lane` when the port is a vector. Use `{"kind": "state", "path": ["left.axis", "integral"], "member": "x"}` for a continuous state.
+
+Tanks, valves and gauges require `minimum` and `maximum`. Pumps require `threshold`. A lamp has `mode` set to `"boolean"` or `"threshold"`. Only threshold mode requires `threshold`. Write these numbers as decimal strings such as `"0"`, `"0.0"`, or `"1e-7"`. Strings retain their spelling. Use up to 32 ASCII bytes, with an optional minus, fraction and exponent. A decimal point and exponent each require digits, and multi-digit integer parts cannot start with zero. Values must convert to finite binary64, including finite subnormals. A nonzero value that rounds to zero is invalid. Minimum must be numerically below maximum.
+
+A pipe requires 2–64 `points` such as `[{"x":0,"y":20},{"x":85,"y":20},{"x":85,"y":70}]`. Each point is a whole-unit coordinate inside or on the item's box, and adjacent points must differ. Omitting the source keeps a process item as neutral artwork.
+
+```python
+scene = diagram.mimic
+scene["items"].append({
+    "id": "level", "name": "Reservoir level", "kind": "tank",
+    "x": 600, "y": 80, "width": 200, "height": 250,
+    "minimum": "0.0", "maximum": "1", "unit": "m",
+    "source": {"kind": "state", "path": ["left.axis", "integral"], "member": "x"},
+})
+diagram.set_mimic(scene)
+```
+
 ### Save and restore a checkpoint
 
 Save a confirmed paused boundary, then use the source controller to open a separate branch. This example branches the bundled pumping station at 0.75 s and compares the reservoir level at 1 s.

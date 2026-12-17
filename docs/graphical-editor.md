@@ -298,6 +298,16 @@ Use **Duplicate**, **Delete item**, **Bring forward**, and **Send backward** to 
 
 Save the diagram to keep its artboard with the model. A saved empty artboard retains its dimensions and background. During a run, the workspace shows the same artwork read-only. The simulation controls and Playback remain available while viewing it. The observer has its own [Mimic view](browser-observer.md#view-a-mimic).
 
+### Bind process equipment and readings
+
+Add a **Tank**, **Pump**, **Valve**, **Pipe**, **Reading**, **Gauge**, or **Lamp** from the Mimic palette. Select an item and open **Reading source**. Choose **Output** or **Continuous state**, search by a placed instance or member, then choose **Bind source**. The result includes the full instance path. To find a particular vector output lane, add a phrase such as `lane 2` to the search. **Clear source** keeps the item as neutral artwork.
+
+Set a unit and the scale or threshold where available. Tanks and gauges clamp their fill or needle at the configured bounds and report values beyond the scale. Pumps use their threshold to show **Running** or **Stopped**. Valves use their bounds to show **Closed**, **Partly open**, or **Open**. A Boolean lamp expects 0 or 1. Switch it to threshold mode to turn it on at or above a chosen value. A displayed number can be shortened to fit. Its full value is available in the tooltip.
+
+A pipe's **Waypoints** list gives each point's exact X and Y relative to its top-left box. Edit the fields or drag a waypoint handle in the artboard. Use **Add waypoint** and **Remove** to adjust the route. Moving the box translates the entire pipe. Resizing keeps its points at their authored local coordinates. Enable **Grid and snap** for 10-unit snapping while dragging. The flow cue reads **Forward**, **Stopped**, or **Reverse**. An arrow indicates direction along the pipe when there is room.
+
+Live values use the current confirmed observation, including a paused edit at the same model time. Playback uses the accepted values at its selected index. The Mimic identifies the basis and time and marks loading, inactive, unrecorded, unavailable, and stale readings. Grouping a placement or renaming an exposed port carries its known bindings forward. Deleting a source clears the binding, and Undo restores both together. [Edit a Mimic in Python](python-client.md#add-a-mimic-artboard)
+
 ## Run from a draft
 
 Choose **Check diagram** to validate and compile the draft. If a required input is unwired or the diagram has an instantaneous loop, use the links in the result to select the reported ports. For vector ports, a link names the physical port and its lane. **Back** restores the previous diagram view. Checking keeps the current selection, Undo, Redo, signal pin, and retained Scope available. The result clears when the draft changes or you try to create a run.

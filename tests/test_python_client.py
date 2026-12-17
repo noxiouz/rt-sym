@@ -2289,6 +2289,36 @@ class TestRecordedFrames(unittest.TestCase):
 
 
 class TestMimic(unittest.TestCase):
+    def test_process_metadata_preserves_decimal_spelling_and_qualified_bindings(self):
+        diagram = Diagram()
+        state = {"kind": "state", "path": ["Reservoir / A.μ", "Tank"], "member": "level"}
+        output = {"kind": "output", "path": ["Pump / B"], "port": "flow", "lane": 2}
+        box = {"x": 0, "y": 0, "width": 160, "height": 100}
+        tank = {"id": "tank", "name": "Tank", "kind": "tank", **box,
+                "minimum": "-0.0", "maximum": "5e-324", "source": state, "unit": "m³"}
+        pipe = {"id": "pipe", "name": "Transfer", "kind": "pipe", **box,
+                "points": [{"x": 0, "y": 0}, {"x": 90, "y": 40}, {"x": 160, "y": 100}],
+                "source": output}
+        lamp = {"id": "lamp", "name": "Demand", "kind": "lamp", **box,
+                "mode": "threshold", "threshold": "1e-7"}
+        scene = {"version": 1, "artboard": {"width": 320, "height": 240, "background": "#E4f4ee"},
+                 "items": [tank, pipe, lamp]}
+        diagram.set_mimic(scene)
+        for maximum in ("0", "0.0", "1e309", "1e-999", "+1", "١", "1e-7\n", 1):
+            with self.subTest(maximum=maximum), self.assertRaises(ValueError):
+                diagram.set_mimic({**scene, "items": [{**tank, "maximum": maximum}]})
+        for bad in ({**pipe, "points": [pipe["points"][0]] * 2},
+                    {**pipe, "source": {**output, "lane": True}},
+                    {**tank, "source": {**state, "lane": 1}},
+                    {**lamp, "mode": "boolean"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                diagram.set_mimic({**scene, "items": [bad]})
+        self.assertEqual(diagram.mimic, scene)
+        with TemporaryDirectory() as temporary:
+            saved = Path(temporary) / "transfer.json"
+            diagram.save(saved)
+            self.assertEqual(Diagram.load(saved).mimic, scene)
+
     def test_detached_replacement_and_exact_file_round_trip(self):
         item = {"id": "bay.μ", "name": "Bay title", "kind": "label",
                 "x": -0.0, "y": 239, "width": 320, "height": 1, "text": '💧 "\\\u2028',

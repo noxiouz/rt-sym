@@ -14,6 +14,7 @@ import { createPanelView } from "../panel/view.js";
 import { createControlClient } from "../panel/control-client.js";
 import { validateMimic } from "../mimic/model.js";
 import { createMimicView } from "../mimic/view.js";
+import { createMimicReadback } from "../mimic/readings.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
@@ -67,6 +68,7 @@ const playback = createPlayback({
   read: (session, signal, body) => readRecorded(session, "samples/frame", signal, body),
   change(view, previous) {
     renderTransport(view, { visible: !embedded, canFollow: Boolean(editorCursor), wantsFollow });
+    updateMimic(active);
     if (view.mode === previous.mode && view.frame === previous.frame && view.generation === previous.generation) return;
     if (active?.snapshot) showRuntimeDetails(active.snapshot);
     updateVisibleFrame(active);
@@ -103,6 +105,31 @@ const frameProjection = createFrameProjection({
   },
   rejected: (error, session) => playback.rejectGeneration(error, session),
 });
+const mimicReadback = createMimicReadback({
+  read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
+  publish: mimicView.readings,
+  rejected: (error, session) => playback.rejectGeneration(error, session),
+});
+
+function updateMimic(session) {
+  const snapshot = session?.snapshot;
+  const running = snapshot?.mode === "running";
+  const elapsed = running ? performance.now() - session.mimicConfirmed : 0;
+  const stale = Boolean(session?.mimicStale || (running && elapsed >= 2000));
+  if (session?.mimicVisible && session.mimicDocument && running && !stale && !session.mimicTimer) {
+    session.mimicTimer = setTimeout(() => {
+      session.mimicTimer = null;
+      if (session === active) updateMimic(session);
+    }, Math.max(1, Math.ceil(2000 - elapsed)));
+  } else if (session?.mimicTimer && (!session.mimicVisible || !running || stale)) {
+    clearTimeout(session.mimicTimer);
+    session.mimicTimer = null;
+  }
+  mimicReadback.update({
+    visible: Boolean(session?.mimicVisible), session,
+    document: session?.mimicDocument, scene: session?.mimic, snapshot, stale, view: playback.view,
+  });
+}
 
 function freshEditorMessage(message) {
   if (!Number.isSafeInteger(message?.revision) || message.revision <= editorRevision) return false;
@@ -151,6 +178,7 @@ function detach() {
     active.projection?.abort.abort();
     active.statusAbort?.abort();
     active.modelAbort?.abort();
+    clearTimeout(active.mimicTimer);
     clearTimeout(active.timer);
     active.token = "";
   }
@@ -212,6 +240,7 @@ async function loadWorkspaceModel(session) {
     if (Object.hasOwn(model, "mimic")) {
       try {
         session.mimic = validateMimic(model.mimic);
+        if (session.mimic.items.some(item => item.source)) session.mimicDocument = model;
       } catch {
         session.mimicUnavailable = true;
       }
@@ -266,6 +295,7 @@ function showWorkspace(session) {
   byId("mimic-unavailable").hidden = !session?.mimicUnavailable;
   if (mimic) mimicView.render(session.mimic ?? null);
   else mimicView.cancelPan();
+  updateMimic(session);
   byId("observer-trace").hidden = !traceWorkspace(session);
   byId("show-trace").setAttribute("aria-pressed", String(traceWorkspace(session)));
   byId("show-operator-panel").setAttribute("aria-pressed", String(panel));
@@ -491,6 +521,9 @@ function clearObserverReadings(session) {
   session.available = 0;
   session.snapshotReady = false;
   session.snapshot = null;
+  clearTimeout(session.mimicTimer);
+  session.mimicTimer = null;
+  session.mimicStale = false;
   replacePageRequest(session, 0);
   byId("run-metrics").hidden = true;
   for (const id of ["mode", "model-time", "generation", "run-failure"]) byId(id).textContent = "";
@@ -608,6 +641,8 @@ async function poll(session, controller) {
       return;
     }
     if (session.panelVisible && playback.view.mode === "live") panelReadback.unavailable();
+    session.mimicStale = true;
+    updateMimic(session);
     setConnection(`${error.message} Retrying…`, true);
   }
   if (ownsRequest()) session.timer = setTimeout(() => poll(session, controller), 250);
@@ -688,6 +723,10 @@ function describeDisabledSeries(session, paths) {
 function showSnapshot(session, snapshot) {
   session.snapshotReady = true;
   session.snapshot = snapshot;
+  session.mimicConfirmed = performance.now();
+  session.mimicStale = false;
+  clearTimeout(session.mimicTimer);
+  session.mimicTimer = null;
   session.live = valuesOf(snapshot.signals);
   session.available = snapshot.sample_count;
   byId("run-metrics").hidden = false;

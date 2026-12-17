@@ -30,6 +30,8 @@ In Live, saved knobs and switches show read-only confirmed settings, including c
 
 When the uploaded model contains an artboard, choose **Mimic** beside **Trace**. Use **Fit**, zoom, or **Pan** to view its labels and process areas. The artwork shows the saved scene. Playback and current run status remain available above it. Returning to **Trace** resumes chart loading at the existing cursor. An unavailable Mimic view reports invalid artwork while Trace remains available. [Author a Mimic artboard](graphical-editor.md#author-a-mimic-artboard)
 
+Bound equipment shows Live values from the confirmed observation. In Playback, the Mimic shows the accepted index and time and reads that frame's values. Continuous states are available in Playback when the controller enabled state recording. Unavailable or stale readings leave the equipment neutral and describe its status. [Bind process equipment and readings](graphical-editor.md#bind-process-equipment-and-readings)
+
 ## Native host feed
 
 Open the companion's printed **Native observer** address and enter the separate session ID and view credential. The form clears the credential after use. Reopening or reloading the page requires entering it again. See [how to launch an observed C host](standalone-export.md#observe-a-native-host).

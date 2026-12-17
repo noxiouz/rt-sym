@@ -156,7 +156,11 @@ export function findParameterOwners(document, query, budget = limits, exactFirst
   return findPanelSources(document, query, true, budget, exactFirst);
 }
 
-function findPanelSources(document, query, controls, budget, exactFirst) {
+export function findStates(document, query, budget = limits) {
+  return findPanelSources(document, query, false, budget, true, true);
+}
+
+function findPanelSources(document, query, controls, budget, exactFirst, states = false) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const start = resolveTarget(document, { kind: "graph", path: [] });
   if (!start) return { found: [], truncated: false };
@@ -194,14 +198,17 @@ function findPanelSources(document, query, controls, budget, exactFirst) {
     if (instancesLeft-- <= 0) return results(true);
     if (!definition) continue;
     const path = occurrenceLabel(occurrence);
-    const members = controls ? Object.keys(definition.parameters) : portNames(definition, "outputs");
+    const members = controls ? Object.keys(definition.parameters)
+      : states ? definition.kind === "subsystem" ? [] : Object.keys(definition.initial_state)
+        : portNames(definition, "outputs");
     for (const port of members) {
       if (portsLeft-- <= 0) return results(true);
       if (controls && (parameterOwner(placed, port) !== undefined || enclosingParameter(parent, occurrence.at(-1), port) !== undefined)) continue;
       const label = `${path} / ${identifierLabel(port)}`;
       const haystack = `${label} ${occurrence.join(" / ")} / ${port}`.toLowerCase();
       if (!matches(haystack)) continue;
-      const source = controls ? { kind: "parameter", path: occurrence, member: port } : { path: occurrence, port };
+      const source = controls || states
+        ? { kind: controls ? "parameter" : "state", path: occurrence, member: port } : { path: occurrence, port };
       if (!add({ source, label })) return results(true);
     }
   }

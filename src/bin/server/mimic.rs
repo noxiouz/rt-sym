@@ -5,6 +5,18 @@ use axum::Router;
 pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/mimic/model.js", script(include_str!("mimic/model.js")))
+        .route(
+            "/mimic/bindings.js",
+            script(include_str!("mimic/bindings.js")),
+        )
+        .route(
+            "/mimic/equipment.js",
+            script(include_str!("mimic/equipment.js")),
+        )
+        .route(
+            "/mimic/readings.js",
+            script(include_str!("mimic/readings.js")),
+        )
         .route("/mimic/view.js", script(include_str!("mimic/view.js")))
         .route("/mimic/editor.js", script(include_str!("mimic/editor.js")))
         .route(

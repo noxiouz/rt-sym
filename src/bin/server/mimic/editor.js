@@ -1,12 +1,23 @@
 import { validateMimic } from "./model.js";
 import { createMimicView } from "./view.js";
+import { findMimicSources, mimicSource, mimicSourceLabel } from "./bindings.js";
 
 const defaultBoard = { width: 1200, height: 720, background: "#f4f7fa" };
-const kinds = { label: "Label", rectangle: "Rectangle", separator: "Separator" };
+const shapes = {
+  tank: ["Tank", 165, 175, { minimum: "0", maximum: "1" }],
+  pump: ["Pump", 136, 118, { threshold: "0.5" }],
+  valve: ["Valve", 140, 114, { minimum: "0", maximum: "1" }],
+  pipe: ["Pipe", 240, 88, { points: [{ x: 0, y: 24 }, { x: 118, y: 24 }, { x: 118, y: 62 }, { x: 240, y: 62 }] }],
+  reading: ["Reading", 180, 76, {}],
+  gauge: ["Gauge", 146, 132, { minimum: "0", maximum: "1" }],
+  lamp: ["Lamp", 115, 110, { mode: "boolean" }],
+};
+const kinds = { label: "Label", rectangle: "Rectangle", separator: "Separator",
+  ...Object.fromEntries(Object.entries(shapes).map(([kind, [label]]) => [kind, label])) };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
-export function mimicItemGeometry(item, artboard, dx, dy, { snap, resize }) {
+export function mimicItemGeometry(item, artboard, dx, dy, { snap, resize, point = null }) {
   const { width, height } = artboard;
   const grid = snap ? 10 : 1;
   function axis(start, delta, minimum, maximum) {
@@ -14,10 +25,16 @@ export function mimicItemGeometry(item, artboard, dx, dy, { snap, resize }) {
     if (target === start || target === minimum || target === maximum) return target;
     return clamp(Math.round(target / grid) * grid, minimum, maximum);
   }
+  if (point !== null) return { ...item, points: item.points.map((previous, index) => index === point ? {
+    x: axis(item.x + previous.x, dx, item.x, item.x + item.width) - item.x,
+    y: axis(item.y + previous.y, dy, item.y, item.y + item.height) - item.y,
+  } : previous) };
+  const minWidth = item.points ? Math.max(1, ...item.points.map(point => point.x)) : 1;
+  const minHeight = item.points ? Math.max(1, ...item.points.map(point => point.y)) : 1;
   return resize ? {
     ...item,
-    width: axis(item.x + item.width, dx, item.x + 1, width) - item.x,
-    height: axis(item.y + item.height, dy, item.y + 1, height) - item.y,
+    width: axis(item.x + item.width, dx, item.x + minWidth, width) - item.x,
+    height: axis(item.y + item.height, dy, item.y + minHeight, height) - item.y,
   } : {
     ...item,
     x: axis(item.x, dx, 0, width - item.width),
@@ -44,7 +61,7 @@ export function createMimicEditor(root, context, commit) {
           <div id="mimic-notices"></div>
           <label class="mimic-field" id="mimic-search">Find item <input type="search" id="mimic-find" autocomplete="off"></label>
           <ol id="mimic-item-list" aria-label="Layer order, front to back"></ol>
-          <p id="mimic-items-empty">Add a label, rectangle, or separator.</p>
+          <p id="mimic-items-empty">Add artwork or process equipment.</p>
         </section>
         <section id="mimic-item-inspector" hidden>
           <h2>Selected item</h2>
@@ -68,6 +85,37 @@ export function createMimicEditor(root, context, commit) {
             </div>
           </div>
           <label id="mimic-fill-field" class="mimic-field">Fill color <input id="mimic-item-fill" type="text" data-item-field="fill" spellcheck="false"></label>
+          <div id="mimic-process-fields" hidden>
+            <div class="mimic-fields">
+              ${[["unit","Unit"],["minimum","Minimum"],["maximum","Maximum"],["threshold","Threshold"]].map(([field, label]) =>
+                `<label id="mimic-${field}-field" class="mimic-field">${label}
+                  <input id="mimic-item-${field}" type="text" data-item-field="${field}" spellcheck="false">
+                </label>`).join("")}
+              <label id="mimic-mode-field" class="mimic-field">Lamp mode <select id="mimic-item-mode" data-item-field="mode">
+                <option value="boolean">Boolean</option><option value="threshold">Threshold</option>
+              </select></label>
+            </div>
+            <details id="mimic-source-editor">
+              <summary>Reading source</summary>
+              <p id="mimic-source-current"></p>
+              <div class="mimic-fields">
+                <label class="mimic-field">Kind <select id="mimic-source-kind">
+                  <option value="output">Output</option><option value="state">Continuous state</option>
+                </select></label>
+                <label class="mimic-field">Find source <input type="search" id="mimic-source-search" autocomplete="off"></label>
+              </div>
+              <select id="mimic-source-options" size="4" aria-label="Matching sources"></select>
+              <div class="actions">
+                <button id="mimic-bind-source" type="button">Bind source</button>
+                <button id="mimic-clear-source" type="button">Clear source</button>
+              </div>
+            </details>
+          </div>
+          <section id="mimic-pipe-editor" hidden aria-label="Pipe waypoints">
+            <h2>Waypoints</h2>
+            <ol id="mimic-points"></ol>
+            <div><button type="button" id="mimic-add-point">Add waypoint</button></div>
+          </section>
           <div class="actions" role="group" aria-label="Selected item actions">
             <button id="mimic-duplicate" type="button">Duplicate</button>
             <button id="mimic-delete" type="button">Delete item</button>
@@ -101,6 +149,8 @@ export function createMimicEditor(root, context, commit) {
   let listedScene;
   let drag = null;
   let invalidField;
+  let sourceChoices = [];
+  let sourceRevision;
 
   function status(text = "", field) {
     const note = get("status");
@@ -116,6 +166,66 @@ export function createMimicEditor(root, context, commit) {
     }
     note.textContent = text;
     note.hidden = !text;
+  }
+
+  function refreshSources() {
+    const options = get("source-options");
+    const { document, revision } = context();
+    sourceRevision = revision;
+    sourceChoices = document
+      ? findMimicSources(document, get("source-search").value, get("source-kind").value)
+      : [];
+    options.replaceChildren(...sourceChoices.map(({ label }, index) => new Option(label, String(index))));
+    options.selectedIndex = sourceChoices.length ? 0 : -1;
+    get("bind-source").disabled = !sourceChoices.length;
+  }
+
+  function changePoints(transform, label, field) {
+    const item = find();
+    if (!item?.points || !editable) return false;
+    return replace({ ...item, points: transform(item.points) }, label, field);
+  }
+
+  function syncPoints(item) {
+    const list = get("points");
+    const points = item?.points ?? [];
+    get("pipe-editor").hidden = !item?.points;
+    get("add-point").disabled = points.length >= 64;
+    while (list.children.length > points.length) list.lastElementChild.remove();
+    for (const [index, point] of points.entries()) {
+      let row = list.children[index];
+      if (!row) {
+        row = document.createElement("li");
+        row.dataset.pointIndex = index;
+        row.innerHTML = `<div>
+          <label class="mimic-field">X <input type="number" min="0" step="1" data-point-field="x" aria-label="Waypoint ${index + 1} X"></label>
+          <label class="mimic-field">Y <input type="number" min="0" step="1" data-point-field="y" aria-label="Waypoint ${index + 1} Y"></label>
+          <button type="button" aria-label="Remove waypoint ${index + 1}">Remove</button>
+        </div>`;
+        list.append(row);
+        for (const input of row.querySelectorAll("input")) {
+          input.addEventListener("change", () => {
+            const axis = input.dataset.pointField;
+            if (!changePoints(points => points.map((previous, position) => position === index
+              ? { ...previous, [axis]: input.valueAsNumber } : previous), "edit pipe waypoint", input)) {
+              input.value = find()?.points[index][axis];
+            }
+          });
+        }
+        row.querySelector("button").addEventListener("click", () => {
+          if (changePoints(points => points.filter((_, position) => position !== index), "remove pipe waypoint")) {
+            (list.children[Math.min(index, list.children.length - 1)]?.querySelector("button") ?? get("add-point")).focus();
+          }
+        });
+      }
+      for (const input of row.querySelectorAll("input")) {
+        const axis = input.dataset.pointField;
+        const value = String(point[axis]);
+        if (input.value !== value) input.value = value;
+        input.max = axis === "x" ? item.width : item.height;
+      }
+      row.querySelector("button").disabled = points.length <= 2;
+    }
   }
 
   function find() {
@@ -135,11 +245,24 @@ export function createMimicEditor(root, context, commit) {
     }
     get("item-inspector").hidden = !item;
     if (item !== shownItem) {
+      const switched = shownItem?.id !== item?.id;
       shownItem = item;
       if (item) {
         for (const field of itemFields) field.value = item[field.dataset.itemField] ?? "";
         get("label-fields").hidden = item.kind !== "label";
-        get("fill-field").hidden = item.kind === "label";
+        get("fill-field").hidden = !Object.hasOwn(item, "fill");
+        get("process-fields").hidden = !Object.hasOwn(shapes, item.kind);
+        for (const key of ["minimum", "maximum", "threshold", "mode"]) {
+          get(`${key}-field`).hidden = !Object.hasOwn(item, key);
+        }
+        get("source-current").textContent = item.source ? mimicSourceLabel(item.source) : "Unbound";
+        get("clear-source").disabled = !item.source;
+        if (switched) {
+          get("source-kind").value = item.source?.kind ?? "output";
+          get("source-search").value = "";
+          if (get("source-editor").open && Object.hasOwn(shapes, item.kind)) refreshSources();
+        }
+        syncPoints(item);
       }
     }
     const index = item ? scene.items.indexOf(item) : -1;
@@ -151,7 +274,7 @@ export function createMimicEditor(root, context, commit) {
   function select(id) {
     if (selected === id) return;
     selected = id;
-    if (invalidField?.dataset.itemField) status();
+    if (invalidField?.dataset.itemField || invalidField?.dataset.pointField) status();
     syncSelection();
   }
 
@@ -226,6 +349,8 @@ export function createMimicEditor(root, context, commit) {
       if (shownBoard) for (const field of boardFields) field.value = shownBoard[field.dataset.boardField];
     }
     syncSelection();
+    if (editable && latest.revision !== sourceRevision && get("source-editor").open
+        && Object.hasOwn(shapes, shownItem?.kind)) refreshSources();
     for (const kind in kinds) get(`add-${kind}`).disabled = scene?.items.length >= 256;
   }
 
@@ -264,21 +389,22 @@ export function createMimicEditor(root, context, commit) {
     art.cancelPan();
   }
 
-  function start(event, id, resize) {
+  function start(event, id, resize, point) {
     if (!editable || drag) return;
-    if (document.activeElement?.matches("[data-item-field], [data-board-field]")) document.activeElement.blur();
+    if (document.activeElement?.matches("[data-item-field], [data-board-field], [data-point-field]")) document.activeElement.blur();
     const item = scene.items.find(item => item.id === id);
     if (!item) return;
     select(id);
-    if (resize) event.preventDefault();
-    drag = { item, resize, pointer: event.pointerId, x: event.clientX, y: event.clientY, scale: art.scale, preview: null };
+    if (resize || point !== null) event.preventDefault();
+    drag = { item, resize, point, pointer: event.pointerId, x: event.clientX, y: event.clientY, scale: art.scale, preview: null };
   }
 
   function gestureGeometry(event, gesture) {
     const { item, scale } = gesture;
     const dx = (event.clientX - gesture.x) / scale;
     const dy = (event.clientY - gesture.y) / scale;
-    return mimicItemGeometry(item, scene.artboard, dx, dy, { snap: get("grid").checked, resize: gesture.resize });
+    return mimicItemGeometry(item, scene.artboard, dx, dy,
+      { snap: get("grid").checked, resize: gesture.resize, point: gesture.point });
   }
 
   document.addEventListener("pointermove", event => {
@@ -296,7 +422,8 @@ export function createMimicEditor(root, context, commit) {
     const gesture = drag;
     const changed = gesture.preview && gestureGeometry(event, gesture);
     cancel();
-    if (changed && replace(changed, gesture.resize ? "resize Mimic item" : "move Mimic item")) art.focus(changed.id);
+    const label = gesture.point !== null ? "move pipe waypoint" : gesture.resize ? "resize Mimic item" : "move Mimic item";
+    if (changed && replace(changed, label)) art.focus(changed.id);
   });
   for (const type of ["pointercancel", "lostpointercapture"]) {
     document.addEventListener(type, event => { if (drag?.pointer === event.pointerId) cancel(); });
@@ -315,15 +442,16 @@ export function createMimicEditor(root, context, commit) {
     if (!editable || !scene || scene.items.length >= 256) return;
     const id = newId();
     const { width: boardWidth, height: boardHeight } = scene.artboard;
-    const width = original?.width ?? (kind === "separator" ? 270 : 220);
-    const height = original?.height ?? (kind === "rectangle" ? 126 : kind === "separator" ? 4 : 52);
+    const process = shapes[kind];
+    const width = original?.width ?? process?.[1] ?? (kind === "separator" ? 270 : 220);
+    const height = original?.height ?? process?.[2] ?? (kind === "rectangle" ? 126 : kind === "separator" ? 4 : 52);
     const bounds = art.board.getBoundingClientRect();
     const visible = art.viewport.getBoundingClientRect();
     const offset = (scene.items.length % 5 - 2) * 16;
     const middle = (start, end, low, high) => (Math.max(start, low) + Math.min(end, high)) / 2;
     const x = original ? original.x + 16 : (middle(bounds.left, bounds.right, visible.left, visible.right) - bounds.left) / art.scale - width / 2 + offset;
     const y = original ? original.y + 16 : (middle(bounds.top, bounds.bottom, visible.top, visible.bottom) - bounds.top) / art.scale - height / 2 + offset;
-    const properties = original ?? (kind === "label"
+    const properties = original ?? process?.[3] ?? (kind === "label"
       ? { text: "Label", color: "#234452", font_size: 28, alignment: "left", weight: "semibold" }
       : { fill: kind === "separator" ? "#547887" : "#d9e9ec" });
     const name = original?.name ?? kinds[kind];
@@ -365,6 +493,41 @@ export function createMimicEditor(root, context, commit) {
   get("delete").addEventListener("click", removeItem);
   get("grid").addEventListener("change", event => art.grid(event.target.checked));
   get("find").addEventListener("input", filterList);
+  get("source-editor").addEventListener("toggle", () => { if (get("source-editor").open) refreshSources(); });
+  get("source-search").addEventListener("input", refreshSources);
+  get("source-kind").addEventListener("change", refreshSources);
+  get("bind-source").addEventListener("click", () => {
+    const item = find();
+    const source = sourceChoices[get("source-options").selectedIndex]?.source;
+    if (!item || !source) return;
+    if (!mimicSource(context().document, source)) {
+      status("That source is no longer available.");
+      refreshSources();
+      return;
+    }
+    replace({ ...item, source }, "bind Mimic source");
+  });
+  get("clear-source").addEventListener("click", () => {
+    const item = find();
+    if (!item?.source) return;
+    const next = { ...item };
+    delete next.source;
+    replace(next, "clear Mimic source");
+  });
+  get("add-point").addEventListener("click", () => {
+    const item = find();
+    if (!item?.points || item.points.length >= 64) return;
+    const last = item.points.at(-1);
+    const prior = item.points.at(-2);
+    const middle = { x: Math.round((last.x + prior.x) / 2), y: Math.round((last.y + prior.y) / 2) };
+    const same = (a, b) => a.x === b.x && a.y === b.y;
+    if (!same(middle, last) && !same(middle, prior)) {
+      changePoints(points => [...points.slice(0, -1), middle, last], "add pipe waypoint");
+    } else {
+      const x = last.x === item.width ? last.x - 1 : last.x + 1;
+      changePoints(points => [...points, { x, y: last.y }], "add pipe waypoint");
+    }
+  });
   get("create").addEventListener("click", () => {
     if (apply({ version: 1, artboard: defaultBoard, items: [] }, "create Mimic artboard")) get("add-label").focus();
   });
@@ -377,7 +540,12 @@ export function createMimicEditor(root, context, commit) {
       const item = find();
       if (!item || !editable) return;
       const key = field.dataset.itemField;
-      if (!replace({ ...item, [key]: field.type === "number" ? field.valueAsNumber : field.value }, "edit Mimic item", field)) {
+      const next = { ...item, [key]: field.type === "number" ? field.valueAsNumber : field.value };
+      if (key === "mode") {
+        if (field.value === "threshold") next.threshold = "0.5";
+        else delete next.threshold;
+      }
+      if (!replace(next, "edit Mimic item", field)) {
         field.value = item[key];
       }
     });
@@ -424,5 +592,5 @@ export function createMimicEditor(root, context, commit) {
     }
   });
 
-  return { update, cancel, get gesturing() { return drag !== null; } };
+  return { update, cancel, readings: art.readings, get gesturing() { return drag !== null; } };
 }

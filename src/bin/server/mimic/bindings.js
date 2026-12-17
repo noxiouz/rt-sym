@@ -1,0 +1,91 @@
+import { identifierLabel, portShapes } from "../editor/model.js";
+import { findOutputs, findStates, occurrenceLabel, resolveTarget } from "../editor/navigation.js";
+import { groupedSourcePath, outputSource, sourceLabel } from "../panel/model.js";
+import { validateMimic } from "./model.js";
+
+export function mimicSourceLabel(source) {
+  return source.kind === "state"
+    ? `${occurrenceLabel(source.path)} / ${identifierLabel(source.member)} · State`
+    : `${sourceLabel(source)} · Output`;
+}
+
+export function mimicSource(document, source, shapes) {
+  if (!source) return null;
+  if (source.kind === "output") return outputSource(document, source, shapes);
+  const placed = resolveTarget(document, source);
+  if (!placed || placed.definition.kind === "subsystem" || !Object.hasOwn(placed.definition.initial_state, source.member)) {
+    return null;
+  }
+  return { instance: source.path, member: source.member };
+}
+
+export function findMimicSources(document, query, namespace) {
+  if (namespace === "state") {
+    return findStates(document, query).found.map(({ source }) => ({ source, label: mimicSourceLabel(source) }));
+  }
+  const lanePattern = /(?:^|\s)lane\s+([0-9]+)$/iu;
+  const lane = query.match(lanePattern);
+  const search = lane ? query.slice(0, lane.index).trim() : query;
+  const shapes = portShapes(document.definitions);
+  const found = [];
+  for (const { source } of findOutputs(document, search, undefined, true).found) {
+    const placed = resolveTarget(document, { ...source, side: "outputs" });
+    if (!placed) continue;
+    const width = shapes(placed.instance.definition, "outputs", source.port);
+    const output = { kind: "output", ...source };
+    if (width === "scalar" && !lane) found.push({ source: output, label: mimicSourceLabel(output) });
+    if (typeof width !== "number") continue;
+    const first = lane ? Number(lane[1]) : 1;
+    if (!Number.isSafeInteger(first) || first < 1 || first > width) continue;
+    for (let index = first; index <= (lane ? first : width) && found.length < 120; index += 1) {
+      const member = { ...output, lane: index };
+      found.push({ source: member, label: mimicSourceLabel(member) });
+    }
+    if (found.length >= 120) break;
+  }
+  return found;
+}
+
+function rewrite(scene, transform) {
+  if (!scene) return scene;
+  const changed = [];
+  const items = scene.items.map(item => {
+    if (!item.source) return item;
+    const source = transform(item.source);
+    if (source === item.source) return item;
+    changed.push(item.name);
+    const next = { ...item, source };
+    if (!source) delete next.source;
+    return next;
+  });
+  if (!changed.length) return scene;
+  try {
+    return validateMimic({ ...scene, items });
+  } catch (error) {
+    const names = changed.slice(0, 3).map(identifierLabel).join(", ");
+    throw new Error(`Mimic binding ${names}${changed.length > 3 ? ", …" : ""}. ${error.message}`);
+  }
+}
+
+export function groupedMimic(document, graph, selection, wrapper) {
+  return rewrite(document.mimic, source => {
+    const path = groupedSourcePath(document, graph, selection, wrapper, source.path);
+    return path === source.path ? source : { ...source, path };
+  });
+}
+
+export function renamedMimic(document, definition, renames) {
+  return rewrite(document.mimic, source => {
+    if (source.kind !== "output") return source;
+    const placed = resolveTarget(document, { ...source, side: "outputs" });
+    if (placed?.instance.definition !== definition) return source;
+    const port = renames.get(source.port);
+    return port === undefined ? null : port === source.port ? source : { ...source, port };
+  });
+}
+
+export function pruneMimicSources(document) {
+  if (!document.mimic?.items.some(item => item.source)) return;
+  const shapes = portShapes(document.definitions);
+  document.mimic = rewrite(document.mimic, source => mimicSource(document, source, shapes) ? source : null);
+}

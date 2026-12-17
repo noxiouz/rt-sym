@@ -36,6 +36,8 @@ import { createRunUntil } from "./run-until.js";
 import { createExperimentEditor, preparePumpingStationExperiment, reflectScheduledParameters } from "./experiment.js";
 import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
 import { createMimicEditor } from "../mimic/editor.js";
+import { groupedMimic, pruneMimicSources, renamedMimic } from "../mimic/bindings.js";
+import { createMimicReadback } from "../mimic/readings.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -147,6 +149,7 @@ const playback = createPlayback({
   read: (session, signal, body) => readRecorded(session, "samples/frame", signal, body),
   change(view, previous) {
     renderTransport(view, { visible: !run?.restartPending });
+    updateMimicReadback();
     if (!run || (view.mode === previous.mode && view.frame === previous.frame && view.generation === previous.generation)) return;
     refreshEditorFrame();
     if (view.mode !== previous.mode) {
@@ -188,8 +191,21 @@ const scopeWindows = new Map();
 const invalidatedScopeWindows = new WeakSet();
 let busy = false;
 const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
-  visible: mimicVisible, editable: canEdit(), scene: draft.mimic ?? null,
+  visible: mimicVisible, editable: canEdit(), scene: draft.mimic ?? null, document: draft, revision: draftRevision,
 }), (scene, label) => savePresentation("mimic", scene, label));
+const mimicReadback = createMimicReadback({
+  read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
+  publish: mimicEditor.readings,
+  rejected: (error, session) => playback.rejectGeneration(error, session),
+});
+
+function updateMimicReadback() {
+  mimicReadback.update({
+    visible: mimicVisible, session: run, document: draft, scene: draft.mimic, revision: draftRevision,
+    view: playback.view, snapshot: run?.restartPending ? null : run?.snapshot,
+    observations: run?.readings, stale: Boolean(run?.equipmentStale),
+  });
+}
 const checkpointTools = createCheckpointTools({
   context() {
     const locked = busy || Boolean(run?.restartPending) || editorDialogOpen();
@@ -406,6 +422,7 @@ function setDocument({ layout, ...document }, name) {
   librarySection.value = "Basic";
   clipboard = null;
   draft = document;
+  pruneMimicSources(draft);
   mimicEditor.update(true);
   prunePanelSources(draft);
   diagramScroll = [0, 0];
@@ -477,6 +494,7 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
 
 function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope } = {}) {
   if ((topologyChanged || modelChanged) && panelCards(draft).length) prunePanelSources(draft);
+  if (topologyChanged || modelChanged) pruneMimicSources(draft);
   history.record({ state, label, modelChanged, topologyChanged, path: [...path] });
   draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
@@ -1748,9 +1766,16 @@ byId("group").addEventListener("click", () => {
   if (!draftControlsAvailable() || !selected.size) return;
   const name = prompt("Name the new subsystem");
   if (name === null) return;
-  const before = beforeDraftEdit();
   const id = name.trim();
   const { graph, definition } = currentGraph();
+  let mimic;
+  try {
+    mimic = groupedMimic(draft, graph, selected, availableName(graph.instances, id));
+  } catch (error) {
+    message(error.message, true);
+    return;
+  }
+  const before = beforeDraftEdit();
   const layout = positions(graph);
   const points = [...selected].map((id) => layout.get(id));
   const origin = {
@@ -1772,6 +1797,7 @@ byId("group").addEventListener("click", () => {
   try {
     const wrapper = group(draft, graph, definition, selected, id);
     movePanelSources(draft, graph, selected, wrapper);
+    if (mimic) draft.mimic = mimic;
     layouts[presentation].set(draft.definitions[id].graph, inner);
     removePositions(graph, selected);
     layout.set(wrapper, origin);
@@ -1849,11 +1875,19 @@ function currentSubsystemPorts(context) {
 }
 
 function applySubsystemPortEdit(context, plan) {
+  let mimic;
+  try {
+    mimic = renamedMimic(draft, context.id, plan.renames.outputs);
+  } catch (error) {
+    message(error.message, true);
+    return;
+  }
   const scroll = [viewport.scrollLeft, viewport.scrollTop];
   const pageScroll = [window.scrollX, window.scrollY];
   const before = beforeDraftEdit();
   renamePanelOutputs(draft, context.id, plan.renames.outputs);
   commitSubsystemPorts(draft, plan);
+  if (mimic) draft.mimic = mimic;
   recordDraftEdit(before, "edit subsystem ports");
   render();
   message(`Updated ports of ${identifierLabel(context.id)}.`);
@@ -4946,6 +4980,7 @@ function updateRunControls() {
   const historical = isPlayback();
   const locked = busy || historical || run?.restartPending;
   mimicEditor.update();
+  updateMimicReadback();
   byId("draft-tools").hidden = run !== null;
   if (run) updateHistoryControls();
   else updateTools();
@@ -5004,6 +5039,7 @@ function markEquipmentStale(current) {
   current.equipmentStale = true;
   updateSimulationSpeed();
   updateEquipmentStates();
+  updateMimicReadback();
 }
 
 function waitForRunConfirmation(session) {

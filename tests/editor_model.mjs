@@ -28,6 +28,8 @@ import { createFrameProjection, createPlayback, frameKey } from "../src/bin/serv
 import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
 import { validateMimic } from "../src/bin/server/mimic/model.js";
 import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
+import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources } from "../src/bin/server/mimic/bindings.js";
+import { processVisual } from "../src/bin/server/mimic/equipment.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
@@ -35,6 +37,69 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+test("Mimic process schema preserves decimal spelling and exact source and waypoint identities", () => {
+  const item = { id: "tank", name: "Tank", kind: "tank", x: 10, y: 10, width: 160, height: 170,
+    source: { kind: "state", path: ["Plant / μ"], member: "level" }, minimum: "-0.0", maximum: "1e-7", unit: "m³" };
+  const model = { version: 1, artboard: { width: 320, height: 240, background: "#FFeedd" }, items: [item] };
+  assert.deepEqual(validateMimic(model), model);
+  for (const maximum of ["5e-324", "1e308", "1.0", "1e+00"]) {
+    assert.equal(validateMimic({ ...model, items: [{ ...item, maximum }] }).items[0].maximum, maximum);
+  }
+  for (const maximum of ["0", "0.0", "+1", "01", ".1", "1.", "1e", "1e309", "1e-999", "١", "1\n", 1]) {
+    assert.throws(() => validateMimic({ ...model, items: [{ ...item, maximum }] }));
+  }
+  const { minimum, maximum, ...base } = item;
+  const pipe = { ...base, kind: "pipe", points: [{ x: 0, y: 0 }, { x: 73, y: 16 }, { x: 160, y: 170 }] };
+  assert.deepEqual(validateMimic({ ...model, items: [pipe] }).items[0], pipe);
+  assert.throws(() => validateMimic({ ...model, items: [{ ...pipe, points: [pipe.points[0], pipe.points[0]] }] }));
+  assert.deepEqual(mimicItemGeometry(pipe, model.artboard, 40, -30, { snap: true, point: 1 }).points[1], { x: 110, y: 0 });
+  assert.equal(mimicItemGeometry(pipe, model.artboard, -30, -30, { snap: true, resize: true }).width, 160);
+});
+
+test("Mimic shows unclamped actual values and uses underlying thresholds at finite extremes", () => {
+  const visual = (kind, value, extra = {}) => processVisual({ kind, minimum: "0", maximum: "1e308",
+    threshold: "0.5", unit: "m³/s", ...extra }, { status: "current", value });
+  assert.equal(visual("valve", 1e-100).cue, "Partly open");
+  assert.equal(visual("valve", 0.9999999999999999, { minimum: "-1", maximum: "1" }).cue, "Partly open");
+  assert.equal(visual("pump", 0.5).cue, "Running");
+  assert.equal(visual("pipe", -0).cue, "Stopped");
+  assert.equal(visual("pipe", -1).cue, "Reverse");
+  assert.equal(visual("pipe", 1).cue, "Forward");
+  assert.equal(visual("lamp", 0.5, { mode: "boolean" }).status, "unavailable");
+  assert.equal(visual("lamp", 0.5, { mode: "threshold" }).cue, "On");
+  assert.equal(visual("gauge", 0, { minimum: "-1e308" }).fraction, 0.5);
+  assert.equal(visual("tank", 1.0057824033322802, { maximum: "1" }).actual, "1.0057824033322802 m³/s");
+  assert.equal(visual("tank", 1.0057824033322802, { maximum: "1" }).cue, "Above scale");
+});
+
+test("Mimic search separates vector lanes and distinct exact occurrences and preflights grouping", () => {
+  const document = emptyDocument();
+  document.definitions.mux = routingDefinition("mux", 2);
+  document.definitions.plant = { kind: "equation", inputs: [], outputs: ["y"], parameters: {},
+    initial_state: { "x.μ": 0 }, source: "x'=1\ny=x" };
+  document.root.instances["Pack / A"] = instance("mux");
+  document.root.instances["Plant / μ"] = instance("plant");
+  document.root.instances["Plant.μ"] = instance("plant");
+  const output = findMimicSources(document, "Pack / A lane 2", "output")[0].source;
+  assert.deepEqual(output, { kind: "output", path: ["Pack / A"], port: "y", lane: 2 });
+  assert.deepEqual(mimicSource(document, output), { instance: ["Pack / A"], member: "y[2]" });
+  const states = findMimicSources(document, "x.μ", "state").map(({ source }) => source);
+  assert.deepEqual(states.map(source => source.path), [["Plant / μ"], ["Plant.μ"]]);
+  assert.deepEqual(mimicSource(document, states[0]), { instance: ["Plant / μ"], member: "x.μ" });
+  const artboard = { width: 320, height: 240, background: "#FFFFFF" };
+  document.mimic = { version: 1, artboard, items: [{
+    id: "reading", name: "Exact reading", kind: "reading", x: 0, y: 0, width: 50, height: 20, source: states[0],
+  }] };
+  const selection = new Set(["Plant / μ"]);
+  const moved = groupedMimic(document, document.root, selection, "Area.α");
+  assert.deepEqual(moved.items[0].source.path, ["Area.α", "Plant / μ"]);
+  assert.throws(() => groupedMimic(document, document.root, selection, "x".repeat(256 * 1024)), /Exact reading/);
+  assert.deepEqual(document.mimic.items[0].source, states[0]);
+  delete document.root.instances["Plant / μ"];
+  pruneMimicSources(document);
+  assert(!Object.hasOwn(document.mimic.items[0], "source"));
+});
 
 test("Mimic normalizes exact scalar metadata without changing executable model features", () => {
   const item = { kind: "label", id: "🚩.a", name: " Title ", x: -0, y: 239, width: 320, height: 1,

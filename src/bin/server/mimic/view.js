@@ -1,3 +1,5 @@
+import { paintEquipment, previewEquipment, showEquipmentReading } from "./equipment.js";
+
 const fittedPadding = 28;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -6,7 +8,6 @@ function box(node, item) {
   node.style.left = `${item.x}px`;
   node.style.top = `${item.y}px`;
 }
-
 function paint(node, item) {
   box(node, item);
   if (item.kind === "label") {
@@ -15,9 +16,9 @@ function paint(node, item) {
     node.style.fontSize = `${item.font_size}px`;
     node.style.textAlign = item.alignment;
     node.style.fontWeight = item.weight === "semibold" ? "600" : "400";
-  } else {
+  } else if (item.kind === "rectangle" || item.kind === "separator") {
     node.style.backgroundColor = item.fill;
-  }
+  } else paintEquipment(node, item);
 }
 
 // Both surfaces use the same board, item elements and viewport transform.
@@ -32,12 +33,14 @@ export function createMimicView(root, hooks = {}) {
         <button id="mimic-pan" type="button" aria-pressed="false">Pan</button>
         <button id="mimic-center" type="button" hidden>Center item</button>
       </div>
+      <p id="mimic-basis" hidden></p>
     </div>
     <div id="mimic-viewport" class="mimic-viewport" tabindex="0" aria-label="Mimic artboard viewport">
       <div class="mimic-stage">
         <div id="mimic-artboard" class="mimic-artboard" aria-label="Mimic artboard">
           <div class="mimic-items"></div>
           <div class="mimic-selection" hidden>
+            <div class="mimic-waypoints"></div>
             <button id="mimic-resize" type="button" tabindex="-1" aria-label="Resize selected item" title="Drag to resize"></button>
           </div>
         </div>
@@ -50,6 +53,7 @@ export function createMimicView(root, hooks = {}) {
   const layer = board.querySelector(".mimic-items");
   const selection = board.querySelector(".mimic-selection");
   const resizeHandle = get("resize");
+  const waypoints = selection.querySelector(".mimic-waypoints");
   const nodes = new Map();
   let scene;
   let selected;
@@ -119,6 +123,21 @@ export function createMimicView(root, hooks = {}) {
         node.tabIndex = key === tabId ? 0 : -1;
       }
     }
+    const points = !editable ? [] : item?.points ?? [];
+    while (waypoints.children.length > points.length) waypoints.lastElementChild.remove();
+    for (const [index, point] of points.entries()) {
+      let handle = waypoints.children[index];
+      if (!handle) {
+        handle = document.createElement("button");
+        handle.type = "button";
+        handle.tabIndex = -1;
+        handle.dataset.pointIndex = index;
+        handle.setAttribute("aria-label", `Drag waypoint ${index + 1}`);
+        waypoints.append(handle);
+      }
+      handle.style.left = `${point.x}px`;
+      handle.style.top = `${point.y}px`;
+    }
   }
 
   function render(next, { authored = false, active = null, reset = false } = {}) {
@@ -170,7 +189,10 @@ export function createMimicView(root, hooks = {}) {
 
   function preview(item) {
     const node = nodes.get(item.id);
-    if (node) box(node, item);
+    if (node) {
+      box(node, item);
+      previewEquipment(node, item);
+    }
     select(item.id, item);
   }
 
@@ -202,8 +224,10 @@ export function createMimicView(root, hooks = {}) {
     }
     if (!editable) return;
     const item = event.target.closest(".mimic-item");
-    if (item || event.target === resizeHandle) {
-      hooks.start?.(event, item?.dataset.itemId ?? selected, event.target === resizeHandle);
+    const point = event.target.closest("[data-point-index]");
+    if (item || point || event.target === resizeHandle) {
+      hooks.start?.(event, item?.dataset.itemId ?? selected, event.target === resizeHandle,
+        point ? Number(point.dataset.pointIndex) : null);
     }
   });
   viewport.addEventListener("pointermove", event => {
@@ -234,7 +258,14 @@ export function createMimicView(root, hooks = {}) {
   });
   new ResizeObserver(() => { if (fitting) fit(); }).observe(viewport);
 
-  return { viewport, board, render, preview, center, select, cancelPan,
+  function readings(values, basis) {
+    const label = get("basis");
+    label.hidden = !basis;
+    if (label.textContent !== basis) label.textContent = basis;
+    for (const [id, node] of nodes) showEquipmentReading(node, values.get(id) ?? null);
+  }
+
+  return { viewport, board, render, preview, center, select, cancelPan, readings,
     get scale() { return scale; },
     grid(on) { board.classList.toggle("mimic-grid", on); },
     focus(id) { nodes.get(id)?.focus({ preventScroll: true }); },

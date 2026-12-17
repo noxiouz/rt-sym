@@ -120,20 +120,21 @@ export function movePanelSources(document, graph, selected, wrapper) {
     if (!instrument(card)) continue;
     const binding = isControl(card) ? card.target : card.source;
     if (!Array.isArray(binding?.path)) continue;
-    let parent = document.root;
-    const path = binding.path;
-    for (const [index, id] of path.entries()) {
-      if (parent === graph && selected.has(id)) {
-        path.splice(index, 0, wrapper);
-        break;
-      }
-      const placed = Object.hasOwn(parent?.instances ?? {}, id) ? parent.instances[id] : null;
-      const definition = placed && Object.hasOwn(document.definitions, placed.definition)
-        ? document.definitions[placed.definition] : null;
-      if (definition?.kind !== "subsystem") break;
-      parent = definition.graph;
-    }
+    binding.path = groupedSourcePath(document, graph, selected, wrapper, binding.path);
   }
+}
+
+export function groupedSourcePath(document, graph, selected, wrapper, path) {
+  let parent = document.root;
+  for (const [index, id] of path.entries()) {
+    if (parent === graph && selected.has(id)) return [...path.slice(0, index), wrapper, ...path.slice(index)];
+    const placed = Object.hasOwn(parent?.instances ?? {}, id) ? parent.instances[id] : null;
+    const definition = placed && Object.hasOwn(document.definitions, placed.definition)
+      ? document.definitions[placed.definition] : null;
+    if (definition?.kind !== "subsystem") break;
+    parent = definition.graph;
+  }
+  return path;
 }
 
 export function panelPlan(document) {

@@ -120,3 +120,93 @@
   .mimic-editor { grid-template-columns: minmax(0, 1fr); }
   .mimic-viewport { height: clamp(210px, 33vh, 310px); }
 }
+#mimic-basis {
+  color: #354d5a;
+  border-left: 3px solid #4b8077;
+  background: #edf5f3;
+  padding: 4px 8px;
+  font-size: .81rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.mimic-artboard .mimic-item:has(.mimic-equipment-label) {
+  --mimic-symbol-ink: #264450;
+  --mimic-symbol-accent: #46616a;
+  --mimic-symbol-pale: #e5ecee;
+  grid-template-rows: minmax(0, 1fr) 2.45em;
+  align-content: stretch;
+  justify-items: stretch;
+  text-align: center;
+  color: var(--mimic-symbol-ink);
+  font: 600 var(--mimic-label-size) / 1.07 system-ui, sans-serif;
+}
+.mimic-artboard .mimic-item[data-tone=active], .mimic-artboard .mimic-item[data-tone=forward] {
+  --mimic-symbol-accent: #08776e; --mimic-symbol-pale: #b8e2db;
+}
+.mimic-artboard .mimic-item[data-tone=limit], .mimic-artboard .mimic-item[data-tone=reverse] {
+  --mimic-symbol-accent: #96551e; --mimic-symbol-pale: #efdbbf;
+}
+.mimic-symbol {
+  display: block; width: 100%; height: 100%; min-height: 0;
+  fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+}
+.mimic-symbol .symbol-lines { stroke: var(--mimic-symbol-ink); }
+.mimic-symbol :is(.vessel-shell, .pump-shell, .valve-body, .lamp-shell) {
+  stroke: var(--mimic-symbol-ink); fill: var(--mimic-symbol-pale);
+}
+.mimic-symbol :is(.vessel-liquid, .pump-running, .pump-stopped, .lamp-dot, .symbol-pivot) {
+  fill: var(--mimic-symbol-accent);
+}
+.mimic-symbol :is(.pump-running, .pump-stopped, .valve-state, .lamp-dot) { visibility: hidden; }
+[data-tone=active] .mimic-symbol :is(.pump-running, .lamp-dot),
+[data-tone=off] .mimic-symbol :is(.pump-stopped, .valve-state),
+[data-tone=limit] .mimic-symbol .valve-state { visibility: visible; }
+[data-tone=limit] .mimic-symbol .valve-state { transform: rotate(-45deg); transform-origin: 50px 44px; }
+[data-tone=active] .mimic-symbol .pump-neutral, [data-tone=off] .mimic-symbol .pump-neutral { visibility: hidden; }
+.mimic-symbol .gauge-track { stroke: var(--mimic-symbol-pale); stroke-width: 9; }
+.mimic-symbol .gauge-needle { stroke: var(--mimic-symbol-accent); stroke-width: 4; }
+.mimic-symbol .gauge-needle[hidden] { display: none; }
+.mimic-equipment-label {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1.05em 1em;
+  align-content: center; align-items: baseline; justify-content: center;
+  gap: .08em .30em; min-width: 0; padding: .14em .27em; overflow: hidden;
+}
+.mimic-equipment-name, .mimic-equipment-status, .mimic-equipment-value {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mimic-equipment-name { grid-column: 1 / -1; }
+.mimic-equipment-status { justify-self: end; color: var(--mimic-symbol-accent); font-size: .79em; }
+.mimic-equipment-value { text-align: left; color: #16343f; font-size: .90em; font-variant-numeric: tabular-nums; }
+.mimic-equipment-label:has(.mimic-equipment-status[hidden]) .mimic-equipment-value,
+.mimic-equipment-label:has(.mimic-equipment-value[hidden]) .mimic-equipment-status {
+  grid-column: 1 / -1; justify-self: center; text-align: center;
+}
+.mimic-artboard .mimic-item[data-kind=reading] { grid-template-rows: 1fr; }
+[data-kind=reading] .mimic-symbol { display: none; }
+[data-kind=reading] .mimic-equipment-label {
+  border: 1px solid #a7bac0; border-radius: 7px; background: #f8fbfa;
+}
+[data-kind=reading] .mimic-equipment-value { font-size: 1.35em; }
+[data-kind=pipe] .mimic-symbol { position: absolute; inset: 0; overflow: visible; }
+.mimic-symbol .pipe-line { stroke: var(--mimic-symbol-accent); stroke-width: 4; }
+[data-tone=off] .mimic-symbol .pipe-line { stroke-dasharray: 7 5; }
+.mimic-symbol .pipe-arrow { fill: var(--mimic-symbol-accent); stroke: var(--mimic-symbol-accent); stroke-width: 2; }
+[data-kind=pipe] .mimic-equipment-label {
+  position: absolute; border: 1px solid #a7bac0; border-radius: 5px; background: #f8fbfa;
+}
+.mimic-waypoints button {
+  position: absolute; pointer-events: auto; touch-action: none; cursor: move;
+  z-index: 1;
+  transform: translate(-50%, -50%);
+  width: calc(12 * var(--mimic-unit-pixel)); height: calc(12 * var(--mimic-unit-pixel));
+  min-height: 0; padding: 0; border: calc(2 * var(--mimic-unit-pixel)) solid #007575;
+  border-radius: 50%; background: white;
+}
+#mimic-process-fields, #mimic-source-editor, #mimic-pipe-editor { display: grid; gap: 7px; }
+#mimic-source-options { min-width: 0; width: 100%; font-size: .80rem; }
+#mimic-source-current { color: #435d69; overflow-wrap: anywhere; }
+#mimic-points { display: grid; gap: 6px; padding-left: 1.6em; margin: 0; max-height: 16rem; overflow: auto; }
+#mimic-points li > div {
+  display: grid; gap: 4px; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end;
+}
+#mimic-points button { padding-inline: 7px; }
