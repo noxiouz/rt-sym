@@ -1,6 +1,7 @@
 import { findOutputs as findPlanOutputs, findParameterOwners as findPlanOwners } from "../src/bin/server/editor/navigation.js";
 import assert from "node:assert/strict";
-import { alarmDraftSource, experimentAttachmentSignature, experimentPlan, experimentOwnerSignature, preparePumpingStationExperiment } from "../src/bin/server/editor/experiment.js";
+import { alarmDraftSource, experimentAttachmentSignature, experimentPlan, experimentOwnerSignature,
+  preparePumpingStationExperiment, prepareThreeReservoirExperiment } from "../src/bin/server/editor/experiment.js";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -2827,6 +2828,24 @@ test("the pumping-station preset accepts only the declared outage and alarm pair
   }
   delete draft.root.instances["Standby pump"];
   assert.throws(() => preparePumpingStationExperiment(draft, plan), /alarm output .*unavailable/i);
+});
+
+test("the three-reservoir preset requires the baseline, usable alarms, and a nonempty validated artboard", () => {
+  const file = name => readFileSync(new URL(`../examples/three_reservoir_station${name}.json`, import.meta.url), "utf8");
+  const draft = parseDocument(file(""), catalog.sections);
+  const baseline = JSON.parse(file("_experiment"));
+  const short = JSON.parse(file("_short_outage"));
+  assert.deepEqual(prepareThreeReservoirExperiment(draft, baseline).plan, baseline);
+  assert.throws(() => prepareThreeReservoirExperiment(draft, short), /does not match/);
+  assert.throws(() => prepareThreeReservoirExperiment(draft, { ...baseline, alarms: baseline.alarms.slice(0, 2) }), /does not match/);
+  const missing = structuredClone(draft);
+  delete missing.definitions[missing.root.instances["Station control"].definition].bindings.outputs.receiver_high;
+  assert.throws(() => prepareThreeReservoirExperiment(missing, baseline), /alarm output .*unavailable/i);
+  assert.throws(() => prepareThreeReservoirExperiment({ ...draft, mimic: undefined }, baseline), /nonempty Mimic/);
+  assert.throws(() => prepareThreeReservoirExperiment({ ...draft, mimic: { ...draft.mimic, items: [] } }, baseline), /nonempty Mimic/);
+  const damaged = JSON.parse(file(""));
+  damaged.mimic.symbols[0].shapes[0].fill = "url(#unsupported)";
+  assert.throws(() => parseDocument(JSON.stringify(damaged), catalog.sections), /Symbol.*fill/);
 });
 
 function recordedRows(times, generation = 0) {

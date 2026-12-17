@@ -33,7 +33,7 @@ import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
 import { createRunUntil } from "./run-until.js";
-import { createExperimentEditor, preparePumpingStationExperiment, reflectScheduledParameters } from "./experiment.js";
+import { createExperimentEditor, preparePumpingStationExperiment, prepareThreeReservoirExperiment, reflectScheduledParameters } from "./experiment.js";
 import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
 import { createMimicEditor } from "../mimic/editor.js";
 import { groupedMimic, pruneMimicSources, renamedMimic } from "../mimic/bindings.js";
@@ -139,6 +139,7 @@ let placementPress = null;
 let insertionPressResult = null;
 let pendingWire = null;
 let run = null;
+let observerRunRevision = 0;
 const runFamily = new Map();
 let retainedObserver = null;
 let playbackMessage = 0;
@@ -4973,6 +4974,37 @@ byId("show-diagram").addEventListener("click", () => switchWorkspace("diagram"))
 byId("show-operator-panel").addEventListener("click", () => switchWorkspace("panel"));
 byId("show-mimic").addEventListener("click", () => switchWorkspace("mimic"));
 byId("show-journal").addEventListener("click", () => switchWorkspace("journal"));
+let observerPopupNotice;
+byId("open-observer").addEventListener("click", event => {
+  const session = run;
+  if (!session?.snapshot || busy || session.restartPending || event.button !== 0
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  const observer = window.open("/observer?attach=editor", "_blank");
+  if (!observer) {
+    observerPopupNotice = message("Allow pop-ups for this page, then open the read-only observer again.", true);
+    return;
+  }
+  if (observerPopupNotice === messageRevision) message("");
+  const revision = observerRunRevision;
+  const { generation } = session.snapshot;
+  const handoff = new AbortController();
+  const signal = AbortSignal.any([handoff.signal, AbortSignal.timeout(5000)]);
+  window.addEventListener("message", ({ isTrusted, origin, source, data, ports }) => {
+    if (!isTrusted || origin !== location.origin || source !== observer
+        || data?.type !== "rt-sym-observer-ready" || ports.length !== 1) return;
+    handoff.abort();
+    const [port] = ports;
+    if (observer.closed) {
+      port.close();
+      return;
+    }
+    const current = run === session && observerRunRevision === revision && session.snapshot.generation === generation
+      && !session.restartPending && session.observer;
+    port.postMessage(current ? { runId: session.id, observerCredential: session.observer } : { unavailable: true });
+    port.close();
+  }, { signal });
+});
 instrumentDialog.addEventListener("close", updateHistoryControls);
 byId("add-instrument").addEventListener("keydown", protectDialogKeys);
 byId("add-instrument").addEventListener("click", event => {
@@ -5277,6 +5309,7 @@ async function activateCheckpointRun(source, choice) {
   target.expectedGeneration = undefined;
   target.snapshot = snapshot;
   runFamily.set(target.id, target);
+  observerRunRevision += 1;
   run = target;
   message("");
   byId("run-title").textContent = `Editor run ${run.id}`;
@@ -5341,6 +5374,7 @@ async function command(action, data, success, failure) {
   current.revision += 1;
   busy = true;
   if (action === "restart") {
+    observerRunRevision += 1;
     waitForRunConfirmation(current);
   }
   updateRunControls();
@@ -5401,12 +5435,15 @@ byId("return-draft").addEventListener("click", () => {
 
 async function loadStartupExample() {
   const example = new URLSearchParams(location.search).get("example");
-  if (!["dc-motor", "operator-panel", "phase-portrait", "pumping-station"].includes(example)) return;
+  if (!["dc-motor", "operator-panel", "phase-portrait", "pumping-station", "three-reservoir-station"].includes(example)) return;
   const panel = example === "operator-panel";
   const phase = example === "phase-portrait";
   const pumping = example === "pumping-station";
+  const reservoirs = example === "three-reservoir-station";
+  const prepareExperiment = reservoirs ? prepareThreeReservoirExperiment : pumping ? preparePumpingStationExperiment : null;
   const filename = `${example.replaceAll("-", "_")}.json`;
-  const label = panel ? "operator panel" : phase ? "phase portrait" : pumping ? "pumping station" : "DC motor";
+  const label = panel ? "operator panel" : phase ? "phase portrait" : pumping ? "pumping station"
+    : reservoirs ? "three-reservoir station" : "DC motor";
   const original = draft;
   const revision = draftRevision;
   const initialOpenRequest = openRequest;
@@ -5421,7 +5458,7 @@ async function loadStartupExample() {
   byId("new-document").addEventListener("click", abandon, { signal });
   byId("open-file").addEventListener("click", abandon, { signal });
   byId("create-run").addEventListener("submit", abandon, { signal });
-  if (pumping) {
+  if (prepareExperiment) {
     byId("draft-experiment").addEventListener("click", abandon, { signal });
     byId("locate-events").addEventListener("change", abandon, { signal });
   }
@@ -5431,8 +5468,8 @@ async function loadStartupExample() {
     [byId("run-steps"), byId("run-steps").defaultValue, "1"],
   ] : [
     [byId("solver"), "euler", "rk4"],
-    [byId("step-size"), byId("step-size").defaultValue, pumping ? "0.015625" : phase ? "0.03125" : "0.0009765625"],
-    [byId("run-steps"), byId("run-steps").defaultValue, phase || pumping ? "512" : "3072"],
+    [byId("step-size"), byId("step-size").defaultValue, prepareExperiment ? "0.015625" : phase ? "0.03125" : "0.0009765625"],
+    [byId("run-steps"), byId("run-steps").defaultValue, phase || prepareExperiment ? "512" : "3072"],
   ];
   for (const [control] of settings) {
     const markEdited = () => edited.add(control);
@@ -5448,11 +5485,11 @@ async function loadStartupExample() {
       if (!response.ok) throw new Error(`HTTP ${response.status} for ${name}.json`);
       return response.text();
     };
-    const [text, planText] = await Promise.all([asset(example), pumping ? asset("pumping-station-experiment") : null]);
+    const [text, planText] = await Promise.all([asset(example), prepareExperiment ? asset(`${example}-experiment`) : null]);
     await starterCatalogReady;
     if (!current()) return;
     const document = readDocument(text, starterCatalog.sections);
-    const attachment = pumping ? preparePumpingStationExperiment(document, JSON.parse(planText)) : null;
+    const attachment = prepareExperiment ? prepareExperiment(document, JSON.parse(planText)) : null;
     setDocument(document, filename);
     if (attachment) experiment.attachPreset(attachment);
     if (example === "dc-motor" || pumping) viewport.classList.add("expanded-example");
@@ -5461,9 +5498,11 @@ async function loadStartupExample() {
     }
     syncSolverFields();
     if (panel) switchWorkspace("panel");
+    if (reservoirs) switchWorkspace("mimic");
     message(panel ? "Create a run, choose Drive, then Start / continue. Set gain to 3 and take another step."
       : phase ? "Choose Create run, then Start / continue. Open Phase portrait and choose XY to see the oscillator."
         : pumping ? "Primary supply loss at 0.5 s and restoration at 2.5 s. Choose Create run, then Run until 1 s. Inspect the panel, Scopes and Event journal before continuing to 3.5 s."
+          : reservoirs ? "Choose Create run, set Simulation speed to ×1, then Run until 1 s. Save a Live checkpoint before continuing."
           : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
   } catch (error) {
     if (current()) message(`Could not open the ${label} example. ${error.message}`, true);

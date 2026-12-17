@@ -160,13 +160,14 @@ function alarmSourceAvailable(document, signal, shapes) {
 
 // The explicitly requested bundled example must have usable writes and alarms
 // before its diagram or attachment is shown.
-export function preparePumpingStationExperiment(document, data) {
+const pumpAlarms = [
+  ["Primary pump unavailable", "Station control", "primary_fault"],
+  ["Standby pump running", "Standby pump", "running"],
+];
+
+function prepareStationExperiment(document, data, expectedAlarms, name) {
   const plan = experimentPlan(data);
   const times = [0.5, 2.5];
-  const expectedAlarms = [
-    ["Primary pump unavailable", "Station control", "primary_fault"],
-    ["Standby pump running", "Standby pump", "running"],
-  ];
   const exactWrites = plan.writes.length === times.length && plan.writes.every(({ time, value, target }, index) =>
     time === times[index] && value === index && target.kind === "parameter"
     && target.path.length === 1 && target.path[0] === "Station control" && target.member === "primary_available");
@@ -175,7 +176,7 @@ export function preparePumpingStationExperiment(document, data) {
     return name === alarm && signal.instance.length === 1 && signal.instance[0] === instance && signal.member === member;
   });
   if (!exactWrites || !exactAlarms) {
-    throw new Error("The bundled plan does not match the pumping station's scheduled outage and alarms.");
+    throw new Error(`The bundled plan does not match the ${name}'s scheduled outage and alarms.`);
   }
   for (const { target } of plan.writes) {
     const issue = ownerIssue(document, target);
@@ -188,6 +189,18 @@ export function preparePumpingStationExperiment(document, data) {
     }
   }
   return { plan, signature: experimentAttachmentSignature(document, plan) };
+}
+
+export function preparePumpingStationExperiment(document, data) {
+  return prepareStationExperiment(document, data, pumpAlarms, "pumping station");
+}
+
+export function prepareThreeReservoirExperiment(document, data) {
+  // readDocument has already validated every placement and symbol in the saved Mimic.
+  if (!document.mimic?.items.length) throw new Error("The bundled station needs a nonempty Mimic artboard.");
+  return prepareStationExperiment(document, data, [...pumpAlarms,
+    ["Receiving reservoir high", "Station control", "receiver_high"],
+  ], "three-reservoir station");
 }
 
 export function reflectScheduledParameters(run, snapshot) {

@@ -166,9 +166,11 @@ function updateVisibleFrame(session) {
   frameProjection.update(session, frame, frame ? JSON.stringify([panel, signals, states]) : null, { signals, states });
 }
 
+let stopEditorAttachment = null;
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   if (location.pathname !== "/observer") return;
+  stopEditorAttachment?.();
   const runId = byId("run-id").value;
   const token = credential.value.trim();
   if (!/^[1-9][0-9]*$/.test(runId) || !token) {
@@ -1192,3 +1194,36 @@ function draw(datasets, series, inspected) {
 }
 
 new ResizeObserver(redraw).observe(canvas.parentElement);
+
+function attachFromEditor() {
+  const parent = window.opener;
+  if (!standalone || new URLSearchParams(location.search).get("attach") !== "editor" || !parent) return;
+  const { port1, port2 } = new MessageChannel();
+  function finish() {
+    clearTimeout(timeout);
+    port1.close();
+    stopEditorAttachment = null;
+  }
+  function unavailable() {
+    finish();
+    setConnection("The editor attachment is unavailable. Open the observer again from the editor or connect manually.", true);
+  }
+  const timeout = setTimeout(unavailable, 5000);
+  stopEditorAttachment = finish;
+  setConnection("Connecting from the editor…");
+  port1.addEventListener("message", ({ data }) => {
+    if (!stopEditorAttachment) return;
+    const { runId, observerCredential } = data ?? {};
+    if (!Number.isSafeInteger(runId) || runId <= 0 || typeof observerCredential !== "string" || !observerCredential) {
+      unavailable();
+      return;
+    }
+    finish();
+    attach(String(runId), observerCredential);
+  }, { once: true });
+  port1.start();
+  parent.postMessage({ type: "rt-sym-observer-ready" }, location.origin, [port2]);
+  window.opener = null;
+}
+
+attachFromEditor();

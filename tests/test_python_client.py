@@ -43,7 +43,7 @@ from rt_sym import (
 )
 from rt_sym.dc_motor import build_dc_motor
 from rt_sym.pilot import build_pilot
-from rt_sym.three_reservoir_station import RESERVOIRS, verify_station
+from rt_sym.three_reservoir_station import RESERVOIRS, verify_checkpoint_branch, verify_station
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = Path(os.environ.get("RT_SYM_SERVER", ROOT / "target" / "debug" / "rt-sym-server")).resolve()
@@ -2924,6 +2924,37 @@ class TestPumpingStation(unittest.TestCase):
 
 
 class TestThreeReservoirStation(unittest.TestCase):
+    def test_three_reservoir_operator_artwork_and_checkpoint_comparison(self):
+        examples = ROOT / "examples"
+        diagram = Diagram.load(examples / "three_reservoir_station.json")
+        baseline = ExperimentPlan.load(examples / "three_reservoir_station_experiment.json")
+        scene = diagram.mimic
+        self.assertEqual([symbol["id"] for symbol in scene["symbols"]], ["actuated-valve"])
+        panel = {card["id"]: card for card in diagram.to_dict()["operator_panel"]["cards"]}
+        for item in (item for item in scene["items"] if item["kind"] == "switch"):
+            proof = item["control"]
+            card = panel.pop(proof["card_id"])
+            self.assertEqual(proof["target"], card["target"])
+            self.assertEqual(tuple(float(proof[key]["value"]) for key in ("off", "on")),
+                             tuple(card[key]["value"] for key in ("off", "on")))
+        self.assertFalse(panel)
+        item = next(item for item in scene["items"] if item["id"] == "transfer-valve")
+        item["y"] += 1
+        diagram.set_mimic(scene)
+        with TemporaryDirectory() as temporary:
+            file = Path(temporary) / "station.json"
+            diagram.save(file)
+            saved = Diagram.load(file)
+            self.assertEqual(saved.mimic, scene)
+        with server() as endpoint:
+            report = verify_checkpoint_branch(Client(base_url=endpoint), saved, baseline)
+        self.assertAlmostEqual(report.branch.reference_trip, 2.66416690490434, delta=2e-7)
+        self.assertAlmostEqual(report.branch.rows[-1].signal(RESERVOIRS[1], "h"), 1.6023246519, delta=2e-7)
+        self.assertAlmostEqual(report.source.rows[-1].signal(RESERVOIRS[1], "h"), 1.6303464002, delta=2e-7)
+        self.assertAlmostEqual(report.branch.rows[0].signal("Transfer valve", "q"), .5048986288, delta=2e-7)
+        self.assertAlmostEqual(report.live_transfer, .2524493144, delta=2e-7)
+        self.assertAlmostEqual(report.branch.rows[1].signal("Transfer valve", "q"), .2530894677, delta=2e-7)
+
     def test_three_reservoir_station_replays_both_fault_plans(self):
         examples = ROOT / "examples"
         model = Diagram.load(examples / "three_reservoir_station.json")

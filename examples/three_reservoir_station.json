@@ -1912,5 +1912,1033 @@
         }
       }
     }
+  },
+  "mimic": {
+    "version": 1,
+    "artboard": {
+      "width": 1280,
+      "height": 461,
+      "background": "#DCE8EB"
+    },
+    "items": [
+      {
+        "id": "header",
+        "name": "Station header",
+        "kind": "rectangle",
+        "x": 12,
+        "y": 12,
+        "width": 1256,
+        "height": 54,
+        "fill": "#153A48"
+      },
+      {
+        "id": "process",
+        "name": "Process area",
+        "kind": "rectangle",
+        "x": 12,
+        "y": 76,
+        "width": 1256,
+        "height": 193,
+        "fill": "#F7FBFC"
+      },
+      {
+        "id": "commands",
+        "name": "Command area",
+        "kind": "rectangle",
+        "x": 12,
+        "y": 277,
+        "width": 1256,
+        "height": 174,
+        "fill": "#DFEEEB"
+      },
+      {
+        "id": "heading",
+        "name": "Three-reservoir station",
+        "kind": "label",
+        "x": 27,
+        "y": 21,
+        "width": 385,
+        "height": 31,
+        "text": "Three-reservoir station",
+        "color": "#F9FFFF",
+        "font_size": 25,
+        "alignment": "left",
+        "weight": "semibold"
+      },
+      {
+        "id": "receiver-band",
+        "name": "Receiver status band",
+        "kind": "rectangle",
+        "x": 430,
+        "y": 21,
+        "width": 430,
+        "height": 37,
+        "fill": "#465D6F",
+        "bindings": [
+          {
+            "property": "color",
+            "mode": "ranges",
+            "default": "#465D6F",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Station control"
+              ],
+              "port": "receiver_high"
+            },
+            "bands": [
+              {
+                "from": "0",
+                "to": "1",
+                "value": "#196052"
+              },
+              {
+                "from": "1",
+                "value": "#A42B38"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "receiver-status",
+        "name": "RECEIVER STATUS · AWAITING RUN",
+        "kind": "label",
+        "x": 444,
+        "y": 30,
+        "width": 408,
+        "height": 24,
+        "text": "RECEIVER STATUS · AWAITING RUN",
+        "color": "#FFFFFF",
+        "font_size": 17,
+        "alignment": "left",
+        "weight": "semibold",
+        "bindings": [
+          {
+            "property": "text",
+            "mode": "ranges",
+            "default": "RECEIVER STATUS UNAVAILABLE",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Station control"
+              ],
+              "port": "receiver_high"
+            },
+            "bands": [
+              {
+                "from": "0",
+                "to": "1",
+                "value": "RECEIVER INTERLOCK CLEAR"
+              },
+              {
+                "from": "1",
+                "value": "RECEIVER HIGH · PUMPS INHIBITED"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "primary-band",
+        "name": "Primary status band",
+        "kind": "rectangle",
+        "x": 877,
+        "y": 21,
+        "width": 372,
+        "height": 37,
+        "fill": "#465D6F",
+        "bindings": [
+          {
+            "property": "color",
+            "mode": "ranges",
+            "default": "#465D6F",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Station control"
+              ],
+              "port": "primary_fault"
+            },
+            "bands": [
+              {
+                "from": "0",
+                "to": "1",
+                "value": "#196052"
+              },
+              {
+                "from": "1",
+                "value": "#934B1C"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "primary-status",
+        "name": "PRIMARY STATUS · AWAITING RUN",
+        "kind": "label",
+        "x": 891,
+        "y": 30,
+        "width": 346,
+        "height": 24,
+        "text": "PRIMARY STATUS · AWAITING RUN",
+        "color": "#FFFFFF",
+        "font_size": 17,
+        "alignment": "left",
+        "weight": "semibold",
+        "bindings": [
+          {
+            "property": "text",
+            "mode": "ranges",
+            "default": "PRIMARY STATUS UNAVAILABLE",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Station control"
+              ],
+              "port": "primary_fault"
+            },
+            "bands": [
+              {
+                "from": "0",
+                "to": "1",
+                "value": "PRIMARY AVAILABLE"
+              },
+              {
+                "from": "1",
+                "value": "PRIMARY PUMP UNAVAILABLE"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "source-nozzle",
+        "name": "source-nozzle",
+        "kind": "rectangle",
+        "x": 127,
+        "y": 151,
+        "width": 53,
+        "height": 4,
+        "fill": "#557784"
+      },
+      {
+        "id": "pump-inlet-manifold",
+        "name": "pump-inlet-manifold",
+        "kind": "rectangle",
+        "x": 177,
+        "y": 110,
+        "width": 4,
+        "height": 92,
+        "fill": "#557784"
+      },
+      {
+        "id": "primary-suction",
+        "name": "primary-suction",
+        "kind": "rectangle",
+        "x": 177,
+        "y": 110,
+        "width": 62,
+        "height": 4,
+        "fill": "#557784"
+      },
+      {
+        "id": "standby-suction",
+        "name": "standby-suction",
+        "kind": "rectangle",
+        "x": 177,
+        "y": 198,
+        "width": 62,
+        "height": 4,
+        "fill": "#557784"
+      },
+      {
+        "id": "pump-split",
+        "name": "Pump inlet split",
+        "kind": "rectangle",
+        "x": 175,
+        "y": 149,
+        "width": 8,
+        "height": 8,
+        "fill": "#294C5B"
+      },
+      {
+        "id": "primary-flow",
+        "name": "P-101 flow",
+        "kind": "pipe",
+        "x": 322,
+        "y": 71,
+        "width": 147,
+        "height": 82,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Primary pump"
+          ],
+          "port": "q"
+        },
+        "unit": "m³/s",
+        "points": [
+          {
+            "x": 0,
+            "y": 41
+          },
+          {
+            "x": 50,
+            "y": 41
+          },
+          {
+            "x": 50,
+            "y": 82
+          }
+        ]
+      },
+      {
+        "id": "standby-outlet-flange",
+        "name": "standby-outlet-flange",
+        "kind": "rectangle",
+        "x": 322,
+        "y": 198,
+        "width": 23,
+        "height": 4,
+        "fill": "#557784"
+      },
+      {
+        "id": "standby-flow",
+        "name": "P-102 flow",
+        "kind": "pipe",
+        "x": 344,
+        "y": 150,
+        "width": 365,
+        "height": 98,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Standby pump"
+          ],
+          "port": "q"
+        },
+        "unit": "m³/s",
+        "points": [
+          {
+            "x": 1,
+            "y": 50
+          },
+          {
+            "x": 28,
+            "y": 50
+          },
+          {
+            "x": 28,
+            "y": 3
+          }
+        ]
+      },
+      {
+        "id": "combined-flow",
+        "name": "Total pump flow",
+        "kind": "pipe",
+        "x": 386,
+        "y": 108,
+        "width": 160,
+        "height": 82,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Combined pump flow"
+          ],
+          "port": "y"
+        },
+        "unit": "m³/s",
+        "points": [
+          {
+            "x": 0,
+            "y": 45
+          },
+          {
+            "x": 151,
+            "y": 45
+          }
+        ]
+      },
+      {
+        "id": "combined-lead",
+        "name": "combined-lead",
+        "kind": "rectangle",
+        "x": 372,
+        "y": 151,
+        "width": 14,
+        "height": 4,
+        "fill": "#557784"
+      },
+      {
+        "id": "pump-junction",
+        "name": "Combined pump flow junction",
+        "kind": "rectangle",
+        "x": 369,
+        "y": 150,
+        "width": 6,
+        "height": 6,
+        "fill": "#294C5B"
+      },
+      {
+        "id": "transfer-inlet",
+        "name": "transfer-inlet",
+        "kind": "rectangle",
+        "x": 606,
+        "y": 151,
+        "width": 21,
+        "height": 4,
+        "fill": "#557784"
+      },
+      {
+        "id": "transfer-flow",
+        "name": "Transfer flow",
+        "kind": "pipe",
+        "x": 636,
+        "y": 151,
+        "width": 348,
+        "height": 92,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Transfer valve"
+          ],
+          "port": "q"
+        },
+        "unit": "m³/s",
+        "points": [
+          {
+            "x": 114,
+            "y": 2
+          },
+          {
+            "x": 186,
+            "y": 2
+          }
+        ]
+      },
+      {
+        "id": "discharge-inlet",
+        "name": "discharge-inlet",
+        "kind": "rectangle",
+        "x": 889,
+        "y": 151,
+        "width": 106,
+        "height": 4,
+        "fill": "#557784"
+      },
+      {
+        "id": "discharge-flow",
+        "name": "Discharge flow",
+        "kind": "pipe",
+        "x": 930,
+        "y": 77,
+        "width": 350,
+        "height": 89,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Discharge valve"
+          ],
+          "port": "q"
+        },
+        "unit": "m³/s",
+        "points": [
+          {
+            "x": 152,
+            "y": 76
+          },
+          {
+            "x": 266,
+            "y": 76
+          }
+        ]
+      },
+      {
+        "id": "sink-terminator",
+        "name": "Fixed-head sink connector",
+        "kind": "rectangle",
+        "x": 1194,
+        "y": 141,
+        "width": 5,
+        "height": 24,
+        "fill": "#365766"
+      },
+      {
+        "id": "sink",
+        "name": "FIXED-HEAD SINK",
+        "kind": "label",
+        "x": 1114,
+        "y": 114,
+        "width": 139,
+        "height": 23,
+        "text": "FIXED-HEAD SINK",
+        "color": "#203B48",
+        "font_size": 15,
+        "alignment": "center",
+        "weight": "semibold"
+      },
+      {
+        "id": "sink-head",
+        "name": "Head 1.00 m",
+        "kind": "label",
+        "x": 1128,
+        "y": 164,
+        "width": 120,
+        "height": 22,
+        "text": "Head 1.00 m",
+        "color": "#203B48",
+        "font_size": 15,
+        "alignment": "center",
+        "weight": "normal"
+      },
+      {
+        "id": "reservoir-a",
+        "name": "A · Source",
+        "kind": "tank",
+        "x": 28,
+        "y": 94,
+        "width": 130,
+        "height": 148,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Source reservoir"
+          ],
+          "port": "h"
+        },
+        "unit": "m",
+        "minimum": "0",
+        "maximum": "3"
+      },
+      {
+        "id": "primary-pump",
+        "name": "P-101 · Main",
+        "kind": "pump",
+        "x": 215,
+        "y": 76,
+        "width": 128,
+        "height": 100,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Primary pump"
+          ],
+          "port": "running"
+        },
+        "threshold": "0.5"
+      },
+      {
+        "id": "standby-pump",
+        "name": "P-102 · Standby",
+        "kind": "pump",
+        "x": 215,
+        "y": 162,
+        "width": 128,
+        "height": 105,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Standby pump"
+          ],
+          "port": "running"
+        },
+        "threshold": "0.5"
+      },
+      {
+        "id": "reservoir-b",
+        "name": "B · Receiving",
+        "kind": "tank",
+        "x": 507,
+        "y": 99,
+        "width": 128,
+        "height": 137,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Receiving reservoir"
+          ],
+          "port": "h"
+        },
+        "unit": "m",
+        "minimum": "0",
+        "maximum": "2.2"
+      },
+      {
+        "id": "receiver-gauge",
+        "name": "B · Gauge",
+        "kind": "gauge",
+        "x": 707,
+        "y": 62,
+        "width": 103,
+        "height": 68,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Receiving reservoir"
+          ],
+          "port": "h"
+        },
+        "unit": "m",
+        "minimum": "0",
+        "maximum": "2.2"
+      },
+      {
+        "id": "interlock-thresholds",
+        "name": "Trip 1.70 m · Reset 1.55 m",
+        "kind": "label",
+        "x": 489,
+        "y": 249,
+        "width": 220,
+        "height": 21,
+        "text": "Trip 1.70 m · Reset 1.55 m",
+        "color": "#405B69",
+        "font_size": 14,
+        "alignment": "left",
+        "weight": "semibold"
+      },
+      {
+        "id": "transfer-valve",
+        "name": "XV-201 actuated valve",
+        "kind": "symbol",
+        "x": 626,
+        "y": 109,
+        "width": 126,
+        "height": 66,
+        "symbol_id": "actuated-valve",
+        "tint": "#597688",
+        "bindings": [
+          {
+            "property": "color",
+            "mode": "ranges",
+            "default": "#597688",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Transfer valve"
+              ],
+              "port": "opening"
+            },
+            "bands": [
+              {
+                "to": "0.5",
+                "value": "#A52F3E"
+              },
+              {
+                "from": "0.5",
+                "to": "1",
+                "value": "#A35A1E"
+              },
+              {
+                "from": "1",
+                "value": "#176F61"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "transfer-position",
+        "name": "XV-201 · Transfer",
+        "kind": "label",
+        "x": 637,
+        "y": 183,
+        "width": 145,
+        "height": 21,
+        "text": "XV-201 · Transfer",
+        "color": "#203B48",
+        "font_size": 16,
+        "alignment": "center",
+        "weight": "semibold",
+        "bindings": [
+          {
+            "property": "text",
+            "mode": "ranges",
+            "default": "XV-201 · No data",
+            "source": {
+              "kind": "output",
+              "path": [
+                "Transfer valve"
+              ],
+              "port": "opening"
+            },
+            "bands": [
+              {
+                "to": "0.5",
+                "value": "XV-201 · Below half"
+              },
+              {
+                "from": "0.5",
+                "to": "0.5000000000000001",
+                "value": "XV-201 · Half open"
+              },
+              {
+                "from": "0.5000000000000001",
+                "to": "1",
+                "value": "XV-201 · Partly open"
+              },
+              {
+                "from": "1",
+                "value": "XV-201 · Full open"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "reservoir-c",
+        "name": "C · Service",
+        "kind": "tank",
+        "x": 792,
+        "y": 99,
+        "width": 128,
+        "height": 137,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Service reservoir"
+          ],
+          "port": "h"
+        },
+        "unit": "m",
+        "minimum": "0",
+        "maximum": "2.2"
+      },
+      {
+        "id": "discharge-valve",
+        "name": "XV-301 · Outlet",
+        "kind": "valve",
+        "x": 969,
+        "y": 111,
+        "width": 130,
+        "height": 113,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Discharge valve"
+          ],
+          "port": "opening"
+        },
+        "minimum": "0",
+        "maximum": "1"
+      },
+      {
+        "id": "volume",
+        "name": "Discharged volume",
+        "kind": "reading",
+        "x": 1106,
+        "y": 190,
+        "width": 142,
+        "height": 77,
+        "source": {
+          "kind": "output",
+          "path": [
+            "Discharged volume"
+          ],
+          "port": "volume"
+        },
+        "unit": "m³"
+      },
+      {
+        "id": "command-heading",
+        "name": "STATION COMMANDS",
+        "kind": "label",
+        "x": 24,
+        "y": 282,
+        "width": 420,
+        "height": 21,
+        "text": "STATION COMMANDS",
+        "color": "#365765",
+        "font_size": 14,
+        "alignment": "left",
+        "weight": "semibold"
+      },
+      {
+        "id": "station-enable",
+        "name": "Station enable",
+        "kind": "switch",
+        "x": 24,
+        "y": 303,
+        "width": 400,
+        "height": 144,
+        "control": {
+          "card_id": "station-enable",
+          "target": {
+            "kind": "parameter",
+            "path": [
+              "Station control"
+            ],
+            "member": "enable"
+          },
+          "off": {
+            "label": "Disable",
+            "value": "0"
+          },
+          "on": {
+            "label": "Enable",
+            "value": "1.0"
+          }
+        }
+      },
+      {
+        "id": "transfer-opening",
+        "name": "XV-201 · Transfer command",
+        "kind": "switch",
+        "x": 440,
+        "y": 303,
+        "width": 400,
+        "height": 144,
+        "control": {
+          "card_id": "transfer-opening",
+          "target": {
+            "kind": "parameter",
+            "path": [
+              "Transfer valve"
+            ],
+            "member": "opening"
+          },
+          "off": {
+            "label": "Half open",
+            "value": "0.5"
+          },
+          "on": {
+            "label": "Full open",
+            "value": "1.0"
+          }
+        }
+      },
+      {
+        "id": "discharge-opening",
+        "name": "XV-301 · Discharge command",
+        "kind": "switch",
+        "x": 856,
+        "y": 303,
+        "width": 400,
+        "height": 144,
+        "control": {
+          "card_id": "discharge-opening",
+          "target": {
+            "kind": "parameter",
+            "path": [
+              "Discharge valve"
+            ],
+            "member": "opening"
+          },
+          "off": {
+            "label": "Closed",
+            "value": "0"
+          },
+          "on": {
+            "label": "Full open",
+            "value": "1.0"
+          }
+        }
+      }
+    ],
+    "symbols": [
+      {
+        "id": "actuated-valve",
+        "name": "Actuated transfer valve",
+        "view_box": [
+          "-20",
+          "-10",
+          "100",
+          "50"
+        ],
+        "shapes": [
+          {
+            "kind": "rect",
+            "fill": "#29454E",
+            "stroke": "none",
+            "stroke_width": "1",
+            "fill_rule": "nonzero",
+            "x": "-20",
+            "y": "22",
+            "width": "100",
+            "height": "4",
+            "rx": "2"
+          },
+          {
+            "kind": "rect",
+            "fill": "#29454E",
+            "stroke": "none",
+            "stroke_width": "1",
+            "fill_rule": "nonzero",
+            "x": "28",
+            "y": "4",
+            "width": "4",
+            "height": "20"
+          },
+          {
+            "kind": "rect",
+            "fill": "#29454E",
+            "stroke": "none",
+            "stroke_width": "1",
+            "fill_rule": "nonzero",
+            "x": "16",
+            "y": "-8",
+            "width": "28",
+            "height": "17",
+            "rx": "4"
+          },
+          {
+            "kind": "path",
+            "fill": "currentColor",
+            "stroke": "#29454E",
+            "stroke_width": "2",
+            "fill_rule": "nonzero",
+            "commands": [
+              [
+                "M",
+                "-9",
+                "12"
+              ],
+              [
+                "Q",
+                "-9",
+                "10",
+                "-6",
+                "11"
+              ],
+              [
+                "L",
+                "30",
+                "24"
+              ],
+              [
+                "L",
+                "66",
+                "11"
+              ],
+              [
+                "Q",
+                "69",
+                "10",
+                "69",
+                "13"
+              ],
+              [
+                "V",
+                "35"
+              ],
+              [
+                "Q",
+                "69",
+                "38",
+                "66",
+                "37"
+              ],
+              [
+                "L",
+                "30",
+                "24"
+              ],
+              [
+                "L",
+                "-6",
+                "37"
+              ],
+              [
+                "Q",
+                "-9",
+                "38",
+                "-9",
+                "35"
+              ],
+              [
+                "Z"
+              ]
+            ]
+          },
+          {
+            "kind": "circle",
+            "fill": "#EFF5F2",
+            "stroke": "#29454E",
+            "stroke_width": "2",
+            "fill_rule": "nonzero",
+            "cx": "30",
+            "cy": "24",
+            "r": "6"
+          },
+          {
+            "kind": "line",
+            "fill": "#000000",
+            "stroke": "#EFF5F2",
+            "stroke_width": "2",
+            "fill_rule": "nonzero",
+            "x1": "22",
+            "y1": "0",
+            "x2": "38",
+            "y2": "0"
+          }
+        ]
+      }
+    ]
+  },
+  "operator_panel": {
+    "cards": [
+      {
+        "id": "station-enable",
+        "kind": "switch",
+        "label": "Station enable",
+        "target": {
+          "kind": "parameter",
+          "path": [
+            "Station control"
+          ],
+          "member": "enable"
+        },
+        "off": {
+          "label": "Disable",
+          "value": 0.0
+        },
+        "on": {
+          "label": "Enable",
+          "value": 1.0
+        }
+      },
+      {
+        "id": "transfer-opening",
+        "kind": "switch",
+        "label": "XV-201 · Transfer command",
+        "target": {
+          "kind": "parameter",
+          "path": [
+            "Transfer valve"
+          ],
+          "member": "opening"
+        },
+        "off": {
+          "label": "Half open",
+          "value": 0.5
+        },
+        "on": {
+          "label": "Full open",
+          "value": 1.0
+        }
+      },
+      {
+        "id": "discharge-opening",
+        "kind": "switch",
+        "label": "XV-301 · Discharge command",
+        "target": {
+          "kind": "parameter",
+          "path": [
+            "Discharge valve"
+          ],
+          "member": "opening"
+        },
+        "off": {
+          "label": "Closed",
+          "value": 0.0
+        },
+        "on": {
+          "label": "Full open",
+          "value": 1.0
+        }
+      }
+    ]
   }
 }

@@ -4,6 +4,8 @@ Start the simulation server with a TCP listener and open `/observer` at the prin
 
 Start a run from Python. Obtain the existing run's observer handle with `run.observer()` and enter its `run_id` and `credential` into the browser form. Use the observer credential for this handoff. The page sends it only in the Authorization header and clears the input after connecting. A page reload requires connecting again.
 
+For an editor-owned run, choose **Open read-only observer** in the editor header. A new tab connects once to the active run and keeps its own Playback cursor. The tab remains on that run when the editor opens a branch. The editor passes only the read-only credential through the same-origin connection.
+
 The readout shows the solver chosen when the run was created. Use `solver="rk4"` in the Python create call to follow Runge–Kutta 4, or `solver="dopri5"` for adaptive Dormand–Prince 5(4). Adaptive runs also show the last accepted width and rejected-step count. Their plotted points use the actual recorded times.
 
 The run status shows the server's confirmed speed and any final pacing wait. During that wait the last accepted row is readable and the server still reports the batch as running. The observer's own Playback speed only changes the local cursor. [Live speed API](http-api.md#pace-live-simulation)

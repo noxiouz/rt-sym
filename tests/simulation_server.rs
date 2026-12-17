@@ -3463,3 +3463,46 @@ fn pumping_station_example_serves_the_checked_in_diagram_and_separate_fault_plan
     assert_eq!(initial["sample_count"], 1);
     assert_eq!(initial["experiment"]["applied_writes"], 0);
 }
+
+#[test]
+fn three_reservoir_preset_serves_the_operator_diagram_and_separate_baseline() {
+    let server = Server::launch();
+    let (status, model) = server.request(
+        "GET",
+        "/editor/examples/three-reservoir-station.json",
+        None,
+        None,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        model,
+        serde_json::from_str::<Value>(include_str!("../examples/three_reservoir_station.json"))
+            .unwrap()
+    );
+    assert!(model.get("writes").is_none());
+    assert_eq!(
+        model["operator_panel"]["cards"].as_array().unwrap().len(),
+        3
+    );
+    let (status, plan) = server.request(
+        "GET",
+        "/editor/examples/three-reservoir-station-experiment.json",
+        None,
+        None,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        plan,
+        serde_json::from_str::<Value>(include_str!(
+            "../examples/three_reservoir_station_experiment.json"
+        ))
+        .unwrap()
+    );
+    let run = server.create_request(json!({
+        "model": model, "experiment": plan, "solver": "rk4", "step_size": 1.0 / 64.0, "events": true
+    }));
+    let initial = server.read(&run, "snapshot");
+    assert_eq!(initial["mode"], "paused");
+    assert_eq!(initial["sample_count"], 1);
+    assert_eq!(initial["experiment"]["applied_writes"], 0);
+}

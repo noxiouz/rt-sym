@@ -1,6 +1,17 @@
 # Three-reservoir station
 
-The [station diagram](../examples/three_reservoir_station.json) connects a source reservoir, parallel transfer pumps, a receiving reservoir, a service reservoir, and a fixed-head sink. Open the diagram and attach the [baseline fault plan](../examples/three_reservoir_station_experiment.json) separately. The [short-outage plan](../examples/three_reservoir_station_short_outage.json) restores the primary pump before standby can start. [Experiment attachment workflow](experiments.md#attach-a-plan-in-the-editor)
+The [station diagram](../examples/three_reservoir_station.json) connects a source reservoir, parallel transfer pumps, a receiving reservoir, a service reservoir, and a fixed-head sink. At your server address, open `/editor?example=three-reservoir-station`. The preset opens the Mimic and attaches the [baseline fault plan](../examples/three_reservoir_station_experiment.json). You can also open the diagram and plan as separate files. The [short-outage plan](../examples/three_reservoir_station_short_outage.json) restores the primary pump before standby can start. [Experiment attachment workflow](experiments.md#attach-a-plan-in-the-editor)
+
+## Operate and compare two runs
+
+1. Check that the draft says **Experiment attached · 2 writes · 3 alarms**. The preset suggests **Runge–Kutta 4**, **Locate events**, a step of `0.015625` s and a 512-step budget. Choose **Create run**, set **Simulation speed** to ×1, and use **Run until** to advance to `1` s. The standby pump delivers flow at index 64. The process readings and the confirmed commands are shown separately. At narrow widths, use **Fit** for the overview and zoom or pan to read the equipment. To operate a command, choose its placement under **Control** and use **Zoom to control**.
+2. At the paused 1 s boundary, stay in **Live**, expand **Checkpoints**, and save **Standby delivering**. Choose **Open read-only observer** from the editor to open a separate tab for this run. In that tab select **Mimic** and seek to `1` s. Its cursor stays there as the owner continues. In the owner's **Diagram**, open **Pump flows (m³/s)** to compare both channels in Scope, then return to **Mimic**. Leave **Follow editor** enabled in Scope.
+3. In the owner, use **Run until** to reach `4` s. The receiver banner remains tripped even though B has fallen below 1.70 m. In Playback, compare `0.49` and `0.5` s, `0.99` and `1` s, then `2.49` and `2.5` s. Scope, Mimic and Diagram follow the same accepted index and time. The flow pulse holds when the frame is paused. **Playback speed** changes local replay. **Simulation speed** stays at ×1.
+4. Choose **Go Live** before opening **Event journal** so the journal includes the high trip. Find **Receiving reservoir high** raised near 3.5001005034 s and choose **Seek to event**. That record identifies the actual accepted trip index. Compare with the previous accepted frame, then return to **Mimic** to see the change in pump state and the receiver banner.
+5. Choose **Go Live** and open **Checkpoints**. Select **Restore branch** for **Standby delivering**. The new run starts paused at 1 s and local accepted index zero. Set XV-201 to **Half open** in the Mimic and read its acknowledgement. The symbol turns amber and its measured position says **Half open**. Transfer flow is about 0.2524493144 m³/s in Live. Use **Beginning** to see the recorded full-open flow of 0.5048986288 m³/s at that same time.
+6. Choose **Go Live** again. Set **Steps** to `1` and use **Start / continue**. The next accepted row is at 1.015625 s with transfer flow about 0.2530894677 m³/s. Set **Steps** back to `512` and **Run until** `4` s. Less flow leaves B through XV-201, so this branch trips earlier, near 2.6641669049 s. Its final B level is about 1.6023246519 m. Use **Run family** to return to the original with XV-201 fully open and B near 1.6303464002 m. The separate observer still shows the original 1 s frame.
+
+[Playback](graphical-editor.md#play-back-accepted-frames) · [Checkpoint branches](graphical-editor.md#save-and-branch-from-an-accepted-boundary) · [Read-only observer](browser-observer.md)
 
 ## Follow the process in the editor
 
@@ -29,7 +40,25 @@ python -m rt_sym.three_reservoir_station --base-url http://127.0.0.1:8080 \
   --short-outage examples/three_reservoir_station_short_outage.json
 ```
 
-The replay runs both solvers on each plan. It checks the analytical reference at every accepted time, the volume balance, and the exact sample indices and order of journal records. It also checks both valve openings and both station settings by their exposed owner paths. In a separate run paused at 1 s it sets XV-201 to half opening, then disables the station. The Live transfer flow halves immediately from about 0.5048986 m³/s. Discharge stays unchanged and the recorded frame keeps the full-open transfer value.
+The replay runs both solvers on each plan. It checks the analytical reference at every accepted time, the volume balance, and the exact sample indices and order of journal records. It checks both valve openings and both station settings by their exposed owner paths. In a separate paused run, the Live transfer flow halves immediately and station disable stops the pumps. The checkpoint comparison uses RK4 and checks every branch row against the same reference with half transfer opening after 1 s. Repeating a restore attempt ID recovers the same branch.
+
+Save the model with **Save JSON** and use **Save plan** in **Experiment plan** for the separate plan. You can move an artwork item by pointer or arrow keys in the draft and use Undo and Redo before saving. Pass those saved files to the replay with the short-outage plan. The same model can be edited through Python and reopened with **Open JSON**.
+
+```python
+from rt_sym import Diagram
+
+station = Diagram.load("examples/three_reservoir_station.json")
+scene = station.mimic
+heading = next(item for item in scene["items"] if item["id"] == "command-heading")
+heading["x"] += 4
+station.set_mimic(scene)
+
+transfer = next(item for item in station.mimic["items"] if item["id"] == "transfer-opening")
+switch = next(card for card in station.to_dict()["operator_panel"]["cards"]
+              if card["id"] == transfer["control"]["card_id"])
+station.set_mimic_control({**transfer, "y": transfer["y"] + 2}, switch=switch)
+station.save("station-edited.json")
+```
 
 ## Expected handovers and levels
 

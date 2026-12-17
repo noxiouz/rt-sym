@@ -255,6 +255,8 @@ Open the checked-in model through Open JSON or the dedicated DC motor demo link.
 
 The pumping-station example combines hydraulic starter equations with a demand relay, standby timer and independent pump placements. The direct editor preset opens the checked-in diagram together with its separate fault plan. The run owner chooses when to advance, uses the panel for confirmed valve settings and accepted readings, and uses Scope and the journal to inspect the handover. The model also executes in standalone boundary-only mode with its saved settings. [Pumping station demonstration](pumping-station.md)
 
+The three-reservoir preset opens a Mimic with the associated fault plan. Operators can follow the pump handover, inspect a latched receiving-level trip, and compare a checkpoint branch at half transfer opening. The standalone observer follows the selected run independently and the Python replay checks both traces against a water-balance reference. [Three-reservoir operator demonstration](three-reservoir-station.md)
+
 ## Numerical execution
 
 A proposed implementation translates the connected model into equations for the solver. For the pilot plant, using position `q` and velocity `v` as states gives a small matrix equation for their derivatives.

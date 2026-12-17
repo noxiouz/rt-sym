@@ -44,10 +44,19 @@ class Replay:
     reference_trip: float
 
 
-def _matrix(pumping: bool) -> tuple[tuple[float, ...], ...]:
+@dataclass(frozen=True)
+class CheckpointReplay:
+    """Verified source and half-transfer branch, including the paused Live flow."""
+
+    source: Replay
+    branch: Replay
+    live_transfer: float
+
+
+def _matrix(pumping: bool, transfer_opening: float) -> tuple[tuple[float, ...], ...]:
     # Columns are A, B, C, discharged volume and the constant term.
     pump = (1., -1., 0., 0., .5) if pumping else (0.,) * 5
-    transfer = (0., .25, -.25, 0., .375)
+    transfer = tuple(transfer_opening * value for value in (0., .25, -.25, 0., .375))
     discharge = (0., 0., .2, 0., 0.)
     return (
         tuple(-flow / 10 for flow in pump),
@@ -58,9 +67,9 @@ def _matrix(pumping: bool) -> tuple[tuple[float, ...], ...]:
     )
 
 
-def _advance(state: tuple[float, ...], elapsed: float, pumping: bool) -> tuple[float, ...]:
+def _advance(state: tuple[float, ...], elapsed: float, pumping: bool, transfer_opening: float = 1.) -> tuple[float, ...]:
     """Apply the matrix exponential by its Taylor series to one augmented state."""
-    matrix = _matrix(pumping)
+    matrix = _matrix(pumping, transfer_opening)
     term = total = state
     for order in range(1, 65):
         term = tuple(elapsed / order * math.fsum(a * b for a, b in zip(row, term)) for row in matrix)
@@ -73,27 +82,28 @@ def _advance(state: tuple[float, ...], elapsed: float, pumping: bool) -> tuple[f
 class _Reference:
     """Analytical levels with fault boundaries and a bisection-located high trip."""
 
-    def __init__(self, restore: float) -> None:
+    def __init__(self, restore: float, transfer_opening: float = 1.) -> None:
+        self.transfer_opening = transfer_opening
         restart = min(1., restore)
         lost = _advance(INITIAL, .5, True)
         restored = _advance(lost, restart - .5, False)
         low, high = restart, END_TIME
-        if not restored[1] < 1.70 < _advance(restored, high - restart, True)[1]:
+        if not restored[1] < 1.70 < _advance(restored, high - restart, True, transfer_opening)[1]:
             raise ValueError("the reference does not bracket the high interlock")
         for _ in range(50):
             middle = (high + low) / 2
-            if _advance(restored, middle - restart, True)[1] < 1.70:
+            if _advance(restored, middle - restart, True, transfer_opening)[1] < 1.70:
                 low = middle
             else:
                 high = middle
         self.trip = (low + high) / 2
-        tripped = _advance(restored, self.trip - restart, True)
-        self.sections = ((0., INITIAL, True), (.5, lost, False),
-                         (restart, restored, True), (self.trip, tripped, False))
+        tripped = _advance(restored, self.trip - restart, True, transfer_opening)
+        self.sections = ((0., INITIAL, True, 1.), (.5, lost, False, 1.),
+                         (restart, restored, True, transfer_opening), (self.trip, tripped, False, transfer_opening))
 
     def at(self, time: float) -> tuple[float, ...]:
-        start, state, pumping = next(section for section in reversed(self.sections) if section[0] <= time)
-        return _advance(state, time - start, pumping)
+        start, state, pumping, opening = next(section for section in reversed(self.sections) if section[0] <= time)
+        return _advance(state, time - start, pumping, opening)
 
 
 def _close(label: str, value: float, expected: float, tolerance: float = TOLERANCE) -> None:
@@ -121,8 +131,8 @@ def _samples(run: Controller, end: Snapshot) -> tuple[Sample, ...]:
                 raise ValueError(f"inconsistent accepted sample at index {row.index}")
             rows.append(row)
         cursor = page.cursor
-    if len(rows) != end.sample_count or rows[0].time != 0 or rows[-1].time != END_TIME:
-        raise ValueError("the accepted trace does not span 0 through 4 s")
+    if len(rows) != end.sample_count or rows[0].time != end.trace_start_time or rows[-1].time != END_TIME:
+        raise ValueError("the accepted trace does not span the run's origin through 4 s")
     return tuple(rows)
 
 
@@ -148,7 +158,7 @@ def _expected_journal(restore: float, trip: float) -> list[tuple]:
 
 def _journal(run: Controller, rows: tuple[Sample, ...], restore: float, trip: float) -> tuple[JournalRecord, ...]:
     page = run.observer().journal(generation=rows[0].generation)
-    expected = _expected_journal(restore, trip)
+    expected = [entry for entry in _expected_journal(restore, trip) if entry[0] > rows[0].time]
     if page.reset or page.gap or len(page.records) != len(expected):
         raise ValueError("unexpected journal record count, reset or gap")
     for sequence, (record, (time, kind, instance, member, detail)) in enumerate(zip(page.records, expected)):
@@ -211,9 +221,11 @@ def _check_rows(rows: tuple[Sample, ...], reference: _Reference, restore: float,
             _close(f"{label} {pump} flow", row.signal(pump, "q"),
                    .5 + want_a - want_b if running else 0., TOLERANCE if running else 0.)
             _close(f"{label} {pump} measured running", row.signal(pump, "running"), int(running), 0.)
-        for valve, flow in zip(VALVES, ((want_b - want_c + 1.5) / 4, want_c / 5)):
+        transfer_opening = reference.transfer_opening if row.index > 0 else 1.
+        for valve, opening, flow in zip(VALVES, (transfer_opening, 1.),
+                                       (transfer_opening * (want_b - want_c + 1.5) / 4, want_c / 5)):
             _close(f"{label} {valve} flow", row.signal(valve, "q"), flow)
-            _close(f"{label} {valve} full opening", row.signal(valve, "opening"), 1., 0.)
+            _close(f"{label} {valve} opening", row.signal(valve, "opening"), opening, 0.)
 
 
 def _replay(client: Client, diagram: Diagram, plan: ExperimentPlan, solver: str, restore: float) -> Replay:
@@ -268,6 +280,47 @@ def verify_station(client: Client, diagram: Diagram, baseline: ExperimentPlan, s
     return reports
 
 
+def verify_checkpoint_branch(client: Client, diagram: Diagram, baseline: ExperimentPlan) -> CheckpointReplay:
+    """Compare a restored 1 s half-transfer branch with its unchanged source."""
+    step = 1 / 64
+    source = client.create_run(diagram, step, solver="rk4", events=True, experiment=baseline)
+    boundary = _run_to(source, 1.)
+    saved = source.save_checkpoint("Standby delivering", generation=boundary.generation, index=boundary.sample_count - 1)
+    original = _samples(source, _run_to(source, END_TIME))
+
+    attempt = "half-transfer"
+    branch = source.restore_checkpoint(saved.checkpoint_id, attempt_id=attempt)
+    recovered = source.restore_checkpoint(saved.checkpoint_id, attempt_id=attempt)
+    if recovered.run_id != branch.run_id or branch.run_id == source.run_id or recovered.origin != branch.origin:
+        raise ValueError("restoring with one attempt ID did not recover the same independent branch")
+    start = branch.snapshot()
+    if start.mode != "paused" or (start.time, start.trace_start_time, start.sample_count) != (1., 1., 1):
+        raise ValueError("the branch did not restore at its saved paused boundary")
+    recorded = branch.sample(0, generation=start.generation, signals=SIGNALS)
+    if recorded.signals != original[saved.index].signals:
+        raise ValueError("branch index zero differs from the source checkpoint frame")
+    live = branch.edit_parameter(VALVES[0], "opening", .5, generation=start.generation)
+    delivery = live.signal(VALVES[0], "q")
+    _close("Live branch opening", live.signal(VALVES[0], "opening"), .5, 0.)
+    _close("Live branch transfer flow", delivery, recorded.signal(VALVES[0], "q") / 2)
+    if (live.time, live.sample_count) != (start.time, start.sample_count) or branch.sample(
+            0, generation=start.generation, signals=SIGNALS) != recorded:
+        raise ValueError("the paused branch command changed its accepted starting row")
+    _close("first branch advance time", branch.advance(1).time, 1 + step, 0.)
+    branched = _samples(branch, _run_to(branch, END_TIME))
+    if _samples(source, source.snapshot()) != original:
+        raise ValueError("operating the branch changed the source trace")
+    _close("source transfer setting", source.snapshot().parameter(VALVES[0], "opening").value, 1., 0.)
+
+    reports = []
+    for run, rows, reference, label in ((source, original, _Reference(2.5), "checkpoint source"),
+                                        (branch, branched, _Reference(2.5, .5), "half-transfer branch")):
+        journal = _journal(run, rows, 2.5, reference.trip)
+        _check_rows(rows, reference, 2.5, journal[-1].index)
+        reports.append(Replay(label, "rk4", rows, journal, reference.trip))
+    return CheckpointReplay(*reports, delivery)
+
+
 def _describe(record: JournalRecord) -> str:
     if record.group:
         write = record.group.writes[0]
@@ -287,17 +340,22 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://127.0.0.1:8080", help="simulation server address")
     args = parser.parse_args()
     try:
-        reports = verify_station(Client(base_url=args.base_url), Diagram.load(args.model),
-                                 ExperimentPlan.load(args.experiment), ExperimentPlan.load(args.short_outage))
+        client = Client(base_url=args.base_url)
+        diagram, baseline = Diagram.load(args.model), ExperimentPlan.load(args.experiment)
+        reports = verify_station(client, diagram, baseline, ExperimentPlan.load(args.short_outage))
+        checkpoint = verify_checkpoint_branch(client, diagram, baseline)
     except (ClientError, LookupError, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
-    for report in reports:
+    for report in (*reports, checkpoint.source, checkpoint.branch):
         print(f"{report.plan} · {report.solver} · {len(report.rows)} accepted rows · trip reference {report.reference_trip:.12f} s")
         for entry in report.journal:
             print(f"  {entry.time:>16.12f} s · index {entry.index:>3} · {_describe(entry)}")
         levels = ", ".join(f"{report.rows[-1].signal(tank, 'h'):.10f}" for tank in RESERVOIRS)
         print(f"  A/B/C at 4 s · {levels} m")
     print("Paused owner edits confirmed. Accepted samples and saved settings kept their original values.")
+    initial, first, *_ = checkpoint.branch.rows
+    print(f"Transfer at 1 s · recorded {initial.signal(VALVES[0], 'q'):.10f} · Live {checkpoint.live_transfer:.10f} m³/s")
+    print(f"First branch advance at {first.time:.6f} s · {first.signal(VALVES[0], 'q'):.10f} m³/s. Restore retry recovered the same branch.")
 
 
 if __name__ == "__main__":
