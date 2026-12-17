@@ -28,7 +28,8 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 
 const MAX_STEPS: usize = 10_000;
 const STEPS_PER_TURN: usize = 32;
@@ -47,6 +48,8 @@ mod editor;
 mod journal;
 #[path = "server/operator_controls.rs"]
 mod operator_controls;
+#[path = "server/pacing.rs"]
+mod pacing;
 #[path = "server/playback.rs"]
 mod playback;
 #[path = "server/recorded_frames.rs"]
@@ -54,6 +57,7 @@ mod recorded_frames;
 
 #[path = "server/run_until.rs"]
 mod run_until;
+use pacing::{Pacer, Speed};
 use run_until::{StartRequest, StopBasis, StopKind, StopReason, Until};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -83,6 +87,7 @@ fn router() -> Router {
                 .layer(DefaultBodyLimit::max(recorded_frames::REQUEST_BYTES)),
         )
         .route("/v1/runs/{id}/start", post(start))
+        .route("/v1/runs/{id}/speed", post(pacing::set_speed))
         .route("/v1/runs/{id}/batches/{batch}", get(batch_receipt))
         .route("/v1/runs/{id}/pause", post(pause))
         .route("/v1/runs/{id}/parameter", post(edit))
@@ -121,11 +126,13 @@ struct HostedRun {
     model: Box<RawValue>,
     names: Arc<SlotNames>,
     execution: Mutex<Execution>,
+    drive_changed: Notify,
 }
 
 struct Execution {
     run: CompactRun<Solver>,
     state_frames: Option<recorded_frames::StateFrames>,
+    speed: Speed,
     batch: Option<Batch>,
     last_batch_id: u64,
     panel_controls: Option<Box<operator_controls::Controls>>,
@@ -136,13 +143,40 @@ struct Batch {
     id: u64,
     until: Option<Box<Until>>,
     status: BatchStatus,
+    pacing: Option<Pacer>,
 }
 
 enum BatchStatus {
     Active { remaining: usize },
+    Finishing(Box<BatchEndpoint>),
     Completed(Box<BatchEndpoint>),
-    Interrupted,
+    Interrupted(InterruptedBoundary),
     Failed(String),
+}
+
+impl BatchStatus {
+    fn in_flight(&self) -> bool {
+        matches!(self, Self::Active { .. } | Self::Finishing(_))
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct InterruptedBoundary {
+    generation: u64,
+    index: usize,
+    time: f64,
+}
+
+impl InterruptedBoundary {
+    fn capture(run: &CompactRun<Solver>) -> Self {
+        let trace = run.trace();
+        let index = trace.len() - 1;
+        Self {
+            generation: run.trace_generation(),
+            index,
+            time: trace[index].time,
+        }
+    }
 }
 
 struct BatchEndpoint {
@@ -150,6 +184,7 @@ struct BatchEndpoint {
     reason: Option<StopReason>,
     experiment: Option<Box<ExperimentProgress>>,
     solver: Solver,
+    speed: Speed,
     adaptive: Option<AdaptiveStatus>,
     events: bool,
     generation: u64,
@@ -500,9 +535,11 @@ async fn create(
         scope,
         model: request.model,
         names: Arc::clone(run.names()),
+        drive_changed: Notify::new(),
         execution: Mutex::new(Execution {
             run,
             state_frames,
+            speed: Speed::default(),
             batch: None,
             last_batch_id: 0,
             panel_controls,
@@ -569,9 +606,9 @@ async fn start(
             "steps must be between 1 and {MAX_STEPS}"
         )));
     }
-    let (batch_id, response, drive_batch) = {
+    let (batch_id, generation, response, drive_batch) = {
         let mut execution = run.execution.lock().unwrap();
-        if execution.remaining_steps() != 0 {
+        if execution.batch_active() {
             return Err(ApiError::conflict("a step batch is already active"));
         }
         let until = match (request.until, request.generation) {
@@ -601,6 +638,7 @@ async fn start(
             (
                 BatchStatus::Completed(BatchEndpoint::capture(
                     &execution.run,
+                    execution.speed,
                     Some(StopReason {
                         kind,
                         basis: StopBasis::Live,
@@ -618,10 +656,13 @@ async fn start(
             )
         };
         let drive_batch = matched.is_none();
+        let pacing = (drive_batch && execution.speed != Speed::Max)
+            .then(|| Pacer::new(Instant::now(), execution.run.time()));
         execution.batch = Some(Batch {
             id: batch_id,
             status,
             until,
+            pacing,
         });
         let response = (
             StatusCode::ACCEPTED,
@@ -632,10 +673,15 @@ async fn start(
             }),
         )
             .into_response();
-        (batch_id, response, drive_batch)
+        (
+            batch_id,
+            execution.run.trace_generation(),
+            response,
+            drive_batch,
+        )
     };
     if drive_batch {
-        tokio::spawn(drive(run, batch_id));
+        tokio::spawn(drive(run, batch_id, generation));
     }
     Ok(response)
 }
@@ -656,6 +702,8 @@ struct BatchReceipt<'a> {
     failure: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stop_reason: Option<StopReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interrupted_at: Option<InterruptedBoundary>,
 }
 
 #[derive(Deserialize)]
@@ -687,105 +735,63 @@ async fn batch_receipt(
         .batch
         .as_ref()
         .filter(|batch| batch.id == batch_id);
-    let (status, endpoint, failure, stop_reason) = match current.map(|batch| &batch.status) {
-        Some(BatchStatus::Active { .. }) => ("active", None, None, None),
-        Some(BatchStatus::Completed(endpoint)) => (
-            "completed",
-            Some(endpoint.observation(
-                &run.names,
-                execution.run.disabled_paths(),
-                execution.state_frames.is_some(),
-            )),
-            None,
-            endpoint.reason,
-        ),
-        Some(BatchStatus::Interrupted) => ("interrupted", None, None, None),
-        Some(BatchStatus::Failed(error)) => ("failed", None, Some(error.as_str()), None),
-        None => ("superseded", None, None, None),
-    };
+    let (status, endpoint, failure, stop_reason, interrupted_at) =
+        match current.map(|batch| &batch.status) {
+            Some(BatchStatus::Active { .. } | BatchStatus::Finishing(_)) => {
+                ("active", None, None, None, None)
+            }
+            Some(BatchStatus::Completed(endpoint)) => (
+                "completed",
+                Some(endpoint.observation(
+                    &run.names,
+                    execution.run.disabled_paths(),
+                    execution.state_frames.is_some(),
+                )),
+                None,
+                endpoint.reason,
+                None,
+            ),
+            Some(BatchStatus::Interrupted(boundary)) => {
+                ("interrupted", None, None, None, Some(*boundary))
+            }
+            Some(BatchStatus::Failed(error)) => ("failed", None, Some(error.as_str()), None, None),
+            None => ("superseded", None, None, None, None),
+        };
     Ok(Json(BatchReceipt {
         batch_id,
         status,
         endpoint,
         failure,
         stop_reason,
+        interrupted_at,
     })
     .into_response())
 }
 
-async fn drive(run: Arc<HostedRun>, batch_id: u64) {
-    loop {
+enum DriveStep {
+    Continue,
+    Wait(Duration),
+    Done,
+}
+
+async fn drive(run: Arc<HostedRun>, batch: u64, generation: u64) {
+    'batch: loop {
         for _ in 0..STEPS_PER_TURN {
-            let mut execution = run.execution.lock().unwrap();
-            let Execution {
-                run,
-                state_frames,
-                batch,
-                panel_controls,
-                journal,
-                ..
-            } = &mut *execution;
-            let Some(Batch {
-                id,
-                status: BatchStatus::Active { remaining },
-                until,
-            }) = batch.as_mut()
-            else {
-                return;
-            };
-            if batch_id != *id {
-                return;
-            }
-            let remaining = *remaining - 1;
-            let before_experiment = run.experiment_applied();
-            let result = state_frames
-                .as_mut()
-                .map_or(Ok(()), recorded_frames::StateFrames::reserve_row)
-                .and_then(|()| match until.as_deref() {
-                    Some(until) => until.step(run),
-                    None => run.step().map(|_| ()),
-                });
-            if run.experiment_applied() != before_experiment {
-                if let Some(panel) = panel_controls {
-                    panel.revise();
-                }
-            }
-            let status = match result {
-                Err(error) => {
-                    journal.failure(run, batch_id, &error);
-                    BatchStatus::Failed(error.to_string())
-                }
-                Ok(()) => {
-                    if let Some(frames) = state_frames {
-                        frames.append(run.state());
-                    }
-                    journal.observe(run, journal::Basis::Accepted);
-                    let reason = until
-                        .as_deref()
-                        .and_then(|until| {
-                            until
-                                .matched(run)
-                                .or_else(|| (remaining == 0).then_some(StopKind::StepLimit))
-                        })
-                        .map(|kind| StopReason {
-                            kind,
-                            basis: StopBasis::Accepted,
-                        });
-                    if remaining == 0 || reason.is_some() {
-                        BatchStatus::Completed(BatchEndpoint::capture(run, reason))
-                    } else {
-                        BatchStatus::Active { remaining }
-                    }
+            let (delay, changed) = {
+                let mut execution = run.execution.lock().unwrap();
+                match execution.drive_step(batch, generation, Instant::now) {
+                    DriveStep::Continue => continue,
+                    DriveStep::Done => return,
+                    // notify_waiters wakes futures created before the notification, even
+                    // before polling. Register under the lock that guards the decision.
+                    DriveStep::Wait(delay) => (delay, run.drive_changed.notified()),
                 }
             };
-            let stop = !matches!(status, BatchStatus::Active { .. });
-            let batch = batch.as_mut().expect("active batch");
-            batch.status = status;
-            if stop {
-                batch.until = None;
-                run.pause();
-                return;
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {},
+                _ = changed => {},
             }
+            continue 'batch;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
@@ -799,6 +805,7 @@ async fn pause(
     let run = server.authorized_run(&id, &headers, Role::Controller)?;
     let mut execution = run.execution.lock().unwrap();
     execution.pause();
+    run.drive_changed.notify_waiters();
     Ok(execution.response(StatusCode::OK))
 }
 
@@ -827,7 +834,7 @@ async fn edit(
     let run = server.authorized_run(&id, &headers, Role::Controller)?;
     let Json(JsonObject(edit)) = request.map_err(ApiError::json)?;
     let mut execution = run.execution.lock().unwrap();
-    if execution.remaining_steps() != 0 {
+    if execution.batch_active() {
         return Err(ApiError::conflict("parameter edits require a paused run"));
     }
     let parameter = QualifiedName {
@@ -874,7 +881,7 @@ async fn edit_project_variable(
     if edit.generation != execution.run.trace_generation() {
         return Err(ApiError::conflict("trace generation changed. Read the current snapshot before changing a project variable"));
     }
-    if execution.run.mode() != RunMode::Paused || execution.remaining_steps() != 0 {
+    if execution.run.mode() != RunMode::Paused || execution.batch_active() {
         return Err(ApiError::conflict(
             "project variable edits require a paused run",
         ));
@@ -927,8 +934,8 @@ async fn restart(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let run = server.authorized_run(&id, &headers, Role::Controller)?;
-    let mut execution = run.execution.lock().unwrap();
+    let hosted = server.authorized_run(&id, &headers, Role::Controller)?;
+    let mut execution = hosted.execution.lock().unwrap();
     // The core restart preserves the mode. Cancel this HTTP batch only after it succeeds.
     let Execution {
         run, state_frames, ..
@@ -943,6 +950,7 @@ async fn restart(
     }
     execution.batch = None;
     execution.run.pause();
+    hosted.drive_changed.notify_waiters();
     Ok(execution.response(StatusCode::OK))
 }
 
@@ -1144,6 +1152,10 @@ struct Observation<'a> {
     time: f64,
     solver: Solver,
     #[serde(skip_serializing_if = "Option::is_none")]
+    speed: Option<f64>,
+    #[serde(skip_serializing_if = "is_false")]
+    pace_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     adaptive: Option<AdaptiveStatus>,
     #[serde(skip_serializing_if = "is_false")]
     events: bool,
@@ -1166,7 +1178,7 @@ struct Observation<'a> {
 }
 
 impl BatchEndpoint {
-    fn capture(run: &CompactRun<Solver>, reason: Option<StopReason>) -> Box<Self> {
+    fn capture(run: &CompactRun<Solver>, speed: Speed, reason: Option<StopReason>) -> Box<Self> {
         let sample = run
             .trace()
             .last()
@@ -1176,6 +1188,7 @@ impl BatchEndpoint {
             reason,
             experiment: run.experiment_progress().map(Box::new),
             solver: *run.stepper(),
+            speed,
             adaptive: run.adaptive_status(),
             events: run.events(),
             generation: run.trace_generation(),
@@ -1202,6 +1215,8 @@ impl BatchEndpoint {
         Observation {
             time: self.time,
             solver: self.solver,
+            speed: self.speed.rate(),
+            pace_pending: false,
             adaptive: self.adaptive,
             events: self.events,
             record_states,
@@ -1223,6 +1238,136 @@ impl BatchEndpoint {
 }
 
 impl Execution {
+    fn drive_step(
+        &mut self,
+        batch_id: u64,
+        generation: u64,
+        now: impl FnOnce() -> Instant,
+    ) -> DriveStep {
+        let Self {
+            run,
+            state_frames,
+            speed,
+            batch,
+            panel_controls,
+            journal,
+            ..
+        } = self;
+        let Some(batch) = batch
+            .as_mut()
+            .filter(|batch| batch.id == batch_id && batch.status.in_flight())
+        else {
+            return DriveStep::Done;
+        };
+        if run.trace_generation() != generation {
+            return DriveStep::Done;
+        }
+        if let Some((pacer, rate)) = batch.pacing.as_mut().zip(speed.rate()) {
+            let previous = matches!(batch.status, BatchStatus::Active { .. }).then(|| {
+                run.trace()
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .map_or(0.0, |row| run.time() - row.time)
+            });
+            if let Some(delay) = pacer.wait(now(), run.time(), rate, previous) {
+                return DriveStep::Wait(delay);
+            }
+        }
+        let remaining = match batch.status {
+            BatchStatus::Active { remaining } => remaining - 1,
+            BatchStatus::Finishing(_) => {
+                let BatchStatus::Finishing(endpoint) = std::mem::replace(
+                    &mut batch.status,
+                    BatchStatus::Interrupted(InterruptedBoundary::capture(run)),
+                ) else {
+                    unreachable!("finishing batch");
+                };
+                batch.status = BatchStatus::Completed(endpoint);
+                run.pause();
+                return DriveStep::Done;
+            }
+            _ => unreachable!("drive has an in-flight batch"),
+        };
+
+        let before_experiment = run.experiment_applied();
+        let result = state_frames
+            .as_mut()
+            .map_or(Ok(()), recorded_frames::StateFrames::reserve_row)
+            .and_then(|()| match batch.until.as_deref() {
+                Some(until) => until.step(run),
+                None => run.step().map(|_| ()),
+            });
+        if run.experiment_applied() != before_experiment {
+            if let Some(panel) = panel_controls {
+                panel.revise();
+            }
+        }
+        if let Err(error) = result {
+            journal.failure(run, batch_id, &error);
+            batch.status = BatchStatus::Failed(error.to_string());
+            batch.until = None;
+            run.pause();
+            return DriveStep::Done;
+        }
+        if let Some(frames) = state_frames {
+            frames.append(run.state());
+        }
+        journal.observe(run, journal::Basis::Accepted);
+        let reason = batch
+            .until
+            .as_deref()
+            .and_then(|until| {
+                until
+                    .matched(run)
+                    .or_else(|| (remaining == 0).then_some(StopKind::StepLimit))
+            })
+            .map(|kind| StopReason {
+                kind,
+                basis: StopBasis::Accepted,
+            });
+        if remaining > 0 && reason.is_none() {
+            batch.status = BatchStatus::Active { remaining };
+            return DriveStep::Continue;
+        }
+        let endpoint = BatchEndpoint::capture(run, *speed, reason);
+        batch.until = None;
+        if batch.pacing.is_some() {
+            batch.status = BatchStatus::Finishing(endpoint);
+            DriveStep::Continue
+        } else {
+            batch.status = BatchStatus::Completed(endpoint);
+            run.pause();
+            DriveStep::Done
+        }
+    }
+
+    fn batch_active(&self) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| batch.status.in_flight())
+    }
+
+    fn set_speed(&mut self, speed: Speed, now: Instant) -> bool {
+        if self.speed == speed {
+            return false;
+        }
+        let previous = std::mem::replace(&mut self.speed, speed);
+        if let Some(batch) = self.batch.as_mut().filter(|batch| batch.status.in_flight()) {
+            let boundary = self.run.time();
+            batch.pacing = speed
+                .rate()
+                .map(|_| match batch.pacing.take().zip(previous.rate()) {
+                    Some((mut pacing, previous_rate)) => {
+                        pacing.retime(now, boundary, previous_rate);
+                        pacing
+                    }
+                    None => Pacer::new(now, boundary),
+                });
+        }
+        true
+    }
+
     fn observe_live(&mut self) {
         self.journal.observe(&self.run, journal::Basis::Live);
     }
@@ -1246,9 +1391,10 @@ impl Execution {
 
     fn pause(&mut self) {
         if let Some(batch) = &mut self.batch {
-            if matches!(batch.status, BatchStatus::Active { .. }) {
-                batch.status = BatchStatus::Interrupted;
+            if batch.status.in_flight() {
+                batch.status = BatchStatus::Interrupted(InterruptedBoundary::capture(&self.run));
                 batch.until = None;
+                batch.pacing = None;
             }
         }
         self.run.pause();
@@ -1266,6 +1412,11 @@ impl Execution {
         Observation {
             time: self.run.time(),
             solver: *self.run.stepper(),
+            speed: self.speed.rate(),
+            pace_pending: self
+                .batch
+                .as_ref()
+                .is_some_and(|batch| matches!(batch.status, BatchStatus::Finishing(_))),
             adaptive: self.run.adaptive_status(),
             events: self.run.events(),
             record_states: self.state_frames.is_some(),

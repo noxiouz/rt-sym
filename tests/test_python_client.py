@@ -17,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from rt_sym import (
@@ -1903,6 +1904,188 @@ class TestAdaptiveIntegration(unittest.TestCase):
                                 for sample in trace.samples), 1e-6)
             self.assertIsNone(run.restart().adaptive.last_step)
             self.assertIsNone(client.create_run(model, 0.5).snapshot().adaptive)
+
+
+class TestSimulationSpeed(unittest.TestCase):
+    def final_wait(self, run):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            snapshot = run.observer().snapshot()
+            if snapshot.pace_pending:
+                self.assertEqual((snapshot.mode, snapshot.remaining_steps), ("running", 0))
+                return snapshot
+            time.sleep(0.005)
+        self.fail("no final pacing wait appeared")
+
+    def test_final_wait_keeps_active_authority_and_captures_an_immutable_endpoint(self):
+        model = Diagram.load(ROOT / "examples" / "operator_panel.json")
+        with server() as address:
+            client = Client(base_url=address)
+            run = client.create_run(model, 1)
+            observer = run.observer()
+            self.assertEqual(run.snapshot().speed, "max")
+            self.assertNotIn("speed", observer._request("GET", "snapshot"))
+            self.assertNotIn("pace_pending", observer._request("GET", "snapshot"))
+            with patch.object(run, "snapshot", wraps=run.snapshot) as current:
+                for speed in (True, False, "1", "Max", 0, -1, 2, None, [], math.nan, math.inf):
+                    with self.subTest(speed=speed), self.assertRaises(ValueError):
+                        run.set_speed(speed)
+                current.assert_not_called()
+                self.assertEqual(run.set_speed(0.1).speed, 0.1)
+                self.assertEqual(current.call_count, 1)
+                self.assertEqual(run.set_speed(0.1, generation=0).speed, 0.1)
+                self.assertEqual(current.call_count, 1)
+            with self.assertRaises(ServerError) as rejected:
+                observer._request("POST", "speed", data={"generation": 0, "speed": 1})
+            self.assertEqual(rejected.exception.status, 403)
+            for bad in ([], [0, 1], {"speed": 1}, {"generation": 0, "speed": None},
+                        {"generation": 0, "speed": True}, {"generation": 0, "speed": "10"},
+                        {"generation": 0, "speed": "max", "extra": 0}):
+                with self.subTest(bad=bad), self.assertRaises(ServerError) as rejected:
+                    run._request("POST", "speed", data=bad)
+                self.assertEqual(rejected.exception.status, 422)
+
+            immediate = run.run_until(time=0, timeout=0.5)
+            self.assertEqual(immediate.stop_reason.basis, "live")
+            self.assertEqual(immediate.endpoint.sample_count, 1)
+            batch = run.start(1)
+            receipt_path = f"batches/{batch.batch_id}?{urlencode({'run_scope': batch.run_scope})}"
+            accepted = self.final_wait(run)
+            self.assertEqual((accepted.time, accepted.sample_count, accepted.speed), (1, 2, 0.1))
+            receipt = observer._request("GET", receipt_path)
+            self.assertEqual(receipt["status"], "active")
+            self.assertIsNone(receipt["endpoint"])
+            with self.assertRaises(TimeoutError):
+                run.wait(batch, timeout=0.03, poll_interval=0.005)
+            for conflicting in (
+                lambda: run.start(1),
+                lambda: run.edit_parameter(("Amplifier", "gain"), "gain", 2),
+                lambda: run.edit_project_variable("Command", 2, generation=0),
+            ):
+                with self.assertRaises(ServerError) as conflict:
+                    conflicting()
+                self.assertEqual(conflict.exception.status, 409)
+            separate = client.create_run(model, 0.25)
+            self.assertEqual(separate.advance(1, timeout=1).time, 0.25)
+            panel = run._request("GET", "panel/controls")
+            run._request("POST", "panel/controls", data={
+                "generation": 0, "expected_revision": panel["revision"], "request_id": "a" * 32,
+                "card_id": "command-switch", "setting": {"position": "on"},
+            })
+            frozen = run.set_frozen("Amplifier", True, generation=0)
+            self.assertTrue(frozen.pace_pending)
+            self.assertEqual(frozen.signal("Amplifier", "out"), 2)
+            self.assertEqual(frozen.frozen_paths, (("Amplifier",),))
+            current = run.set_speed("max", generation=0)
+            self.assertEqual(current.speed, "max")
+            finished = run.wait(batch, timeout=2)
+            self.assertEqual((finished.mode, finished.time, finished.speed), ("paused", 1, 0.1))
+            self.assertFalse(finished.pace_pending)
+            self.assertEqual(finished.signal("Amplifier", "out"), 0)
+            self.assertEqual(finished.frozen_paths, ())
+            self.assertEqual(finished.project_variables["Command"], 0)
+            self.assertEqual(observer.snapshot().signal("Amplifier", "out"), 2)
+            self.assertEqual(run.set_speed(10).speed, 10)
+            self.assertEqual(run.wait(batch), finished)
+
+            run.set_speed(0.1)
+            interrupted = run._start_batch({"steps": 4, "generation": 0, "until": {"time": 1.25}})
+            self.assertEqual(self.final_wait(run).time, 1.25)
+            self.assertEqual(run.pause().time, 1.25)
+            paused_path = f"batches/{interrupted.batch_id}?{urlencode({'run_scope': interrupted.run_scope})}"
+            self.assertEqual(observer._request("GET", paused_path), {
+                "batch_id": interrupted.batch_id, "status": "interrupted", "endpoint": None,
+                "failure": None, "interrupted_at": {"generation": 0, "index": 2, "time": 1.25},
+            })
+            with self.assertRaises(BatchInterrupted):
+                run.wait(interrupted)
+            superseded = run.start(1)
+            self.assertEqual(self.final_wait(run).time, 2.25)
+            previous = observer._request("GET", paused_path)
+            self.assertEqual(previous["status"], "superseded")
+            self.assertNotIn("interrupted_at", previous)
+            reset = run.restart()
+            self.assertEqual((reset.time, reset.generation, reset.speed), (0, 1, 0.1))
+            with self.assertRaises(BatchSuperseded):
+                run.wait(superseded)
+            with self.assertRaises(ServerError) as stale:
+                run.set_speed(10, generation=0)
+            self.assertEqual(stale.exception.status, 409)
+            self.assertEqual(observer.snapshot().speed, 0.1)
+            run.set_speed("max")
+            self.assertEqual(run.advance(1).sample_count, 2)
+
+    def test_failed_restart_keeps_the_current_final_wait(self):
+        high = float.fromhex("0x1p+1023")
+        model = Diagram.load(ROOT / "tests" / "fixtures" / "dead_zone_overflow.json").to_dict()
+        model["definitions"]["switch"]["parameters"] = {"time": 0.5, "before": high, "after": 0}
+        model["definitions"]["limit"]["parameters"] = {"lower": -high, "upper": high}
+        with server() as address:
+            run = Client(base_url=address).create_run(Diagram.from_dict(model), 0.5)
+            run.advance(1)
+            run.edit_parameter(("actuator", "limit"), "upper", -high)
+            run.set_speed(0.1)
+            batch = run.start(1)
+            accepted = self.final_wait(run)
+            self.assertEqual((accepted.generation, accepted.time, accepted.sample_count), (0, 1, 3))
+            with self.assertRaises(ServerError) as rejected:
+                run.restart()
+            self.assertEqual(rejected.exception.status, 422)
+            self.assertEqual(run.snapshot(), accepted)
+            run.set_speed("max")
+            completed = run.wait(batch, timeout=2)
+            self.assertEqual((completed.generation, completed.time, completed.speed), (0, 1, 0.1))
+
+    def test_paced_fixed_and_adaptive_traces_match_max_with_events_and_scheduled_writes(self):
+        from rt_sym import ExperimentPlan
+
+        model = Diagram()
+        model.add_equation("ramp", "x' = 100\ny = x", outputs=["y"], initial_state={"x": 0})
+        model.add_equation("decay", "x' = -400*x\ny = x", outputs=["y"], initial_state={"x": 1})
+        model.add_starter("source", "constant")
+        model.add_starter("relay", "hysteresis_relay", parameters={"lower": -1, "upper": 0.375})
+        for name in ("ramp", "decay", "source", "relay"):
+            model.root.add_instance(name, name)
+        model.root.connect(("ramp", "y"), ("relay", "u"))
+        plan = ExperimentPlan.from_dict({
+            "kind": "rt-sym-experiment", "version": 1,
+            "writes": [{"time": 0.006, "target": {"kind": "parameter", "path": ["source"], "member": "value"},
+                        "value": 1}],
+            "alarms": [{"name": "Relay on", "signal": {"instance": ["relay"], "member": "y"}}],
+        })
+        with server() as address:
+            client = Client(base_url=address)
+            cases = (("euler", False, {}), ("rk4", True, {}),
+                     ("dopri5", True, {"abs_tol": 1e-8, "rel_tol": 1e-6, "max_step": 0.02}))
+            for solver, events, adaptive in cases:
+                reference = None
+                for speed in ("max", 0.1, 1, 10):
+                    with self.subTest(solver=solver, speed=speed):
+                        run = client.create_run(model, 0.0125, solver=solver, events=events,
+                                                experiment=plan if events else None, **adaptive)
+                        run.set_speed(speed)
+                        result = run.run_until(time=0.031, max_steps=200, timeout=3)
+                        end = result.endpoint
+                        self.assertEqual((end.time, end.speed, end.remaining_steps), (0.031, speed, 0))
+                        self.assertEqual((result.stop_reason.kind, result.stop_reason.basis),
+                                         ("time_reached", "accepted"))
+                        samples = run.samples(limit=512).samples
+                        self.assertEqual(end.sample_count, len(samples))
+                        if solver == "dopri5":
+                            self.assertGreater(end.adaptive.rejected_steps, 0)
+                        journal = run.journal().records
+                        if events:
+                            self.assertEqual(end.experiment.applied_groups, 1)
+                            localized = [record for record in journal if record.kind == "alarm_raised"]
+                            self.assertEqual(len(localized), 1)
+                            self.assertAlmostEqual(localized[0].time, 0.00375, delta=1e-9)
+                            self.assertEqual([record.time for record in journal if record.kind == "schedule_applied"],
+                                             [0.006])
+                        observed = (samples, journal, end.states, end.adaptive, result.stop_reason)
+                        if reference is None:
+                            reference = observed
+                        else:
+                            self.assertEqual(observed, reference)
 
 
 class TestRecordedFrames(unittest.TestCase):

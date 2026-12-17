@@ -1,6 +1,8 @@
 const keyboard = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 const scale = 1_000_000;
 
+export const simulationSpeedLabel = speed => speed === "max" || speed === undefined ? "Max" : `×${speed}`;
+
 export function mountPlaybackTransport(root, cursor, { onFollow } = {}) {
   root.innerHTML = `
     <div class="playback-meta">
@@ -94,7 +96,7 @@ export function mountPlaybackTransport(root, cursor, { onFollow } = {}) {
     wording("mode", playback ? "Playback" : "Live");
     wording("position", position);
     wording("server-status", snapshot
-      ? `Run ${snapshot.mode === "running" ? "running" : "paused"} at ${snapshot.time} s`
+      ? `Run ${snapshot.mode === "running" ? "running" : "paused"} at ${snapshot.time} s · ${simulationSpeedLabel(snapshot.speed)}${snapshot.pace_pending ? " · Final pacing wait" : ""}`
       : "Waiting for run status");
     wording("extent", extent ? `Recorded ${extent.first_time}–${extent.last_time} s · indices ${extent.first_index}–${extent.last_index}` : "");
     wording("play", playing ? "Pause playback" : "Play");

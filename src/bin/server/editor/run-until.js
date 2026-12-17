@@ -4,6 +4,12 @@ import { occurrenceLabel } from "./navigation.js";
 const PAGE_SIZE = 100;
 const signalLabel = ({instance, member}) => `${occurrenceLabel(instance)} / ${identifierLabel(member)}`;
 
+export function interruptedNotice(boundary, generation) {
+  if (!boundary || boundary.generation !== generation || !Number.isSafeInteger(boundary.index) ||
+      boundary.index < 0 || !Number.isFinite(boundary.time) || boundary.time < 0) return "Run until was interrupted.";
+  return `Run until interrupted at ${boundary.time} s · accepted sample ${boundary.index}.`;
+}
+
 export function createRunUntil({ start, readReceipt }) {
   const byId = id => document.getElementById(id);
   const toggle = byId("show-run-until");
@@ -148,7 +154,7 @@ export function createRunUntil({ start, readReceipt }) {
         return;
       }
       if (receipt.status === "interrupted") {
-        notify("Run until was paused before it reached the target.");
+        notify(interruptedNotice(receipt.interrupted_at, tracked.ack.generation));
         return;
       }
       if (receipt.status !== "completed" || receipt.endpoint?.generation !== generation || !receipt.stop_reason) {

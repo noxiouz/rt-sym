@@ -1,6 +1,6 @@
 import { createJournalView } from "/journal/view.js";
 import { createFrameProjection, createPlayback, readPlayback } from "/playback/cursor.js";
-import { mountPlaybackTransport } from "/playback/transport.js";
+import { mountPlaybackTransport, simulationSpeedLabel } from "/playback/transport.js";
 import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
@@ -4562,9 +4562,10 @@ function renderInspector() {
 }
 
 class RequestRejected extends Error {
-  constructor(message, diagnostic) {
+  constructor(message, diagnostic, status) {
     super(message);
     this.diagnostic = diagnostic;
+    this.status = status;
   }
 }
 
@@ -4580,7 +4581,7 @@ async function request(path, method = "GET", data, credential, signal) {
   });
   if (response.status >= 400 && response.status < 500) {
     const body = await response.json().catch(() => ({}));
-    throw new RequestRejected(body.error || `HTTP ${response.status}`, body.diagnostic);
+    throw new RequestRejected(body.error || `HTTP ${response.status}`, body.diagnostic, response.status);
   }
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
@@ -4855,6 +4856,39 @@ function monitorSession() {
 
 monitor.addEventListener("load", monitorSession);
 
+const simulationSpeed = byId("simulation-speed");
+function updateSimulationSpeed() {
+  const speed = run?.snapshot.speed ?? "max";
+  const setting = run?.speedRequested ?? speed;
+  simulationSpeed.disabled = !run || busy || isPlayback() || run.restartPending ||
+    run.equipmentStale || Boolean(run.speedUncertain);
+  simulationSpeed.value = String(setting);
+  const confirmed = byId("simulation-speed-confirmed");
+  const text = `Confirmed ${simulationSpeedLabel(speed)}`;
+  if (confirmed.textContent !== text) confirmed.textContent = text;
+  const pending = byId("simulation-speed-pending");
+  const notice = run?.speedUncertain ? "Checking current speed…"
+    : run?.speedRequested !== undefined && setting !== speed ? `Applying ${simulationSpeedLabel(setting)}…` : "";
+  if (pending.textContent !== notice) pending.textContent = notice;
+  pending.hidden = !notice;
+}
+
+simulationSpeed.addEventListener("change", async () => {
+  const current = run;
+  if (!current || simulationSpeed.disabled) return;
+  const speed = simulationSpeed.value === "max" ? "max" : Number(simulationSpeed.value);
+  if (speed === (current.snapshot.speed ?? "max")) return;
+  current.speedRequested = speed;
+  try {
+    await command("speed", { generation: current.snapshot.generation, speed }, undefined, error => {
+      current.speedUncertain = !(error instanceof RequestRejected) || error.status === 409;
+    });
+  } finally {
+    current.speedRequested = undefined;
+    if (current === run) updateSimulationSpeed();
+  }
+});
+
 function updateRunControls() {
   const mode = run?.snapshot.mode;
   const historical = isPlayback();
@@ -4869,6 +4903,7 @@ function updateRunControls() {
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
+  updateSimulationSpeed();
   runUntil.update(run, locked);
   byId("monitor-section").hidden = run === null || !diagramVisible() || Boolean(run.restartPending);
   byId("show-journal").hidden = run === null;
@@ -4912,6 +4947,7 @@ function markEquipmentStale(current) {
   clearTimeout(current.equipmentTimer);
   current.equipmentTimer = null;
   current.equipmentStale = true;
+  updateSimulationSpeed();
   updateEquipmentStates();
 }
 
@@ -4975,6 +5011,7 @@ function updateSnapshot(snapshot) {
   const after = snapshot.frozen_paths ?? [];
   const confirmedSchedule = reflectScheduledParameters(run, snapshot);
   run.snapshot = snapshot;
+  run.speedUncertain = false;
   run.expectedGeneration = undefined;
   confirmEquipment(run, snapshot);
   showScheduledParameters(confirmedSchedule);

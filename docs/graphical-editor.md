@@ -302,6 +302,8 @@ Choose **Dormand–Prince 5(4)** to let the solver vary the width of accepted st
 
 The trace panel uses the read-only observer for accepted samples. Select signals and copy the zero-based sample index to compare values with Python. Pause before editing a runtime parameter on the selected block. The change applies to that qualified instance for this run and preserves the accepted trace. If the edit response is lost, the field is unconfirmed. Enter the desired value while paused to confirm it. **Restart** starts a new generation at time zero with the run's effective parameters and configured initial state.
 
+**Simulation speed** sets the server's live pace. Choose ×0.1, ×1, ×10 or Max before or during a batch. At ×1, one wall second advances the pacing clock by one model second. Max runs without pacing and is selected for a new run. The confirmed setting stays visible while a speed request is pending. The editor and observer show **Final pacing wait** when the last accepted row is already available and its interval is still being charged. **Pause run** can interrupt that wait and retain the row. **Playback speed** controls the local viewer. Choose **Go Live** to change the server's speed from Playback. [Live speed API](http-api.md#pace-live-simulation)
+
 **Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
 
 ### Schedule settings and modeled faults
@@ -319,6 +321,8 @@ Diagram, Operator panel, Event journal and following Scope tabs use the same acc
 ### Run until a time or condition
 
 While paused, choose **Run until** in the run toolbar. Set **Steps** to the maximum number of new accepted samples. Choose an absolute **Model time** or a **Signal condition**, then select **Advance to target**. The same toolbar works while viewing the Diagram or Operator panel. **Start / continue** uses the Steps budget without a stop target.
+
+At a paced rate, the target row can be visible before the batch completes. If you choose **Pause run** during its final wait, Run until reports the interruption and the accepted position.
 
 For a signal condition, search by path or output name and choose the exact output or vector lane. Set **At least** or **At most** and enter the threshold. The run checks the live value at admission and then each accepted row. If you created it with **Locate events**, enable **Locate crossing** to stop at a bracketed crossing between ordinary steps. The run still settles all controls before checking the final value. An unbracketed excursion can pass unseen.
 

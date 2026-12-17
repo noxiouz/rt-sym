@@ -88,10 +88,10 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0076 · Demonstrate automatic standby in a pumping station](0076-pumping-station-demo.md)
 - [0077 · Read an accepted frame by model time or index](0077-recorded-frames.md)
 - [0078 · Play recorded model time across simulation views](0078-model-time-playback.md)
+- [0079 · Pace server simulation in model seconds](0079-server-simulation-speed.md)
 
 ## Playback and operator workspace
 
-- [0079 · Pace server simulation in model seconds](0079-server-simulation-speed.md)
 - [0080 · Save paused checkpoints and branch from saved history](0080-checkpoint-branches.md)
 - [0081 · Author and save a separate Mimic workspace](0081-mimic-workspace.md)
 - [0082 · Show process equipment and readings on the Mimic](0082-mimic-equipment.md)

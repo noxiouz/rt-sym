@@ -25,6 +25,7 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
   revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 import { createFrameProjection, createPlayback, frameKey } from "../src/bin/server/playback/cursor.js";
+import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
@@ -32,6 +33,16 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+test("run-until interruption reports only the accepted boundary from its receipt", () => {
+  const interrupted = { generation: 0, index: 1, time: 0.25 };
+  const newerSnapshot = { generation: 0, sample_count: 4, time: 0.75, mode: "paused" };
+  assert.equal(interruptedNotice(interrupted, 0), "Run until interrupted at 0.25 s · accepted sample 1.");
+  for (const invalid of [undefined, null, { ...interrupted, generation: 1 }, newerSnapshot,
+    { ...interrupted, index: -1 }, { ...interrupted, time: Infinity }]) {
+    assert.equal(interruptedNotice(invalid, 0), "Run until was interrupted.");
+  }
+});
 
 test("diagram check targets use actual declared ports and exact paths independently of lanes", () => {
   const model = emptyDocument();

@@ -172,6 +172,7 @@ The paths below are relative to `/v1/runs/{run_id}`. Body-bearing requests use `
 | `POST /samples/query` | Either | HTTP 200 with a page of accepted samples projected to the requested outputs. |
 | `POST /samples/frame` | Either | HTTP 200 with one projected accepted boundary and its current trace extent. |
 | `POST /start` | Controller | HTTP 202 with an observation at scheduling time, a `batch_id`, and a `run_scope`. Body `{"steps": 3000}` starts or resumes a batch of 1 to 10,000 steps. |
+| `POST /speed` | Controller | HTTP 200 with the current observation. Send `{"generation": 0, "speed": 1}` to set the live simulation speed while paused or running. |
 | `GET /batches/{batch_id}?run_scope=SCOPE` | Either | HTTP 200 with the receipt for an issued batch. |
 | `POST /pause` | Controller | HTTP 200 with the acknowledged observation. The remaining budget is discarded. The request has no body. |
 | `POST /parameter` | Controller | HTTP 200 with the updated observation. The body is `{"instance":["controller"],"member":"gain","value":3,"generation":0}`. The run must be paused. `generation` is required for exposed subsystem parameters and optional for ordinary leaf parameters. |
@@ -189,7 +190,7 @@ Each step accepts one endpoint using the elapsed interval represented by its flo
 
 For an adaptive run, current observations and completed batch endpoints add an `adaptive` object with `initial_step`, `min_step`, `max_step`, `abs_tol`, `rel_tol`, `last_step`, and `rejected_steps`. `last_step` is the actual elapsed width of the last accepted step or null at time zero. `rejected_steps` counts rejected attempts in the current generation. A failed batch leaves the last accepted state in the current observation and reports its failure. A successful Restart resets both fields. Batch `steps` budgets count accepted steps, so the recorded end time of an adaptive batch can vary. Sample rows keep their existing schema and carry the actual accepted time.
 
-The server advances the batch independently of further requests and releases the run lock at accepted boundaries. It pauses when the budget runs out or a step fails. Failures retain the last accepted boundary and report the error in `failure`. A successful start or restart clears that field. The core run preserves its mode on restart. The HTTP restart accepts the new initial sample, cancels the outstanding batch, and pauses the run as one operation. A failed restart preserves the previous run and batch. A successful parameter edit can refresh live values at the paused timestamp. Recorded samples keep their original values.
+The server advances the batch independently of further requests and releases the run lock at accepted boundaries. It pauses at completion or when a step fails. Failures retain the last accepted boundary and report the error in `failure`. A successful start or restart clears that field. The core run preserves its mode on restart. The HTTP restart accepts the new initial sample, cancels the outstanding batch, and pauses the run as one operation. A failed restart preserves the previous run and batch. A successful parameter edit can refresh live values at the paused timestamp. Recorded samples keep their original values.
 
 For a PID, a paused controller can edit `kp`, `ki`, `kd`, or `tau` on the qualified instance. The response uses the current `integral` and `filter` states with the proposed parameter. A nonpositive `tau` or a resulting non-finite evaluation returns HTTP 422 and preserves the previous parameter, observation, and trace.
 
@@ -203,6 +204,14 @@ curl -fsS "$base/v1/runs/$run_id/start" \
 curl -fsS "$base/v1/runs/$run_id/snapshot" \
   -H "Authorization: Bearer $observer"
 ```
+
+### Pace live simulation
+
+New runs start at Max. Send `POST /speed` with the current `generation` and one of the numbers `0.1`, `1` or `10`, or the string `"max"`. Invalid fields or values return HTTP 422, a stale generation returns HTTP 409, and an observer credential returns HTTP 403. A repeated setting preserves the pacing clock. The setting survives Pause, continuation and Restart. Current observations include a numeric `speed` for paced runs. The field is omitted at Max.
+
+At ×1, one elapsed wall second pays for one model second. The clock determines when to admit each step using the current accepted timestamp. The accepted row can lead the wall target by one interval. Fixed, adaptive and event-aware integration all use their normal step and acceptance rules. Switching between paced rates preserves elapsed credit up to the current accepted time. Max releases any pending pacing wait.
+
+The final accepted row is readable immediately. Until its interval is charged, the observation shows `mode: "running"`, `remaining_steps: 0` and `pace_pending: true`. Its receipt stays `active` with a null endpoint. Start and paused-only writes return HTTP 409 during this wait. Freeze, supported panel writes and speed changes remain available. Completion publishes the endpoint captured at acceptance, including the speed at that boundary. Pause interrupts a finishing batch and retains its accepted row. A successful Restart supersedes the batch. A live target already satisfied at admission and a failed attempted step need no additional wait. [Track a batch](#track-a-batch)
 
 ### Operator panel metadata
 
@@ -256,7 +265,9 @@ Freeze and unfreeze leave the batch budget, generation, and accepted samples int
 
 Poll `GET /batches/{batch_id}?run_scope=SCOPE` using both values from the start acknowledgement. The run scope identifies the issuing run across server processes and stays the same across transports. The request also requires the run's bearer credential. After authenticating the request, the server returns HTTP 409 if the supplied scope belongs to another run.
 
-The receipt contains `batch_id`, `status`, `endpoint`, and `failure`. A batch is `active` while the server advances it. A `completed` batch carries an immutable `endpoint` observation captured at its last accepted step. A pause before completion marks it `interrupted`. A step error marks it `failed` and supplies that batch's error in `failure`. Other statuses use null for those two fields.
+The receipt contains `batch_id`, `status`, `endpoint`, and `failure`. A batch is `active` while the server advances it or charges its last interval. A `completed` batch carries an immutable `endpoint` observation captured at acceptance. A step error marks the batch `failed` and supplies its error in `failure`. Other statuses use null for those two fields.
+
+Pause before completion marks the batch `interrupted` and adds `interrupted_at` with its `generation`, accepted `index` and `time` at interruption. This is the batch's own boundary, including when it had already recorded its target and was still pacing. Its `endpoint` and `failure` remain null. Other statuses omit `interrupted_at`.
 
 The server retains only the latest receipt for the run. Starting a newer batch or successfully restarting the run makes earlier IDs report `superseded`. Paused parameter edits and failed restarts preserve the latest receipt. An ID that the run has never issued returns HTTP 404.
 
@@ -278,7 +289,7 @@ The relations are `ge` (≥) and `le` (≤). Omit `locate` to check only accepte
 
 The absolute target time must be finite and at least the current time. Mutually exclusive target shapes, missing generation, and invalid signals or conditions return HTTP 422. An active batch or stale generation returns HTTP 409. The owner receives the usual HTTP 202 acknowledgement and reads the receipt through the batch endpoint.
 
-A completed target batch adds `stop_reason` with `kind` of `time_reached`, `condition_met` or `step_limit`. Its `basis` is `live` for a target already satisfied at admission, or `accepted` for a newly accepted sample. A live completion records no new sample. Later edits do not change the receipt. A target reached on the last allowed step takes precedence over the budget. Interrupted, failed and ordinary batch receipts keep their existing shape.
+A completed target batch adds `stop_reason` with `kind` of `time_reached`, `condition_met` or `step_limit`. Its `basis` is `live` for a target already satisfied at admission, or `accepted` for a newly accepted sample. A live completion records no new sample. Later edits do not change the receipt. A target reached on the last allowed step takes precedence over the budget.
 
 ## Read accepted samples
 

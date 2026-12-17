@@ -6,6 +6,8 @@ Start a run from Python. Obtain the existing run's observer handle with `run.obs
 
 The readout shows the solver chosen when the run was created. Use `solver="rk4"` in the Python create call to follow Runge–Kutta 4, or `solver="dopri5"` for adaptive Dormand–Prince 5(4). Adaptive runs also show the last accepted width and rejected-step count. Their plotted points use the actual recorded times.
 
+The run status shows the server's confirmed speed and any final pacing wait. During that wait the last accepted row is readable and the server still reports the batch as running. The observer's own Playback speed only changes the local cursor. [Live speed API](http-api.md#pace-live-simulation)
+
 Select the signals to plot, such as `reference / y` and `plant / q` for the pilot diagram. In **Live**, the table shows current values and the latest loaded accepted values separately. A paused edit can change the live observation while the accepted sample stays fixed. The continuous state table lists states by exact block path and name, including states without output signals.
 
 Use **Playback** to inspect a recorded position across Trace, Operator panel and Event journal. Enter model seconds and choose **Seek**, or scrub model time. The scrubber's arrow keys move one accepted index at a time. Home and End seek to the recorded endpoints. The exact time and zero-based index identify the selected frame. The server mode and time remain visible separately. **Play** advances recorded model time at ×0.1, ×1 or ×10 and pauses at the end available when playback began. **Go Live** resumes following the server. A successful Restart clears playback and returns to Live.

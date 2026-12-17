@@ -352,9 +352,10 @@ mod tests {
                 id: 1,
                 status: BatchStatus::Active { remaining: 2 },
                 until: None,
+                pacing: None,
             });
         }
-        drive(Arc::clone(&hosted), 1).await;
+        drive(Arc::clone(&hosted), 1, 0).await;
 
         let mut headers = HeaderMap::new();
         headers.insert(

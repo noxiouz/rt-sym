@@ -162,6 +162,8 @@ class Snapshot:
     events: bool = False
     experiment: Optional[ExperimentProgress] = None
     record_states: bool = False
+    speed: Union[float, Literal["max"]] = "max"
+    pace_pending: bool = False
 
     def signal(self, path: Path, member: str) -> float:
         return _lookup(self.signals, path, member)
@@ -203,6 +205,8 @@ class Snapshot:
             events=payload.get("events", False),
             experiment=None if experiment is None else ExperimentProgress._parse(experiment),
             record_states=payload.get("record_states", False),
+            speed=payload.get("speed", "max"),
+            pace_pending=payload.get("pace_pending", False),
         )
 
 
@@ -589,6 +593,19 @@ class Controller(Observer):
 
     def pause(self) -> Snapshot:
         return self._control("pause")
+
+    def set_speed(
+        self, speed: Union[float, Literal["max"]], *, generation: Optional[int] = None,
+    ) -> Snapshot:
+        """Set the server's simulation speed at a confirmed run generation."""
+        if not ((type(speed) in (int, float) and speed in (0.1, 1, 10))
+                or (type(speed) is str and speed == "max")):
+            raise ValueError('speed must be 0.1, 1, 10 or "max"')
+        if generation is None:
+            generation = self.snapshot().generation
+        if type(generation) is not int or generation < 0:
+            raise ValueError("generation must be a nonnegative integer")
+        return self._control("speed", {"speed": speed, "generation": generation})
 
     def edit_parameter(self, path: Path, member: str, value: float,
                        *, generation: Optional[int] = None) -> Snapshot:
