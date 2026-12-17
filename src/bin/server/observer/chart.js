@@ -124,6 +124,7 @@ export function drawObservationChart(canvas, empty, datasets, series, inspected,
   size = canvas.getBoundingClientRect(),
   range = null,
   overlay = null,
+  playback = false,
 } = {}) {
   const { width, height } = size;
   if (width === 0 || height === 0) {
@@ -155,6 +156,16 @@ export function drawObservationChart(canvas, empty, datasets, series, inspected,
       }
     }
   }
+  if (playback && inspected) {
+    first = Math.min(first, inspected.time);
+    last = Math.max(last, inspected.time);
+    for (const value of inspected.values.values()) {
+      if (!Number.isFinite(value)) continue;
+      lower = Math.min(lower, value);
+      upper = Math.max(upper, value);
+    }
+    if (!Number.isFinite(lower)) [lower, upper] = [0, 1];
+  }
   const drawable = [lower, upper, first, last].every(Number.isFinite);
   empty.hidden = drawable;
   empty.textContent = traces.length ? "The selected signals have no accepted values."
@@ -178,7 +189,8 @@ export function drawObservationChart(canvas, empty, datasets, series, inspected,
   ctx.clip();
   const inspectTime = drawable && inspected && inspected.time >= range.timeStart && inspected.time <= range.timeEnd;
   if (inspectTime) {
-    ctx.strokeStyle = "#7b8d98";
+    ctx.strokeStyle = playback ? "#394f92" : "#7b8d98";
+    ctx.lineWidth = playback ? 2 : 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(x(inspected.time), top);
@@ -187,18 +199,23 @@ export function drawObservationChart(canvas, empty, datasets, series, inspected,
     ctx.setLineDash([]);
   }
 
-  let visible = false;
+  let visible = playback && inspectTime;
   for (const trace of traces) {
     if (drawTrace(ctx, trace, transform)) visible = true;
   }
-  if (inspectTime && datasets[0]?.kind === "Current" && datasets[0].count > 1) {
+  if (inspectTime && (playback || (datasets[0]?.kind === "Current" && datasets[0].count > 1))) {
     for (const { source, color } of uniqueSeries(series)) {
       const value = inspected.values.get(source);
       if (!Number.isFinite(value) || !inPlot({ time: inspected.time, value }, range)) continue;
       ctx.fillStyle = colors[color];
       ctx.beginPath();
-      ctx.arc(x(inspected.time), y(value), 3.5, 0, Math.PI * 2);
+      ctx.arc(x(inspected.time), y(value), playback ? 5 : 3.5, 0, Math.PI * 2);
       ctx.fill();
+      if (playback) {
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#fff";
+        ctx.stroke();
+      }
       visible = true;
     }
   }

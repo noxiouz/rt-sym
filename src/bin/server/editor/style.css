@@ -505,3 +505,6 @@ label { font-size: .84rem; font-weight: 600; }
 #experiment-row label :is(input, select, textarea) { width: 100%; min-width: 0; max-width: 100%; }
 #experiment-alarm-name { font: inherit; resize: vertical; }
 #experiment-selected-owner { font-size: .83rem; }
+#playback-transport { margin-block: 0 10px; }
+.recorded-playback :is(#run-until-form, #run-until-status, #experiment-progress) { display: none; }
+.run-confirmation-pending :is(#run-summary, #run-adaptive-summary, #run-until-form, #run-until-status, #experiment-progress) { display: none; }

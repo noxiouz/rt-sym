@@ -47,6 +47,8 @@ mod editor;
 mod journal;
 #[path = "server/operator_controls.rs"]
 mod operator_controls;
+#[path = "server/playback.rs"]
+mod playback;
 #[path = "server/recorded_frames.rs"]
 mod recorded_frames;
 
@@ -62,6 +64,7 @@ fn router() -> Router {
     Router::new()
         .merge(observer::routes())
         .merge(editor::routes())
+        .merge(playback::routes())
         .route("/journal/view.js", get(journal::script))
         .route("/journal/style.css", get(journal::style))
         .route("/v1/equations/validate", post(validate_equation))
@@ -71,6 +74,7 @@ fn router() -> Router {
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
         .route("/v1/runs/{id}/journal", get(journal::read))
+        .route("/v1/runs/{id}/journal/alarms", get(journal::read_alarms))
         .route("/v1/runs/{id}/samples", get(samples))
         .route("/v1/runs/{id}/samples/query", post(query_samples))
         .route(

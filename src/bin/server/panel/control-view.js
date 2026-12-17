@@ -171,6 +171,19 @@ export function controlWidget(article, card, { target, duplicate, apply, retry }
   }
 
   return (session, state = {}) => {
+    article.toggleAttribute("data-playback-control", Boolean(state.playback));
+    if (state.playback) {
+      writable = false;
+      cancelPreview();
+      confirmed = revision = undefined;
+      retryButton.hidden = true;
+      setText(value, "—");
+      value.title = "";
+      setText(status, "Go Live to use this control.");
+      status.removeAttribute("data-error");
+      paint();
+      return;
+    }
     const { current, pending, notice, unavailable } = state;
     const row = target && !duplicate ? current?.controls.find(row => row.card_id === card.id) : null;
     const next = row?.value ?? (session ? undefined : target?.value);

@@ -71,3 +71,6 @@ button.control-retry { min-height: 30px; margin: 0 0 5px; padding-block: 4px; }
 .control-limits { display: flex; justify-content: space-between; gap: 8px; align-self: center; width: min(100%, 154px); margin: -3px 0 4px; color: #4b626c; font-size: .77rem; font-variant-numeric: tabular-nums; }
 .control-help { margin: 0 0 3px; color: #4b626c; font-size: .76rem; }
 #instrument-switch-settings .instrument-fields + .instrument-fields { margin-top: 6px; }
+.instrument[data-playback-control] > :is(.control-confirmed, .control-knob, .control-limits, .control-help, .control-positions, .control-preview, .control-retry) {
+  display: none;
+}

@@ -24,7 +24,9 @@ export function renderState(states, disabled = []) {
     name.scope = "row";
     name.textContent = labelOf(state) + (disabledMembership(disabled, state.instance) ? " · Inactive" : "");
     const value = document.createElement("td");
-    value.textContent = displayNumber(state.value);
+    value.textContent = state.unavailable === "state_not_recorded" ? "State not recorded"
+      : state.unavailable === "inactive" ? "Inactive"
+      : state.unavailable ? "Unavailable" : displayNumber(state.value);
     row.append(name, value);
     return row;
   }));

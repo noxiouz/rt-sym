@@ -1,6 +1,6 @@
 # rt-sym
 
-rt-sym is a simulator for control systems described by differential equations. Clients connect to the address of the server that runs the model. A Python script can build a diagram and run it headlessly, and a browser can connect to observe its signals live.
+rt-sym is a simulator for control systems described by differential equations. Clients connect to the address of the server that runs the model. A Python script can build a diagram and run it headlessly, and a browser can connect to observe its signals live or play back accepted model time.
 
 The first pilot follows a position controller from a change in its setpoint to the motion of a spring-mounted load.
 

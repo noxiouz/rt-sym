@@ -1,6 +1,22 @@
-import { availableSelectors, decodePanelRow } from "./model.js";
+import { availableSelectors, decodePanelRow, selectorKey } from "./model.js";
 
 const readingDeadline = 2000;
+
+export function showRecordedPanel(view, session, plan, frame, row, pending, error) {
+  const quality = plan.map(({ selector }) => {
+    if (!selector) return null;
+    const reading = row?.signals.get(selectorKey(selector));
+    return reading?.unavailable === "inactive" ? "Inactive source"
+      : reading?.unavailable || error ? "Unavailable"
+      : Number.isFinite(reading?.value) ? "Recorded" : "Pending";
+  });
+  view.update({
+    session, playback: true, generation: frame?.generation, quality,
+    row: row && { ...row, values: new Map([...row.signals].map(([key, reading]) => [key, reading.value])) },
+    notice: error ? `Recorded measurements unavailable. ${error.message}`
+      : pending ? "Reading recorded measurements…" : frame ? "" : "Choose an accepted frame.",
+  });
+}
 
 // One request is allowed to finish even as the observed head advances. The next read then skips
 // straight to the latest known head. Session, generation, plan and visibility changes fence replies.

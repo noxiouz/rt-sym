@@ -340,6 +340,14 @@ A transaction publishes its schedule group, discrete control changes in exact pa
 
 The journal retains at most 512 records and 1 MiB of encoded records per run. A record over 64 KiB keeps its sequence with `omitted_details: true` and an `omitted_targets` count, and the response stays within 256 KiB. Restart discards the previous generation's journal and starts the sequence at zero.
 
+### Read recorded alarm states
+
+Send `GET /v1/runs/{run_id}/journal/alarms?generation=G&index=I` with either run credential. The response contains `generation`, `index`, the exact accepted `time`, and `alarms` in declaration order. Each alarm includes its exact `name`, qualified `signal` selector and `state`.
+
+The server reads the compiled alarm slots from that accepted row. Values 1 and 0 mean `active` and `inactive`, respectively. Unresolved or dormant sources and other values mean `unavailable`. These readings remain available when event edges are evicted. A paused edit changes current alarm readings without changing the recorded status at that index.
+
+The response allows at most 128 alarms and 512 KiB of encoded JSON. An invalid index returns HTTP 400. A stale generation returns HTTP 409 with the current `generation` and no alarm readings.
+
 ## Errors
 
 API errors return a JSON object with an `error` string. HTTP 400 identifies invalid JSON syntax or query fields, an unknown selected output, or an out-of-range step count, limit, or index. HTTP 401 identifies a missing or invalid run credential. HTTP 403 identifies an observer attempting a controller command. HTTP 409 identifies a run-scope mismatch or an active batch when a second start or a parameter edit was requested. HTTP 422 covers JSON request shapes and field types, invalid models, solver configuration, parameter edits, and restart evaluations. A request body can also return HTTP 413 for exceeding the body size limit or HTTP 415 for the content type. Failed commands leave the run's prior accepted boundary and trace available.

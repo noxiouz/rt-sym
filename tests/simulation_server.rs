@@ -3264,6 +3264,67 @@ fn journal_alarm_readback_retains_valid_truth_and_pages_eviction_and_oversize() 
     assert_eq!(page["records"][1]["index"], 0);
     assert_eq!(page["records"][1]["kind"], "alarm_cleared");
     assert_eq!(server.read(&credentials, "snapshot")["sample_count"], 1);
+    let zero = "journal/alarms?generation=0&index=0";
+    let accepted = server.read(&credentials, zero);
+    assert_eq!(
+        accepted,
+        json!({"generation":0,"index":0,"time":0.0,"alarms":[
+            {"name":"A alarm","signal":{"instance":["A"],"member":"y"},"state":"active"},
+            {"name":"Unknown","signal":{"instance":["absent"],"member":"y"},"state":"unavailable"}
+        ]})
+    );
+    assert_eq!(
+        server.request(
+            "GET",
+            &format!("{}/{zero}", credentials.path),
+            Some(&credentials.controller),
+            None
+        ),
+        (200, accepted.clone())
+    );
+    assert_eq!(
+        server
+            .request(
+                "GET",
+                &format!("{}/{zero}", credentials.path),
+                Some("unrelated"),
+                None
+            )
+            .0,
+        401
+    );
+    assert_eq!(
+        server
+            .request(
+                "GET",
+                &format!("{}/journal/alarms?generation=0&index=1", credentials.path),
+                Some(&credentials.observer),
+                None,
+            )
+            .0,
+        400
+    );
+    set(0.5);
+    server.control(&credentials, "start", Some(json!({"steps": 1})), 202);
+    server.wait_snapshot(&credentials, |snapshot| snapshot["mode"] == "paused");
+    assert_eq!(
+        server.read(&credentials, "journal/alarms?generation=0&index=1")["alarms"][0]["state"],
+        "unavailable"
+    );
+    assert_eq!(server.read(&credentials, zero), accepted);
+    server.control(&credentials, "restart", None, 200);
+    assert_eq!(
+        server.request(
+            "GET",
+            &format!("{}/{zero}", credentials.path),
+            Some(&credentials.observer),
+            None
+        ),
+        (
+            409,
+            json!({"generation":1,"error":"trace generation changed"})
+        )
+    );
     assert_eq!(
         server
             .request("GET", &format!("{}/journal", credentials.path), None, None)
@@ -3314,6 +3375,12 @@ fn journal_alarm_readback_retains_valid_truth_and_pages_eviction_and_oversize() 
             );
         }
         let first = server.read(&credentials, "journal");
+        let historical = server.read(&credentials, "journal/alarms?generation=0&index=0");
+        assert_eq!(historical["alarms"][0]["state"], "active");
+        assert_eq!(
+            historical["alarms"][0]["signal"],
+            json!({"instance":[name],"member":"y"})
+        );
         let oldest = first["oldest_sequence"].as_u64().unwrap();
         let head = first["head_sequence"].as_u64().unwrap();
         let count = head - oldest;
@@ -3342,6 +3409,27 @@ fn journal_alarm_readback_retains_valid_truth_and_pages_eviction_and_oversize() 
             }
         }
     }
+}
+
+#[test]
+fn recorded_alarms_distinguish_dormant_interiors_from_effective_disabled_outputs() {
+    let server = Server::launch();
+    let mut model: Value =
+        serde_json::from_str(include_str!("fixtures/disabled_branch.json")).unwrap();
+    model["definitions"]["source"]["parameters"]["value"] = json!(1);
+    let alarms = [
+        ("Dormant", json!(["Shell", "Bypass", "Integral"]), "y"),
+        ("Bypass", json!(["Shell", "Bypass"]), "out"),
+        ("Zero", json!(["Shell", "Delay"]), "y"),
+    ].map(|(name, instance, member)| json!({"name": name, "signal": {"instance": instance, "member": member}}));
+    let run = server.create_request(json!({
+        "model": model, "events": true, "step_size": 0.25,
+        "experiment": {"kind": "rt-sym-experiment", "version": 1, "writes": [], "alarms": alarms}
+    }));
+    let recorded = server.read(&run, "journal/alarms?generation=0&index=0");
+    assert_eq!(recorded["alarms"][0]["state"], "unavailable");
+    assert_eq!(recorded["alarms"][1]["state"], "active");
+    assert_eq!(recorded["alarms"][2]["state"], "inactive");
 }
 
 #[test]

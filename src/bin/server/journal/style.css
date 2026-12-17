@@ -39,7 +39,9 @@
 .journal-alarms [data-state="active"] { border-inline-start: 3px solid #ae3a45; }
 .journal-alarms [data-state="unavailable"] { border-inline-start: 3px solid #a16d2a; }
 .journal-record-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .6rem; }
-.journal-record-header > span:last-child { color: var(--muted, #4b6170); }
+.journal-record-header > span:not(.journal-kind) { color: var(--muted, #4b6170); }
+.journal-seek { font-size: .86rem; }
+.journal-alarm-message:empty { display: none; }
 .journal-kind {
   font-size: .82rem;
   font-weight: 700;

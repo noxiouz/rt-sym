@@ -176,20 +176,8 @@ pub(super) async fn read(
         let execution = run.execution.lock().unwrap();
         let generation = execution.run.trace_generation();
         if request.generation != generation {
-            #[derive(Serialize)]
-            struct Reset {
-                error: &'static str,
-                generation: u64,
-            }
             drop(execution);
-            return Ok((
-                StatusCode::CONFLICT,
-                Json(Reset {
-                    error: "trace generation changed",
-                    generation,
-                }),
-            )
-                .into_response());
+            return Ok(generation_conflict(generation));
         }
         let trace = execution.run.trace();
         let last_index = trace.len() - 1;
@@ -245,6 +233,22 @@ pub(super) async fn read(
         }
     })?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body.0).into_response())
+}
+
+pub(super) fn generation_conflict(generation: u64) -> Response {
+    #[derive(Serialize)]
+    struct Reset {
+        error: &'static str,
+        generation: u64,
+    }
+    (
+        StatusCode::CONFLICT,
+        Json(Reset {
+            error: "trace generation changed",
+            generation,
+        }),
+    )
+        .into_response()
 }
 
 fn selection(selectors: Vec<JsonObject<SignalSelector>>) -> BTreeSet<QualifiedName> {

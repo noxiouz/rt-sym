@@ -60,7 +60,7 @@ The command uses the public `rt_sym.pilot.build_pilot()` builder, saves the diag
 
 Launch the interactive Python controller with the same command and `--observe` added. Open the printed observer URL and fill in the run ID and observer credential shown in the terminal. Prepare the form before issuing `start` in the Python terminal, then connect while its 10,000-step batch runs. If the batch has finished before connecting, use `continue` to start another batch before attaching.
 
-Select `reference / y` and `plant / q`. Pause in the Python terminal and inspect an accepted sample with the browser slider. Copy the zero-based index shown beside the slider time and enter `sample INDEX` in Python. Compare the reference and position at that accepted sample.
+Select `reference / y` and `plant / q`. Pause in the Python terminal and inspect an accepted sample with Playback in the browser. Copy the zero-based index beside the accepted time and enter `sample INDEX` in Python. Compare the reference and position at that accepted sample.
 
 Enter `gain 3` and check the printed time, position, velocity, and integral against the pause acknowledgement. The accepted sample and its trace remain available. Use `continue 1000` to append to the existing trace, then `restart` to open a new generation at time zero with the edited gain. Use `quit` to leave the controller.
 

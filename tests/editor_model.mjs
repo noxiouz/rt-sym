@@ -24,6 +24,7 @@ import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panS
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel, prepareSubsystemFork, resolveTarget,
   revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
+import { createFrameProjection, createPlayback, frameKey } from "../src/bin/server/playback/cursor.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
@@ -2533,4 +2534,170 @@ test("the pumping-station preset accepts only the declared outage and alarm pair
   }
   delete draft.root.instances["Standby pump"];
   assert.throws(() => preparePumpingStationExperiment(draft, plan), /alarm output .*unavailable/i);
+});
+
+function recordedRows(times, generation = 0) {
+  return query => {
+    const index = query.index ?? Math.max(0, times.findLastIndex(time => time <= query.time));
+    return { generation, index, time: times[index], first_index: 0, first_time: 0,
+      last_index: times.length - 1, last_time: times.at(-1) };
+  };
+}
+
+test("playback follows elapsed model time and stops at the end captured at Play", async () => {
+  const times = [0, 0.25, 0.25000000000000006, 0.7, 1, 1.5];
+  let now = 0;
+  let tick = null;
+  let count = 5;
+  const session = {};
+  const requested = [];
+  const playback = createPlayback({
+    change() {},
+    now: () => now,
+    schedule: cb => { tick = cb; return 1; },
+    cancel: () => { tick = null; },
+    read: async (_, _signal, query) => {
+      requested.push(query);
+      return recordedRows(times.slice(0, count))(query);
+    },
+  });
+  playback.observe(session, { generation: 0, time: 1, sample_count: count });
+  playback.setSpeed(0.1);
+  await playback.play();
+  assert.equal(playback.view.frame.index, 0);
+  now = 2500;
+  await tick();
+  assert.equal(playback.view.frame.index, 1);
+  playback.setSpeed(1);
+  count += 1;
+  playback.observe(session, { generation: 0, time: 1.5, sample_count: count });
+  now = 2600;
+  await tick();
+  assert.equal(playback.view.frame.index, 2);
+  assert.equal(requested.at(-1).time, 0.35);
+  playback.setSpeed(10);
+  now = 2675;
+  await tick();
+  assert.deepEqual(requested.at(-1), { generation: 0, index: 4 });
+  assert.equal(playback.view.frame.index, 4);
+  assert.equal(playback.view.mode, "playback");
+  assert.equal(playback.view.playing, false);
+  assert.equal(tick, null);
+  await playback.step("End");
+  assert.equal(playback.view.frame.index, 5);
+  await playback.seek({ time: times[2] });
+  assert.equal(playback.view.frame.index, 2);
+  await playback.step("ArrowLeft");
+  assert.equal(playback.view.frame.index, 1);
+});
+
+test("manual seeks, Go Live, inherited cursors and generation changes fence delayed reads", async () => {
+  const old = {}, fresh = {};
+  const waiting = [];
+  const jumped = [];
+  const playback = createPlayback({
+    change() {},
+    generationChanged: (session, generation) => jumped.push([session, generation]),
+    read: (session, signal, query) => new Promise((resolve, reject) => waiting.push({ session, signal, query, resolve, reject })),
+  });
+  playback.observe(old, { generation: 0, time: 1, sample_count: 3 });
+  const staleSeek = playback.seek({ index: 1 });
+  const latest = playback.seek({ index: 2 });
+  assert.equal(waiting[0].signal.aborted, true);
+  waiting[1].resolve(recordedRows([0, 0.5, 1])(waiting[1].query));
+  await latest;
+  waiting[0].resolve(recordedRows([0, 0.5, 1])(waiting[0].query));
+  await staleSeek;
+  assert.equal(playback.view.frame.index, 2);
+
+  const pending = playback.seek({ index: 1 });
+  playback.goLive();
+  waiting[2].reject(Object.assign(new Error("late generation"), { status: 409, generation: 1 }));
+  await pending;
+  assert.equal(playback.view.mode, "live");
+  assert.deepEqual(jumped, []);
+  playback.inherit({ generation: 0, mode: "playback", frame: { generation: 0, index: 1, time: 0.5 } });
+  assert.equal(playback.view.following, true);
+  assert.equal(playback.seek({ index: 0 }), undefined);
+  playback.inherit(null);
+  assert.equal(playback.view.frame.index, 1);
+  const nowStale = playback.seek({ index: 2 });
+  waiting[3].reject(Object.assign(new Error("generation"), { status: 409, generation: 1 }));
+  await nowStale;
+  assert.deepEqual(jumped, [[old, 1]]);
+  assert.equal(playback.view.extent, null);
+  playback.observe(old, { generation: 0, time: 1, sample_count: 3 });
+  assert.equal(playback.view.generation, 1);
+  playback.observe(fresh, { generation: 0, time: 3, sample_count: 4 });
+  assert.equal(playback.view.session, fresh);
+  assert.equal(playback.view.mode, "live");
+  assert.equal(playback.view.frame, null);
+});
+
+test("recorded projections split limits, isolate unavailable names and discard replaced work", async () => {
+  const frame = { generation: 2, index: 8, time: 2.1 };
+  const session = {};
+  const selectors = Array.from({ length: 515 }, (_, index) => ({ instance: [`Axis /${index}`], member: "y[2]" }));
+  const invalid = { instance: ["bad"], member: "x" };
+  const oversized = { instance: ["x".repeat(128 * 1024)], member: "x" };
+  const requests = [];
+  const paints = [];
+  let received;
+  const done = new Promise(resolve => { received = resolve; });
+  const projection = createFrameProjection({
+    read: async (_, body) => {
+      requests.push(body);
+      if (body.signals.some(({ instance }) => instance[0] === "bad")) {
+        throw Object.assign(new Error("unknown"), { status: 400 });
+      }
+      return { ...frame, signals: body.signals.map(selector => ({ ...selector, value: 4 })),
+        states: body.states.map(selector => ({ ...selector, value: undefined, unavailable: "state_not_recorded" })) };
+    },
+    change(row) {
+      paints.push(row);
+      if (row) received(row);
+    },
+  });
+  projection.update(session, frame, "aborted", { signals: [selectors[0]] });
+  projection.update(session, frame, "active", { signals: [...selectors, invalid, selectors[3]], states: [oversized, selectors[1]] });
+  const row = await done;
+  assert.equal(paints.filter(Boolean).length, 1);
+  assert(requests.every(query => query.signals.length + query.states.length <= 512 && query.index === 8));
+  assert.equal(row.signals.size, 516);
+  assert.equal(row.signals.get(frameKey(invalid)).unavailable, "unavailable");
+  assert.equal(row.states.get(frameKey(oversized)).unavailable, "unavailable");
+  assert.equal(row.states.get(frameKey(selectors[1])).unavailable, "state_not_recorded");
+});
+
+test("a held first frame still counts elapsed playback time and live confirmation clears it", async () => {
+  let now = 0;
+  let release;
+  let requested;
+  const session = {};
+  const rows = recordedRows([0, 0.3, 0.6, 1.0]);
+  const playback = createPlayback({
+    now: () => now, schedule: () => 1, cancel() {}, change() {},
+    async read(_, _signal, query) {
+      if (query.index === 0) return new Promise(resolve => { release = () => resolve(rows(query)); });
+      requested = query.time;
+      return rows(query);
+    },
+  });
+  playback.observe(session, { generation: 0, time: 1, sample_count: 4 });
+  const playing = playback.play();
+  now = 500;
+  playback.setSpeed(0.1);
+  now = 1750;
+  release();
+  await playing;
+  assert.equal(requested, 0.625);
+  assert.equal(playback.view.frame.index, 2);
+  playback.withhold(session);
+  assert.equal(playback.view.frame, null);
+  assert.equal(playback.view.extent, null);
+  assert.equal(playback.view.snapshot, null);
+  assert.equal(playback.view.mode, "live");
+  assert.equal(playback.view.playing, false);
+  playback.observe(session, { generation: 0, time: 1, sample_count: 4 });
+  assert.equal(playback.view.extent.last_index, 3);
 });

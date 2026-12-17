@@ -127,10 +127,12 @@ export function createPanelView(container, heading, edit = null, controls = {}) 
     for (const { control } of views) control?.(currentSession, settings);
   }
 
-  function update({ row, session, stale, quality = [], generation }) {
+  function update({ row, session, stale, quality = [], generation, playback = false, notice }) {
     currentSession = session;
+    indicator.setAttribute("aria-live", playback ? "off" : "polite");
     const status = !session ? "Create a run to read accepted measurements."
-      : row ? `Index ${row.index.toLocaleString("en-US")} · ${numberText(row.time)} s · generation ${generation}${stale ? " · Stale" : ""}`
+      : row ? `Index ${row.index.toLocaleString("en-US")} · ${playback ? row.time : numberText(row.time)} s · generation ${generation}${stale ? " · Stale" : ""}`
+      : notice !== undefined ? notice
       : !quality.length || quality.includes(null) ? stale ? "Accepted measurements unavailable." : "Waiting for an accepted sample…"
       : "";
     indicator.hidden = !status;
@@ -138,7 +140,7 @@ export function createPanelView(container, heading, edit = null, controls = {}) 
     indicator.title = row ? `Recorded time ${row.time} s` : "";
     for (const [index, item] of views.entries()) {
       if (item.control) {
-        item.control(session, settings);
+        item.control(session, playback ? { playback: true } : settings);
         continue;
       }
       const { article, card, selector, value, lamp, quality: qualityLabel, illustration } = item;

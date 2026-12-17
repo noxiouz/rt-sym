@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/panel/style.css">
   <script type="module" src="/observer/app.js"></script>
   <link rel="stylesheet" href="/journal/style.css">
+  <link rel="stylesheet" href="/playback/style.css">
 </head>
 <body>
   <main>
@@ -40,6 +41,7 @@
       </dl>
       <p id="run-failure" class="failure" hidden></p>
       <p id="trace-status" class="trace-status" role="status"></p>
+      <section id="playback-transport" aria-label="Recorded playback" hidden></section>
       <details id="frozen-observation" class="trace-status" hidden>
         <summary id="frozen-count"></summary>
         <ul id="frozen-paths"></ul>
@@ -74,6 +76,8 @@
         <header class="operator-panel-heading"><h2 id="operator-heading">Operator panel</h2></header>
       </section>
       <div id="observer-trace">
+      <p id="trace-frame-status" class="trace-status" hidden></p>
+      <p id="history-status" class="trace-status" role="status" hidden></p>
       <p id="no-signals" class="trace-status" hidden>This run declares no output signals.</p>
       <div class="workspace">
         <section id="signals-panel" class="panel signals-panel" aria-labelledby="signals-title">
@@ -93,6 +97,7 @@
               <button id="plot-xy" type="button" aria-pressed="false">XY</button>
             </div>
           </div>
+          <p id="playback-outside-range" class="trace-status" hidden>Selected frame is outside this plot window.</p>
           <div id="trace-comparison" hidden>
             <p id="current-identity" class="trace-identity"></p>
             <div id="pin-controls">
@@ -155,21 +160,19 @@
             <p id="cursor-status" class="comparison-note" role="status"></p>
           </details>
           <div id="accepted-plot" class="chart">
-            <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use the sample slider and table to inspect accepted values.</canvas>
+            <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use Playback and the table to inspect accepted values.</canvas>
             <div id="plot-selection" aria-hidden="true" hidden></div>
             <p id="plot-empty">Select a signal to plot its accepted samples.</p>
           </div>
           <section id="measurement-readings" aria-label="Cursor measurements" hidden></section>
           <div id="current-inspection">
-            <div class="sample-label">
-              <label for="sample-index">Inspect accepted sample</label>
-              <output class="sample-selection" for="sample-index"><span id="sample-number"></span><span id="sample-time"></span></output>
+            <div id="inspected-sample-label" class="sample-label">
+              <p class="sample-selection"><span id="sample-number"></span><span id="sample-time"></span></p>
             </div>
-            <input id="sample-index" type="range" min="0" max="0" value="0" disabled>
             <div id="accepted-values" class="table-wrap">
               <table>
                 <caption class="visually-hidden">Live values and values at the inspected accepted sample</caption>
-                <thead><tr><th scope="col">Signal</th><th scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>
+                <thead><tr><th scope="col">Signal</th><th id="trace-live-column" scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>
                 <tbody id="values"></tbody>
               </table>
             </div>
@@ -196,7 +199,7 @@
         <h2 id="state-title">Live continuous state</h2>
         <p id="no-state" hidden>This run declares no continuous state.</p>
         <table id="state-table" hidden>
-          <thead><tr><th scope="col">State</th><th scope="col">Live value</th></tr></thead>
+          <thead><tr><th scope="col">State</th><th id="state-value-heading" scope="col">Live value</th></tr></thead>
           <tbody id="state-values"></tbody>
         </table>
       </section>

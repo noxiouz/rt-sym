@@ -1,7 +1,7 @@
-use super::{ApiError, Role, Server, Solver};
+use super::{recorded_frames, ApiError, QualifiedName, Role, Server, Solver};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rt_sym::blocks::BlockError;
@@ -17,6 +17,7 @@ const MAX_RETAINED_BYTES: usize = 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 const MAX_PAGE_BYTES: usize = 256 * 1024;
 const MAX_PAGE_RECORDS: usize = 128;
+const MAX_ALARM_BYTES: usize = 512 * 1024;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +114,24 @@ enum AlarmState {
     Active,
     Inactive,
     Unavailable,
+}
+
+fn alarm_value(value: Option<f64>) -> Option<bool> {
+    match value {
+        Some(1.0) => Some(true),
+        Some(0.0) => Some(false),
+        _ => None,
+    }
+}
+
+impl From<Option<bool>> for AlarmState {
+    fn from(value: Option<bool>) -> Self {
+        match value {
+            Some(true) => Self::Active,
+            Some(false) => Self::Inactive,
+            None => Self::Unavailable,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -224,16 +243,8 @@ impl Journal {
         }
         for (index, definition) in run.experiment_alarms().iter().enumerate() {
             let alarm = &mut self.alarms[index];
-            let value = match alarm.slot.map(|slot| run.observation()[slot]) {
-                Some(1.0) => Some(true),
-                Some(0.0) => Some(false),
-                _ => None,
-            };
-            alarm.state = match value {
-                Some(true) => AlarmState::Active,
-                Some(false) => AlarmState::Inactive,
-                None => AlarmState::Unavailable,
-            };
+            let value = alarm_value(alarm.slot.map(|slot| run.observation()[slot]));
+            alarm.state = value.into();
             let Some(value) = value else { continue };
             let previous = alarm.last_valid.replace(value).unwrap_or(false);
             if previous == value {
@@ -320,7 +331,7 @@ impl Journal {
         };
         let kind = event.kind();
         let label = event.label();
-        let mut buffer = RecordBuffer(Vec::new());
+        let mut buffer = JournalBuffer(Vec::new(), MAX_RECORD_BYTES);
         let entry = if serde_json::to_writer(
             &mut buffer,
             &Record {
@@ -429,12 +440,12 @@ impl Journal {
     }
 }
 
-struct RecordBuffer(Vec<u8>);
+struct JournalBuffer(Vec<u8>, usize);
 
-impl Write for RecordBuffer {
+impl Write for JournalBuffer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_RECORD_BYTES - self.0.len() {
-            return Err(io::Error::other("journal record exceeds 64 KiB"));
+        if bytes.len() > self.1 - self.0.len() {
+            return Err(io::Error::other("journal response exceeded its byte limit"));
         }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -482,6 +493,82 @@ pub(super) async fn read(
     let Query(query) = query.map_err(|error| ApiError::bad_request(error.body_text()))?;
     let execution = run.execution.lock().unwrap();
     execution.journal.page(&execution.run, query)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AlarmQuery {
+    generation: u64,
+    index: usize,
+}
+
+#[derive(Serialize)]
+struct RecordedAlarm<'a> {
+    name: &'a str,
+    signal: &'a QualifiedName,
+    state: AlarmState,
+}
+
+#[derive(Serialize)]
+struct RecordedAlarms<'a> {
+    generation: u64,
+    index: usize,
+    time: f64,
+    alarms: Vec<RecordedAlarm<'a>>,
+}
+
+pub(super) async fn read_alarms(
+    State(server): State<Server>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    query: Result<Query<AlarmQuery>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let hosted = server.authorized_run(&id, &headers, Role::Reader)?;
+    let Query(query) = query.map_err(|error| ApiError::bad_request(error.body_text()))?;
+    let execution = hosted.execution.lock().unwrap();
+    let run = &execution.run;
+    let generation = run.trace_generation();
+    if query.generation != generation {
+        return Ok(recorded_frames::generation_conflict(generation));
+    }
+    let row = run
+        .trace()
+        .get(query.index)
+        .ok_or_else(|| ApiError::bad_request("index is beyond the current trace"))?;
+    let alarms = run
+        .experiment_alarms()
+        .iter()
+        .zip(&execution.journal.alarms)
+        .map(|(definition, alarm)| RecordedAlarm {
+            name: &definition.name,
+            signal: &definition.signal,
+            state: alarm_value(alarm.slot.map(|slot| row.snapshot[slot])).into(),
+        })
+        .collect();
+    let mut buffer = JournalBuffer(Vec::new(), MAX_ALARM_BYTES);
+    serde_json::to_writer(
+        &mut buffer,
+        &RecordedAlarms {
+            generation,
+            index: query.index,
+            time: row.time,
+            alarms,
+        },
+    )
+    .map_err(|error| {
+        if error.is_io() {
+            ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "recorded alarms exceed 512 KiB",
+            )
+        } else {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not encode recorded alarms",
+            )
+        }
+    })?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], buffer.0).into_response())
 }
 
 pub(super) async fn script() -> impl IntoResponse {

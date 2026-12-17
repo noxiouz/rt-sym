@@ -22,7 +22,7 @@ export function createControlClient(render, makeId = () => Array.from(crypto.get
   let minimumRevision = 0;
 
   function show() {
-    if (!context?.visible) return;
+    if (!context?.visible || context.suspended) return;
     const refreshing = Boolean(current && current.revision < minimumRevision);
     render({ current, pending, notice, unavailable, refreshing,
       writable: Boolean(context.owner && !context.locked && !unavailable && !refreshing),
@@ -30,7 +30,7 @@ export function createControlClient(render, makeId = () => Array.from(crypto.get
   }
 
   function refresh(force = false, hidden = false) {
-    if ((!context?.visible && !pending && !hidden) || !context.session || context.generation === null) return;
+    if (context?.suspended || (!context?.visible && !pending && !hidden) || !context.session || context.generation === null) return;
     if (readToken && !force) return;
     readToken?.abort();
     const controller = new AbortController();
@@ -104,6 +104,7 @@ export function createControlClient(render, makeId = () => Array.from(crypto.get
       const replaced = !previous || previous.session !== next.session || previous.generation !== next.generation;
       const fenced = previous?.fence !== next.fence;
       const leftPanel = previous?.visible && !next.visible;
+      const modeChanged = previous?.suspended !== next.suspended;
       context = next;
       if (replaced) {
         readToken?.abort();
@@ -111,19 +112,19 @@ export function createControlClient(render, makeId = () => Array.from(crypto.get
         readToken = pending = current = notice = null;
         unavailable = false;
         minimumRevision = 0;
-      } else if (leftPanel || fenced) {
+      } else if (leftPanel || fenced || modeChanged) {
         readToken?.abort();
         readToken = null;
       }
       show();
       if (next.visible) {
-        if (replaced || fenced || leftPanel || !previous.visible || previous.snapshot !== next.snapshot) refresh();
-      } else if ((next.syncHidden || pending) && !next.locked && (leftPanel || replaced || fenced)) {
+        if (replaced || fenced || modeChanged || leftPanel || !previous.visible || previous.snapshot !== next.snapshot) refresh();
+      } else if ((next.syncHidden || pending) && !next.locked && (leftPanel || replaced || fenced || modeChanged)) {
         refresh(false, true);
       }
     },
     apply(id, setting) {
-      if (!context?.visible || !context.owner || context.locked || unavailable || !current || current.revision < minimumRevision || pending) return false;
+      if (!context?.visible || context.suspended || !context.owner || context.locked || unavailable || !current || current.revision < minimumRevision || pending) return false;
       const row = current.controls.find(row => row.card_id === id);
       if (!row || row.blocker || !Number.isFinite(row.value)) return false;
       pending = {
@@ -135,7 +136,7 @@ export function createControlClient(render, makeId = () => Array.from(crypto.get
       return true;
     },
     retry(id) {
-      if (!context?.visible || !context.owner || context.locked || pending?.phase !== "uncertain" || pending.body.card_id !== id) return;
+      if (!context?.visible || context.suspended || !context.owner || context.locked || pending?.phase !== "uncertain" || pending.body.card_id !== id) return;
       send(pending);
     },
   };

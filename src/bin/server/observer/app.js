@@ -1,4 +1,6 @@
 import { createJournalView } from "/journal/view.js";
+import { createFrameProjection, createPlayback, readPlayback } from "/playback/cursor.js";
+import { mountPlaybackTransport } from "/playback/transport.js";
 import { disabledMembership, identifierLabel } from "/editor/model.js";
 import { baselineLimit, baselineSize, captureBaseline, nearestSampleIndex } from "./baseline.js";
 import { createMeasurements } from "./measurements.js";
@@ -7,14 +9,13 @@ import { axisValue, selectedRange, validPlotRange } from "./plot.js";
 import { colors, drawObservationChart } from "./chart.js";
 import { displayNumber, labelOf, renderState } from "./readings.js";
 import { isControl, panelCards, panelPlan } from "../panel/model.js";
-import { createPanelReadback } from "../panel/readback.js";
+import { createPanelReadback, showRecordedPanel } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createControlClient } from "../panel/control-client.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
 const credential = byId("credential");
-const slider = byId("sample-index");
 const canvas = byId("plot");
 const signalList = byId("signal-list");
 const scopeWindow = location.pathname === "/editor/scope";
@@ -47,7 +48,85 @@ const operatorView = createPanelView(byId("operator-panel"), byId("operator-head
 const panelReadback = createPanelReadback(operatorView.update);
 const controlClient = createControlClient(operatorView.updateControls);
 const standalone = location.pathname === "/observer";
-const journalView = createJournalView(byId("journal-view"));
+const embedded = location.pathname === "/editor/monitor" && window.parent !== window;
+const journalView = createJournalView(byId("journal-view"), null,
+  (generation, index) => playback.seek({ index }, generation));
+let editorCursor = null;
+let editorRevision = -1;
+let wantsFollow = true;
+let recorded = null;
+let framePending = false;
+let frameError = null;
+const readRecorded = (session, resource, signal, body) =>
+  readPlayback(session.runId, session.token, resource, signal, body);
+const playback = createPlayback({
+  read: (session, signal, body) => readRecorded(session, "samples/frame", signal, body),
+  change(view, previous) {
+    renderTransport(view, { visible: !embedded, canFollow: Boolean(editorCursor), wantsFollow });
+    if (view.mode === previous.mode && view.frame === previous.frame && view.generation === previous.generation) return;
+    if (active?.snapshot) showRuntimeDetails(active.snapshot);
+    updateVisibleFrame(active);
+    showWorkspace(active);
+    if (!active?.panelVisible && !active?.journalVisible && !monitorSuspended) render(active);
+  },
+  generationChanged(session, generation) {
+    if (session !== active) return;
+    setGeneration(session, generation);
+    if (!monitorSuspended) resumeProjection(session);
+  },
+});
+const renderTransport = mountPlaybackTransport(byId("playback-transport"), playback, {
+  onFollow: scopeWindow ? follow => {
+    wantsFollow = follow;
+    if (!follow && active?.awaitingEditor) {
+      active.awaitingEditor = false;
+      resumeProjection(active);
+    }
+    playback.inherit(follow ? editorCursor : null);
+    renderTransport(playback.view, { canFollow: Boolean(editorCursor), wantsFollow });
+  } : undefined,
+});
+const frameProjection = createFrameProjection({
+  read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
+  change(row, pending, error) {
+    recorded = row;
+    framePending = pending;
+    frameError = error;
+    if (!active || monitorSuspended || playback.view.mode !== "playback") return;
+    if (active.panelVisible) showRecordedPanel(operatorView, active, active.instruments,
+      playback.view.frame, row, pending, error);
+    else if (!active.journalVisible) render(active);
+  },
+  rejected: (error, session) => playback.rejectGeneration(error, session),
+});
+
+function freshEditorMessage(message) {
+  if (!Number.isSafeInteger(message?.revision) || message.revision <= editorRevision) return false;
+  editorRevision = message.revision;
+  return true;
+}
+
+function acceptEditorCursor(message) {
+  const cursor = message.cursor;
+  if (cursor && (cursor.generation !== active?.generation || !["live", "playback"].includes(cursor.mode))) return;
+  if (cursor) {
+    if (cursor.frame && (cursor.frame.generation !== cursor.generation ||
+        !Number.isSafeInteger(cursor.frame.index) || cursor.frame.index < 0 || !Number.isFinite(cursor.frame.time))) return;
+  }
+  editorCursor = cursor ?? null;
+  playback.inherit(embedded || wantsFollow ? editorCursor : null);
+  renderTransport(playback.view, { visible: !embedded, canFollow: Boolean(editorCursor), wantsFollow });
+}
+
+function updateVisibleFrame(session) {
+  const frame = playback.view.mode === "playback" && session && !session.awaitingEditor && !session.journalVisible && !monitorSuspended
+    ? playback.view.frame : null;
+  const panel = Boolean(session?.panelVisible);
+  const signals = frame ? panel ? session.instruments.flatMap(({ selector }) => selector ? [selector] : [])
+    : selectedSeries(session).map(({ selector }) => selector) : [];
+  const states = frame && !panel && !scopeWindow ? (session.snapshot?.state ?? []).map(({ instance, member }) => ({ instance, member })) : [];
+  frameProjection.update(session, frame, frame ? JSON.stringify([panel, signals, states]) : null, { signals, states });
+}
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -65,11 +144,14 @@ form.addEventListener("submit", (event) => {
 function detach() {
   if (active) {
     active.projection?.abort.abort();
+    active.statusAbort?.abort();
     active.modelAbort?.abort();
     clearTimeout(active.timer);
     active.token = "";
   }
   active = null;
+  editorCursor = null;
+  playback.observe(null, null);
   showWorkspace(null);
   byId("observation").hidden = true;
   byId("trace-status").textContent = "";
@@ -84,7 +166,7 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
   if (active?.runId === runId && active.token === token && generation !== null) {
     if (active.generation === null || generation > active.generation) {
       setGeneration(active, generation);
-      selectProjection(active);
+      if (!monitorSuspended) resumeProjection(active);
     }
     return;
   }
@@ -93,10 +175,11 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
   const session = {
     runId, token, scoped: channels !== null, projection: null, timer: null, scopePath,
     generation, samples: [], signalInfo: new Map(), sourceColors: new Map(), selected: new Set(),
-    live: new Map(), available: 0, followLatest: true, inspectedIndex: 0, snapshotReady: false,
+    live: new Map(), available: 0, snapshotReady: false,
     disabledKey: "[]",
   };
   active = session;
+  playback.observe(session, null, generation);
   if (channels) {
     for (const { channel, lane, source } of channels) {
       const key = JSON.stringify([channel, lane ?? null]);
@@ -108,6 +191,7 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
   }
   setConnection("Connecting…");
   selectProjection(session);
+  if (!monitorSuspended) resumeProjection(session);
   if (standalone) {
     showWorkspace(session);
     loadPanelModel(session);
@@ -128,24 +212,32 @@ async function loadPanelModel(session) {
 }
 
 function updatePanel(session, reset = false) {
+  const historical = Boolean(session && playback.view.mode === "playback");
   panelReadback.update({
-    session, visible: Boolean(session?.panelVisible), plan: session?.instruments ?? [],
+    session, visible: Boolean(session?.panelVisible && !historical), plan: session?.instruments ?? [],
     snapshot: session?.snapshot, reset,
     read: (body, signal) => read(session, "samples/query", signal, body),
   });
   controlClient.update({
-    session, owner: false, visible: Boolean(session?.panelVisible && session.instruments.some(({ card }) => isControl(card))),
+    session, owner: false, suspended: historical,
+    visible: Boolean(session?.panelVisible && session.instruments.some(({ card }) => isControl(card))),
     snapshot: session?.snapshot, generation: session?.snapshot?.generation ?? null,
     read: signal => read(session, "panel/controls", signal),
   });
+  if (historical && session.panelVisible) showRecordedPanel(operatorView, session, session.instruments,
+    playback.view.frame, recorded, framePending, frameError);
 }
 
 function updateJournal(session) {
   journalView.update({
     session,
     visible: Boolean(session?.journalVisible && session.token),
-    generation: session?.generation ?? null,
+    generation: session?.snapshotReady ? session.generation : null,
     read: (query, signal) => read(session, `journal?${query}`, signal),
+    playback: playback.view.mode === "playback",
+    frame: playback.view.frame,
+    readAlarms: (query, signal) => readRecorded(session, `journal/alarms?${query}`, signal),
+    rejected: (error) => playback.rejectGeneration(error, session),
   });
 }
 
@@ -173,31 +265,63 @@ function switchWorkspace(view) {
   if (Boolean(session.panelVisible) === panel && Boolean(session.journalVisible) === journal) return;
   session.panelVisible = panel;
   session.journalVisible = journal;
+  updateVisibleFrame(session);
   if (view === "trace" && session.snapshot) {
     showSnapshot(session, session.snapshot);
     render(session);
   }
   showWorkspace(session);
-  resumeProjection(session);
+  replacePageRequest(session, session.projection.nextIndex);
+  if (view === "trace") loadPages(session);
 }
 
 function resumeProjection(session) {
-  const previous = session.projection;
-  previous.abort.abort();
+  session.statusAbort?.abort();
   clearTimeout(session.timer);
-  session.projection = { ...previous, abort: new AbortController() };
-  if (!monitorSuspended) poll(session, session.projection);
+  replacePageRequest(session, session.projection.nextIndex);
+  updateVisibleFrame(session);
+  if (!monitorSuspended && !session.awaitingEditor) {
+    const status = session.statusAbort = new AbortController();
+    poll(session, status);
+  }
+}
+
+function awaitEditor(session) {
+  if (!session || session.awaitingEditor) return;
+  session.awaitingEditor = true;
+  session.statusAbort?.abort();
+  clearTimeout(session.timer);
+  clearObserverReadings(session);
+  playback.withhold(session);
+  editorCursor = null;
+  renderTransport(playback.view, { visible: !embedded, canFollow: scopeWindow, wantsFollow });
+  setConnection("Waiting for a confirmed run boundary…");
+  if (scopeWindow) {
+    function watchOpener() {
+      if (session !== active || !session.awaitingEditor) return;
+      if (!window.opener || window.opener.closed) resumeFromEditor(session);
+      else session.timer = setTimeout(watchOpener, 500);
+    }
+    session.timer = setTimeout(watchOpener, 500);
+  }
+}
+
+function resumeFromEditor(session) {
+  if (!session?.awaitingEditor) return;
+  session.awaitingEditor = false;
+  if (!monitorSuspended) resumeProjection(session);
 }
 
 byId("show-trace").addEventListener("click", () => switchWorkspace("trace"));
 byId("show-operator-panel").addEventListener("click", () => switchWorkspace("panel"));
 byId("show-journal").addEventListener("click", () => switchWorkspace("journal"));
 
-if (location.pathname === "/editor/monitor" && window.parent !== window) {
+if (embedded) {
   document.body.classList.add("embedded-monitor");
   window.addEventListener("message", (event) => {
     if (event.origin !== location.origin || event.source !== window.parent) return;
     const message = event.data;
+    if (!["rt-sym-monitor-clear", "rt-sym-monitor-run"].includes(message?.type) || !freshEditorMessage(message)) return;
     if (message?.type === "rt-sym-monitor-clear") {
       detach();
     } else if (
@@ -208,7 +332,12 @@ if (location.pathname === "/editor/monitor" && window.parent !== window) {
       const changed = monitorSuspended !== Boolean(message.suspended);
       monitorSuspended = Boolean(message.suspended);
       attach(String(message.runId), message.credential, null, message.generation);
-      if (changed && previous && active?.projection === previous) resumeProjection(active);
+      if (message.awaitingRun) awaitEditor(active);
+      else {
+        resumeFromEditor(active);
+        acceptEditorCursor(message);
+        if (changed && previous && active?.projection === previous) resumeProjection(active);
+      }
     }
   });
 }
@@ -232,6 +361,7 @@ if (scopeWindow) {
     window.addEventListener("message", (event) => {
       if (event.origin !== location.origin || event.source !== opener) return;
       const config = event.data;
+      if (!["rt-sym-scope-invalidated", "rt-sym-scope-config"].includes(config?.type) || !freshEditorMessage(config)) return;
       if (config?.type === "rt-sym-scope-invalidated") {
         invalidated = true;
         baseline = null;
@@ -256,6 +386,11 @@ if (scopeWindow) {
         status.hidden = !config.status;
         if (/^[1-9][0-9]*$/.test(String(config.runId)) && typeof config.credential === "string") {
           attach(String(config.runId), config.credential, config.channels, config.generation, config.scopePath);
+          if (config.awaitingRun && wantsFollow) awaitEditor(active);
+          else {
+            resumeFromEditor(active);
+            acceptEditorCursor(config);
+          }
         } else {
           detach();
           render(null);
@@ -318,25 +453,37 @@ function setGeneration(session, generation) {
     setConnection("Loading restarted trace…");
   }
   session.generation = generation;
+  if (editorCursor?.generation !== generation) editorCursor = null;
+  clearObserverReadings(session);
+  playback.observe(session, null, generation);
+}
+
+function clearObserverReadings(session) {
   session.samples = [];
   session.live = new Map();
   session.available = 0;
   session.snapshotReady = false;
   session.snapshot = null;
-  session.projection.nextIndex = 0;
-  session.followLatest = true;
-  session.inspectedIndex = 0;
-  slider.value = "0";
-  byId("generation").textContent = generation;
+  replacePageRequest(session, 0);
+  byId("run-metrics").hidden = true;
+  for (const id of ["mode", "model-time", "generation", "run-failure"]) byId(id).textContent = "";
+  byId("run-failure").hidden = true;
   showFrozenPaths([]);
-  if (session.panelVisible || session.journalVisible) {
-    updatePanel(session, true);
-    updateJournal(session);
-    renderState([], []);
-    render(session);
-  }
-  else if (session.scoped) render(session);
+  showProjectVariables({}, {});
+  renderState([], []);
+  updatePanel(session, true);
+  updateJournal(session);
+  if (session.scoped || session.panelVisible || session.journalVisible) render(session);
   else byId("observation").hidden = true;
+}
+
+function replacePageRequest(session, nextIndex) {
+  const previous = session.projection;
+  previous?.abort.abort();
+  session.projection = { signals: previous?.signals ?? [], nextIndex, abort: new AbortController() };
+  const status = byId("history-status");
+  status.hidden = true;
+  status.textContent = "";
 }
 
 function selectProjection(session) {
@@ -345,82 +492,98 @@ function selectProjection(session) {
     const info = session.signalInfo.get(key);
     unique.set(info.source, info.selector);
   }
-  session.projection?.abort.abort();
-  clearTimeout(session.timer);
-  const projection = { signals: [...unique.values()], nextIndex: 0, abort: new AbortController() };
-  session.projection = projection;
-  if (session.scoped) {
-    session.samples = [];
+  replacePageRequest(session, 0);
+  session.projection.signals = [...unique.values()];
+  session.samples = [];
+  updateVisibleFrame(session);
+  if (!monitorSuspended && !session.panelVisible && !session.journalVisible) {
     render(session);
+    loadPages(session);
   }
-  if (!monitorSuspended) poll(session, projection);
 }
 
-async function poll(session, projection) {
-  const signal = projection.abort.signal;
+function traceVisible(session) {
+  return session === active && !session.awaitingEditor && !monitorSuspended && !session.panelVisible && !session.journalVisible;
+}
+
+async function loadPages(session) {
+  const projection = session.projection;
+  if (!traceVisible(session) || projection.loading || !session.snapshotReady || projection.nextIndex >= session.available) return;
+  projection.loading = true;
+  const { signal } = projection.abort;
+  const generation = session.generation;
+  const ownsRequest = () => traceVisible(session) && projection === session.projection && !signal.aborted;
+  const status = byId("history-status");
   try {
-    const snapshot = await read(session, "snapshot", signal);
-    if (signal.aborted) return;
-    const generation = snapshot.generation;
-    setGeneration(session, generation);
-    const start = projection.nextIndex;
-    const fetched = [];
-    for (let page = 0; !session.panelVisible && !session.journalVisible && page < 4; page += 1) {
-      const index = start + fetched.length;
-      const limit = Math.min(256, snapshot.sample_count - index);
+    for (let page = 0; page < 4; page += 1) {
+      const index = projection.nextIndex;
+      const limit = Math.min(256, session.available - index);
       if (limit <= 0) break;
-      const result = await read(session, "samples/query", signal, {
-        generation, index, limit, signals: projection.signals,
-      });
-      if (signal.aborted) return;
-      if (result.reset || result.generation !== generation) {
+      const result = await read(session, "samples/query", signal, { generation, index, limit, signals: projection.signals });
+      if (!ownsRequest()) return;
+      if (result.reset && result.generation > generation) {
         setGeneration(session, result.generation);
-        session.timer = setTimeout(() => poll(session, projection), 0);
+        resumeProjection(session);
         return;
       }
-      if (result.next_index !== index + result.samples.length ||
+      if (result.generation !== generation || result.reset ||
+          result.next_index !== index + result.samples.length ||
           result.samples.some((sample, offset) => sample.index !== index + offset)) {
         throw new Error("The server returned an inconsistent sample page.");
       }
       for (const sample of result.samples) {
         const values = valuesOf(sample.signals);
-        if (session.scoped && projection.signals.some((selector) => !values.has(keyOf(selector)))) {
+        if (session.scoped && projection.signals.some(selector => !values.has(keyOf(selector)))) {
           throw new Error("The server returned an incomplete channel sample.");
         }
-        fetched.push({ time: sample.time, values });
+        session.samples[sample.index] = { index: sample.index, time: sample.time, values };
       }
+      projection.nextIndex = result.next_index;
+      status.hidden = true;
+      render(session);
       if (result.samples.length < limit) break;
     }
-    for (const [offset, sample] of fetched.entries()) {
-      session.samples[start + offset] = sample;
-    }
-    projection.nextIndex = start + fetched.length;
+  } catch (error) {
+    if (!ownsRequest()) return;
+    status.textContent = `History incomplete. ${error.message} Retrying…`;
+    status.hidden = false;
+  } finally {
+    projection.loading = false;
+  }
+}
+
+async function poll(session, controller) {
+  const { signal } = controller;
+  const ownsRequest = () => session === active && session.statusAbort === controller && !signal.aborted
+    && !monitorSuspended && !session.awaitingEditor;
+  try {
+    const snapshot = await read(session, "snapshot", signal);
+    if (!ownsRequest()) return;
+    setGeneration(session, snapshot.generation);
+    if (scopeWindow && editorCursor && (!window.opener || window.opener.closed)) acceptEditorCursor({});
     showSnapshot(session, snapshot);
+    playback.observe(session, snapshot);
+    updateVisibleFrame(session);
     if (session.panelVisible) updatePanel(session);
     else if (session.journalVisible) updateJournal(session);
-    else render(session);
+    else {
+      render(session);
+      loadPages(session);
+    }
     if (standalone) byId("observer-workspace-switch").hidden = false;
     setConnection(`Connected to run ${session.runId}`, false, true);
   } catch (error) {
-    if (signal.aborted) return;
+    if (!ownsRequest()) return;
     if (error.credentialRejected) {
-      if (session.scoped) {
-        detach();
-        render(null);
-      } else {
-        session.token = "";
-        session.panelVisible = false;
-        session.journalVisible = false;
-        showWorkspace(null);
-        byId("observation").hidden = true;
-      }
+      detach();
+      render(null);
       setConnection(error.message, true);
       return;
     }
-    if (session.panelVisible) panelReadback.unavailable();
+    if (session.panelVisible && playback.view.mode === "live") panelReadback.unavailable();
     setConnection(`${error.message} Retrying…`, true);
   }
-  session.timer = setTimeout(() => poll(session, projection), 250);
+  if (ownsRequest()) session.timer = setTimeout(() => poll(session, controller), 250);
 }
 
 function showFrozenPaths(paths) {
@@ -500,6 +663,7 @@ function showSnapshot(session, snapshot) {
   session.snapshot = snapshot;
   session.live = valuesOf(snapshot.signals);
   session.available = snapshot.sample_count;
+  byId("run-metrics").hidden = false;
   byId("mode").textContent = snapshot.mode === "running" ? "Running" : "Paused";
   byId("generation").textContent = snapshot.generation;
   const solver = snapshot.solver;
@@ -512,8 +676,7 @@ function showSnapshot(session, snapshot) {
     byId("adaptive-rejected-steps").textContent = countText(adaptive.rejected_steps);
   }
   byId("model-time").textContent = displayNumber(snapshot.time);
-  showFrozenPaths(snapshot.frozen_paths ?? []);
-  showProjectVariables(snapshot.project_variables ?? {}, snapshot.project_variable_blockers ?? {});
+  showRuntimeDetails(snapshot);
   const failure = byId("run-failure");
   failure.hidden = !snapshot.failure;
   failure.textContent = snapshot.failure || "";
@@ -530,7 +693,6 @@ function showSnapshot(session, snapshot) {
     byId("observation").hidden = false;
     return;
   }
-  renderState(snapshot.state, disabled);
   let newSeries = false;
   if (!session.scoped) {
     for (const signal of snapshot.signals) {
@@ -544,6 +706,12 @@ function showSnapshot(session, snapshot) {
   if (newSeries && disabled.length) session.disabledKey = null;
   describeDisabledSeries(session, disabled);
   byId("observation").hidden = false;
+}
+
+function showRuntimeDetails(snapshot) {
+  const live = playback.view.mode === "live";
+  showFrozenPaths(live ? snapshot.frozen_paths ?? [] : []);
+  showProjectVariables(live ? snapshot.project_variables ?? {} : {}, live ? snapshot.project_variable_blockers ?? {} : {});
 }
 
 function addSeries(session, key, title, source, checked, axisName = title) {
@@ -577,13 +745,6 @@ function addSeries(session, key, title, source, checked, axisName = title) {
     selectProjection(session);
   });
 }
-
-slider.addEventListener("input", () => {
-  if (!active) return;
-  active.inspectedIndex = Number(slider.value);
-  active.followLatest = active.inspectedIndex === active.samples.length - 1;
-  render(active);
-});
 
 const selectedSeries = (session) => session ? [...session.selected].map((key, index) => {
   const info = session.signalInfo.get(key);
@@ -678,17 +839,15 @@ function renderComparison(session, series, inspected) {
 
 function render(session) {
   const count = session?.samples.length ?? 0;
-  slider.disabled = count === 0;
-  slider.max = String(Math.max(0, count - 1));
-  if (session?.followLatest) slider.value = slider.max;
-  else if (session) slider.value = String(Math.min(session.inspectedIndex, Number(slider.max)));
-  const index = Number(slider.value);
-  const inspected = session?.samples[index];
-  const time = inspected ? `${displayNumber(inspected.time)} s` : "No samples";
-  const sampleNumber = inspected ? `Index ${index}` : "";
-  slider.setAttribute("aria-valuetext", inspected ? `${sampleNumber}, ${time}` : time);
-  byId("sample-number").textContent = sampleNumber;
-  byId("sample-time").textContent = time;
+  const historical = playback.view.mode === "playback";
+  const inspected = inspectedSample(session);
+  byId("sample-number").textContent = inspected ? `Index ${inspected.index}` : "";
+  byId("sample-time").textContent = inspected ? `${inspected.time} s` : "No selected sample";
+  const status = byId("trace-frame-status");
+  status.textContent = historical ? frameError ? `Recorded readings unavailable. ${frameError.message}`
+    : framePending ? "Reading the selected frame…" : "" : "";
+  status.hidden = !status.textContent;
+  byId("trace-live-column").hidden = historical;
   const loaded = countText(count);
   const available = countText(session?.available ?? 0);
   byId("sample-count").textContent = !session ? "" : count < session.available
@@ -705,14 +864,26 @@ function render(session) {
     name.scope = "row";
     name.textContent = info.name;
     row.append(name);
-    for (const value of [session.live.get(info.source), inspected?.values.get(info.source)]) {
+    const readings = historical ? [inspected?.values.get(info.source)]
+      : [session.live.get(info.source), inspected?.values.get(info.source)];
+    for (const value of readings) {
       const cell = document.createElement("td");
-      cell.textContent = displayNumber(value);
+      const unusable = historical && recorded?.signals.get(info.source)?.unavailable;
+      cell.textContent = unusable === "inactive" ? "Inactive" : unusable ? "Unavailable" : displayNumber(value);
+      if (Number.isFinite(value)) cell.title = String(value);
       row.append(cell);
     }
     rows.push(row);
   }
   byId("values").replaceChildren(...rows);
+  if (!scopeWindow) {
+    byId("state-title").textContent = historical ? "Recorded continuous state" : "Live continuous state";
+    byId("state-value-heading").textContent = historical ? "Recorded value" : "Live value";
+    const states = session?.snapshot?.state ?? [];
+    renderState(historical ? states.map(state => ({
+      ...state, value: null, ...recorded?.states.get(keyOf(state)),
+    })) : states, session?.snapshot?.disabled_paths);
+  }
   if (scopeWindow) {
     renderComparison(session, series, inspected);
     if (xy) phaseView.setChannels(session ? [...session.signalInfo.values()].filter(({ channel }) => session.selected.has(channel))
@@ -721,6 +892,15 @@ function render(session) {
   const datasets = traceDatasets(session, series);
   measurements?.update(datasets);
   draw(datasets, series, inspected);
+}
+
+function inspectedSample(session) {
+  if (playback.view.mode === "live") return session?.samples.at(-1);
+  if (!playback.view.frame) return null;
+  return {
+    ...playback.view.frame,
+    values: new Map([...(recorded?.signals ?? [])].map(([key, reading]) => [key, reading.value])),
+  };
 }
 
 function traceDatasets(session, series) {
@@ -900,7 +1080,7 @@ function installPlotZoom() {
 function redraw() {
   if (active || baseline || (xy ? xyRange : fixedRange) || measurements?.hasAnchors()) {
     const series = selectedSeries(active);
-    draw(traceDatasets(active, series), series, active?.samples[Number(slider.value)]);
+    draw(traceDatasets(active, series), series, inspectedSample(active));
   } else if (scopeWindow) {
     byId("observation").hidden = true;
   }
@@ -916,9 +1096,9 @@ function draw(datasets, series, inspected) {
   if (plotDrag && (plotDrag.transform.width !== size.width || plotDrag.transform.height !== size.height)) {
     cancelPlotDrag();
   }
-  const options = { size, range: plotDrag?.transform.range ?? fixed };
+  const options = { size, range: plotDrag?.transform.range ?? fixed, playback: playback.view.mode === "playback" };
   const empty = byId("plot-empty");
-  const result = xy ? phaseView.draw(canvas, empty, datasets, Number(slider.value), inspected?.time, options)
+  const result = xy ? phaseView.draw(canvas, empty, datasets, inspected, options)
     : drawObservationChart(canvas, empty, datasets, series, inspected, {
       ...options,
       overlay: measurements ? (ctx, transform) => {
@@ -928,6 +1108,11 @@ function draw(datasets, series, inspected) {
     });
   displayedPlot = result.transform ? result : null;
   canvas.classList.toggle("zoom-ready", scopeWindow && result.drawable);
+  const outside = byId("playback-outside-range");
+  const shown = playback.view.mode === "playback" && Boolean(fixed && inspected)
+    && (xy ? result.inspectionOutside : inspected.time < fixed.timeStart || inspected.time > fixed.timeEnd);
+  outside.hidden = !shown;
+  canvas.dataset.playbackIndex = playback.view.mode === "playback" && inspected ? inspected.index : "";
 }
 
 new ResizeObserver(redraw).observe(canvas.parentElement);

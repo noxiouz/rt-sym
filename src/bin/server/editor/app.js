@@ -1,4 +1,6 @@
 import { createJournalView } from "/journal/view.js";
+import { createFrameProjection, createPlayback, readPlayback } from "/playback/cursor.js";
+import { mountPlaybackTransport } from "/playback/transport.js";
 import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
@@ -26,7 +28,7 @@ import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 import { projectVariablesEditor } from "./project-variables.js";
 import { subsystemParameterEditor } from "./subsystem-parameter-editor.js";
 import { isControl, movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
-import { createPanelReadback } from "../panel/readback.js";
+import { createPanelReadback, showRecordedPanel } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
@@ -131,6 +133,53 @@ let insertionPressResult = null;
 let pendingWire = null;
 let run = null;
 let retainedObserver = null;
+let playbackMessage = 0;
+let recorded = null;
+let projectionPending = false;
+let projectionError = null;
+const readRecorded = (session, resource, signal, body) =>
+  readPlayback(session.id, session.observer, resource, signal, body);
+const playback = createPlayback({
+  read: (session, signal, body) => readRecorded(session, "samples/frame", signal, body),
+  change(view, previous) {
+    renderTransport(view, { visible: !run?.restartPending });
+    if (!run || (view.mode === previous.mode && view.frame === previous.frame && view.generation === previous.generation)) return;
+    refreshEditorFrame();
+    if (view.mode !== previous.mode) {
+      updateFrozenCards();
+      updateComparisonCards();
+      renderInspector();
+      updateTools();
+    }
+    updateEquipmentStates();
+    updateSelectedReadings();
+    monitorSession();
+    sendScopeWindows();
+    updateRunControls();
+  },
+  generationChanged(session, generation) {
+    if (session !== run) return;
+    session.expectedGeneration = generation;
+    waitForRunConfirmation(session);
+  },
+});
+const renderTransport = mountPlaybackTransport(byId("playback-transport"), playback);
+const isPlayback = () => playback.view.mode === "playback";
+const frameProjection = createFrameProjection({
+  read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
+  change(row, pending, error) {
+    recorded = row;
+    projectionPending = pending;
+    projectionError = error;
+    if (!run || !isPlayback()) return;
+    if (panelVisible) showRecordedPanel(operatorView, run, instruments, playback.view.frame, row, pending, error);
+    if (diagramVisible()) {
+      updateEquipmentStates();
+      updateSelectedReadings();
+    }
+  },
+  rejected: (error, session) => playback.rejectGeneration(error, session),
+});
 const scopeWindows = new Map();
 const invalidatedScopeWindows = new WeakSet();
 let busy = false;
@@ -207,7 +256,7 @@ const sampledSignals = sampledSignalEditor({
 });
 const projectVariables = projectVariablesEditor({
   dialog: projectVariablesDialog,
-  context: () => ({ model: draft, snapshot: run?.snapshot, busy }),
+  context: () => ({ model: draft, snapshot: run?.snapshot, busy: busy || isPlayback() }),
   modifyDraft: modifyProjectVariables,
   editRun: async (name, value, generation) => {
     let reason = "";
@@ -401,7 +450,7 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
   const launcher = byId(id);
   launcher.addEventListener("keydown", protectDialogKeys);
   launcher.addEventListener("click", () => {
-    if (!busy && !editorDialogOpen() && !canvasGestureActive() && !insertion) projectVariables.open(launcher);
+    if (!busy && !isPlayback() && !editorDialogOpen() && !canvasGestureActive() && !insertion) projectVariables.open(launcher);
   });
 }
 
@@ -3067,6 +3116,7 @@ function blockType(definition, id, relation) {
 }
 
 function comparisonReading(path) {
+  if (isPlayback() || run?.restartPending) return null;
   const confirmed = run?.parameterReadings.get(observationKey(path, "relation"));
   return confirmed ?? draftParameterReading(draft, path, "relation");
 }
@@ -3093,7 +3143,20 @@ function equipmentStatus(definitionId, path) {
   const symbol = equipmentSymbol(definition);
   if (!symbol) return "";
   const binding = equipmentBinding(definition);
-  if (!run || blockDisabled(path) || !binding || !bindingAvailable(definitionId, binding)) return "Unknown";
+  if (!run || !binding || !bindingAvailable(definitionId, binding)) return "Unknown";
+  if (run.restartPending) return "Waiting for run";
+  if (isPlayback()) {
+    const disabled = blockDisabled(path);
+    if (disabled && (!disabled.direct || binding.kind === "state")) return "Inactive";
+    const values = binding.kind === "state" ? recorded?.states : recorded?.signals;
+    const reading = values?.get(observationKey(path, binding.member));
+    if (reading?.unavailable === "state_not_recorded") return "State not recorded";
+    if (reading?.unavailable === "inactive") return "Inactive";
+    if (reading?.unavailable || projectionError) return "Unavailable";
+    if (!reading && projectionPending) return "Waiting for frame";
+    return equipmentReading(symbol, reading?.value);
+  }
+  if (blockDisabled(path)) return "Unknown";
   if (run.equipmentStale || run.restartPending) return "Stale";
   return equipmentReading(symbol, run.readings?.[binding.kind].get(observationKey(path, binding.member)));
 }
@@ -3109,6 +3172,7 @@ const disabledLabel = (disabled) => !disabled.direct ? "Inactive"
   : disabled.mode === "bypass" ? "Disabled · bypass" : "Disabled · zero outputs";
 
 function freezeMembership(path) {
+  if (isPlayback() || run?.restartPending) return null;
   let descendant = null;
   for (const target of run?.snapshot.frozen_paths ?? []) {
     if (pathStartsWith(path, target)) {
@@ -3174,7 +3238,7 @@ function showEquipmentState(block, status, appearanceChanged = false) {
   if (status) block.dataset.equipmentStatus = status;
   else delete block.dataset.equipmentStatus;
   const name = block.querySelector(".block-name");
-  name.querySelector(".equipment-state-mark")?.setAttribute("d", equipmentStateMarks[status]);
+  name.querySelector(".equipment-state-mark")?.setAttribute("d", equipmentStateMarks[status] ?? equipmentStateMarks.Unknown);
   const detail = equipmentDescription(block.dataset);
   if (presentation === "compact" || detail) {
     name.removeAttribute("title");
@@ -3543,7 +3607,7 @@ function updateTools() {
   const instructions = byId("graph-instructions");
   const help = inserting ? "Choose the suggested position or click a free spot. Hold Space and drag to pan."
     : repeat ? "Click blank space or press Enter on the canvas to place. Hold Space and drag to pan."
-    : run ? "Select a block to inspect live values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal."
+    : run ? `Select a block to inspect ${isPlayback() ? "recorded" : "live"} values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal.`
       : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 for Pin signal and Port side.";
   if (instructions.textContent !== help) instructions.textContent = help;
   updateHistoryControls();
@@ -3944,7 +4008,9 @@ function sendScope(view) {
     : !observer ? "Create a run for this draft to see accepted samples."
     : view.unconnected.length ? `Unconnected: ${view.unconnected.join(", ")}.`
     : "";
-  const data = { type: "rt-sym-scope-config", title: view.title, status, channels: view.channels, scopePath: view.path };
+  const data = { type: "rt-sym-scope-config", revision: ++playbackMessage,
+    title: view.title, status, channels: view.channels, scopePath: view.path,
+    awaitingRun: Boolean(run?.restartPending), cursor: editorPlaybackCursor() };
   if (observer && connected) {
     data.runId = observer.id;
     data.credential = observer.credential;
@@ -3961,7 +4027,13 @@ function sendScopeWindows() {
 }
 
 function invalidateScope(child) {
-  child.postMessage({ type: "rt-sym-scope-invalidated" }, location.origin);
+  child.postMessage({ type: "rt-sym-scope-invalidated", revision: ++playbackMessage }, location.origin);
+}
+
+function editorPlaybackCursor() {
+  const { session, generation, frame, mode } = playback.view;
+  return run && session === run && generation === run.snapshot.generation && !run.restartPending
+    ? { generation, frame, mode } : null;
 }
 
 function draftChanged(modelChanged, topologyChanged) {
@@ -3994,40 +4066,95 @@ window.addEventListener("message", (event) => {
   if (invalidatedScopeWindows.has(event.source)) invalidateScope(event.source);
 });
 
-function updateSelectedLive() {
-  const values = byId("selected-live");
+function selectedBlockReadings() {
   const chosen = singleSelection();
-  if (!run || !values || chosen === null) return;
+  if (chosen === null) return [];
   const { graph } = currentGraph();
-  const definition = draft.definitions[graph.instances[chosen].definition];
+  const { definition: id } = graph.instances[chosen];
+  const definition = draft.definitions[id];
   const path = [...scope, chosen];
   const disabled = blockDisabled(path);
   const inputsInactive = disabled && (!disabled.direct || disabled.mode === "zero");
-  const read = (index, target, member) => index?.get(observationKey(target, member));
-  const { output, state } = run.readings ?? {};
-  values.replaceChildren();
-  function item(label, value, inactive) {
-    values.append(element("dt", inactive ? `${label} · Inactive` : label), element("dd", numericText(value)));
+  const readings = [];
+  function add(kind, label, instance, member, inactive) {
+    readings.push({ kind, label, selector: instance ? { instance, member } : null, inactive });
   }
   for (const port of portNames(definition, "inputs")) {
     const source = driver(scope, chosen, port);
     if (typeof source?.shape === "number") {
       laneNames(source.member, source.shape).forEach((member, index) =>
-        item(`Input ${identifierLabel(port)} lane ${index + 1}`, read(output, source.path, member), inputsInactive));
+        add("signals", `Input ${identifierLabel(port)} lane ${index + 1}`, source.path, member, inputsInactive));
     } else {
-      item(`Input ${port}`, source ? read(output, source.path, source.member) : undefined, inputsInactive);
+      add("signals", `Input ${identifierLabel(port)}`, source?.path, source?.member, inputsInactive);
     }
   }
   for (const port of portNames(definition, "outputs")) {
-    const shape = shapeFor(graph.instances[chosen].definition, "outputs", port);
+    const shape = shapeFor(id, "outputs", port);
     if (typeof shape === "number") {
       laneNames(port, shape).forEach((member, index) =>
-        item(`Output ${identifierLabel(port)} lane ${index + 1}`, read(output, path, member), disabled && !disabled.direct));
+        add("signals", `Output ${identifierLabel(port)} lane ${index + 1}`, path, member, disabled && !disabled.direct));
     } else {
-      item(`Output ${port}`, read(output, path, port), disabled && !disabled.direct);
+      add("signals", `Output ${identifierLabel(port)}`, path, port, disabled && !disabled.direct);
     }
   }
-  for (const name of Object.keys(definition.initial_state)) item(`State ${name}`, read(state, path, name), disabled);
+  for (const name of Object.keys(definition.initial_state)) {
+    add("states", `State ${identifierLabel(name)}`, path, name, disabled);
+  }
+  return readings;
+}
+
+function refreshEditorFrame() {
+  const frame = run && isPlayback() && !run.restartPending && !journalVisible ? playback.view.frame : null;
+  const selectors = { signals: [], states: [] };
+  if (frame && panelVisible) {
+    selectors.signals = instruments.flatMap(({ selector }) => selector ? [selector] : []);
+  } else if (frame) {
+    for (const { kind, selector, inactive } of selectedBlockReadings()) {
+      if (selector && !inactive) selectors[kind].push(selector);
+    }
+    const { graph } = currentGraph();
+    for (const [id, instance] of Object.entries(graph.instances)) {
+      const definition = draft.definitions[instance.definition];
+      const binding = equipmentBinding(definition);
+      if (!equipmentSymbol(definition) || !binding || !bindingAvailable(instance.definition, binding)) continue;
+      const path = [...scope, id];
+      const disabled = blockDisabled(path);
+      if (disabled && (!disabled.direct || binding.kind === "state")) continue;
+      selectors[binding.kind === "state" ? "states" : "signals"].push({ instance: path, member: binding.member });
+    }
+  }
+  const key = frame ? JSON.stringify([panelVisible, selectors]) : null;
+  frameProjection.update(run, frame, key, selectors);
+}
+
+function updateSelectedReadings() {
+  const values = byId("selected-live");
+  if (!run || !values) return;
+  if (run.restartPending) {
+    values.replaceChildren();
+    return;
+  }
+  const historical = isPlayback();
+  const status = byId("selected-frame-status");
+  if (status) {
+    status.textContent = projectionError ? `Recorded readings unavailable. ${projectionError.message}`
+      : projectionPending ? "Reading the selected frame…" : "";
+    status.hidden = !status.textContent;
+  }
+  values.replaceChildren();
+  for (const { kind, label, selector, inactive } of selectedBlockReadings()) {
+    const key = selector && observationKey(selector.instance, selector.member);
+    const reading = historical && !inactive && key ? recorded?.[kind].get(key) : null;
+    const value = historical ? reading?.value
+      : key ? run.readings?.[kind === "signals" ? "output" : "state"].get(key) : undefined;
+    const title = inactive ? `${label} · Inactive` : label;
+    const text = historical && (inactive || reading?.unavailable === "inactive") ? "Inactive"
+      : reading?.unavailable === "state_not_recorded" ? "State not recorded"
+      : reading?.unavailable ? "Unavailable" : numericText(value);
+    const detail = element("dd", text);
+    if (Number.isFinite(value)) detail.title = String(value);
+    values.append(element("dt", title), detail);
+  }
 }
 
 function showSampledSignalSummary(path, instance, definition) {
@@ -4286,6 +4413,7 @@ function disabledFields(path, instance, definition, disabled) {
 
 function renderInspector() {
   inspector.replaceChildren();
+  refreshEditorFrame();
   const chosen = singleSelection();
   if (chosen === null) {
     const text = selected.size ? `${selected.size} blocks selected.` : "Select a block on the diagram.";
@@ -4323,15 +4451,27 @@ function renderInspector() {
     inspector.append(actions);
   }
   disabledFields(path, instance, definition, disabled);
-  if (run && !disabled && canFreezeDefinition(draft.definitions, instance.definition)) freezeFields(path);
+  if (run && !isPlayback() && !run.restartPending && !disabled && canFreezeDefinition(draft.definitions, instance.definition)) freezeFields(path);
   updateFreezeFields();
   appearanceFields(chosen, instance, definition);
-  variableBindings(path, instance, definition);
+  if (!isPlayback() && !run?.restartPending) variableBindings(path, instance, definition);
   if (run) {
+    if (run.restartPending) {
+      inspector.append(element("p", "Waiting for a confirmed run boundary."));
+      return;
+    }
     const live = element("dl", undefined, "live-values");
     live.id = "selected-live";
-    inspector.append(element("h3", "Live block values"), live);
-    updateSelectedLive();
+    const historical = isPlayback();
+    inspector.append(element("h3", historical ? "Recorded block values" : "Live block values"));
+    if (historical) {
+      const status = element("p");
+      status.id = "selected-frame-status";
+      inspector.append(status);
+    }
+    inspector.append(live);
+    updateSelectedReadings();
+    if (historical) return;
   }
   if (sampled) {
     showSampledSignalSummary(path, instance, definition);
@@ -4569,6 +4709,7 @@ async function writePanelControl(session, body, signal) {
 }
 
 function confirmLeafSettings(session, readback) {
+  if (session !== run || session.restartPending || isPlayback()) return;
   let refreshInspector = false;
   for (const { card_id, value } of readback.controls) {
     const leaf = controlledLeaves.get(card_id);
@@ -4613,8 +4754,9 @@ function updatePanel() {
     byId("operator-panel").querySelectorAll(".instrument-actions").forEach(group => { group.inert = busy; });
   }
   const session = run;
+  const historical = isPlayback();
   panelReadback.update({
-    session, plan: instruments, visible: panelVisible,
+    session, plan: instruments, visible: panelVisible && !historical,
     snapshot: session?.restartPending ? null : session?.snapshot, reset: session?.restartPending,
     read: (body, signal) => request(`/v1/runs/${session.id}/samples/query`, "POST", body, session.observer,
       AbortSignal.any([signal, AbortSignal.timeout(3000)])),
@@ -4622,12 +4764,14 @@ function updatePanel() {
   const snapshot = session?.restartPending ? null : session?.snapshot;
   controlClient.update({
     session, owner: true, visible: panelVisible && instruments.some(({ card }) => isControl(card)),
-    locked: busy, snapshot, generation: snapshot?.generation ?? null, fence: session?.revision,
+    locked: busy || Boolean(session?.restartPending), suspended: historical, snapshot, generation: snapshot?.generation ?? null, fence: session?.revision,
     syncHidden: Boolean(controlledLeaves.size),
     confirm: readback => confirmLeafSettings(session, readback),
     read: signal => request(`/v1/runs/${session.id}/panel/controls`, "GET", undefined, session.controller, signal),
     write: (body, signal) => writePanelControl(session, body, signal),
   });
+  if (historical && panelVisible) showRecordedPanel(operatorView, session, instruments,
+    playback.view.frame, recorded, projectionPending, projectionError);
 }
 
 const journalView = createJournalView(byId("journal-view"), ({ instance, member }, sequence) => {
@@ -4638,7 +4782,7 @@ const journalView = createJournalView(byId("journal-view"), ({ instance, member 
   if (!switchWorkspace("diagram")) return;
   jumpTo(member !== undefined && resolveTarget(draft, output) ? output : target,
     { session: run.id, generation: run.snapshot.generation, sequence });
-});
+}, (generation, index) => playback.seek({ index }, generation));
 
 function updateJournal() {
   const session = run;
@@ -4648,6 +4792,10 @@ function updateJournal() {
     generation: session?.restartPending ? null : session?.snapshot.generation ?? null,
     read: (query, signal) => request(`/v1/runs/${session.id}/journal?${query}`, "GET", undefined, session.observer,
       AbortSignal.any([signal, AbortSignal.timeout(3000)])),
+    playback: isPlayback(),
+    frame: playback.view.frame,
+    readAlarms: (query, signal) => readRecorded(session, `journal/alarms?${query}`, signal),
+    rejected: (error) => playback.rejectGeneration(error, session),
   });
 }
 
@@ -4675,6 +4823,7 @@ function switchWorkspace(view) {
   byId("show-diagram").setAttribute("aria-pressed", String(diagramVisible()));
   byId("show-operator-panel").setAttribute("aria-pressed", String(showPanel));
   byId("show-journal").setAttribute("aria-pressed", String(showJournal));
+  refreshEditorFrame();
   monitorSession();
   updateRunControls();
   if (diagramVisible()) {
@@ -4696,10 +4845,11 @@ byId("add-instrument").addEventListener("click", event => {
 
 function monitorSession() {
   const data = run ? {
-    type: "rt-sym-monitor-run", runId: run.id, credential: run.observer,
-    generation: run.snapshot.generation, suspended: !diagramVisible(),
+    type: "rt-sym-monitor-run", revision: ++playbackMessage, runId: run.id, credential: run.observer,
+    generation: run.snapshot.generation, suspended: !diagramVisible() || run.restartPending,
+    awaitingRun: run.restartPending, cursor: editorPlaybackCursor(),
   }
-    : { type: "rt-sym-monitor-clear" };
+    : { type: "rt-sym-monitor-clear", revision: ++playbackMessage };
   monitor.contentWindow.postMessage(data, location.origin);
 }
 
@@ -4707,6 +4857,8 @@ monitor.addEventListener("load", monitorSession);
 
 function updateRunControls() {
   const mode = run?.snapshot.mode;
+  const historical = isPlayback();
+  const locked = busy || historical || run?.restartPending;
   byId("draft-tools").hidden = run !== null;
   if (run) updateHistoryControls();
   else updateTools();
@@ -4717,30 +4869,35 @@ function updateRunControls() {
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
-  runUntil.update(run, busy);
-  byId("monitor-section").hidden = run === null || !diagramVisible();
+  runUntil.update(run, locked);
+  byId("monitor-section").hidden = run === null || !diagramVisible() || Boolean(run.restartPending);
   byId("show-journal").hidden = run === null;
   document.body.classList.toggle("run-mode", run !== null);
-  byId("start-run").disabled = busy || mode !== "paused";
-  byId("pause-run").disabled = busy || mode !== "running";
-  byId("restart-run").disabled = busy;
-  byId("return-draft").disabled = busy;
+  document.body.classList.toggle("recorded-playback", historical);
+  document.body.classList.toggle("run-confirmation-pending", Boolean(run?.restartPending));
+  byId("run-confirmation-status").hidden = !run?.restartPending;
+  byId("run-steps").disabled = Boolean(locked);
+  byId("start-run").disabled = locked || mode !== "paused";
+  byId("pause-run").disabled = locked || mode !== "running";
+  byId("restart-run").disabled = Boolean(locked);
+  byId("return-draft").disabled = Boolean(locked);
   byId("create-run").querySelector("button").disabled = busy;
   byId("locate-events").disabled = busy || experiment.attached();
   experiment.update(run, busy);
   checkDiagramButton.disabled = !canEdit();
   // Native modals already make the toolbar inert and restore focus on close.
   byId("draft-project-variables").disabled = !canEdit();
-  byId("run-project-variables").disabled = busy;
-  byId("run-project-variables").hidden = !Object.keys(run?.snapshot.project_variables ?? {}).length;
+  byId("run-project-variables").disabled = Boolean(locked);
+  byId("run-project-variables").hidden = historical || Boolean(run?.restartPending)
+    || !Object.keys(run?.snapshot.project_variables ?? {}).length;
   projectVariables.update();
   updatePanel();
   updateJournal();
-  updateBoundParameters();
+  if (!historical && !run?.restartPending) updateBoundParameters();
   const membership = updateFreezeFields();
   const held = membership?.kind === "direct" || membership?.kind === "inherited";
   inspector.querySelectorAll(".runtime-parameter").forEach((field) => {
-    field.disabled = busy || mode !== "paused" || held;
+    field.disabled = locked || mode !== "paused" || held;
   });
   const instruction = byId("runtime-parameter-help");
   const text = membership?.kind === "inherited" ? `Unfreeze ${namePath(membership.target)} to edit this instance.`
@@ -4756,6 +4913,20 @@ function markEquipmentStale(current) {
   current.equipmentTimer = null;
   current.equipmentStale = true;
   updateEquipmentStates();
+}
+
+function waitForRunConfirmation(session) {
+  session.restartPending = true;
+  playback.withhold(session);
+  renderTransport(playback.view, { visible: false });
+  refreshEditorFrame();
+  updateFrozenCards();
+  updateComparisonCards();
+  updateEquipmentStates();
+  renderInspector();
+  updateRunControls();
+  monitorSession();
+  sendScopeWindows();
 }
 
 function confirmEquipment(current, snapshot) {
@@ -4797,24 +4968,34 @@ function showScheduledParameters(confirmed) {
 }
 
 function updateSnapshot(snapshot) {
+  if (snapshot.generation < (run.expectedGeneration ?? run.snapshot.generation)) return false;
   const restarted = run.snapshot.generation !== snapshot.generation;
+  const wasWaiting = run.restartPending;
   const before = run.snapshot.frozen_paths ?? [];
   const after = snapshot.frozen_paths ?? [];
   const confirmedSchedule = reflectScheduledParameters(run, snapshot);
   run.snapshot = snapshot;
+  run.expectedGeneration = undefined;
+  confirmEquipment(run, snapshot);
   showScheduledParameters(confirmedSchedule);
   run.parameterReadings = new Map((snapshot.parameters ?? []).map(record => [observationKey(record.instance, record.member), record]));
   if (before.length !== after.length || !before.every((path, index) => samePath(path, after[index]))) {
     updateFrozenCards();
   }
-  if (restarted) {
+  playback.observe(run, snapshot);
+  if (restarted || wasWaiting) {
+    if (wasWaiting) {
+      updateFrozenCards();
+      updateComparisonCards();
+      renderInspector();
+    }
     monitorSession();
     sendScopeWindows();
   }
   const solver = [...byId("solver").options].find((option) =>
     option.value === (snapshot.solver ?? "euler"))?.text ?? snapshot.solver;
   byId("run-summary").textContent =
-    `${snapshot.mode === "running" ? "Running" : "Paused"} at ${numericText(snapshot.time)} s · generation ${snapshot.generation} · ${solver}${snapshot.events ? " · Locate events" : ""}`;
+    `Generation ${snapshot.generation} · ${solver}${snapshot.events ? " · Locate events" : ""}`;
   const summary = byId("run-adaptive-summary");
   const adaptive = snapshot.adaptive;
   summary.hidden = !adaptive;
@@ -4822,10 +5003,10 @@ function updateSnapshot(snapshot) {
   if (run.readFailureNotice === messageRevision) message("");
   run.readFailureNotice = undefined;
   if (snapshot.failure) message(snapshot.failure, true);
+  refreshEditorFrame();
   updateRunControls();
-  confirmEquipment(run, snapshot);
-  updatePanel();
-  updateSelectedLive();
+  updateSelectedReadings();
+  return true;
 }
 
 async function pollRun(current) {
@@ -4933,27 +5114,25 @@ byId("create-run").addEventListener("submit", async (event) => {
 });
 
 async function command(action, data, success, failure) {
-  if (!run || busy) return false;
+  if (!run || busy || isPlayback() || run.restartPending) return false;
   const current = run;
   current.revision += 1;
   busy = true;
   if (action === "restart") {
-    current.restartPending = true;
-    updateEquipmentStates();
+    waitForRunConfirmation(current);
   }
   updateRunControls();
   let confirmed = false;
   try {
     const snapshot = await runRequest(current, action, "POST", data);
-    updateSnapshot(snapshot);
+    if (current !== run || !updateSnapshot(snapshot)) return false;
     confirmed = true;
     message(action === "parameter" ? "Updated this run's parameter." : "");
     if (success) success(snapshot);
     return true;
   } catch (error) {
-    current.restartPending = false;
-    if (!confirmed && !(error instanceof RequestRejected)) markEquipmentStale(current);
-    else if (action === "restart") updateEquipmentStates();
+    if (action === "restart" && error instanceof RequestRejected) updateSnapshot(current.snapshot);
+    else if (!confirmed && !(error instanceof RequestRejected)) markEquipmentStale(current);
     message(error.message, true);
     if (failure) failure(error);
     return false;
@@ -4979,6 +5158,8 @@ byId("return-draft").addEventListener("click", () => {
     if (snapshot.mode !== "paused") throw new Error("The server did not acknowledge the pause.");
     const previous = run;
     run = null;
+    playback.observe(null, null);
+    refreshEditorFrame();
     if (journalVisible) switchWorkspace("diagram");
     clearTimeout(previous.timer);
     clearTimeout(previous.equipmentTimer);
@@ -4988,6 +5169,7 @@ byId("return-draft").addEventListener("click", () => {
     };
     previous.observer = "";
     monitorSession();
+    sendScopeWindows();
     setScope([]);
     message(`Left run ${previous.id} paused at ${numericText(snapshot.time)} s.`);
   });

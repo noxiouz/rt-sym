@@ -135,7 +135,7 @@ export function createPhaseView(onPairChange) {
       showReadings([]);
       notice.textContent = "";
     },
-    draw(canvas, empty, datasets, inspectedIndex, inspectedTime, options) {
+    draw(canvas, empty, datasets, inspected, options) {
       const missing = pair.flatMap((choice, index) => choice && !choices.has(phaseKey(choice)) ? [axes[index]] : []);
       const valid = ready();
       const labels = pair.map((choice, index) => `${axes[index]} · ${choice?.axisName ?? "Channel"}`);
@@ -143,8 +143,14 @@ export function createPhaseView(onPairChange) {
       const current = datasets.find(({ pinned }) => !pinned);
       const prior = datasets.find(({ pinned }) => pinned);
       const inspections = [];
-      if (valid && current?.count) inspections.push(phaseInspection(current, pair, inspectedIndex, inspectedTime));
-      if (valid && prior) inspections.push({ ...phaseInspection(prior, pair, inspectedIndex, inspectedTime), pinned: true });
+      if (valid && current && inspected) {
+        const selected = {
+          series: current.series, count: 1, indexAt: () => inspected.index,
+          timeAt: () => inspected.time, valueAt: (_, source) => inspected.values.get(source),
+        };
+        inspections.push(phaseInspection(selected, pair, 0, inspected.time));
+      }
+      if (valid && prior) inspections.push({ ...phaseInspection(prior, pair, null, inspected?.time), pinned: true });
       for (const reading of inspections) reading.pinned ??= false;
       showReadings(inspections);
       const messages = [];
@@ -152,7 +158,7 @@ export function createPhaseView(onPairChange) {
         messages.push(`${missing.join(" and ")} ${missing.length === 1 ? "channel is" : "channels are"} no longer selected. Reselect the channel or choose another.`);
       }
       if (traces.some(({ simplified }) => simplified)) {
-        messages.push("The drawing is simplified. The slider inspects every accepted sample.");
+        messages.push("The drawing is simplified. Playback inspects every accepted sample.");
       }
       if (valid && prior && !traces.some(({ pinned }) => pinned)) {
         messages.push("The pinned baseline did not capture both channels.");

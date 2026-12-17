@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/panel/style.css">
   <script type="module" src="/editor/app.js"></script>
   <link rel="stylesheet" href="/journal/style.css">
+  <link rel="stylesheet" href="/playback/style.css">
 </head>
 <body>
   <main>
@@ -58,16 +59,18 @@
       <p id="diagram-check-status" role="status"></p>
       <ul id="diagram-check-targets" aria-label="Diagnostic targets"></ul>
     </section>
-    <section id="run-tools" class="toolbar panel" aria-label="Run controls" hidden>
+    <section id="playback-transport" aria-label="Recorded playback" hidden></section>
+    <section id="run-tools" class="toolbar panel" aria-label="Server run controls" hidden>
       <div class="actions">
         <strong id="run-title"></strong><span id="run-summary"></span>
         <span id="run-adaptive-summary" hidden></span>
+        <span id="run-confirmation-status" role="status" hidden>Waiting for a confirmed run boundary…</span>
       </div>
       <div class="actions">
         <label for="run-steps">Steps</label><input id="run-steps" type="number" min="1" max="10000" value="1000">
         <button type="button" id="start-run" class="primary">Start / continue</button>
         <button type="button" id="show-run-until" aria-expanded="false" aria-controls="run-until-form">Run until</button>
-        <button type="button" id="pause-run">Pause</button>
+        <button type="button" id="pause-run">Pause run</button>
         <button type="button" id="restart-run">Restart</button>
         <button type="button" id="return-draft">Return to draft</button>
         <button type="button" id="run-project-variables" aria-haspopup="dialog" hidden>Project variables</button>

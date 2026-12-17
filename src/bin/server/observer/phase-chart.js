@@ -73,11 +73,14 @@ function clipToPlot(ctx, { left, right, top, bottom }) {
 }
 
 export function drawPhaseChart(canvas, empty, traces, inspections, {
-  labels, message, size = canvas.getBoundingClientRect(), range = null,
+  labels, message, size = canvas.getBoundingClientRect(), range = null, playback = false,
 }) {
   const { width, height } = size;
   const scale = window.devicePixelRatio || 1;
-  const fitted = fitPhaseTraces(traces);
+  const selected = playback ? inspections.find(({ pinned }) => !pinned)?.point : null;
+  const fitted = fitPhaseTraces(selected ? [...traces, {
+    extent: { lowX: selected.x, highX: selected.x, lowY: selected.y, highY: selected.y },
+  }] : traces);
   const plotRange = range ?? fitted;
   const key = JSON.stringify([width, height, scale, plotRange, labels]);
   let plot = staticPhasePlots.get(canvas);
@@ -118,5 +121,6 @@ export function drawPhaseChart(canvas, empty, traces, inspections, {
   }
   empty.hidden = plot.visible || inspectionVisible;
   empty.textContent = fitted ? "No trajectory in this window." : message;
-  return { transform, drawable: Boolean(fitted) };
+  return { transform, drawable: Boolean(fitted),
+    inspectionOutside: Boolean(range && selected && !inPlot({ time: selected.x, value: selected.y }, range)) };
 }

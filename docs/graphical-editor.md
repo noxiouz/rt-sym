@@ -205,7 +205,7 @@ Switch always requires both data inputs. A Boolean input must be 0 or 1. Use Com
 
 Choose **Hysteresis relay**, **Set/reset latch**, or **On-delay timer** in the **Logic** section. Set their thresholds, initial values, or duration in the draft inspector. Relay thresholds must be ordered, and the timer duration is positive and measured in local model seconds. A latch or timer input uses 0 or 1. Reset wins over set, and a false timer input cancels its wait. Return to the draft to edit these settings after creating a run.
 
-Wire a Step to a relay's `u`, the relay to a latch's `set`, and a constant 0 to the latch's `reset`. Wire the latch output to the timer's `u`. Set the Step to change from 0 to 1 at 0.25 s and the timer duration to 0.5 s. With quarter-second steps and the default relay and latch settings, the relay turns on at 0.25 s, the latch at 0.5 s, and the timer at 1.25 s. Each control samples the previously accepted output of another control. Scope joins successive accepted samples with lines. Use its sample slider and table to read the exact accepted boundary of each Boolean change.
+Wire a Step to a relay's `u`, the relay to a latch's `set`, and a constant 0 to the latch's `reset`. Wire the latch output to the timer's `u`. Set the Step to change from 0 to 1 at 0.25 s and the timer duration to 0.5 s. With quarter-second steps and the default relay and latch settings, the relay turns on at 0.25 s, the latch at 0.5 s, and the timer at 1.25 s. Each control samples the previously accepted output of another control. Scope joins successive accepted samples with lines. Use Playback and the Scope table to read the exact accepted boundary of each Boolean change.
 
 By default, pausing and editing another block changes its live value without sampling the controls. On the next accepted boundary the controls sample again. **Freeze** holds their values and stops the local timer clock until you unfreeze. **Restart** restores the configured initial state and samples against the current inputs. [Sampled control rules](design.md#sampled-control-blocks)
 
@@ -298,7 +298,7 @@ Choose a step size and **Solver**, then select **Create run**. **Forward Euler**
 
 **Record continuous states** is checked by default. It saves each accepted continuous-state row for the [frame API](http-api.md#read-a-recorded-frame), with a 64 MiB state limit per run. For a large run, clear the checkbox to record outputs only. The editor keeps this choice when you switch drafts or open an example.
 
-Choose **Dormand–Prince 5(4)** to let the solver vary the width of accepted steps. Enter an **Initial step** within the minimum and maximum, a positive **Absolute tolerance**, and a nonnegative **Relative tolerance**. **Steps** counts accepted steps. The elapsed model time for that count can vary. The editor, observer and Scope show the last accepted width and the rejected-step count. Use the sample slider to see each recorded time. [Run the DC motor with adaptive steps](dc-motor.md#run-with-adaptive-steps)
+Choose **Dormand–Prince 5(4)** to let the solver vary the width of accepted steps. Enter an **Initial step** within the minimum and maximum, a positive **Absolute tolerance**, and a nonnegative **Relative tolerance**. **Steps** counts accepted steps. The elapsed model time for that count can vary. The editor, observer and Scope show the last accepted width and the rejected-step count. Use Playback to see the exact recorded time at each selected frame. [Run the DC motor with adaptive steps](dc-motor.md#run-with-adaptive-steps)
 
 The trace panel uses the read-only observer for accepted samples. Select signals and copy the zero-based sample index to compare values with Python. Pause before editing a runtime parameter on the selected block. The change applies to that qualified instance for this run and preserves the accepted trace. If the edit response is lost, the field is unconfirmed. Enter the desired value while paused to confirm it. **Restart** starts a new generation at time zero with the run's effective parameters and configured initial state.
 
@@ -307,6 +307,14 @@ The trace panel uses the read-only observer for accepted samples. Select signals
 ### Schedule settings and modeled faults
 
 Use **Experiment plan** to add timed writes or open a separate plan file. Choose **Review attachment**, check the exact owners, then choose **Attach to draft**. Attachment selects **Locate events**. New or Open diagram detaches the plan. Ownership changes require another review, including after Undo or Redo. Numeric values and layout edits keep the attachment. [Experiment walkthrough](experiments.md)
+
+### Play back accepted frames
+
+Seek to a model time to enter **Playback**. Click the scrubber, enter the time in seconds and choose **Seek**, or focus the scrubber and step with the arrow keys. **Beginning**, **End**, Home and End select the exact first or last frame. The transport shows the accepted index and exact time, the recorded extent, and the actual server mode and time.
+
+**Play** starts at the first frame from Live or continues from the selected frame in Playback. Choose ×0.1, ×1 or ×10 for the playback speed. At ×1 each elapsed second advances the target by one model second. The cursor stays at the accepted frame at or before the target and pauses at the end that was available when you pressed Play. If the run has grown, press Play again or seek to the new end. **Pause playback** holds the selection. **Go Live** returns to current observations and enables server controls.
+
+Diagram, Operator panel, Event journal and following Scope tabs use the same accepted frame. The inspector reads the selected block's recorded outputs, wired inputs and available state. A state binding displays its availability when capture was off or the block was inactive. The panel shows recorded measurements and the journal shows alarms and retained records through the chosen index. Use **Seek to event** to change the frame or **Jump to** to navigate to its model owner at the current position. Diagram **Back** preserves that position. Start, Pause run, Restart, Run until and setting edits are available in Live.
 
 ### Run until a time or condition
 
@@ -334,7 +342,7 @@ Choose **Re-enable** in the draft to restore execution from the configured initi
 
 Choose **Scope** in the block library and place it on the schematic. It starts with inputs `in1` and `in2`. Set **Scope channels** before choosing the starter to create a different number of inputs. A saved Scope definition keeps its existing ports. Any input can remain unwired.
 
-Wire the signals you want to compare, then click the Scope block title or activate it with Enter or Space. A separate browser tab opens with the connected channels selected. Click the same Scope again to return to its existing tab. If the browser blocks the new tab, allow pop-ups for the editor and try again. The legend identifies each channel and its qualified source. Two channels wired to the same source have separate legend entries and share one source in each accepted trace request. Use the slider to inspect an accepted sample by index. The trace includes samples before you opened the Scope. Restart begins a fresh trace generation. The editor stays open with its run controls and general trace selection.
+Wire the signals you want to compare, then click the Scope block title or activate it with Enter or Space. A separate browser tab opens with the connected channels selected. Click the same Scope again to return to its existing tab. If the browser blocks the new tab, allow pop-ups for the editor and try again. The legend identifies each channel and its qualified source. Two channels wired to the same source have separate legend entries and share one source in each accepted trace request. The tab follows the editor by default. Clear **Follow editor** to inspect with a local playback position and check it again to rejoin the editor. The trace includes samples before you opened the Scope. Restart begins a fresh trace generation. The editor stays open with its run controls and general trace selection.
 
 After **Return to draft**, the Scope tab can still inspect the last paused run. The trace belongs to the draft you ran. Moving blocks keeps it available. Rewiring, changing a draft value, or opening a document clears existing Scope tabs. Creating a run attaches open Scope tabs for the unchanged draft. A Scope tab that is already connected can keep observing its run after you close the editor.
 
@@ -357,7 +365,7 @@ PYTHON
 
 Use Forward Euler with a step of 0.001 s. After 1,000 steps, open the Scope and wait for all 1,001 accepted samples to load. Leave both channels selected, enter `Kp = 2` in **Baseline description**, and choose **Pin baseline**. In the editor, select `controller / proportional` in the live run and change its paused gain to 3. Choose **Restart**, advance 1,000 steps, and return to the same Scope. The solid curves show the current generation and the dashed curves show the pinned generation. At index 1,000, the reference is 1 and the position is about 0.593689424 m in the current run and 0.448272831 m in the baseline.
 
-Compare by model time when the runs use different step sizes. The slider inspects the current accepted sample, and the baseline table shows the nearest recorded baseline sample with its own index and time. It uses the earlier sample when two are equally near. Outside the captured time range the table reports that there is no matching sample. Selecting current channels leaves the pinned channels available.
+Compare by model time when the runs use different step sizes. Playback selects the current accepted sample, and the baseline table shows the nearest recorded baseline sample with its own index and time. It uses the earlier sample when two are equally near. Outside the captured time range the table reports that there is no matching sample. Selecting current channels leaves the pinned channels available.
 
 The baseline stays in that Scope tab through Restart, Return to draft, layout moves, and a new run of the same executable draft. Changes to the executable draft and reloading the Scope clear it. Use **Remove baseline** to pin another trace. Each baseline can store up to 250,000 numbers across recorded times and the unique sources of the selected channels. Select fewer sources or pin a shorter run if the trace exceeds the limit.
 
@@ -365,11 +373,11 @@ The baseline stays in that Scope tab through Restart, Return to draft, layout mo
 
 Drag a rectangle inside the Scope axes to fix both the model time and value limits. Drag again to narrow that window further. Press Escape during a drag to cancel it. For exact limits, open **Plot range**, edit the four bounds, and choose **Apply range**. Use **Fit** to show the full extent of the displayed traces.
 
-Both traces use the same fixed limits, and the window stays in place while the run advances or restarts, while you choose channels, and when you run the same draft again. Each Scope tab has its own window. Reloading the tab or changing the executable draft clears it. The sample slider still inspects the full current trace, including samples outside the window.
+Both traces use the same fixed limits, and the window stays in place while the run advances or restarts, while you choose channels, and when you run the same draft again. Each Scope tab has its own window. Reloading the tab or changing the executable draft clears it. Playback can select any accepted position, including samples outside the fixed window. Scope reports an out-of-window selection without changing the plot limits.
 
 ### Measure between two times
 
-Open **Measurements** and click two times on the plot to place A and B. To set either cursor by keyboard or touch, choose A or B, enter its **Anchor time (s)**, and choose **Set cursor**. You can enter a time covered by the current trace or the baseline even when it is outside the zoom window. Dragging a rectangle still zooms the plot, and the sample slider moves independently.
+Open **Measurements** and click two times on the plot to place A and B. To set either cursor by keyboard or touch, choose A or B, enter its **Anchor time (s)**, and choose **Set cursor**. You can enter a time covered by the current trace or the baseline even when it is outside the zoom window. Dragging a rectangle still zooms the plot, and the playback position moves independently.
 
 Each trace reports its own nearest accepted sample at A and B. Its table lists the accepted indices, recorded times, channel values, and signed differences from A to B. The earlier sample wins an exact tie. A trace that has yet to reach an anchor shows that reading as unavailable. Rounded readings provide the exact values in their tooltips and to screen readers.
 
@@ -379,11 +387,11 @@ Closing **Measurements** hides the guides and tables. Restart and new runs of th
 
 Open `/editor?example=phase-portrait` at the server's HTTP address, or use **Open JSON** with the [damped oscillator model](../examples/phase_portrait.json). The example URL fills in **Runge–Kutta 4**, a step of **0.03125 s**, and **512** steps. Enter those settings when opening the file manually. Choose **Create run** and **Start / continue**, then open **Phase portrait** and select **XY**.
 
-Choose **Position (m)** for X and **Velocity (m/s)** for Y. The pickers use the checked Scope channels and identify their sources, including vector lanes and repeated taps. **Swap axes** switches X and Y. The trajectory starts at the right, at position 1 m and velocity 0 m/s, and spirals clockwise inward as the oscillator loses energy. Inspect index 32 with the slider or its arrow keys to read about 0.575709 m and −0.744674 m/s at 1 s. Index 512 is at 16 s.
+Choose **Position (m)** for X and **Velocity (m/s)** for Y. The pickers use the checked Scope channels and identify their sources, including vector lanes and repeated taps. **Swap axes** switches X and Y. The trajectory starts at the right, at position 1 m and velocity 0 m/s, and spirals clockwise inward as the oscillator loses energy. Turn off **Follow editor** and seek to 1 s. Index 32 shows about 0.575709 m and −0.744674 m/s. Index 512 is at 16 s.
 
 The arrow shows the order of the accepted samples. A pinned baseline appears dashed when it captured the same two channels and sources. The baseline marker uses the nearest recorded time within its capture, with the earlier sample winning a tie. Each marker and readout comes from its own accepted row. The comparison reports when a matching row or channel is unavailable.
 
-Drag to zoom, enter X and Y limits in **Plot range**, or choose **Fit** for the full extent of both trajectories. Changing an axis fits the new pair. Switching back to **Time** restores its window and measurement cursors and keeps the inspected index. Long trajectories may show a simplified drawing. The slider still reads every accepted row, with exact coordinates available in the reading tooltips and to screen readers.
+Drag to zoom, enter X and Y limits in **Plot range**, or choose **Fit** for the full extent of both trajectories. Changing an axis fits the new pair. Switching back to **Time** restores its window and measurement cursors and keeps the inspected index. Long trajectories may show a simplified drawing. Playback draws the selected pair even while earlier chart pages are loading. Exact coordinates are available in the reading tooltips and to screen readers.
 
 ## Check the pilot round trip
 
