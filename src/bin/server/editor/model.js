@@ -1,3 +1,5 @@
+import { validateMimic } from "../mimic/model.js";
+
 export function identifierLabel(id) {
   if (/^[\p{L}\p{M}\p{N}_.+'()-]+(?: [\p{L}\p{M}\p{N}_.+'()-]+)*$/u.test(id)) return id;
   const invisible = /[\s\p{Cc}\p{Cf}]/u;
@@ -996,6 +998,7 @@ function checkDocument(document, builtins, normalize = true) {
     throw new Error("Open a saved rt-sym diagram.");
   }
   checkModelHeader(document);
+  if (Object.hasOwn(document, "mimic")) document.mimic = validateMimic(document.mimic);
   const sections = sectionIndex(builtins);
   for (const [id, definition] of entries(document.definitions)) {
     if (!object(definition) || !names(definition.inputs) || !names(definition.outputs) ||

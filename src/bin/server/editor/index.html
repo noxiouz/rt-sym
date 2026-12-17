@@ -6,6 +6,7 @@
   <title>Diagram editor · rt-sym</title>
   <link rel="stylesheet" href="/editor/style.css">
   <link rel="stylesheet" href="/panel/style.css">
+  <link rel="stylesheet" href="/mimic/style.css">
   <script type="module" src="/editor/app.js"></script>
   <link rel="stylesheet" href="/journal/style.css">
   <link rel="stylesheet" href="/playback/style.css">
@@ -150,6 +151,7 @@
     <div id="workspace-view" class="panel-view-switch" role="group" aria-label="Workspace view">
       <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">Diagram</button>
       <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">Operator panel</button>
+      <button id="show-mimic" type="button" aria-pressed="false" aria-controls="mimic-workspace">Mimic</button>
       <button id="show-journal" type="button" aria-pressed="false" aria-controls="journal-view" hidden>Event journal</button>
     </div>
     <section id="block-library" class="panel library" aria-labelledby="library-title">
@@ -199,6 +201,7 @@
       </header>
     </section>
 
+    <section id="mimic-workspace" aria-label="Mimic workspace" hidden></section>
     <section id="diagram-workspace" class="workspace" aria-label="Diagram workspace">
       <div class="panel drawing">
         <div class="drawing-bar">

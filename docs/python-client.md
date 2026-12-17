@@ -415,6 +415,30 @@ Both controller and observer expose `frame`. Pass a confirmed generation and eit
 
 HTTP command rejections raise `ServerError` with a `status` field. Connection failures raise `TransportError`. Invalid server responses raise `ProtocolError`. [Simulation HTTP API](http-api.md) documents the endpoint behavior.
 
+### Add a Mimic artboard
+
+`Diagram.mimic` returns a detached copy of the saved artboard or `None`. Pass a complete scene to `set_mimic`. Invalid values raise `ValueError` and keep the current scene. `set_mimic(None)` removes the artboard. Save and load use the same model file as the graphical editor.
+
+```python
+diagram.set_mimic({
+    "version": 1,
+    "artboard": {"width": 1200, "height": 720, "background": "#F4F7FA"},
+    "items": [
+        {"id": "bay", "name": "Test bay", "kind": "rectangle",
+         "x": 80, "y": 80, "width": 440, "height": 240, "fill": "#D9E9EC"},
+        {"id": "title", "name": "Bay title", "kind": "label",
+         "x": 100, "y": 100, "width": 380, "height": 48,
+         "text": "Position control · test bay", "color": "#234452",
+         "font_size": 28, "alignment": "left", "weight": "semibold"},
+    ],
+})
+diagram.save("test-bay.json")
+```
+
+Items render in back-to-front order. Each ID is unique within the artboard. A separator uses the rectangle's fields with `kind="separator"`. Colors use six hexadecimal digits preceded by `#`. Artboards support 320–4,096 units in width and 240–4,096 in height. Item sizes are positive whole units and positions are nonnegative whole units. Each item must fit inside the artboard. Labels support 10–96 whole units of font size, alignment of `left`, `center` or `right`, and weight of `normal` or `semibold`.
+
+IDs and names require nonblank Unicode text up to 96 UTF-8 bytes. A label's plain text can be empty and has a 1,024-byte limit. The artboard supports up to 256 items and 256 KiB of compact UTF-8 JSON. An empty items list still saves the artboard settings. [Author a Mimic artboard](graphical-editor.md#author-a-mimic-artboard)
+
 ### Save and restore a checkpoint
 
 Save a confirmed paused boundary, then use the source controller to open a separate branch. This example branches the bundled pumping station at 0.75 s and compares the reservoir level at 1 s.

@@ -41,7 +41,7 @@ export class DraftHistory {
     const destination = undo ? this.#future : this.#past;
     const entry = source.pop();
     if (!entry) return null;
-    destination.push({ ...entry, state: current });
+    destination.push({ ...entry, state: typeof current === "function" ? current(entry) : current });
     return entry;
   }
 }

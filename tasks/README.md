@@ -90,10 +90,10 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0078 · Play recorded model time across simulation views](0078-model-time-playback.md)
 - [0079 · Pace server simulation in model seconds](0079-server-simulation-speed.md)
 - [0080 · Save paused checkpoints and branch from saved history](0080-checkpoint-branches.md)
+- [0081 · Author and save a separate Mimic workspace](0081-mimic-workspace.md)
 
 ## Playback and operator workspace
 
-- [0081 · Author and save a separate Mimic workspace](0081-mimic-workspace.md)
 - [0082 · Show process equipment and readings on the Mimic](0082-mimic-equipment.md)
 - [0083 · Bind Mimic presentation to recorded and live values](0083-mimic-presentation-bindings.md)
 - [0084 · Use live buttons and switches on the Mimic](0084-mimic-operator-controls.md)

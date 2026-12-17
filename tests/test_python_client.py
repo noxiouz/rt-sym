@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from importlib import resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -2285,6 +2286,91 @@ class TestRecordedFrames(unittest.TestCase):
             self.assertEqual((reset.index, reset.time, reset.last_index), (0, 0, 0))
             self.assertEqual((reset.signal("plant", "y"), reset.state("plant", "x")),
                              (FrameReading(8), FrameReading(3)))
+
+
+class TestMimic(unittest.TestCase):
+    def test_detached_replacement_and_exact_file_round_trip(self):
+        item = {"id": "bay.μ", "name": "Bay title", "kind": "label",
+                "x": -0.0, "y": 239, "width": 320, "height": 1, "text": '💧 "\\\u2028',
+                "color": "#ABCdef", "font_size": 96.0, "alignment": "right", "weight": "semibold"}
+        board = {"width": 320.0, "height": 240, "background": "#F4f7Fa"}
+        source = MappingProxyType({"version": 1.0, "artboard": MappingProxyType(board),
+                                   "items": [MappingProxyType(item)]})
+        diagram = Diagram()
+        self.assertIsNone(diagram.mimic)
+        diagram.set_mimic(source)
+        saved = diagram.mimic
+        self.assertIs(type(saved["artboard"]["width"]), int)
+        diagram.mimic["items"][0]["text"] = "detached"
+        board["width"] = 321
+        self.assertEqual(diagram.mimic, saved)
+        self.assertEqual(diagram.to_dict()["version"], 1)
+        self.assertNotIn("required_features", diagram.to_dict())
+        for change in ({"x": True}, {"x": -1}, {"width": 321}, {"height": 1.1},
+                       {"font_size": 9}, {"text": "\ud800"}, {"id": "\u0085\u3000"},
+                       {"color": "#123456\n"}, {"width": float("inf")}, {"kind": "pump"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                diagram.set_mimic({**saved, "items": [{**item, **change}]})
+            self.assertEqual(diagram.mimic, saved)
+        with self.assertRaises(ValueError):
+            diagram.set_mimic({**saved, "items": [item, item]})
+        with self.assertRaises(ValueError):
+            diagram.set_mimic({**saved, "version": 2})
+        with self.assertRaises(ValueError):
+            Diagram.from_dict({**diagram.to_dict(), "mimic": None})
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "test bay.json"
+            diagram.save(path)
+            self.assertEqual(Diagram.load(path).mimic, saved)
+            diagram.set_mimic({**saved, "items": []})
+            diagram.save(path)
+            self.assertEqual(Diagram.load(path).mimic, {**saved, "items": []})
+            diagram.set_mimic(None)
+            diagram.save(path)
+            self.assertNotIn("mimic", Diagram.load(path).to_dict())
+
+    def test_item_count_and_compact_utf8_byte_cap(self):
+        item = {"name": "💧", "kind": "label", "x": 0, "y": 0, "width": 1, "height": 1,
+                "text": "", "color": "#123456", "font_size": 10, "alignment": "left", "weight": "normal"}
+        items = [{"id": str(index), **item} for index in range(256)]
+        items[0]["text"] = '"\\\u2028'
+        scene = {"version": 1, "artboard": {"width": 4096, "height": 4096, "background": "#abcdef"},
+                 "items": items}
+        compact = json.dumps(scene, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        remaining = 256 * 1024 - len(compact)
+        for label in items[1:]:
+            count = min(1024, remaining)
+            label["text"] = "💧" * (count // 4) + "x" * (count % 4)
+            remaining -= count
+        self.assertEqual(remaining, 0)
+        diagram = Diagram()
+        diagram.set_mimic(scene)
+        items[-1]["text"] = "x"
+        with self.assertRaisesRegex(ValueError, "256 KiB"):
+            diagram.set_mimic(scene)
+        items[-1]["text"] = ""
+        with self.assertRaisesRegex(ValueError, "256 items"):
+            diagram.set_mimic({**scene, "items": items + [{"id": "257", **item}]})
+        self.assertEqual(diagram.mimic, scene)
+
+    def test_upload_keeps_artboard_metadata_without_affecting_traces(self):
+        diagram = build_pilot()
+        self.assertIsInstance(diagram, Diagram)
+        scene = {"version": 1, "artboard": {"width": 1200, "height": 720, "background": "#f4f7fa"},
+                 "items": []}
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            without = client.create_run(diagram, 0.001, record_states=True)
+            before = diagram.to_dict()
+            diagram.set_mimic(scene)
+            with_mimic = client.create_run(diagram, 0.001, record_states=True)
+            expected = without.advance(64)
+            result = with_mimic.advance(64)
+            self.assertEqual(result.signals, expected.signals)
+            self.assertEqual(result.states, expected.states)
+            self.assertEqual(without.samples().samples, with_mimic.samples().samples)
+            self.assertEqual(with_mimic.observer().model().to_dict(), {**before, "mimic": scene})
+            self.assertEqual(without.observer().model().to_dict(), before)
 
 
 class TestCheckpointBranches(unittest.TestCase):

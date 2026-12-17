@@ -12,6 +12,8 @@ import { isControl, panelCards, panelPlan } from "../panel/model.js";
 import { createPanelReadback, showRecordedPanel } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createControlClient } from "../panel/control-client.js";
+import { validateMimic } from "../mimic/model.js";
+import { createMimicView } from "../mimic/view.js";
 
 const byId = (id) => document.getElementById(id);
 const form = byId("connect-form");
@@ -46,6 +48,8 @@ const phaseView = scopeWindow ? createPhaseView(() => {
 }) : null;
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement);
 const panelReadback = createPanelReadback(operatorView.update);
+const mimicView = createMimicView(byId("mimic-preview"));
+const traceWorkspace = session => !session?.panelVisible && !session?.journalVisible && !session?.mimicVisible;
 const controlClient = createControlClient(operatorView.updateControls);
 const standalone = location.pathname === "/observer";
 const embedded = location.pathname === "/editor/monitor" && window.parent !== window;
@@ -67,7 +71,7 @@ const playback = createPlayback({
     if (active?.snapshot) showRuntimeDetails(active.snapshot);
     updateVisibleFrame(active);
     showWorkspace(active);
-    if (!active?.panelVisible && !active?.journalVisible && !monitorSuspended) render(active);
+    if (traceWorkspace(active) && !monitorSuspended) render(active);
   },
   generationChanged(session, generation) {
     if (session !== active) return;
@@ -95,7 +99,7 @@ const frameProjection = createFrameProjection({
     if (!active || monitorSuspended || playback.view.mode !== "playback") return;
     if (active.panelVisible) showRecordedPanel(operatorView, active, active.instruments,
       playback.view.frame, row, pending, error);
-    else if (!active.journalVisible) render(active);
+    else if (traceWorkspace(active)) render(active);
   },
   rejected: (error, session) => playback.rejectGeneration(error, session),
 });
@@ -119,7 +123,8 @@ function acceptEditorCursor(message) {
 }
 
 function updateVisibleFrame(session) {
-  const frame = playback.view.mode === "playback" && session && !session.awaitingEditor && !session.journalVisible && !monitorSuspended
+  const frame = playback.view.mode === "playback" && session && !session.awaitingEditor
+    && !session.journalVisible && !session.mimicVisible && !monitorSuspended
     ? playback.view.frame : null;
   const panel = Boolean(session?.panelVisible);
   const signals = frame ? panel ? session.instruments.flatMap(({ selector }) => selector ? [selector] : [])
@@ -150,6 +155,7 @@ function detach() {
     active.token = "";
   }
   active = null;
+  mimicView.render(null, { reset: true });
   editorCursor = null;
   playback.observe(null, null);
   showWorkspace(null);
@@ -194,20 +200,29 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
   if (!monitorSuspended) resumeProjection(session);
   if (standalone) {
     showWorkspace(session);
-    loadPanelModel(session);
+    loadWorkspaceModel(session);
   }
 }
 
-async function loadPanelModel(session) {
+async function loadWorkspaceModel(session) {
   session.modelAbort = new AbortController();
   try {
     const model = await read(session, "model", session.modelAbort.signal);
-    if (session !== active || !session.token || !panelCards(model).length) return;
-    session.instruments = panelPlan(model);
-    operatorView.populate(session.instruments, false);
+    if (session !== active || !session.token) return;
+    if (Object.hasOwn(model, "mimic")) {
+      try {
+        session.mimic = validateMimic(model.mimic);
+      } catch {
+        session.mimicUnavailable = true;
+      }
+    }
+    if (panelCards(model).length) {
+      session.instruments = panelPlan(model);
+      operatorView.populate(session.instruments, false);
+    }
     showWorkspace(session);
   } catch {
-    // The ordinary trace remains usable when the optional panel configuration is unavailable.
+    // Model presentation is optional. The observation uses its own requests.
   }
 }
 
@@ -244,15 +259,22 @@ function updateJournal(session) {
 function showWorkspace(session) {
   const panel = Boolean(session?.panelVisible);
   const journal = Boolean(session?.journalVisible);
+  const mimic = Boolean(session?.mimicVisible);
   byId("operator-panel").hidden = !panel;
   byId("journal-view").hidden = !journal;
-  byId("observer-trace").hidden = panel || journal;
-  byId("show-trace").setAttribute("aria-pressed", String(!panel && !journal));
+  byId("mimic-view").hidden = !mimic;
+  byId("mimic-unavailable").hidden = !session?.mimicUnavailable;
+  if (mimic) mimicView.render(session.mimic ?? null);
+  else mimicView.cancelPan();
+  byId("observer-trace").hidden = !traceWorkspace(session);
+  byId("show-trace").setAttribute("aria-pressed", String(traceWorkspace(session)));
   byId("show-operator-panel").setAttribute("aria-pressed", String(panel));
   byId("show-journal").setAttribute("aria-pressed", String(journal));
+  byId("show-mimic").setAttribute("aria-pressed", String(mimic));
   byId("observer-workspace-switch").hidden = !standalone || !session;
   byId("show-operator-panel").hidden = !session?.instruments;
   byId("show-journal").hidden = !standalone;
+  byId("show-mimic").hidden = !session?.mimic && !session?.mimicUnavailable;
   updatePanel(session);
   updateJournal(session);
 }
@@ -260,11 +282,15 @@ function showWorkspace(session) {
 function switchWorkspace(view) {
   const session = active;
   if (!session?.token || !standalone || (view === "panel" && !session.instruments)) return;
+  if (view === "mimic" && !session.mimic && !session.mimicUnavailable) return;
   const panel = view === "panel";
   const journal = view === "journal";
-  if (Boolean(session.panelVisible) === panel && Boolean(session.journalVisible) === journal) return;
+  const mimic = view === "mimic";
+  if (Boolean(session.panelVisible) === panel && Boolean(session.journalVisible) === journal
+      && Boolean(session.mimicVisible) === mimic) return;
   session.panelVisible = panel;
   session.journalVisible = journal;
+  session.mimicVisible = mimic;
   updateVisibleFrame(session);
   if (view === "trace" && session.snapshot) {
     showSnapshot(session, session.snapshot);
@@ -314,6 +340,7 @@ function resumeFromEditor(session) {
 
 byId("show-trace").addEventListener("click", () => switchWorkspace("trace"));
 byId("show-operator-panel").addEventListener("click", () => switchWorkspace("panel"));
+byId("show-mimic").addEventListener("click", () => switchWorkspace("mimic"));
 byId("show-journal").addEventListener("click", () => switchWorkspace("journal"));
 
 if (embedded) {
@@ -473,7 +500,7 @@ function clearObserverReadings(session) {
   renderState([], []);
   updatePanel(session, true);
   updateJournal(session);
-  if (session.scoped || session.panelVisible || session.journalVisible) render(session);
+  if (session.scoped || !traceWorkspace(session)) render(session);
   else byId("observation").hidden = true;
 }
 
@@ -496,14 +523,14 @@ function selectProjection(session) {
   session.projection.signals = [...unique.values()];
   session.samples = [];
   updateVisibleFrame(session);
-  if (!monitorSuspended && !session.panelVisible && !session.journalVisible) {
+  if (!monitorSuspended && traceWorkspace(session)) {
     render(session);
     loadPages(session);
   }
 }
 
 function traceVisible(session) {
-  return session === active && !session.awaitingEditor && !monitorSuspended && !session.panelVisible && !session.journalVisible;
+  return session === active && !session.awaitingEditor && !monitorSuspended && traceWorkspace(session);
 }
 
 async function loadPages(session) {
@@ -566,7 +593,7 @@ async function poll(session, controller) {
     updateVisibleFrame(session);
     if (session.panelVisible) updatePanel(session);
     else if (session.journalVisible) updateJournal(session);
-    else {
+    else if (traceWorkspace(session)) {
       render(session);
       loadPages(session);
     }
@@ -689,7 +716,7 @@ function showSnapshot(session, snapshot) {
   }
   const disabled = snapshot.disabled_paths ?? [];
   showDisabledPaths(disabled);
-  if (session.panelVisible || session.journalVisible) {
+  if (!traceWorkspace(session)) {
     byId("observation").hidden = false;
     return;
   }

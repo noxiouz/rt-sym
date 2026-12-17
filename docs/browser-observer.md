@@ -26,6 +26,10 @@ If the model has saved instruments, choose **Operator panel** to monitor their l
 
 In Live, saved knobs and switches show read-only confirmed settings, including custom values set from Python and blockers for frozen or fixed parameters. In Playback, measurements show the selected frame and the setting cards prompt you to return to Live.
 
+## View a Mimic
+
+When the uploaded model contains an artboard, choose **Mimic** beside **Trace**. Use **Fit**, zoom, or **Pan** to view its labels and process areas. The artwork shows the saved scene. Playback and current run status remain available above it. Returning to **Trace** resumes chart loading at the existing cursor. An unavailable Mimic view reports invalid artwork while Trace remains available. [Author a Mimic artboard](graphical-editor.md#author-a-mimic-artboard)
+
 ## Native host feed
 
 Open the companion's printed **Native observer** address and enter the separate session ID and view credential. The form clears the credential after use. Reopening or reloading the page requires entering it again. See [how to launch an observed C host](standalone-export.md#observe-a-native-host).

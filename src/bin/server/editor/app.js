@@ -35,6 +35,7 @@ import { createControlClient } from "../panel/control-client.js";
 import { createRunUntil } from "./run-until.js";
 import { createExperimentEditor, preparePumpingStationExperiment, reflectScheduledParameters } from "./experiment.js";
 import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
+import { createMimicEditor } from "../mimic/editor.js";
 
 const byId = (id) => document.getElementById(id);
 const viewport = byId("viewport");
@@ -105,7 +106,8 @@ const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || i
 let draft = emptyDocument();
 let panelVisible = false;
 let journalVisible = false;
-const diagramVisible = () => !panelVisible && !journalVisible;
+let mimicVisible = false;
+const diagramVisible = () => !panelVisible && !journalVisible && !mimicVisible;
 let diagramScroll = [0, 0];
 let instruments = [];
 let panelDocument = null;
@@ -185,6 +187,9 @@ const frameProjection = createFrameProjection({
 const scopeWindows = new Map();
 const invalidatedScopeWindows = new WeakSet();
 let busy = false;
+const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
+  visible: mimicVisible, editable: canEdit(), scene: draft.mimic ?? null,
+}), (scene, label) => savePresentation("mimic", scene, label));
 const checkpointTools = createCheckpointTools({
   context() {
     const locked = busy || Boolean(run?.restartPending) || editorDialogOpen();
@@ -401,6 +406,7 @@ function setDocument({ layout, ...document }, name) {
   librarySection.value = "Basic";
   clipboard = null;
   draft = document;
+  mimicEditor.update(true);
   prunePanelSources(draft);
   diagramScroll = [0, 0];
   fileName = name;
@@ -469,11 +475,23 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
   });
 }
 
-function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope, panelOnly = false } = {}) {
+function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope } = {}) {
   if ((topologyChanged || modelChanged) && panelCards(draft).length) prunePanelSources(draft);
-  history.record({ state, label, modelChanged, topologyChanged, path: [...path], panelOnly });
+  history.record({ state, label, modelChanged, topologyChanged, path: [...path] });
   draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
+}
+
+function savePresentation(field, value, label) {
+  history.record({ presentation: field, state: structuredClone(draft[field]), label });
+  applyPresentation(field, value);
+}
+
+function applyPresentation(field, value) {
+  if (value == null) delete draft[field];
+  else draft[field] = value;
+  draftChanged(false, false);
+  updateRunControls();
 }
 
 function draftControlsAvailable() {
@@ -503,17 +521,18 @@ function changeHistory(direction) {
   if (!draftControlsAvailable()) return;
   cancelInsertion();
   endRepeatedPlacement();
+  mimicEditor.cancel();
   if (!(direction === "undo" ? history.canUndo : history.canRedo)) return;
-  const change = history.step(direction, captureDraft(draft, layouts));
-  if (change.panelOnly) {
-    if (Object.hasOwn(change.state.draft, "operator_panel")) draft.operator_panel = change.state.draft.operator_panel;
-    else delete draft.operator_panel;
-    draftChanged(false, false);
-    updateRunControls();
+  const change = history.step(direction, entry => entry.presentation
+    ? structuredClone(draft[entry.presentation])
+    : captureDraft(draft, layouts));
+  if (change.presentation) {
+    applyPresentation(change.presentation, change.state);
   } else {
     ({ draft, layouts } = restoreDraft(change.state));
     draftChanged(change.modelChanged, change.topologyChanged);
     setScope(survivingScope(change.path));
+    mimicEditor.update();
   }
   message(`${direction === "undo" ? "Undid" : "Redid"} ${change.label}.`);
 }
@@ -523,7 +542,7 @@ for (const direction of ["undo", "redo"]) {
 }
 
 const hasDraftContent = () => Object.keys(draft.definitions).length > 0
-  || Object.keys(draft.project_variables ?? {}).length > 0 || panelCards(draft).length > 0;
+  || Object.keys(draft.project_variables ?? {}).length > 0 || panelCards(draft).length > 0 || Boolean(draft.mimic);
 
 byId("new-document").addEventListener("click", () => {
   if (!canEdit()) return;
@@ -1006,6 +1025,10 @@ document.addEventListener("keydown", (event) => {
   const textControl = target instanceof HTMLElement && (target.isContentEditable ||
     target.matches("textarea, select, input:not([type=checkbox]):not([type=radio])"));
   if (event.key === "Escape") {
+    if (mimicVisible) {
+      mimicEditor.cancel();
+      return;
+    }
     if (event.repeat && placement?.repeat) return;
     if (portAction) {
       event.preventDefault();
@@ -4119,7 +4142,7 @@ function selectedBlockReadings() {
 }
 
 function refreshEditorFrame() {
-  const frame = run && isPlayback() && !run.restartPending && !journalVisible ? playback.view.frame : null;
+  const frame = run && isPlayback() && !run.restartPending && !journalVisible && !mimicVisible ? playback.view.frame : null;
   const selectors = { signals: [], states: [] };
   if (frame && panelVisible) {
     selectors.signals = instruments.flatMap(({ selector }) => selector ? [selector] : []);
@@ -4687,11 +4710,8 @@ function findInstrumentAction(id, label) {
 }
 
 function saveInstruments(cards, label) {
-  const before = beforeDraftEdit();
   const previous = draft.operator_panel;
-  draft.operator_panel = { ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}), cards };
-  recordDraftEdit(before, label, { modelChanged: false, panelOnly: true });
-  updatePanel();
+  savePresentation("operator_panel", { ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}), cards }, label);
 }
 
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement, {
@@ -4831,7 +4851,9 @@ function switchWorkspace(view) {
   if (editorDialogOpen() || (view === "journal" && !run)) return false;
   const showPanel = view === "panel";
   const showJournal = view === "journal";
-  if (showPanel === panelVisible && showJournal === journalVisible) return true;
+  const showMimic = view === "mimic";
+  if (showPanel === panelVisible && showJournal === journalVisible && showMimic === mimicVisible) return true;
+  if (mimicVisible) mimicEditor.cancel();
   const wasDiagram = diagramVisible();
   if (wasDiagram && view !== "diagram") {
     cancelInsertion();
@@ -4845,12 +4867,14 @@ function switchWorkspace(view) {
   }
   panelVisible = showPanel;
   journalVisible = showJournal;
+  mimicVisible = showMimic;
   workspace.hidden = !diagramVisible();
   byId("operator-panel").hidden = !showPanel;
   byId("journal-view").hidden = !showJournal;
   byId("show-diagram").setAttribute("aria-pressed", String(diagramVisible()));
   byId("show-operator-panel").setAttribute("aria-pressed", String(showPanel));
   byId("show-journal").setAttribute("aria-pressed", String(showJournal));
+  byId("show-mimic").setAttribute("aria-pressed", String(showMimic));
   refreshEditorFrame();
   monitorSession();
   updateRunControls();
@@ -4864,6 +4888,7 @@ function switchWorkspace(view) {
 
 byId("show-diagram").addEventListener("click", () => switchWorkspace("diagram"));
 byId("show-operator-panel").addEventListener("click", () => switchWorkspace("panel"));
+byId("show-mimic").addEventListener("click", () => switchWorkspace("mimic"));
 byId("show-journal").addEventListener("click", () => switchWorkspace("journal"));
 instrumentDialog.addEventListener("close", updateHistoryControls);
 byId("add-instrument").addEventListener("keydown", protectDialogKeys);
@@ -4920,6 +4945,7 @@ function updateRunControls() {
   const mode = run?.snapshot.mode;
   const historical = isPlayback();
   const locked = busy || historical || run?.restartPending;
+  mimicEditor.update();
   byId("draft-tools").hidden = run !== null;
   if (run) updateHistoryControls();
   else updateTools();

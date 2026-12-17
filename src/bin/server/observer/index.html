@@ -6,6 +6,7 @@
   <title>Run observer · rt-sym</title>
   <link rel="stylesheet" href="/observer/style.css">
   <link rel="stylesheet" href="/panel/style.css">
+  <link rel="stylesheet" href="/mimic/style.css">
   <script type="module" src="/observer/app.js"></script>
   <link rel="stylesheet" href="/journal/style.css">
   <link rel="stylesheet" href="/playback/style.css">
@@ -59,6 +60,7 @@
       <div id="observer-workspace-switch" class="panel-view-switch" role="group" aria-label="Observation view" hidden>
         <button id="show-trace" type="button" aria-pressed="true" aria-controls="observer-trace">Trace</button>
         <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">Operator panel</button>
+        <button id="show-mimic" type="button" aria-pressed="false" aria-controls="mimic-view" hidden>Mimic</button>
         <button id="show-journal" type="button" aria-pressed="false" aria-controls="journal-view" hidden>Event journal</button>
       </div>
       <section id="journal-view" class="panel journal-view" aria-labelledby="journal-heading" hidden>
@@ -74,6 +76,10 @@
 
       <section id="operator-panel" class="operator-panel" aria-labelledby="operator-heading" hidden>
         <header class="operator-panel-heading"><h2 id="operator-heading">Operator panel</h2></header>
+      </section>
+      <section id="mimic-view" aria-label="Mimic workspace" hidden>
+        <p id="mimic-unavailable" class="mimic-empty" hidden>Mimic is unavailable because the saved artboard is invalid.</p>
+        <div id="mimic-preview" class="mimic-preview" hidden></div>
       </section>
       <div id="observer-trace">
       <p id="trace-frame-status" class="trace-status" hidden></p>

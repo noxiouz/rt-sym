@@ -66,6 +66,8 @@ A block declares named inputs and outputs. Depending on the block, it may also d
 
 A saved diagram can move between clients. A user can build it in Python, edit it graphically, then reopen the edited model from a terminal script. Numerical regression tests use the same Python workflow to run a model and check its outputs.
 
+An optional Mimic artboard stores an ordered freeform scene of labels, rectangles and separators. Its editor has independent navigation and shares a read-only rendering with the standalone server observer. Mimic edits enter draft history as presentation changes. The metadata has its own version and leaves model features and numerical execution unchanged. [Mimic workspace](graphical-editor.md#author-a-mimic-artboard)
+
 Users can define blocks with differential equations. In the pilot, the author declares each continuous state and writes one explicit first-order derivative equation for it. For the spring and damper, the author declares position `q` and velocity `v` as separate states and supplies initial values for both. The [pilot plant](pilot.md#diagram) shows the equation source. Direct higher-order equations are future work. For a derivative of a signal from another block, the pilot uses an explicit differentiator block.
 
 A group of connected blocks can become a named, reusable subsystem with exposed inputs and outputs. A diagram can contain multiple instances of its definition. For example, two axes of a larger installation can use the same controller definition with separate measurements and commands. Each instance owns its state, including the state of any integrator inside it. The editor and Python must both be able to address signals from a particular instance.

@@ -88,6 +88,10 @@ fn responses(observer: Arc<Observer>) -> Router {
             get(|| async { javascript(include_str!("server/editor/model.js")) }),
         )
         .route(
+            "/mimic/model.js",
+            get(|| async { javascript(include_str!("server/mimic/model.js")) }),
+        )
+        .route(
             "/observer/style.css",
             get(|| async { styles(include_str!("server/observer/style.css")) }),
         )
@@ -258,4 +262,44 @@ async fn serve(
         })
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn serves_the_viewers_transitive_model_assets() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let observer = Arc::new(Observer {
+            session: String::new(),
+            credential: String::new(),
+            feed: Mutex::default(),
+            control: None,
+        });
+        let server = tokio::spawn(async move { axum::serve(listener, responses(observer)).await });
+        for (path, dependency) in [
+            ("/native-observer/app.js", "/observer/readings.js"),
+            ("/observer/readings.js", "/editor/model.js"),
+            ("/editor/model.js", "../mimic/model.js"),
+            ("/mimic/model.js", "export function validateMimic"),
+        ] {
+            let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            socket
+                .write_all(
+                    format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let mut response = String::new();
+            socket.read_to_string(&mut response).await.unwrap();
+            assert!(response.starts_with("HTTP/1.1 200 "), "{path}: {response}");
+            assert!(response.contains("content-type: text/javascript"));
+            assert!(response.contains(dependency));
+        }
+        server.abort();
+    }
 }

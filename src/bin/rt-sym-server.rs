@@ -48,6 +48,8 @@ mod checkpoints;
 mod editor;
 #[path = "server/journal.rs"]
 mod journal;
+#[path = "server/mimic.rs"]
+mod mimic;
 #[path = "server/operator_controls.rs"]
 mod operator_controls;
 #[path = "server/pacing.rs"]
@@ -71,6 +73,7 @@ fn router() -> Router {
         .merge(observer::routes())
         .merge(editor::routes())
         .merge(playback::routes())
+        .merge(mimic::routes())
         .route("/journal/view.js", get(journal::script))
         .route("/journal/style.css", get(journal::style))
         .route("/v1/equations/validate", post(validate_equation))

@@ -1,0 +1,30 @@
+use axum::http::header;
+use axum::routing::get;
+use axum::Router;
+
+pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new()
+        .route("/mimic/model.js", script(include_str!("mimic/model.js")))
+        .route("/mimic/view.js", script(include_str!("mimic/view.js")))
+        .route("/mimic/editor.js", script(include_str!("mimic/editor.js")))
+        .route(
+            "/mimic/style.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("mimic/style.css"),
+                )
+            }),
+        )
+}
+
+fn script<S: Clone + Send + Sync + 'static>(
+    source: &'static str,
+) -> axum::routing::MethodRouter<S> {
+    get(move || async move {
+        (
+            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+            source,
+        )
+    })
+}

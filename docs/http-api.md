@@ -95,6 +95,8 @@ jq -n --slurpfile model /tmp/rt-sym-integrator.json \
   -H 'Content-Type: application/json' -d @-
 ```
 
+The uploaded model may include optional Mimic artwork. The server retains it with the uploaded model for authorized model reads. Mimic has its own format version and does not change the model's executable version or required features. [Mimic format](python-client.md#add-a-mimic-artboard)
+
 ### Attach an experiment plan
 
 A named run creation request can include `experiment` together with explicit `"events": true`. Its object contains `kind: "rt-sym-experiment"`, `version: 1` and `writes`. Each row contains finite nonnegative `time`, finite `value`, an exact `target` and an optional `label` of at most 160 UTF-8 bytes. Targets use `{"kind":"project_variable","name":"primary available"}` or `{"kind":"parameter","path":["station","primary"],"member":"available"}`. Use the underlying owner for a bound member. The plan is limited to 1,024 writes and 256 KiB of encoded UTF-8 JSON. The clients use compact UTF-8 JSON for upload. Either signed zero is stored as positive zero for scheduled times and values. Application stamps preserve the sign of previous readings. Time order is stable for ties, and repeated writes to the same owner at the same time are invalid.

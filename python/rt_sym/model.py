@@ -13,6 +13,7 @@ from typing import Iterable, Mapping, Optional, Union
 
 from .definition_import import import_saved_definition
 from .library import BlockLibrary, _starter_definition
+from .mimic import normalize_mimic
 from .model_features import (
     DisabledMode, check_header, check_mode, check_project_value, check_references,
     model_with_features, omit_empty_refs, saved_graphs,
@@ -166,6 +167,18 @@ class Diagram:
     def library(self) -> BlockLibrary:
         """Discover the shared starters and definitions in this diagram."""
         return BlockLibrary(self._data["definitions"])
+
+    @property
+    def mimic(self) -> Optional[dict]:
+        """Return a detached Mimic artboard, if the model has one."""
+        return copy.deepcopy(self._data.get("mimic"))
+
+    def set_mimic(self, scene: Optional[Mapping]) -> None:
+        """Replace the saved artboard with a validated copy, or remove it with None."""
+        if scene is None:
+            self._data.pop("mimic", None)
+        else:
+            self._data["mimic"] = normalize_mimic(scene)
 
     @property
     def project_variables(self) -> Mapping[str, float]:
@@ -505,8 +518,11 @@ class Diagram:
             raise ValueError("model requires definitions and a root graph")
         for name, definition in data["definitions"].items():
             _validate_routing_ports(name, definition)
+        mimic = normalize_mimic(data["mimic"]) if "mimic" in data else None
         diagram = cls()
-        diagram._data = copy.deepcopy(data)
+        diagram._data = copy.deepcopy({key: value for key, value in data.items() if key != "mimic"})
+        if mimic is not None:
+            diagram._data["mimic"] = mimic
         for owner, graph in saved_graphs(diagram._data):
             if isinstance(graph, dict) and isinstance(graph.get("instances"), dict):
                 context = "root graph" if owner is None else f"subsystem {owner!r}"

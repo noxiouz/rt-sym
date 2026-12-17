@@ -1,0 +1,242 @@
+const fittedPadding = 28;
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+function box(node, item) {
+  for (const field of ["width", "height"]) node.style[field] = `${item[field]}px`;
+  node.style.left = `${item.x}px`;
+  node.style.top = `${item.y}px`;
+}
+
+function paint(node, item) {
+  box(node, item);
+  if (item.kind === "label") {
+    node.textContent = item.text;
+    node.style.color = item.color;
+    node.style.fontSize = `${item.font_size}px`;
+    node.style.textAlign = item.alignment;
+    node.style.fontWeight = item.weight === "semibold" ? "600" : "400";
+  } else {
+    node.style.backgroundColor = item.fill;
+  }
+}
+
+// Both surfaces use the same board, item elements and viewport transform.
+export function createMimicView(root, hooks = {}) {
+  root.innerHTML = `
+    <div class="mimic-tools">
+      <div class="actions" role="group" aria-label="Artboard view">
+        <button id="mimic-fit" type="button">Fit</button>
+        <button id="mimic-zoom-out" type="button" aria-label="Zoom out">−</button>
+        <output id="mimic-zoom" aria-label="Artboard zoom"></output>
+        <button id="mimic-zoom-in" type="button" aria-label="Zoom in">+</button>
+        <button id="mimic-pan" type="button" aria-pressed="false">Pan</button>
+        <button id="mimic-center" type="button" hidden>Center item</button>
+      </div>
+    </div>
+    <div id="mimic-viewport" class="mimic-viewport" tabindex="0" aria-label="Mimic artboard viewport">
+      <div class="mimic-stage">
+        <div id="mimic-artboard" class="mimic-artboard" aria-label="Mimic artboard">
+          <div class="mimic-items"></div>
+          <div class="mimic-selection" hidden>
+            <button id="mimic-resize" type="button" tabindex="-1" aria-label="Resize selected item" title="Drag to resize"></button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  const get = id => root.querySelector(`#mimic-${id}`);
+  const viewport = get("viewport");
+  const board = get("artboard");
+  const stage = root.querySelector(".mimic-stage");
+  const layer = board.querySelector(".mimic-items");
+  const selection = board.querySelector(".mimic-selection");
+  const resizeHandle = get("resize");
+  const nodes = new Map();
+  let scene;
+  let selected;
+  let editable = false;
+  let scale = 1;
+  let fitting = true;
+  let pan = null;
+
+  function layout() {
+    if (!scene) return;
+    const { width, height, background } = scene.artboard;
+    stage.style.width = `${Math.ceil(width * scale) + fittedPadding}px`;
+    stage.style.height = `${Math.ceil(height * scale) + fittedPadding}px`;
+    board.style.width = `${width}px`;
+    board.style.height = `${height}px`;
+    board.style.setProperty("--mimic-background", background);
+    board.style.setProperty("--mimic-unit-pixel", `${1 / scale}px`);
+    board.style.transform = `scale(${scale})`;
+    get("zoom").textContent = `${Math.round(scale * 100)}%`;
+    get("zoom-in").disabled = scale >= 4;
+    get("zoom-out").disabled = scale <= 0.125;
+  }
+
+  function fit() {
+    if (!scene || !viewport.clientWidth || !viewport.clientHeight) return;
+    fitting = true;
+    const { width, height } = scene.artboard;
+    scale = Math.max(0.01, Math.min(4, (viewport.clientWidth - fittedPadding) / width,
+      (viewport.clientHeight - fittedPadding) / height));
+    layout();
+    viewport.scrollTo(0, 0);
+  }
+
+  function zoom(factor) {
+    if (!scene) return;
+    fitting = false;
+    const bounds = board.getBoundingClientRect();
+    const window = viewport.getBoundingClientRect();
+    const x = (window.left + viewport.clientWidth / 2 - bounds.left) / scale;
+    const y = (window.top + viewport.clientHeight / 2 - bounds.top) / scale;
+    scale = clamp(scale * factor, 0.125, 4);
+    layout();
+    centerAt(x, y);
+  }
+
+  function centerAt(x, y) {
+    viewport.scrollTo(board.offsetLeft + stage.offsetLeft + x * scale - viewport.clientWidth / 2,
+      board.offsetTop + stage.offsetTop + y * scale - viewport.clientHeight / 2);
+  }
+
+  function center() {
+    const item = scene?.items.find(item => item.id === selected);
+    if (item) centerAt(item.x + item.width / 2, item.y + item.height / 2);
+  }
+
+  function select(id, geometry) {
+    selected = id;
+    const item = geometry ?? scene?.items.find(item => item.id === id);
+    selection.hidden = !editable || !item;
+    get("center").hidden = !hooks.interactive || !editable;
+    get("center").disabled = !item;
+    if (item) box(selection, item);
+    if (editable) {
+      const tabId = id ?? scene?.items.at(-1)?.id;
+      for (const [key, node] of nodes) {
+        node.setAttribute("aria-pressed", String(key === id));
+        node.tabIndex = key === tabId ? 0 : -1;
+      }
+    }
+  }
+
+  function render(next, { authored = false, active = null, reset = false } = {}) {
+    if (reset) {
+      cancelPan();
+      get("pan").setAttribute("aria-pressed", "false");
+      viewport.classList.remove("mimic-panning");
+      fitting = true;
+    }
+    const sizeChanged = scene?.artboard.width !== next?.artboard.width || scene?.artboard.height !== next?.artboard.height;
+    if (scene !== next || editable !== authored) {
+      if (editable !== authored) {
+        nodes.clear();
+        layer.replaceChildren();
+      }
+      editable = authored;
+      scene = next;
+      const items = scene?.items ?? [];
+      const alive = new Set(items.map(item => item.id));
+      for (const [id, node] of nodes) {
+        if (!alive.has(id)) {
+          node.remove();
+          nodes.delete(id);
+        }
+      }
+      items.forEach((item, index) => {
+        let node = nodes.get(item.id);
+        if (!node || node.dataset.kind !== item.kind) {
+          node?.remove();
+          node = document.createElement(editable ? "button" : "div");
+          node.className = "mimic-item";
+          node.dataset.itemId = item.id;
+          node.dataset.kind = item.kind;
+          if (editable) node.type = "button";
+          nodes.set(item.id, node);
+        }
+        if (editable) node.setAttribute("aria-label", item.name);
+        paint(node, item);
+        if (layer.children[index] !== node) layer.insertBefore(node, layer.children[index] ?? null);
+      });
+    }
+    root.hidden = !scene;
+    if (scene) {
+      if (fitting && (sizeChanged || reset)) fit();
+      layout();
+    }
+    select(active);
+  }
+
+  function preview(item) {
+    const node = nodes.get(item.id);
+    if (node) box(node, item);
+    select(item.id, item);
+  }
+
+  function cancelPan(restore = true) {
+    const previous = pan;
+    pan = null;
+    if (!previous) return;
+    if (restore) viewport.scrollTo(previous.left, previous.top);
+    if (viewport.hasPointerCapture(previous.id)) viewport.releasePointerCapture(previous.id);
+  }
+
+  get("fit").addEventListener("click", fit);
+  get("zoom-in").addEventListener("click", () => zoom(1.25));
+  get("zoom-out").addEventListener("click", () => zoom(0.8));
+  get("center").addEventListener("click", center);
+  get("pan").addEventListener("click", () => {
+    const on = get("pan").getAttribute("aria-pressed") !== "true";
+    get("pan").setAttribute("aria-pressed", String(on));
+    viewport.classList.toggle("mimic-panning", on);
+  });
+
+  viewport.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    if (get("pan").getAttribute("aria-pressed") === "true") {
+      event.preventDefault();
+      pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
+      viewport.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (!editable) return;
+    const item = event.target.closest(".mimic-item");
+    if (item || event.target === resizeHandle) {
+      hooks.start?.(event, item?.dataset.itemId ?? selected, event.target === resizeHandle);
+    }
+  });
+  viewport.addEventListener("pointermove", event => {
+    if (pan?.id === event.pointerId) viewport.scrollTo(pan.left + pan.x - event.clientX, pan.top + pan.y - event.clientY);
+  });
+  viewport.addEventListener("pointerup", event => {
+    if (pan?.id === event.pointerId) cancelPan(false);
+  });
+  for (const type of ["lostpointercapture", "pointercancel"]) {
+    viewport.addEventListener(type, event => {
+      if (pan?.id === event.pointerId) cancelPan();
+    });
+  }
+  viewport.addEventListener("keydown", event => {
+    if (event.key === "Escape" && pan) {
+      cancelPan();
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  });
+  layer.addEventListener("click", event => {
+    const item = event.target.closest(".mimic-item");
+    if (editable && item) hooks.select?.(item.dataset.itemId);
+  });
+  layer.addEventListener("focusin", event => {
+    const item = event.target.closest(".mimic-item");
+    if (editable && item) hooks.select?.(item.dataset.itemId);
+  });
+  new ResizeObserver(() => { if (fitting) fit(); }).observe(viewport);
+
+  return { viewport, board, render, preview, center, select, cancelPan,
+    get scale() { return scale; },
+    grid(on) { board.classList.toggle("mimic-grid", on); },
+    focus(id) { nodes.get(id)?.focus({ preventScroll: true }); },
+  };
+}

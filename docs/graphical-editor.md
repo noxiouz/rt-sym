@@ -288,6 +288,16 @@ Keep connected scalar and fixed-width vector ports the same shape. A flexible in
 
 Cancel, Escape, and invalid or unchanged forms preserve Undo, Redo, the retained Scope, and the signal pin. Applying a change invalidates the retained Scope and clears the pin. Use **Create run** to check executable behavior, including instantaneous loops.
 
+## Author a Mimic artboard
+
+Choose **Mimic** beside **Diagram** and **Operator panel**, then choose **Create artboard**. Add rectangles for process areas, separators for boundaries, and labels for names or notes. The artboard opens fitted to the preview. Artboard settings control its dimensions and background.
+
+Select an item in the preview or the list. Drag its artwork to move it and drag the corner handle to resize it. **Grid and snap** shows a 10-unit grid and snaps dragged positions and edges. The inspector accepts exact whole-unit positions and sizes. Arrow keys nudge a focused item one unit. Hold Shift to move ten units. Use **Find item** to filter the layer list and **Center item** to bring the selection into view at the current scale. Home and End move to the first and last listed item. Page Up and Page Down move one list entry at a time.
+
+Use **Duplicate**, **Delete item**, **Bring forward**, and **Send backward** to edit the layer stack. The list shows the front layer first. **Fit**, the zoom buttons, and **Pan** control just the Mimic viewport. Press Escape or switch workspaces to cancel an unfinished gesture. Each finished edit takes one Undo step, including a drag or resize. **Remove artboard** removes the saved scene and can be undone.
+
+Save the diagram to keep its artboard with the model. A saved empty artboard retains its dimensions and background. During a run, the workspace shows the same artwork read-only. The simulation controls and Playback remain available while viewing it. The observer has its own [Mimic view](browser-observer.md#view-a-mimic).
+
 ## Run from a draft
 
 Choose **Check diagram** to validate and compile the draft. If a required input is unwired or the diagram has an instantaneous loop, use the links in the result to select the reported ports. For vector ports, a link names the physical port and its lane. **Back** restores the previous diagram view. Checking keeps the current selection, Undo, Redo, signal pin, and retained Scope available. The result clears when the draft changes or you try to create a run.

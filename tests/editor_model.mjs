@@ -26,6 +26,8 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 import { createFrameProjection, createPlayback, frameKey } from "../src/bin/server/playback/cursor.js";
 import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
+import { validateMimic } from "../src/bin/server/mimic/model.js";
+import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
 
 const instance = (definition) => ({ definition, parameters: {}, initial_state: {} });
 const connection = (source, destination) => ({ source, destination });
@@ -33,6 +35,70 @@ const starters = Object.fromEntries(catalog.starters.map(({ id }) => [id, materi
 const routingDefinition = (id, width) => materializeStarter(catalog, id, { width });
 const scopeDefinition = (channels) => materializeStarter(catalog, "scope", { channels });
 const readDocument = (text) => parseDocument(text, catalog.sections);
+
+test("Mimic normalizes exact scalar metadata without changing executable model features", () => {
+  const item = { kind: "label", id: "🚩.a", name: " Title ", x: -0, y: 239, width: 320, height: 1,
+    text: "💧 \" \\ \u2028", color: "#ABcdef", font_size: 96, alignment: "right", weight: "semibold" };
+  const mimic = { version: 1.0, artboard: { width: 320, height: 240, background: "#c0ffEE" }, items: [item] };
+  const data = readDocument(JSON.stringify({ ...emptyDocument(), mimic }));
+  assert.equal(modelWithFeatures(data).version, 1);
+  assert(!Object.hasOwn(modelWithFeatures(data), "required_features"));
+  assert.deepEqual(data.mimic.items[0], { ...item, x: 0 });
+  assert(!Object.is(validateMimic(mimic).items[0].x, -0));
+  assert.deepEqual(validateMimic({ ...mimic, items: [] }).artboard, mimic.artboard);
+  for (const values of [{ width: true }, { x: 0.2 }, { y: 240 }, { color: "#FFFFF0\n" }, { font_size: 97 },
+    { name: "\u0085\u2028" }, { id: "\ud800" }, { text: "\udfff" }, { alignment: "justify" }, { binding: "output" }]) {
+    assert.throws(() => validateMimic({ ...mimic, items: [{ ...item, ...values }] }));
+  }
+  assert.throws(() => validateMimic({ ...mimic, items: [item, item] }));
+  assert.throws(() => validateMimic({ ...mimic, version: 2 }));
+  assert.throws(() => readDocument(JSON.stringify({ ...emptyDocument(), mimic: null })));
+});
+
+test("Mimic counts normalized compact UTF-8 bytes at both caps", () => {
+  const shape = { kind: "label", name: "💧", x: 0, y: 0, width: 1, height: 1,
+    text: "", color: "#abcDEF", font_size: 10, alignment: "left", weight: "normal" };
+  const items = Array.from({ length: 256 }, (_, index) => ({ id: String(index), ...shape }));
+  items[0].text = "\"\\\u2028";
+  const scene = { version: 1, artboard: { width: 4096, height: 4096, background: "#123456" }, items };
+  let remaining = 256 * 1024 - Buffer.byteLength(JSON.stringify(scene));
+  for (const item of items) {
+    if (item.text) continue;
+    const count = Math.min(1024, remaining);
+    item.text = "💧".repeat(Math.floor(count / 4)) + "x".repeat(count % 4);
+    remaining -= count;
+  }
+  assert.equal(remaining, 0);
+  assert.equal(Buffer.byteLength(JSON.stringify(validateMimic(scene))), 256 * 1024);
+  items.at(-1).text = "x";
+  assert.throws(() => validateMimic(scene), /256 KiB/);
+  items.at(-1).text = "";
+  assert.throws(() => validateMimic({ ...scene, items: [...items, { ...shape, id: "257" }] }), /256 items/);
+});
+
+test("presentation history retrieves just the replaced metadata from the current draft", () => {
+  const history = new DraftHistory();
+  history.record({ presentation: "mimic", state: { items: [] }, label: "add Mimic item" });
+  const change = history.step("undo", entry => {
+    assert.equal(entry.presentation, "mimic");
+    return { items: ["A"] };
+  });
+  assert.deepEqual(change.state, { items: [] });
+  assert.deepEqual(history.step("redo", change.state).state, { items: ["A"] });
+});
+
+test("Mimic snaps only changed axes and keeps an off-grid collision at the exact edge", () => {
+  const item = { x: 390, y: 55, width: 113, height: 185 };
+  const board = { width: 503, height: 240 };
+  for (const resize of [true, false]) {
+    assert.deepEqual(mimicItemGeometry(item, board, 0, 0, { snap: true, resize }), item);
+    assert.deepEqual(mimicItemGeometry(item, board, 50, 50, { snap: true, resize }), item);
+  }
+  assert.deepEqual(mimicItemGeometry(item, board, -37, 0, { snap: true, resize: false }),
+    { ...item, x: 350 });
+  assert.deepEqual(mimicItemGeometry(item, board, 0, -23, { snap: true, resize: true }),
+    { ...item, height: 165 });
+});
 
 test("run-until interruption reports only the accepted boundary from its receipt", () => {
   const interrupted = { generation: 0, index: 1, time: 0.25 };
