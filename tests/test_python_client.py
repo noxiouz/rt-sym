@@ -2393,6 +2393,60 @@ class TestMimicSvg(unittest.TestCase):
 
 
 class TestMimic(unittest.TestCase):
+    def test_saved_pump_rotation_and_custom_travel_are_bounded_and_detachable(self):
+        example = Path(__file__).resolve().parents[1] / "examples" / "three_reservoir_station.json"
+        diagram = Diagram.load(example)
+        scene = diagram.mimic
+        pump = next(item for item in scene["items"] if item["id"] == "primary-pump")
+        valve = next(item for item in scene["items"] if item["id"] == "transfer-valve")
+        self.assertEqual(pump["rotation"], {"mode": "running"})
+        self.assertEqual(valve["travel"]["source"], {"kind": "output", "path": ["Transfer valve"], "port": "opening"})
+        saved_rotation = {"mode": "shaft_turns", "rated_rpm": "1.440e3",
+                          "source": {"kind": "state", "path": ["Pump / α"], "member": "turns"}}
+        pump["rotation"] = saved_rotation
+        travel = valve["travel"]
+        valve["travel"] = {"minimum": travel["minimum"], "maximum": travel["maximum"],
+                           "track": {"x": 95, "closed_y": 20, "open_y": 5}}
+        diagram.set_mimic(scene)
+        saved = diagram.to_dict()
+        self.assertEqual(Diagram.from_dict(saved).mimic, diagram.mimic)
+        for rpm in ("0.0099", "1000001", "1e309", 1440):
+            pump["rotation"] = {**saved_rotation, "rated_rpm": rpm}
+            with self.assertRaises(ValueError):
+                diagram.set_mimic(scene)
+            self.assertEqual(diagram.to_dict(), saved)
+        pump["rotation"] = saved_rotation
+        for track in ({"x": "5"}, {"x": 4}, {"x": 96}, {"open_y": 20}, {"transform": "rotate(45)"}):
+            valve["travel"] = {**travel, "track": {"x": 5, "closed_y": 20, "open_y": 95, **track}}
+            with self.assertRaises(ValueError):
+                diagram.set_mimic(scene)
+            self.assertEqual(diagram.to_dict(), saved)
+
+    def test_shaft_turns_recipe_records_identical_boundary_values_on_both_solvers(self):
+        diagram = Diagram()
+        diagram.add_starter("RPM", "constant", parameters={"value": 720})
+        diagram.add_starter("Scale", "gain", parameters={"gain": 1 / 60})
+        diagram.add_starter("Turns", "integrator", initial_state={"x": 0})
+        for name in ("RPM", "Scale", "Turns"):
+            diagram.root.add_instance(name, name)
+        diagram.root.connect(("RPM", "y"), ("Scale", "u"))
+        diagram.root.connect(("Scale", "y"), ("Turns", "u"))
+        with server() as endpoint:
+            client = Client(base_url=endpoint)
+            for solver in ("rk4", "dopri5"):
+                run = client.create_run(diagram, 1 / 64, solver=solver)
+                for index, (rpm, expected) in enumerate(zip((720, 1440, 0, -360), (6, 18, 18, 15)), 1):
+                    run.edit_parameter(("RPM",), "value", rpm)
+                    time = index / 2
+                    run.run_until(time=time)
+                    end = run.snapshot()
+                    self.assertEqual(end.time, time)
+                    self.assertAlmostEqual(end.signal(("Turns",), "y"), expected, places=10)
+                    saved = run.sample(end.sample_count - 1, generation=end.generation,
+                                       signals=[(("Turns",), "y"), (("RPM",), "y")])
+                    self.assertAlmostEqual(saved.signal(("Turns",), "y"), expected, places=10)
+                    self.assertEqual(saved.signal(("RPM",), "y"), rpm)
+
     def test_equipment_details_round_trip_without_changing_other_metadata(self):
         example = Path(__file__).resolve().parents[1] / "examples" / "three_reservoir_station.json"
         diagram = Diagram.load(example)

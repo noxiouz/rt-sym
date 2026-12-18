@@ -1,4 +1,5 @@
 import { gaugeFraction } from "../panel/model.js";
+import { motionQuality, pumpPhase } from "./motion.js";
 
 const svgNS = "http://www.w3.org/2000/svg";
 
@@ -34,10 +35,19 @@ const drawings = {
     <circle class="pump-shell" cx="50" cy="42" r="26"/>
     <path class="pump-running" d="M45 29l20 13-20 13z"/>
     <path class="pump-stopped" d="M42 34h16v16H42z"/>
+    <g class="pump-impeller" hidden="">
+      <circle class="pump-rotor-ring" cx="50" cy="42" r="20"/>
+      <path class="pump-blade pump-blade-marked" d="M48 42Q43 30 55 24L61 27Q53 33 54 43Z"/>
+      <path class="pump-blade" transform="rotate(120 50 42)" d="M48 42Q43 30 55 24L61 27Q53 33 54 43Z"/>
+      <path class="pump-blade" transform="rotate(240 50 42)" d="M48 42Q43 30 55 24L61 27Q53 33 54 43Z"/>
+      <circle class="pump-rotor-hub" cx="50" cy="42" r="5"/>
+    </g>
     <path class="pump-neutral symbol-lines" d="M41 42h18"/>`,
   valve: `<path class="symbol-lines" d="M2 44h20m56 0h20M50 44V27m-14 0h28m-30-9h32"/>
     <path class="valve-body" d="M22 28l56 32V28L22 60z"/>
-    <path class="valve-state symbol-lines" d="M41 44h18"/>`,
+    <path class="valve-travel-guide" d="M50 30v28"/>
+    <circle class="valve-travel-marker" cx="50" r="5" hidden=""/>
+    <path class="valve-travel-neutral" d="M45 44h10"/>`,
   gauge: `<path class="gauge-track" d="M23 59a30 30 0 1 1 54 0"/>
     <path class="symbol-lines" d="M22 60l5-5m-4-24 6 4m21-21v7m27 10-6 4m7 25-5-5"/>
     <path class="gauge-needle" d="M50 48V19"/>
@@ -206,6 +216,41 @@ function paintPulse(drawing, item, value, time) {
   pulse.setAttribute("cy", position.y);
 }
 
+function paintPumpMotion(node, view, reading, motion, time, reduced) {
+  const config = view.item.rotation;
+  if (!config && !node.hasAttribute("data-motion-status")) return false;
+  const running = reading?.status === "current" && reading.value >= view.scale.threshold;
+  const state = reading?.status === "current" ? running ? "current" : "stopped" : reading?.status ?? "draft";
+  const shaft = config?.mode === "shaft_turns";
+  const turns = motion?.status === "current" ? motion.value : undefined;
+  const shaftStatus = motion?.status === "current" && !Number.isFinite(turns) ? "unavailable" : motion?.status ?? "unbound";
+  const phase = running && time !== null ? pumpPhase(config, time, turns) : null;
+  const rotor = view.drawing.querySelector(".pump-impeller");
+  rotor.toggleAttribute("hidden", phase === null);
+  node.toggleAttribute("data-impeller", phase !== null);
+  if (phase !== null) {
+    const shown = reduced ? 0 : phase;
+    const transform = `rotate(${shown * 360} 50 42)`;
+    if (rotor.getAttribute("transform") !== transform) {
+      rotor.setAttribute("transform", transform);
+      node.dataset.motionPhase = String(shown);
+    }
+  } else {
+    rotor.removeAttribute("transform");
+    delete node.dataset.motionPhase;
+  }
+  const status = state === "current" && phase === null ? shaft ? shaftStatus : "loading" : state;
+  if (!config) delete node.dataset.motionStatus;
+  else if (node.dataset.motionStatus !== status) node.dataset.motionStatus = status;
+  const cue = shaft && running && time !== null && phase === null
+    ? `Shaft · ${motionQuality(shaftStatus)}` : "";
+  if (view.motion.title === cue) return false;
+  view.motion.title = cue;
+  view.motion.textContent = cue && shaftStatus === "state_not_recorded" ? "Shaft unrecorded" : cue;
+  view.motion.hidden = !cue;
+  return true;
+}
+
 function makeEquipment(node, kind) {
   const drawing = svgNode("svg");
   drawing.classList.add("mimic-symbol");
@@ -223,8 +268,14 @@ function makeEquipment(node, kind) {
   status.className = "mimic-equipment-status";
   value.className = "mimic-equipment-value";
   label.append(name, status, value);
+  const motion = kind === "pump" ? document.createElement("span") : null;
+  if (motion) {
+    motion.className = "mimic-motion-status";
+    motion.hidden = true;
+    label.append(motion);
+  }
   node.append(drawing, label);
-  return { drawing, label, name, status, value };
+  return { drawing, label, name, status, value, motion };
 }
 
 export function paintEquipment(node, item) {
@@ -263,15 +314,16 @@ export function previewEquipment(node, item) {
   }
 }
 
-export function showEquipmentReading(node, reading, { force = false, time = null } = {}) {
+export function showEquipmentReading(node, reading, { force = false, time = null, motion, reduced = false } = {}) {
   const view = equipmentNodes.get(node);
   if (!view) return;
   const changed = force || !sameReading(view.reading, reading);
   if (view.item.kind === "pipe" && (changed || view.time !== time)) {
     paintPulse(view.drawing, view.item, reading?.status === "current" ? reading.value : null, time);
   }
+  const cueChanged = view.item.kind === "pump" && paintPumpMotion(node, view, reading, motion, time, reduced);
   view.time = time;
-  if (!changed) return;
+  if (!changed && !cueChanged) return;
   view.reading = reading;
   const { item, drawing, scale } = view;
   const { status, cue, tone, actual, fraction } = processVisual(item, reading, scale);
@@ -284,13 +336,26 @@ export function showEquipmentReading(node, reading, { force = false, time = null
   view.value.textContent = short && item.unit ? `${short} ${item.unit}` : short;
   view.value.title = actual;
   view.value.setAttribute("aria-label", actual);
-  node.setAttribute("aria-description", [cue, actual].filter(Boolean).join(" · "));
+  const description = [cue, actual, view.motion?.title].filter(Boolean).join(" · ");
+  node.setAttribute("aria-description", description);
   if (Number.isFinite(value)) node.dataset.readingValue = formatMimicNumber(value);
   else delete node.dataset.readingValue;
   view.value.hidden = !actual;
   if (item.kind === "tank") {
     showTankLevel(drawing, fraction);
     node.title = [cue, actual].filter(Boolean).join(" · ");
+  } else if (item.kind === "valve") {
+    const marker = drawing.querySelector(".valve-travel-marker");
+    marker.toggleAttribute("hidden", fraction == null);
+    drawing.querySelector(".valve-travel-neutral").toggleAttribute("hidden", fraction != null);
+    node.dataset.motionStatus = status;
+    if (fraction == null) {
+      marker.removeAttribute("cy");
+      delete node.dataset.travelFraction;
+    } else {
+      marker.setAttribute("cy", 58 - 28 * fraction);
+      node.dataset.travelFraction = String(fraction);
+    }
   } else if (item.kind === "gauge") {
     const needle = drawing.querySelector(".gauge-needle");
     needle.toggleAttribute("hidden", fraction == null);

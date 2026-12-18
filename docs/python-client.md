@@ -472,6 +472,58 @@ station.set_mimic(scene)
 station.save("station-delivery.json")
 ```
 
+### Show measured pump motion
+
+Run this example against a local server. The model supplies cumulative turns through an Integrator, so the displayed pose can be reconstructed from any accepted row. The separate drive status stays enabled in this example. The signed RPM card distinguishes forward, stationary and reverse shaft motion.
+
+```python
+from math import isclose
+from rt_sym import Client, Diagram
+
+shaft = Diagram()
+shaft.add_starter("RPM", "constant", parameters={"value": 720})
+shaft.add_starter("Turns per second", "gain", parameters={"gain": 1 / 60})
+shaft.add_starter("Turns", "integrator", initial_state={"x": 0})
+shaft.add_starter("Drive enabled", "constant", parameters={"value": 1})
+for name in ("RPM", "Turns per second", "Turns", "Drive enabled"):
+    shaft.root.add_instance(name, name)
+shaft.root.connect(("RPM", "y"), ("Turns per second", "u"))
+shaft.root.connect(("Turns per second", "y"), ("Turns", "u"))
+
+def output(instance):
+    return {"kind": "output", "path": [instance], "port": "y"}
+
+shaft.set_mimic({
+    "version": 1,
+    "artboard": {"width": 500, "height": 280, "background": "#ECF5F7"},
+    "items": [{
+        "id": "shaft", "name": "P-1 · Shaft test", "kind": "pump",
+        "x": 165, "y": 45, "width": 170, "height": 180,
+        "threshold": "0.5", "source": output("Drive enabled"),
+        "rotation": {"mode": "shaft_turns", "rated_rpm": "1440", "source": output("Turns")},
+        "details": [{"label": "Speed", "unit": "RPM", "source": output("RPM")}],
+    }],
+})
+shaft.save("pump-shaft.json")
+
+client = Client(base_url="http://127.0.0.1:8080")
+for solver in ("rk4", "dopri5"):
+    run = client.create_run(shaft, 1 / 64, solver=solver)
+    for interval, (rpm, expected) in enumerate(zip((720, 1440, 0, -360), (6, 18, 18, 15)), 1):
+        run.edit_parameter(("RPM",), "value", rpm)
+        model_time = interval * 0.5
+        run.run_until(time=model_time)
+        current = run.snapshot()
+        turns = current.signal(("Turns",), "y")
+        assert current.time == model_time
+        assert isclose(turns, expected, rel_tol=0, abs_tol=1e-10)
+        print(solver, model_time, rpm, turns)
+```
+
+Open `pump-shaft.json` in the editor to use the same model and Mimic. Advance to 0.5 s at 720 RPM. Pause and set the `RPM / value` parameter in Diagram to 1440, 0 and −360 for the next half-second intervals. In Mimic the four poses are 0.1875, 0.5625, 0.5625 and 0.46875 display turns. The configured 1440 RPM gives one display cycle per 32 cumulative shaft turns. Select the pump to read RPM on the equipment card or see its accepted trend. [Configure motion in the editor](graphical-editor.md#show-pump-rotation-and-valve-travel)
+
+Pump `rotation` accepts `{"mode":"running"}` for the schematic cue or `{"mode":"shaft_turns","rated_rpm":"1440","source":...}` for measured turns. Omitting `rotation` keeps the static glyph. A custom symbol can save `travel` with decimal-string `minimum` and `maximum` and a `track` object with whole percentages `x`, `closed_y`, and `open_y` from 5 to 95. The endpoints must differ. Both measured modes use the existing exact source selector. Omitting `source` leaves the setting visible and unbound. These fields count against the saved artboard byte limit.
+
 ### Bind Mimic presentation
 
 An item can save one binding per property in its optional `bindings` array. The properties are `color`, `text`, `visible`, `offset_x`, and `offset_y`. Color applies to the item's existing foreground, fill, or equipment accent. Text applies to labels and equipment captions. The `source` uses the same exact shape as an equipment source. A rule without a source keeps its evaluation settings and uses its `default`.

@@ -3,7 +3,7 @@ import { bindingLabels, fallbackLabels, presentedMimicItem, sameMimicSource } fr
 import { isMimicControl, opensEquipmentCard } from "./model.js";
 import { createMimicControlView } from "./control-view.js";
 import { createEquipmentCard } from "./equipment-card.js";
-import { drawMimicSymbol } from "./symbol-view.js";
+import { drawMimicSymbol, showSymbolTravel } from "./symbol-view.js";
 
 const fittedPadding = 28;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -99,7 +99,9 @@ export function createMimicView(root, hooks = {}) {
   });
   const painted = new WeakMap();
   const drawnSymbols = new WeakMap();
-  let publication = { values: new Map(), basis: "", rules: new Map(), time: null };
+  const reduction = matchMedia("(prefers-reduced-motion: reduce)");
+  reduction.addEventListener("change", paintReadings);
+  let publication = { values: new Map(), basis: "", rules: new Map(), time: null, motion: new Map() };
   let rulePreview = null;
   let fallbacks = [];
   let fallbackKey = "";
@@ -197,7 +199,7 @@ export function createMimicView(root, hooks = {}) {
     if (reset || scene !== next || authored) card.close();
     if (reset) {
       commands.cancel();
-      publication = { values: new Map(), basis: "", rules: new Map(), time: null };
+      publication = { values: new Map(), basis: "", rules: new Map(), time: null, motion: new Map() };
       rulePreview = null;
       cancelPan();
       get("pan").setAttribute("aria-pressed", "false");
@@ -426,7 +428,7 @@ export function createMimicView(root, hooks = {}) {
   }
 
   function paintReadings() {
-    const { values, basis, rules, time } = publication;
+    const { values, basis, rules, time, motion } = publication;
     const label = get("basis");
     label.hidden = !basis;
     if (label.textContent !== basis) label.textContent = basis;
@@ -447,7 +449,10 @@ export function createMimicView(root, hooks = {}) {
         hidden = pose.properties.visible === false;
         if (!editable) for (const issue of pose.fallbacks) failures.push({ ...issue, name: item.name });
       }
-      showEquipmentReading(node, reading, { time: hidden || editable ? null : time });
+      const shown = !hidden && !editable;
+      const measured = shown ? motion.get(item.id) : null;
+      if (item.kind === "symbol") showSymbolTravel(node, item.travel, measured);
+      else showEquipmentReading(node, reading, { time: shown ? time : null, motion: measured, reduced: reduction.matches });
     }
     showFallbacks(failures);
     updateEquipmentMenu();
@@ -487,8 +492,8 @@ export function createMimicView(root, hooks = {}) {
     updateEquipmentMenu();
   }
 
-  function readings(values, basis, rules = new Map(), time = null) {
-    publication = { values, basis, rules, time };
+  function readings(values, basis, rules = new Map(), time = null, motion = new Map()) {
+    publication = { values, basis, rules, time, motion };
     paintReadings();
   }
 

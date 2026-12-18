@@ -253,12 +253,40 @@ function equipmentDetails(details, where) {
   });
 }
 
+function pumpRotation(rotation, where) {
+  const name = `${where} rotation`;
+  const mode = choice(rotation?.mode, ["running", "shaft_turns"], `${name} mode`);
+  if (mode === "running") {
+    record(rotation, ["mode"], name);
+    return { mode };
+  }
+  record(rotation, ["mode", "rated_rpm"], name, ["source"]);
+  const rpm = decimal(rotation.rated_rpm, `${name} rated RPM`);
+  if (rpm < 0.01 || rpm > 1000000) throw new Error(`${name} rated RPM must be between 0.01 and 1,000,000.`);
+  return { mode, rated_rpm: rotation.rated_rpm,
+    ...(Object.hasOwn(rotation, "source") ? { source: source(rotation.source, `${name} source`) } : {}) };
+}
+
+function valveTravel(travel, where) {
+  const name = `${where} travel`;
+  record(travel, ["minimum", "maximum", "track"], name, ["source"]);
+  const minimum = decimal(travel.minimum, `${name} minimum`);
+  const maximum = decimal(travel.maximum, `${name} maximum`);
+  if (!(minimum < maximum)) throw new Error(`${name} minimum must be below its maximum.`);
+  record(travel.track, ["x", "closed_y", "open_y"], `${name} track`);
+  const track = Object.fromEntries(["x", "closed_y", "open_y"].map(key =>
+    [key, whole(travel.track[key], 5, 95, `${name} track ${key}`)]));
+  if (track.closed_y === track.open_y) throw new Error(`${name} needs different open and closed endpoints.`);
+  return { minimum: travel.minimum, maximum: travel.maximum, track,
+    ...(Object.hasOwn(travel, "source") ? { source: source(travel.source, `${name} source`) } : {}) };
+}
+
 function processItem(item, shape, where) {
   const { kind, width, height } = shape;
   const fields = shapes[kind];
   const required = kind === "lamp" && item.mode === "threshold" ? [...fields, "threshold"] : fields;
   record(item, [...geometry, ...required], where, ["source", "unit", "bindings",
-    ...(supportsEquipmentDetails(kind) ? ["details"] : [])]);
+    ...(supportsEquipmentDetails(kind) ? ["details"] : []), ...(kind === "pump" ? ["rotation"] : [])]);
   if (Object.hasOwn(item, "source")) shape.source = source(item.source, `${where} source`);
   if (Object.hasOwn(item, "unit")) shape.unit = text(item.unit, 48, `${where} unit`, false);
   if (fields.includes("minimum")) {
@@ -351,7 +379,7 @@ export function validateMimic(scene) {
     else if (!process) {
       const fields = kind === "label" ? ["text", "color", "font_size", "alignment", "weight"]
         : kind === "symbol" ? ["symbol_id", "tint"] : ["fill"];
-      record(item, [...geometry, ...fields], where, kind === "symbol" ? ["bindings", "details"] : ["bindings"]);
+      record(item, [...geometry, ...fields], where, kind === "symbol" ? ["bindings", "details", "travel"] : ["bindings"]);
     }
     const id = text(item.id, 96, `${where} ID`);
     if (seen.has(id)) throw new Error(`Duplicate Mimic item ID ${JSON.stringify(id)}.`);
@@ -393,6 +421,8 @@ export function validateMimic(scene) {
       const details = equipmentDetails(item.details, where);
       if (details.length) normalized.details = details;
     }
+    if (Object.hasOwn(item, "rotation")) normalized.rotation = pumpRotation(item.rotation, where);
+    if (Object.hasOwn(item, "travel")) normalized.travel = valveTravel(item.travel, where);
     return normalized;
   });
   const normalized = { version: 1, artboard, items };

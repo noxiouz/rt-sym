@@ -33,6 +33,108 @@ import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources, renamed
 import { flowPulse, processVisual, showTankLevel } from "../src/bin/server/mimic/equipment.js";
 import { evaluateMimicBinding, presentedMimicItem } from "../src/bin/server/mimic/presentation.js";
 import { createMimicReadback } from "../src/bin/server/mimic/readings.js";
+import { pumpPhase, travelPosition, travelTrack } from "../src/bin/server/mimic/motion.js";
+
+test("Mimic motion is a deterministic bounded pose for clock, signed shaft and valve readings", () => {
+  const running = { mode: "running" };
+  assert.deepEqual([0, .25, .5, 1, 2, 4, Number.MAX_VALUE].map(time => pumpPhase(running, time)),
+    [0, .1875, .375, .75, .5, 0, 0]);
+  assert.equal(pumpPhase(running, null, 6), null);
+  const shaft = { mode: "shaft_turns", rated_rpm: "1440" };
+  assert.deepEqual([6, 18, 18, 15, -17, -32].map(turns => pumpPhase(shaft, 9, turns)),
+    [.1875, .5625, .5625, .46875, .46875, 0]);
+  for (const rated_rpm of ["0.01", "1000000"]) {
+    for (const turns of [-Number.MAX_VALUE, Number.MAX_VALUE, -Number.MIN_VALUE]) {
+      const phase = pumpPhase({ ...shaft, rated_rpm }, 0, turns);
+      assert(phase >= 0 && phase < 1);
+    }
+  }
+  assert.equal(pumpPhase(shaft, 5, Infinity), null);
+  assert.equal(pumpPhase({ ...shaft, rated_rpm: "0" }, 5, 6), null);
+
+  const travel = { minimum: "-1e308", maximum: "1e308", track: { x: 30, closed_y: 20, open_y: 60 } };
+  assert.deepEqual(travelPosition(travel, { status: "current", value: 0 }),
+    { fraction: .5, value: 0, cue: "Partly open", status: "current" });
+  assert.deepEqual(travelPosition(travel, { status: "current", value: -1.1e308 }),
+    { fraction: 0, value: -1.1e308, cue: "Below scale", status: "current" });
+  assert.equal(travelPosition(travel, { status: "stale", value: 0 }).fraction, null);
+  const box = { x: -20, y: -10, width: 100, height: 50 };
+  assert.deepEqual(travelTrack(box, travel.track, .5), { x: 10, closed: 0, open: 20, y: 10, size: 50 });
+});
+
+test("Mimic accepts only typed motion and carries or detaches exact sources", () => {
+  const document = emptyDocument();
+  document.definitions.level = starters.constant;
+  document.root.instances["Measured / α"] = instance("level");
+  const source = { kind: "output", path: ["Measured / α"], port: "y" };
+  const pump = { id: "pump", kind: "pump", name: "Pump", x: 2, y: 3, width: 100, height: 110,
+    threshold: "0.5", rotation: { mode: "shaft_turns", rated_rpm: "1.440e3", source } };
+  const valve = { id: "valve", kind: "symbol", symbol_id: "valve", name: "Valve", x: 160, y: 3,
+    width: 100, height: 110, tint: "#16343F", travel: { minimum: "0", maximum: "1",
+      track: { x: 5, closed_y: 20, open_y: 95 }, source } };
+  const scene = { version: 1, artboard: { width: 320, height: 240, background: "#FFFFFF" }, items: [pump, valve],
+    symbols: [{ id: "valve", name: "Valved stem", view_box: ["-20", "-10", "100", "50"], shapes: [{ kind: "line",
+      x1: "0", x2: "1", y1: "0", y2: "1", fill: "none", stroke: "currentColor", stroke_width: "1", fill_rule: "nonzero" }] }] };
+  document.mimic = validateMimic(scene);
+  assert.deepEqual(document.mimic, scene);
+  const moved = groupedMimic(document, document.root, new Set(["Measured / α"]), "Wrapper");
+  assert.deepEqual(moved.items.map(item => (item.rotation ?? item.travel).source.path),
+    [["Wrapper", "Measured / α"], ["Wrapper", "Measured / α"]]);
+  document.mimic = renamedMimic(document, "level", new Map([["y", "open port"]]));
+  assert.equal(document.mimic.items[1].travel.source.port, "open port");
+  const history = captureDraft(document, restoreLayouts(document));
+  pruneMimicSources(document);
+  assert.deepEqual(document.mimic.items[0].rotation, { mode: "shaft_turns", rated_rpm: "1.440e3" });
+  assert.deepEqual(document.mimic.items[1].travel, { minimum: "0", maximum: "1", track: valve.travel.track });
+  assert.equal(restoreDraft(history).draft.mimic.items[0].rotation.source.port, "open port");
+  for (const rotation of [{ mode: "Static" }, { mode: "running", source },
+    { ...pump.rotation, rated_rpm: "0.0099" }, { ...pump.rotation, rated_rpm: "1000001" },
+    { ...pump.rotation, rated_rpm: 1440 }, { ...pump.rotation, rated_rpm: "1e309" }]) {
+    assert.throws(() => validateMimic({ ...scene, items: [{ ...pump, rotation }] }));
+  }
+  for (const travel of [{ ...valve.travel, minimum: "2" }, { ...valve.travel, source: null },
+    ...[{ x: "5" }, { x: 4 }, { x: 96 }, { open_y: 20 }, { transform: "rotate(45)" }]
+      .map(edit => ({ ...valve.travel, track: { ...valve.travel.track, ...edit } }))]) {
+    assert.throws(() => validateMimic({ ...scene, items: [{ ...valve, travel }] }));
+  }
+});
+
+test("Mimic motion shares qualified Playback sources with artwork and cards", async () => {
+  const model = emptyDocument();
+  model.definitions.motor = starters.constant;
+  model.root.instances.Motor = instance("motor");
+  const source = { kind: "output", path: ["Motor"], port: "y" };
+  const selector = { instance: ["Motor"], member: "y" };
+  const frame = { generation: 0, index: 0, time: 0 };
+  const session = {};
+  const scene = { items: [{ id: "motor", kind: "pump", source,
+    rotation: { mode: "shaft_turns", rated_rpm: "1440", source }, details: [{ label: "Turns", source }] },
+    { id: "other", kind: "symbol", travel: { minimum: "0", maximum: "1", source } }] };
+  const requests = [];
+  let motions, readings;
+  const readback = createMimicReadback({
+    read(_, body) {
+      requests.push(body);
+      return Promise.resolve({ ...frame, signals: [{ ...selector, value: .5 }], states: [] });
+    },
+    publish(_, __, ___, ____, motion) { motions = motion; },
+    publishCard(values) { readings = values; },
+  });
+  const snapshot = { generation: 0, time: 0, signals: [], state: [], disabled_paths: [] };
+  const context = { scene, document: model, snapshot, session, visible: true, view: { mode: "playback", frame, session } };
+  readback.update(context);
+  readback.select({ item: "motor", reading: "detail-0" });
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [{ generation: 0, index: 0, signals: [selector], states: [] }]);
+  for (const value of [motions.get("motor"), motions.get("other"), readings.get("detail-0")]) {
+    assert.deepEqual(value, { status: "current", value: .5 });
+  }
+  readback.update({ ...context, view: { ...context.view, pending: { time: 2, automatic: false } } });
+  assert.deepEqual(motions.get("motor"), { status: "loading" });
+  readback.update({ ...context, visible: false });
+  assert.equal(motions, undefined);
+  assert.equal(requests.length, 1);
+});
 import { createEquipmentHistory, equipmentHistoryPage } from "../src/bin/server/mimic/equipment-history.js";
 
 test("Mimic equipment cards carry supplemental selectors through grouping, rename and detach", () => {

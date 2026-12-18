@@ -202,6 +202,11 @@
   border-radius: 6px;
 }
 .mimic-symbol-drawing { display: block; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+.mimic-travel { pointer-events: none; }
+.mimic-travel-guide { stroke: #f6f9f9; stroke-linecap: round; }
+.mimic-travel:not([data-position-known]) .mimic-travel-guide { stroke: #9bafb8; stroke-dasharray: 2 2; }
+.mimic-travel-marker { fill: #ffe286; stroke: #243d48; }
+.mimic-travel-marker[hidden] { display: none; }
 .mimic-item > .mimic-symbol-drawing { position: absolute; inset: 0; }
 #mimic-symbol-preview > .mimic-symbol-drawing { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); }
 #mimic-symbol-usage, #mimic-symbol-status { margin: 0; }
@@ -274,12 +279,18 @@
 .tank-unavailable { stroke: #586d78; stroke-width: 8; stroke-dasharray: 11 8; }
 .tank-interior:not([data-level-known]) :is(.tank-water, .tank-waterline),
 .tank-interior[data-level-known] .tank-unavailable { display: none; }
-.mimic-symbol :is(.pump-running, .pump-stopped, .valve-state, .lamp-dot) { visibility: hidden; }
+.mimic-symbol :is(.pump-running, .pump-stopped, .lamp-dot) { visibility: hidden; }
 [data-tone=active] .mimic-symbol :is(.pump-running, .lamp-dot),
-[data-tone=off] .mimic-symbol :is(.pump-stopped, .valve-state),
-[data-tone=limit] .mimic-symbol .valve-state { visibility: visible; }
-[data-tone=limit] .mimic-symbol .valve-state { transform: rotate(-45deg); transform-origin: 50px 44px; }
+[data-tone=off] .mimic-symbol .pump-stopped { visibility: visible; }
 [data-tone=active] .mimic-symbol .pump-neutral, [data-tone=off] .mimic-symbol .pump-neutral { visibility: hidden; }
+.mimic-symbol :is(.pump-impeller, .valve-travel-marker, .valve-travel-neutral)[hidden] { display: none; }
+[data-impeller] .mimic-symbol .pump-running { visibility: hidden; }
+.pump-rotor-ring, .pump-rotor-hub { fill: #233f49; stroke: #f6fbfc; stroke-width: 1.5; }
+.pump-blade { fill: #9fbfc2; }
+.pump-blade-marked { fill: #ffe286; }
+.mimic-symbol .valve-travel-guide { stroke: #24434f; stroke-width: 2; }
+.mimic-symbol .valve-travel-marker { fill: #ffe286; stroke: #264450; stroke-width: 2; }
+.mimic-symbol .valve-travel-neutral { stroke: #a2b1b6; stroke-width: 3; }
 .mimic-symbol .gauge-track { stroke: var(--mimic-symbol-pale); stroke-width: 9; }
 .mimic-symbol .gauge-needle { stroke: var(--mimic-symbol-accent); stroke-width: 4; }
 .mimic-symbol .gauge-needle[hidden] { display: none; }
@@ -294,6 +305,8 @@
 .mimic-equipment-name { grid-column: 1 / -1; }
 .mimic-equipment-status { justify-self: end; color: var(--mimic-symbol-accent); font-size: .79em; }
 .mimic-equipment-value { text-align: left; color: #16343f; font-size: .90em; font-variant-numeric: tabular-nums; }
+.mimic-artboard .mimic-item:has(.mimic-motion-status:not([hidden])) { grid-template-rows: minmax(0, 1fr) 3.35em; }
+.mimic-motion-status { grid-column: 1 / -1; font-size: .76em; color: #72501e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mimic-equipment-label:has(.mimic-equipment-status[hidden]) .mimic-equipment-value,
 .mimic-equipment-label:has(.mimic-equipment-value[hidden]) .mimic-equipment-status {
   grid-column: 1 / -1; justify-self: center; text-align: center;
@@ -325,6 +338,10 @@
 #mimic-detail-results { min-width: 0; width: 100%; font-size: .80rem; }
 #mimic-detail-status { color: #9b3729; }
 #mimic-detail-status:empty { display: none; }
+#mimic-motion-editor > :not(summary), #mimic-motion-source > * { margin-block: 6px; }
+#mimic-motion-results { min-width: 0; width: 100%; font-size: .80rem; }
+#mimic-motion-status { color: #9b3729; }
+#mimic-motion-status:empty { display: none; }
 #mimic-source-current { color: #435d69; overflow-wrap: anywhere; }
 #mimic-points { display: grid; gap: 6px; padding-left: 1.6em; margin: 0; max-height: 16rem; overflow: auto; }
 #mimic-points li > div {
@@ -349,15 +366,11 @@
 .mimic-symbol .pipe-line {
   stroke: var(--mimic-rule-accent, var(--mimic-symbol-accent));
 }
-.mimic-rule-accent .mimic-symbol :is(.pump-running, .pump-stopped, .valve-state) {
+.mimic-rule-accent .mimic-symbol :is(.pump-running, .pump-stopped) {
   stroke: #fff;
   stroke-width: 2;
   fill: #19313c;
   paint-order: stroke fill;
-}
-.mimic-rule-accent .mimic-symbol .valve-state {
-  stroke-width: 2.5;
-  filter: drop-shadow(0 0 1px #19313c);
 }
 .mimic-symbol .pipe-arrow {
   fill: var(--mimic-rule-accent, var(--mimic-symbol-accent));

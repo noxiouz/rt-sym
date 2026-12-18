@@ -416,6 +416,8 @@ def _process_item(item: Mapping, shape: dict, where: str) -> None:
     fields = _SHAPES[kind]
     required = fields + ("threshold",) if kind == "lamp" and item.get("mode") == "threshold" else fields
     optional = ("source", "unit", "bindings") + (("details",) if kind in _DETAIL_KINDS else ())
+    if kind == "pump":
+        optional += ("rotation",)
     _record(item, _GEOMETRY + required, where, optional)
     if "source" in item:
         shape["source"] = _source(item["source"], f"{where} source")
@@ -465,6 +467,42 @@ def _equipment_details(details: object, where: str) -> list[dict]:
     return readings
 
 
+def _pump_rotation(rotation: object, where: str) -> dict:
+    name = f"{where} rotation"
+    mode = _choice(rotation.get("mode") if isinstance(rotation, Mapping) else None,
+                   ("running", "shaft_turns"), f"{name} mode")
+    if mode == "running":
+        _record(rotation, ("mode",), name)
+        return {"mode": mode}
+    _record(rotation, ("mode", "rated_rpm"), name, ("source",))
+    rpm = _decimal(rotation["rated_rpm"], f"{name} rated RPM")
+    if not 0.01 <= rpm <= 1_000_000:
+        raise ValueError(f"{name} rated RPM must be between 0.01 and 1,000,000.")
+    result = {"mode": mode, "rated_rpm": rotation["rated_rpm"]}
+    if "source" in rotation:
+        result["source"] = _source(rotation["source"], f"{name} source")
+    return result
+
+
+def _valve_travel(travel: object, where: str) -> dict:
+    name = f"{where} travel"
+    _record(travel, ("minimum", "maximum", "track"), name, ("source",))
+    minimum = _decimal(travel["minimum"], f"{name} minimum")
+    maximum = _decimal(travel["maximum"], f"{name} maximum")
+    if not minimum < maximum:
+        raise ValueError(f"{name} minimum must be below its maximum.")
+    raw = travel["track"]
+    keys = ("x", "closed_y", "open_y")
+    _record(raw, keys, f"{name} track")
+    track = {key: _whole(raw[key], 5, 95, f"{name} track {key}") for key in keys}
+    if track["closed_y"] == track["open_y"]:
+        raise ValueError(f"{name} needs different open and closed endpoints.")
+    result = {"minimum": travel["minimum"], "maximum": travel["maximum"], "track": track}
+    if "source" in travel:
+        result["source"] = _source(travel["source"], f"{name} source")
+    return result
+
+
 def normalize_mimic(scene: Mapping) -> dict:
     _record(scene, ("version", "artboard", "items"), "Mimic", ("symbols",))
     _whole(scene["version"], 1, 1, "Mimic version")
@@ -499,7 +537,8 @@ def normalize_mimic(scene: Mapping) -> dict:
             _record(item, _GEOMETRY + (("position",) if kind == "button" else ()), where, ("control",))
         elif kind not in _SHAPES:
             fields = _LABEL if kind == "label" else ("symbol_id", "tint") if kind == "symbol" else ("fill",)
-            _record(item, _GEOMETRY + fields, where, ("bindings", "details") if kind == "symbol" else ("bindings",))
+            optional = ("bindings", "details", "travel") if kind == "symbol" else ("bindings",)
+            _record(item, _GEOMETRY + fields, where, optional)
         elif not set(_GEOMETRY) <= set(item):
             raise ValueError(f"Invalid {where} fields.")
         item_id = _text(item["id"], 96, f"{where} ID")
@@ -548,6 +587,10 @@ def normalize_mimic(scene: Mapping) -> dict:
             details = _equipment_details(item["details"], where)
             if details:
                 shape["details"] = details
+        if "rotation" in item:
+            shape["rotation"] = _pump_rotation(item["rotation"], where)
+        if "travel" in item:
+            shape["travel"] = _valve_travel(item["travel"], where)
         items.append(shape)
     normalized = {"version": 1, "artboard": artboard, "items": items}
     if library:

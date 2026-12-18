@@ -5,6 +5,7 @@ import { drawMimicSymbol } from "./symbol-view.js";
 import { findMimicSources, mimicSource, mimicSourceLabel } from "./bindings.js";
 import { createRuleEditor } from "./rule-editor.js";
 import { createDetailEditor } from "./detail-editor.js";
+import { createMotionEditor } from "./motion-editor.js";
 import { mimicCapabilities, resolveMimicControl } from "./controls.js";
 import { controlLabel } from "../panel/model.js";
 
@@ -161,6 +162,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
             </details>
           </div>
           <details id="mimic-equipment-details" hidden></details>
+          <details id="mimic-motion-editor" hidden></details>
           <section id="mimic-pipe-editor" hidden aria-label="Pipe waypoints">
             <h2>Waypoints</h2>
             <ol id="mimic-points"></ol>
@@ -206,6 +208,14 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     documentNow: () => context().document,
     commit(item, details, label) {
       if (item !== find() || !replace({ ...item, details }, label)) {
+        throw new Error(get("status").textContent || "The selected item is no longer editable.");
+      }
+    },
+  });
+  const motionEditor = createMotionEditor(get("motion-editor"), {
+    documentNow: () => context().document,
+    commit(item, next) {
+      if (item !== find() || !replace(next, "change equipment motion")) {
         throw new Error(get("status").textContent || "The selected item is no longer editable.");
       }
     },
@@ -343,6 +353,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     }
     get("item-inspector").hidden = !item;
     detailEditor.update(editable ? item : null, context().revision);
+    motionEditor.update(editable ? item : null, context().revision);
     if (item !== shownItem) {
       const switched = shownItem?.id !== item?.id;
       shownItem = item;

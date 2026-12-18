@@ -15,6 +15,8 @@ The [station diagram](../examples/three_reservoir_station.json) connects a sourc
 
 Click **B · Receiving** at 4 s to inspect its level, inflow and outflow. Its Level trend covers all 258 accepted rows and shows the rise to the high trip, then the fall after the pumps stop. Choose **Inflow** or **Outflow** to switch the chart to m³/s. On the paused half-open branch, inspect the **XV-201** valve symbol to compare the current opening and flow with its accepted trend endpoint at 1 s. At narrow widths the **Equipment** selector and **Inspect** button open the same cards. [Equipment cards](graphical-editor.md#inspect-equipment-cards)
 
+At ×1 the marked impeller turns while its pump is running. P-101 stops at 0.5 s and P-102 takes over at 1 s. The motion is a running cue. Flow badges and equipment cards report the measured m³/s. On XV-201 and XV-301 the stem marker shows the measured opening. At the same paused 1 s position, the half-open XV-201 branch has its marker halfway along the guide in Live and at the full-open end in its initial accepted frame. [Equipment motion](graphical-editor.md#show-pump-rotation-and-valve-travel)
+
 ## Follow the process in the editor
 
 In Full, follow the heads out of each reservoir and the flow lines into its `qin` and `qout` inputs. Both pump flows enter **Combined pump flow**. Its sum drains A and enters B. The transfer valve sends flow from B to C. The discharge valve drains C to the fixed-head sink, and **Discharged volume** integrates that flow. Use **Compact** and **Names** to see the equipment tags A, B, C, P-101, P-102, XV-201 and XV-301. On a small screen, use **Find**, **Focus selection** and zoom to inspect one part at a time.

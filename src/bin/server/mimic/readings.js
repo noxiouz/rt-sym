@@ -18,6 +18,8 @@ function planItems(document, scene, shapes) {
     for (const rule of item.bindings ?? []) {
       entries.push({ id: item.id, property: rule.property, ...sourceEntry(document, rule.source, shapes) });
     }
+    const motion = item.travel ?? (item.rotation?.mode === "shaft_turns" ? item.rotation : null);
+    if (motion) entries.push({ id: item.id, motion: true, ...sourceEntry(document, motion.source, shapes) });
   }
   return entries;
 }
@@ -105,16 +107,18 @@ export function createMimicReadback({ read, publish, rejected, readHistory, publ
     }
     const values = new Map();
     const rules = new Map();
+    const motion = new Map();
     for (const entry of plan) {
       const value = valueFor(entry, artwork);
-      if (entry.property === null) values.set(entry.id, value);
+      if (entry.motion) motion.set(entry.id, value);
+      else if (entry.property === null) values.set(entry.id, value);
       else {
         if (!rules.has(entry.id)) rules.set(entry.id, new Map());
         rules.get(entry.id).set(entry.property, value);
       }
     }
     const selected = card;
-    publish(values, basis, rules, historical ? frame?.time ?? null : snapshot?.time ?? null);
+    publish(values, basis, rules, historical ? frame?.time ?? null : snapshot?.time ?? null, motion);
     if (selected !== card || !card) return;
     publishCard(new Map(cardPlan.map(entry => [
       entry.id, valueFor(entry, artKeys.has(entry.namespace + entry.key) ? artwork : details),

@@ -1,6 +1,9 @@
 import { symbolGeometry } from "./model.js";
+import { formatMimicNumber } from "./equipment.js";
+import { motionQuality, travelPosition, travelTrack } from "./motion.js";
 
 const namespace = "http://www.w3.org/2000/svg";
+const travelPaints = new WeakMap();
 
 // The model validator supplies the shape kinds and operands. Attribute names come from this renderer.
 export function drawMimicSymbol(symbol) {
@@ -28,4 +31,61 @@ export function drawMimicSymbol(symbol) {
     svg.append(shape);
   }
   return svg;
+}
+
+function travelOverlay(drawing) {
+  const overlay = document.createElementNS(namespace, "g");
+  overlay.classList.add("mimic-travel");
+  const guide = document.createElementNS(namespace, "line");
+  guide.classList.add("mimic-travel-guide");
+  const marker = document.createElementNS(namespace, "circle");
+  marker.classList.add("mimic-travel-marker");
+  overlay.append(guide, marker);
+  drawing.append(overlay);
+  return overlay;
+}
+
+export function showSymbolTravel(node, travel, reading) {
+  const previous = travelPaints.get(node);
+  if (!travel && !previous) return;
+  const drawing = node.querySelector(".mimic-symbol-drawing");
+  if (!drawing) return;
+  let overlay = drawing.querySelector(".mimic-travel");
+  if (!travel) {
+    overlay?.remove();
+    node.removeAttribute("title");
+    node.removeAttribute("aria-description");
+    delete node.dataset.travelFraction;
+    delete node.dataset.motionStatus;
+    travelPaints.delete(node);
+    return;
+  }
+  if (previous?.drawing === drawing && previous.travel === travel && previous.status === reading?.status
+      && Object.is(previous.value, reading?.value)) return;
+  travelPaints.set(node, { drawing, travel, status: reading?.status, value: reading?.value });
+  overlay ??= travelOverlay(drawing);
+  const { fraction, status, value, cue } = travelPosition(travel, reading);
+  const { x, y, closed, open, size } = travelTrack(drawing.viewBox.baseVal, travel.track, fraction);
+  const [guide, marker] = overlay.children;
+  guide.setAttribute("x1", x);
+  guide.setAttribute("x2", x);
+  guide.setAttribute("y1", closed);
+  guide.setAttribute("y2", open);
+  guide.setAttribute("stroke-width", size * 0.038);
+  marker.setAttribute("cx", x);
+  marker.setAttribute("r", size * 0.055);
+  marker.setAttribute("stroke-width", size * 0.027);
+  marker.toggleAttribute("hidden", fraction === null);
+  overlay.toggleAttribute("data-position-known", fraction !== null);
+  node.dataset.motionStatus = status;
+  if (fraction === null) {
+    marker.removeAttribute("cy");
+    delete node.dataset.travelFraction;
+  } else {
+    marker.setAttribute("cy", y);
+    node.dataset.travelFraction = String(fraction);
+  }
+  const description = fraction === null ? `Opening · ${motionQuality(status)}` : `Opening ${formatMimicNumber(value)} · ${cue}`;
+  node.title = description;
+  node.setAttribute("aria-description", description);
 }

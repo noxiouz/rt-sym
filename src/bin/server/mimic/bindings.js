@@ -65,6 +65,11 @@ function rewrite(scene, transform, transformControl = item => item.control) {
     let next = equipment;
     if (bindings?.some((binding, index) => binding !== item.bindings[index])) next = { ...next, bindings };
     if (details?.some((row, index) => row !== item.details[index])) next = { ...next, details };
+    for (const key of ["rotation", "travel"]) {
+      if (!item[key]) continue;
+      const motion = rewriteSource(item[key]);
+      if (motion !== item[key]) next = { ...next, [key]: motion };
+    }
     if (item.control) {
       const control = transformControl(item);
       if (control !== item.control) next = { ...next, control };
@@ -106,7 +111,7 @@ export function renamedMimic(document, definition, renames) {
 
 export function pruneMimicSources(document) {
   if (!document.mimic?.items.some(item => item.source || item.bindings?.some(rule => rule.source)
-      || item.details?.some(row => row.source))) return;
+      || item.details?.some(row => row.source) || item.rotation?.source || item.travel?.source)) return;
   const shapes = portShapes(document.definitions);
   document.mimic = rewrite(document.mimic, source => mimicSource(document, source, shapes) ? source : null);
 }

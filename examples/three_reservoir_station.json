@@ -2501,7 +2501,10 @@
             },
             "unit": "m³/s"
           }
-        ]
+        ],
+        "rotation": {
+          "mode": "running"
+        }
       },
       {
         "id": "standby-pump",
@@ -2531,7 +2534,10 @@
             },
             "unit": "m³/s"
           }
-        ]
+        ],
+        "rotation": {
+          "mode": "running"
+        }
       },
       {
         "id": "reservoir-b",
@@ -2670,7 +2676,23 @@
               "port": "opening"
             }
           }
-        ]
+        ],
+        "travel": {
+          "minimum": "0",
+          "maximum": "1",
+          "track": {
+            "x": 50,
+            "closed_y": 61,
+            "open_y": 38
+          },
+          "source": {
+            "kind": "output",
+            "path": [
+              "Transfer valve"
+            ],
+            "port": "opening"
+          }
+        }
       },
       {
         "id": "transfer-position",
