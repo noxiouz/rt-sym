@@ -1,6 +1,7 @@
 import { drawObservationChart } from "../observer/chart.js";
 import { formatMimicNumber, processVisual } from "./equipment.js";
 import { equipmentReadings } from "./model.js";
+import { createPumpDiagnosticsView } from "./pump-diagnostics-view.js";
 
 const quality = {
   unbound: "Unbound", loading: "Waiting for a confirmed reading…", inactive: "Inactive",
@@ -22,12 +23,13 @@ function defaultSeries(item, rows) {
     ?? rows.find(row => row.source) ?? rows[0];
 }
 
-export function createEquipmentCard(root, { select, returnFocus }) {
+export function createEquipmentCard(root, { select, returnFocus, viewSource, seekTransition }) {
   root.innerHTML = `
     <header class="mimic-card-header">
       <div><h2 id="mimic-card-title" tabindex="-1"></h2><p id="mimic-card-basis"></p></div>
       <button id="mimic-close-equipment" type="button">Close</button>
     </header>
+    <section id="mimic-pump-diagnostics" hidden></section>
     <dl id="mimic-card-readings"></dl>
     <div class="mimic-card-history">
       <label>Accepted trend <select id="mimic-card-series"></select></label>
@@ -39,6 +41,7 @@ export function createEquipmentCard(root, { select, returnFocus }) {
       <button id="mimic-card-retry" type="button" hidden>Retry trend</button>
     </div>`;
   const get = id => root.querySelector(`#mimic-${id}`);
+  const diagnostics = createPumpDiagnosticsView(get("pump-diagnostics"), { viewSource, seekTransition });
   const chart = get("card-chart");
   const empty = get("card-chart-empty");
   const series = get("card-series");
@@ -99,8 +102,9 @@ export function createEquipmentCard(root, { select, returnFocus }) {
     else text(endpoint.lastElementChild, "Unavailable");
   }
 
-  function readings(values, basis) {
+  function readings(values, basis, pump) {
     if (!item) return;
+    diagnostics.render(pump);
     text(get("card-basis"), basis || "Waiting for confirmation");
     for (const row of rows) {
       const value = values.get(row.id);
@@ -168,6 +172,7 @@ export function createEquipmentCard(root, { select, returnFocus }) {
     const focus = restoreFocus && root.contains(document.activeElement);
     item = opener = data = failure = null;
     root.hidden = true;
+    diagnostics.render(null);
     select(null);
     if (focus) returnFocus(origin);
   }
@@ -185,5 +190,5 @@ export function createEquipmentCard(root, { select, returnFocus }) {
     close(true);
   });
   new ResizeObserver(() => { if (item && data) draw(); }).observe(chart);
-  return { open, close, readings, history, get item() { return item; } };
+  return { open, close, readings, history, diagnosticsNotice: diagnostics.notice, get item() { return item; } };
 }

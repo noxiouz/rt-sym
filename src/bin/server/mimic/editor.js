@@ -5,6 +5,7 @@ import { drawMimicSymbol } from "./symbol-view.js";
 import { findMimicSources, mimicSource, mimicSourceLabel } from "./bindings.js";
 import { createRuleEditor } from "./rule-editor.js";
 import { createDetailEditor } from "./detail-editor.js";
+import { createDiagnosticsEditor } from "./diagnostics-editor.js";
 import { createMotionEditor } from "./motion-editor.js";
 import { mimicCapabilities, resolveMimicControl } from "./controls.js";
 import { controlLabel } from "../panel/model.js";
@@ -163,6 +164,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
           </div>
           <details id="mimic-equipment-details" hidden></details>
           <details id="mimic-motion-editor" hidden></details>
+          <details id="mimic-diagnostics-editor" hidden></details>
           <section id="mimic-pipe-editor" hidden aria-label="Pipe waypoints">
             <h2>Waypoints</h2>
             <ol id="mimic-points"></ol>
@@ -193,7 +195,8 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   const boardFields = [...root.querySelectorAll("[data-board-field]")];
   const listNodes = new Map();
   const art = createMimicView(get("preview"), { interactive: true, select, start,
-    applyControl: commands.apply, retryControl: commands.retry, inspect: commands.inspect });
+    applyControl: commands.apply, retryControl: commands.retry, inspect: commands.inspect,
+    viewSource: commands.viewSource, seekTransition: commands.seekTransition });
   const ruleEditor = createRuleEditor(get("presentation"), {
     documentNow: () => context().document,
     commit(bindings, label) {
@@ -216,6 +219,17 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     documentNow: () => context().document,
     commit(item, next) {
       if (item !== find() || !replace(next, "change equipment motion")) {
+        throw new Error(get("status").textContent || "The selected item is no longer editable.");
+      }
+    },
+  });
+  const diagnosticsEditor = createDiagnosticsEditor(get("diagnostics-editor"), {
+    documentNow: () => context().document,
+    commit(item, diagnostics) {
+      const next = { ...item };
+      if (diagnostics) next.diagnostics = diagnostics;
+      else delete next.diagnostics;
+      if (item !== find() || !replace(next, diagnostics ? "save pump diagnostics" : "remove pump diagnostics")) {
         throw new Error(get("status").textContent || "The selected item is no longer editable.");
       }
     },
@@ -354,6 +368,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     get("item-inspector").hidden = !item;
     detailEditor.update(editable ? item : null, context().revision);
     motionEditor.update(editable ? item : null, context().revision);
+    diagnosticsEditor.update(editable ? item : null, context().revision);
     if (item !== shownItem) {
       const switched = shownItem?.id !== item?.id;
       shownItem = item;
@@ -810,6 +825,6 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   });
 
   return { update, cancel, readings: art.readings, updateControls: art.updateControls,
-    equipmentContext: art.equipmentContext, equipmentReadings: art.equipmentReadings, equipmentHistory: art.equipmentHistory,
+    equipmentContext: art.equipmentContext, diagnosticsNotice: art.diagnosticsNotice, equipmentReadings: art.equipmentReadings, equipmentHistory: art.equipmentHistory,
     get gesturing() { return drag !== null; } };
 }

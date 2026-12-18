@@ -70,6 +70,22 @@ function rewrite(scene, transform, transformControl = item => item.control) {
       const motion = rewriteSource(item[key]);
       if (motion !== item[key]) next = { ...next, [key]: motion };
     }
+    if (item.diagnostics) {
+      const { diagnostics } = item;
+      const command = diagnostics.command ? transform(diagnostics.command) : undefined;
+      const checks = diagnostics.checks.map(check => {
+        let row = rewriteSource(check);
+        for (const key of ["when", "context"]) {
+          if (!check[key]) continue;
+          const source = rewriteSource(check[key]);
+          if (source !== check[key]) row = { ...row, [key]: source };
+        }
+        return row;
+      });
+      if (command !== diagnostics.command || checks.some((check, index) => check !== diagnostics.checks[index])) {
+        next = { ...next, diagnostics: { checks, ...(command ? { command } : {}) } };
+      }
+    }
     if (item.control) {
       const control = transformControl(item);
       if (control !== item.control) next = { ...next, control };
@@ -111,7 +127,7 @@ export function renamedMimic(document, definition, renames) {
 
 export function pruneMimicSources(document) {
   if (!document.mimic?.items.some(item => item.source || item.bindings?.some(rule => rule.source)
-      || item.details?.some(row => row.source) || item.rotation?.source || item.travel?.source)) return;
+      || item.details?.some(row => row.source) || item.rotation?.source || item.travel?.source || item.diagnostics)) return;
   const shapes = portShapes(document.definitions);
   document.mimic = rewrite(document.mimic, source => mimicSource(document, source, shapes) ? source : null);
 }

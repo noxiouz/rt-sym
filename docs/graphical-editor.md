@@ -320,6 +320,14 @@ The top of the card shows the exact reading, unit and its Live time or accepted 
 
 To configure a card, select the item in the draft Mimic and expand **Equipment card**. Choose **New reading**, enter the label and optional unit, and search for an exact output, vector lane or continuous state. Select a result, choose **Use selected source**, then **Save reading**. Add up to three supplemental readings. A Tank, Pump or Valve also shows its regular process reading. Custom symbols use the supplemental readings, independently of their presentation bindings. A deleted target leaves its caption **Unbound**, and Undo restores its saved source.
 
+### Explain pump conditions
+
+Open a pump card with configured diagnostics to see its command and measured operation. When it is stopped and the command is off, the summary shows the first confirmed block in check order. If an earlier check is unavailable, the summary labels the result **Reported block**. **Why stopped?** lists each check with its exact output, value and any contextual reading. The confirmed current conditions may include an interlock that became active after the pump stopped.
+
+In a draft, select a Pump and expand **Pump diagnostics**. Choose **Add check**, enter its label and optional **Blocked summary**, and set **Pass at** to 0 or 1. Under **Bind output for**, choose **Pump command** or **Check**. Search for the exact output or vector lane, select a result, then choose **Use selected source**. A check can also have a **Prerequisite** with a required value or a **Contextual reading** with its own label and unit. Only exact 0 and 1 confirm the command, check or prerequisite. Use **Move up** and **Move down** to set the check order, then choose **Save diagnostics**. You can save up to five checks. A deleted source leaves its check visible and unbound.
+
+Use **View source** in the editor to jump to its Diagram occurrence at the same cursor position. On a blocked sampled controller, **Seek to recorded transition** looks for a matching retained transition at or before the current position and seeks to its accepted frame. Both the editor and standalone observer can seek independently. When a transition is missing, the card still shows the current checks. [Station example](three-reservoir-station.md#inspect-pump-permissives)
+
 ### Show pump rotation and valve travel
 
 Select a Pump on the draft Mimic and open **Motion**. **Static** keeps the original glyph. **Running cue** turns the impeller by 0.75 display turns per model second while the pump reports Running. This schematic cue leaves the measured flow in its original units. **Shaft turns** uses a cumulative signed turns signal. Set **Rated RPM** between `0.01` and `1000000`, choose the exact turns source, and choose **Save motion**. The impeller makes 0.75 display turns per model second at the rated speed. A missing shaft reading leaves the pump status visible and shows the source quality.

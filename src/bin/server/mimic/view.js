@@ -91,6 +91,7 @@ export function createMimicView(root, hooks = {}) {
       if (fitting) fit();
       hooks.inspect?.(next, retry);
     },
+    viewSource: hooks.viewSource, seekTransition: hooks.seekTransition,
     returnFocus(origin) {
       const element = origin?.isConnected && !origin.hidden ? origin
         : !get("equipment-nav").hidden ? get("equipment-select") : get("fit");
@@ -516,7 +517,7 @@ export function createMimicView(root, hooks = {}) {
   }
 
   return { viewport, board, render, preview, center, select, cancelPan, readings, previewBindings, updateControls,
-    equipmentContext, equipmentReadings: card.readings, equipmentHistory: card.history,
+    equipmentContext, diagnosticsNotice: card.diagnosticsNotice, equipmentReadings: card.readings, equipmentHistory: card.history,
     get scale() { return scale; },
     grid(on) { board.classList.toggle("mimic-grid", on); },
     focus(id) { nodes.get(id)?.focus({ preventScroll: true }); },

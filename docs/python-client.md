@@ -472,6 +472,29 @@ station.set_mimic(scene)
 station.save("station-delivery.json")
 ```
 
+#### Save pump checks
+
+Pump items can also save `diagnostics` with an optional `command` and one to five ordered `checks`. Each check has a `label` of up to 96 UTF-8 bytes, a numeric `pass_value` of 0 or 1, and optional `block_text` of up to 160 bytes. A `when` object has a required numeric `value` of 0 or 1. A `context` object has a `label` of up to 96 bytes and an optional `unit` of up to 48 bytes. The command and each `source` use an exact output selector, with a one-based lane for vector outputs. An omitted `source` keeps the check, prerequisite or context unbound. `Diagram.set_mimic` validates these fields as part of the artboard.
+
+Open the bundled station, edit the wording and save the same exact check sources.
+
+```python
+from rt_sym import Diagram
+
+diagram = Diagram.load("examples/three_reservoir_station.json")
+scene = diagram.mimic
+standby = next(item for item in scene["items"] if item["id"] == "standby-pump")
+_, high, _, delay = standby["diagnostics"]["checks"]
+assert high["source"]["path"] == ["Station control", "Receiver high relay"]
+assert high["context"]["unit"] == "m"
+assert delay["when"]["source"]["path"] == ["Station control", "Outage permitted"]
+high["block_text"] = "Receiving reservoir interlock"
+diagram.set_mimic(scene)
+diagram.save("station-with-checks.json")
+```
+
+[Author checks in the editor](graphical-editor.md#explain-pump-conditions)
+
 ### Show measured pump motion
 
 Run this example against a local server. The model supplies cumulative turns through an Integrator, so the displayed pose can be reconstructed from any accepted row. The separate drive status stays enabled in this example. The signed RPM card distinguishes forward, stationary and reverse shaft motion.

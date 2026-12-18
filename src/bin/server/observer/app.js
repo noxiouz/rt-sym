@@ -50,7 +50,10 @@ const phaseView = scopeWindow ? createPhaseView(() => {
 }) : null;
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement);
 const panelReadback = createPanelReadback(operatorView.update);
-const mimicView = createMimicView(byId("mimic-preview"), { inspect: (selection, retry) => mimicReadback.select(selection, retry) });
+const mimicView = createMimicView(byId("mimic-preview"), {
+  inspect: (selection, retry) => mimicReadback.select(selection, retry),
+  seekTransition: index => mimicReadback.seekTransition(index),
+});
 const traceWorkspace = session => !session?.panelVisible && !session?.journalVisible && !session?.mimicVisible;
 const emptyCapabilities = new Map();
 const controlClient = createControlClient(state => {
@@ -114,6 +117,11 @@ const frameProjection = createFrameProjection({
 const mimicReadback = createMimicReadback({
   read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
   readHistory: (session, body, signal) => readRecorded(session, "samples/query", signal, body),
+  readJournal: (session, query, signal) => readRecorded(session, `journal?${query}`, signal),
+  seek: (session, generation, index) => {
+    if (active === session && active.mimicVisible) playback.seek({ index }, generation);
+  },
+  publishTransition: mimicView.diagnosticsNotice,
   publish: mimicView.readings,
   publishCard: mimicView.equipmentReadings,
   publishHistory: mimicView.equipmentHistory,

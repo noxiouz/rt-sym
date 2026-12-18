@@ -14,10 +14,11 @@ export const pathArity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7,
 export const symbolByteLimit = 32 * 1024;
 export const isMimicControl = item => item?.kind === "button" || item?.kind === "switch";
 export const equipmentDetailLimit = 3;
+export const pumpCheckLimit = 5;
 export const primaryEquipmentLabels = Object.freeze({ tank: "Level", pump: "Running status", valve: "Opening" });
 export const supportsEquipmentDetails = kind => kind === "symbol" || Object.hasOwn(primaryEquipmentLabels, kind);
 export const opensEquipmentCard = item => supportsEquipmentDetails(item.kind) &&
-  (Boolean(item.details?.length) || item.kind !== "symbol" && Boolean(item.source));
+  (Boolean(item.details?.length || item.diagnostics) || item.kind !== "symbol" && Boolean(item.source));
 
 export function equipmentReadings(item) {
   const rows = [];
@@ -239,6 +240,41 @@ function source(value, name) {
   return normalized;
 }
 
+function diagnosticOutput(value, name) {
+  if (value?.kind !== "output") throw new Error(`${name} must be an output selector.`);
+  return source(value, name);
+}
+
+function pumpDiagnostics(diagnostics, where) {
+  const name = `${where} diagnostics`;
+  record(diagnostics, ["checks"], name, ["command"]);
+  const output = (object, key, label) => Object.hasOwn(object, key)
+    ? { [key]: diagnosticOutput(object[key], label) } : {};
+  if (!Array.isArray(diagnostics.checks) || diagnostics.checks.length < 1 || diagnostics.checks.length > pumpCheckLimit) {
+    throw new Error(`${name} needs 1 to ${pumpCheckLimit} checks.`);
+  }
+  const checks = Array.from(diagnostics.checks, (row, index) => {
+    const label = `${name} check ${index + 1}`;
+    record(row, ["label", "pass_value"], label, ["block_text", "source", "when", "context"]);
+    const check = { label: text(row.label, 96, `${label} label`),
+      pass_value: whole(row.pass_value, 0, 1, `${label} pass value`), ...output(row, "source", `${label} source`) };
+    if (Object.hasOwn(row, "block_text")) check.block_text = text(row.block_text, 160, `${label} block text`);
+    if (Object.hasOwn(row, "when")) {
+      const { when } = row;
+      record(when, ["value"], `${label} prerequisite`, ["source"]);
+      check.when = { value: whole(when.value, 0, 1, `${label} prerequisite value`), ...output(when, "source", `${label} prerequisite source`) };
+    }
+    if (Object.hasOwn(row, "context")) {
+      const { context } = row;
+      record(context, ["label"], `${label} context`, ["source", "unit"]);
+      check.context = { label: text(context.label, 96, `${label} context label`), ...output(context, "source", `${label} context source`) };
+      if (Object.hasOwn(context, "unit")) check.context.unit = text(context.unit, 48, `${label} context unit`, false);
+    }
+    return check;
+  });
+  return { ...output(diagnostics, "command", `${name} command`), checks };
+}
+
 function equipmentDetails(details, where) {
   if (!Array.isArray(details) || details.length > equipmentDetailLimit) {
     throw new Error(`${where} supports up to ${equipmentDetailLimit} supplemental readings.`);
@@ -286,7 +322,7 @@ function processItem(item, shape, where) {
   const fields = shapes[kind];
   const required = kind === "lamp" && item.mode === "threshold" ? [...fields, "threshold"] : fields;
   record(item, [...geometry, ...required], where, ["source", "unit", "bindings",
-    ...(supportsEquipmentDetails(kind) ? ["details"] : []), ...(kind === "pump" ? ["rotation"] : [])]);
+    ...(supportsEquipmentDetails(kind) ? ["details"] : []), ...(kind === "pump" ? ["rotation", "diagnostics"] : [])]);
   if (Object.hasOwn(item, "source")) shape.source = source(item.source, `${where} source`);
   if (Object.hasOwn(item, "unit")) shape.unit = text(item.unit, 48, `${where} unit`, false);
   if (fields.includes("minimum")) {
@@ -423,6 +459,7 @@ export function validateMimic(scene) {
     }
     if (Object.hasOwn(item, "rotation")) normalized.rotation = pumpRotation(item.rotation, where);
     if (Object.hasOwn(item, "travel")) normalized.travel = valveTravel(item.travel, where);
+    if (Object.hasOwn(item, "diagnostics")) normalized.diagnostics = pumpDiagnostics(item.diagnostics, where);
     return normalized;
   });
   const normalized = { version: 1, artboard, items };

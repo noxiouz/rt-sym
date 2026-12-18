@@ -36,6 +36,8 @@ Bound equipment shows Live values from the confirmed observation. In Playback, t
 
 Click bound equipment to inspect its exact readings and accepted trend. At narrow widths, choose the item under **Equipment** and activate **Inspect**. The card uses this observer's local cursor and remains read-only. [Equipment cards](graphical-editor.md#inspect-equipment-cards)
 
+On a pump with configured checks, expand **Why stopped?** to see the readings and their exact source paths. **Seek to recorded transition** moves this observer to the applicable accepted frame when its evidence is retained. [Pump diagnostics](graphical-editor.md#explain-pump-conditions)
+
 Saved buttons and switches show their action, qualified owner, and confirmed setting in Live. The observer is read-only and has no receipt or retry action. In Playback the Live setting is hidden. Choose a placement beside **Control** and use **Zoom to control** to read its details on a narrow screen. [Mimic controls](graphical-editor.md#place-and-use-mimic-controls).
 
 Saved presentation rules can change a caption, color, visibility, or position. A rule uses its fallback when its source is unavailable. Expand **presentation fallbacks** above the artboard to see the affected properties. The pulse on a pipe follows the confirmed model time and holds when the viewer or simulation pauses. [Set presentation bindings](graphical-editor.md#set-presentation-bindings-and-preview-a-rule)

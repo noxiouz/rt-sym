@@ -2504,6 +2504,65 @@
         ],
         "rotation": {
           "mode": "running"
+        },
+        "diagnostics": {
+          "command": {
+            "kind": "output",
+            "path": [
+              "Station control"
+            ],
+            "port": "primary_run"
+          },
+          "checks": [
+            {
+              "label": "Station enabled",
+              "block_text": "Station disabled",
+              "source": {
+                "kind": "output",
+                "path": [
+                  "Station control"
+                ],
+                "port": "enabled"
+              },
+              "pass_value": 1
+            },
+            {
+              "label": "Receiver interlock clear",
+              "block_text": "Receiver high interlock",
+              "source": {
+                "kind": "output",
+                "path": [
+                  "Station control",
+                  "Receiver high relay"
+                ],
+                "port": "y"
+              },
+              "pass_value": 0,
+              "context": {
+                "label": "Receiver level",
+                "source": {
+                  "kind": "output",
+                  "path": [
+                    "Receiving reservoir"
+                  ],
+                  "port": "h"
+                },
+                "unit": "m"
+              }
+            },
+            {
+              "label": "Primary available",
+              "block_text": "Primary unavailable",
+              "source": {
+                "kind": "output",
+                "path": [
+                  "Station control"
+                ],
+                "port": "primary_fault"
+              },
+              "pass_value": 0
+            }
+          ]
         }
       },
       {
@@ -2537,6 +2596,89 @@
         ],
         "rotation": {
           "mode": "running"
+        },
+        "diagnostics": {
+          "command": {
+            "kind": "output",
+            "path": [
+              "Station control"
+            ],
+            "port": "standby_run"
+          },
+          "checks": [
+            {
+              "label": "Station enabled",
+              "block_text": "Station disabled",
+              "source": {
+                "kind": "output",
+                "path": [
+                  "Station control"
+                ],
+                "port": "enabled"
+              },
+              "pass_value": 1
+            },
+            {
+              "label": "Receiver interlock clear",
+              "block_text": "Receiver high interlock",
+              "source": {
+                "kind": "output",
+                "path": [
+                  "Station control",
+                  "Receiver high relay"
+                ],
+                "port": "y"
+              },
+              "pass_value": 0,
+              "context": {
+                "label": "Receiver level",
+                "source": {
+                  "kind": "output",
+                  "path": [
+                    "Receiving reservoir"
+                  ],
+                  "port": "h"
+                },
+                "unit": "m"
+              }
+            },
+            {
+              "label": "Primary outage",
+              "block_text": "Standby in reserve",
+              "source": {
+                "kind": "output",
+                "path": [
+                  "Station control"
+                ],
+                "port": "primary_fault"
+              },
+              "pass_value": 1
+            },
+            {
+              "label": "Standby delay qualified",
+              "block_text": "Standby delay not qualified",
+              "source": {
+                "kind": "output",
+                "path": [
+                  "Station control",
+                  "Standby timer"
+                ],
+                "port": "y"
+              },
+              "pass_value": 1,
+              "when": {
+                "source": {
+                  "kind": "output",
+                  "path": [
+                    "Station control",
+                    "Outage permitted"
+                  ],
+                  "port": "y"
+                },
+                "value": 1
+              }
+            }
+          ]
         }
       },
       {

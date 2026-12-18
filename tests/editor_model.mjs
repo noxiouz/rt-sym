@@ -34,6 +34,184 @@ import { flowPulse, processVisual, showTankLevel } from "../src/bin/server/mimic
 import { evaluateMimicBinding, presentedMimicItem } from "../src/bin/server/mimic/presentation.js";
 import { createMimicReadback } from "../src/bin/server/mimic/readings.js";
 import { pumpPhase, travelPosition, travelTrack } from "../src/bin/server/mimic/motion.js";
+import { evaluatePumpDiagnostics, findRecordedTransition, planPumpDiagnostics } from "../src/bin/server/mimic/pump-diagnostics.js";
+
+test("Mimic pump checks retain exact selectors and detached rows through topology edits", () => {
+  const document = emptyDocument();
+  document.definitions.relay = starters.constant;
+  document.root.instances["Relay / β"] = instance("relay");
+  const source = { kind: "output", path: ["Relay / β"], port: "y" };
+  const check = { label: "Permit", block_text: "Interlock", pass_value: 1, source,
+    when: { value: 0, source }, context: { label: "Depth", source, unit: "m" } };
+  const diagnostics = { command: source, checks: [check] };
+  const pump = { kind: "pump", id: "pump", name: "Pump", x: 0, y: 0, width: 180, height: 100, threshold: "0.5", diagnostics };
+  const scene = { version: 1, artboard: { width: 320, height: 240, background: "#ffffff" }, items: [pump] };
+  document.mimic = validateMimic(scene);
+  assert.deepEqual(document.mimic, scene);
+  const moved = groupedMimic(document, document.root, new Set(["Relay / β"]), "Bay");
+  const movedCheck = moved.items[0].diagnostics.checks[0];
+  for (const value of [moved.items[0].diagnostics.command, movedCheck.source, movedCheck.when.source, movedCheck.context.source]) {
+    assert.deepEqual(value.path, ["Bay", "Relay / β"]);
+  }
+  document.mimic = renamedMimic(document, "relay", new Map([["y", "local output"]]));
+  const undo = captureDraft(document, restoreLayouts(document));
+  assert.equal(document.mimic.items[0].diagnostics.checks[0].context.source.port, "local output");
+  pruneMimicSources(document);
+  assert.deepEqual(document.mimic.items[0].diagnostics, { checks: [
+    { label: "Permit", block_text: "Interlock", pass_value: 1, when: { value: 0 }, context: { label: "Depth", unit: "m" } },
+  ] });
+  assert.equal(restoreDraft(undo).draft.mimic.items[0].diagnostics.command.port, "local output");
+  const badRow = values => ({ ...diagnostics, checks: [{ ...check, ...values }] });
+  for (const invalid of [null, { checks: [] }, { checks: Array(6).fill(check) }, { ...diagnostics, inferred: true },
+    badRow({ pass_value: true }), badRow({ pass_value: "1" }), badRow({ when: { value: 2 } }),
+    badRow({ source: { kind: "state", path: ["Relay / β"], member: "x" } }),
+    badRow({ context: { label: "🌊".repeat(25) } }), badRow({ block_text: "\u0085" })]) {
+    assert.throws(() => validateMimic({ ...scene, items: [{ ...pump, diagnostics: invalid }] }));
+  }
+  assert.throws(() => validateMimic({ ...scene, items: [{ ...pump, kind: "label", text: "Pump", color: "#ffffff" }] }));
+});
+
+test("Pump diagnostics distinguish measured threshold, exact Boolean checks and disabled boundaries", () => {
+  const runningSource = { kind: "output", path: ["Bank", "Pump"], port: "running" };
+  const plan = planPumpDiagnostics(emptyDocument(), {
+    source: runningSource, threshold: "0.5",
+    diagnostics: { checks: [
+      { label: "Permit", pass_value: 1 },
+      { label: "High", block_text: "Receiver high interlock", pass_value: 0, context: { label: "Depth", unit: "m" } },
+      { label: "Delay", pass_value: 1, when: { value: 1 } },
+    ] },
+  });
+  const current = value => ({ status: "current", value });
+  const reading = new Map(Object.entries({
+    primary: current(.5), command: current(0), "check-0": current(.75), "check-1": current(1),
+    "check-2": current(0), "when-2": current(0), "context-1": current(1.6303464002),
+  }));
+  const evaluate = (disabled = [], confirmed = true, next = plan) =>
+    evaluatePumpDiagnostics(next, reading, disabled, confirmed);
+  assert.equal(evaluate().summary, "Pump running");
+  reading.set("command", current(1));
+  assert.equal(evaluate([], true, { ...plan, runningThreshold: 2 }).summary, "Command on, pump stopped");
+  reading.set("command", current(0));
+  reading.set("primary", current(0));
+  let result = evaluate();
+  assert.equal(result.summary, "Reported block · Receiver high interlock");
+  assert.equal(result.context, "Depth 1.63035 m");
+  assert.deepEqual(result.checks.map(check => check.state), ["Unavailable", "Block", "Not applicable"]);
+  reading.set("check-0", current(1));
+  assert.equal(evaluate().summary, "Receiver high interlock");
+  reading.set("check-1", current(0));
+  assert.equal(evaluate().summary, "Pump stopped · No active block");
+  assert.equal(evaluate([{ path: ["Bank"], mode: "zero" }]).context, "Bank · zero");
+  assert.equal(evaluate([{ path: ["Bank", "Pump"], mode: "bypass" }]).context, "Bank / Pump · bypass · Effective output 0");
+  result = evaluate([], false);
+  assert.equal(result.summary, "Waiting for confirmed readings");
+  assert(result.checks.every(check => check.state === "Unavailable"));
+});
+
+const relaySource = { kind: "output", path: ["Control / 1", "Relay"], port: "y" };
+const relayOperation = "hysteresis_relay";
+const relayEvent = (sequence, index, basis = "accepted", mode = "on") => ({
+  sequence, index, time: index / 64, basis, kind: "control_transition", operation: relayOperation, current: { mode },
+  targets: [{ instance: relaySource.path, member: relaySource.port }],
+});
+
+test("Recorded pump evidence is bounded to the observed condition, captured head and exact source", async () => {
+  const target = { source: relaySource, operation: relayOperation };
+  const position = { generation: 3, index: 257, historical: true };
+  const first = relayEvent(3, 225);
+  const scan = async (events, { actual = 1, basis = position, pageSize = 128, append = [], ...options } = {}) => {
+    const offsets = [];
+    const oldest = events[0]?.sequence ?? 0;
+    const read = async query => {
+      assert.equal(query.get("limit"), "128");
+      const request = Number(query.get("sequence"));
+      const start = Math.max(oldest, request);
+      const records = (offsets.length ? [...events, ...append] : events).slice(start - oldest, start - oldest + pageSize);
+      offsets.push(request);
+      return { reset: false, generation: 3, oldest_sequence: oldest, next_sequence: start + records.length,
+        head_sequence: oldest + events.length + (offsets.length > 1 ? append.length : 0), records, ...options };
+    };
+    return [await findRecordedTransition(read, basis, target, actual), offsets];
+  };
+  const unrelated = { ...relayEvent(4, 245), targets: [{ instance: ["Control", "1 / Relay"], member: "y" }] };
+  const sameIndex = relayEvent(5, 257, "live", "off");
+  const omitted = { ...sameIndex, omitted_details: true, targets: [] };
+  assert.deepEqual(await scan([first, unrelated, sameIndex], { pageSize: 1 }), [first, [0, 4, 5]]);
+  assert.equal((await scan([first, unrelated, sameIndex], { basis: { ...position, historical: false } }))[0], null);
+  assert.equal((await scan([first, unrelated, { ...sameIndex, index: 256, current: { mode: "on" } }]))[0], null);
+  assert.equal((await scan([first, unrelated, omitted]))[0], first);
+  assert.equal((await scan([first, unrelated, { ...omitted, index: 256 }]))[0], null);
+  assert.equal((await scan([first, { ...omitted, sequence: 4, index: 240 }, relayEvent(5, 256)]))[0].index, 256);
+  assert.equal((await scan([first, relayEvent(4, 296, "accepted", "off"), relayEvent(5, 399)]))[0], first);
+  assert.equal((await scan([first, relayEvent(4, 260)], { actual: 0 }))[0], null);
+  assert.equal((await scan([first, unrelated], { reset: true }))[0], null);
+  assert.deepEqual(await scan([first, unrelated, relayEvent(5, 400), relayEvent(6, 401), relayEvent(7, 402)], { pageSize: 1 }),
+    [null, [0, 4, 5, 6]]);
+  assert.deepEqual(await scan([first, unrelated], { pageSize: 1, append: [relayEvent(5, 250, "live", "off")] }),
+    [first, [0, 4]]);
+});
+
+test("Selected pump diagnostics share exact frame projections and abort obsolete journal reads", async () => {
+  const document = emptyDocument();
+  document.definitions.relay = materializeStarter(catalog, relayOperation);
+  const source = { ...relaySource, path: ["Relay"] };
+  const selector = { instance: source.path, member: "y" };
+  document.root.instances.Relay = instance("relay");
+  const pump = { id: "pump", kind: "pump", threshold: "2", source,
+    diagnostics: { command: source, checks: [{ label: "High", source, pass_value: 0,
+      when: { source, value: 1 }, context: { source, label: "Level" } }] } };
+  const scene = { items: [pump] };
+  const session = {};
+  const frame = { generation: 3, index: 257, time: 4 };
+  const snapshot = { generation: 3, time: 4, sample_count: 258, signals: [{ ...selector, value: 1 }], state: [] };
+  const context = { scene, document, session, snapshot, visible: true, view: { mode: "live", session } };
+  const frames = [];
+  const received = [];
+  const seeks = [];
+  let result, release;
+  const readback = createMimicReadback({
+    read: (_, body) => {
+      frames.push(body);
+      return Promise.resolve({ ...frame, signals: snapshot.signals, states: [] });
+    },
+    readJournal: (_, query, signal) => {
+      received.push(signal);
+      return new Promise(resolve => { release = resolve; });
+    },
+    seek: (...args) => seeks.push(args),
+    publish: () => {},
+    publishCard: (_, __, diagnostics) => { result = diagnostics; },
+  });
+  readback.update(context);
+  readback.select({ item: "pump", reading: "primary" });
+  assert.equal(result.summary, "Command on, pump stopped");
+  assert.equal(result.checks[0].state, "Block");
+  assert.equal(received.length, 0);
+  const transition = () => ({ reset: false, generation: 3, oldest_sequence: 0, head_sequence: 1, next_sequence: 1,
+    records: [{ ...relayEvent(0, 225), targets: [selector] }] });
+  let pending = readback.seekTransition(0);
+  readback.select(null);
+  assert(received[0].aborted);
+  release(transition());
+  await pending;
+  assert.deepEqual(seeks, []);
+  readback.update({ ...context, view: { mode: "playback", frame, session } });
+  assert.deepEqual(frames, [{ generation: 3, index: 257, signals: [selector], states: [] }]);
+  readback.select({ item: "pump", reading: "primary" });
+  assert.equal(result.confirmed, false);
+  await new Promise(setImmediate);
+  assert.equal(result.checks[0].actual, 1);
+  assert.equal(frames.length, 1);
+  pending = readback.seekTransition(0);
+  readback.update({ ...context, view: { mode: "playback", frame, session, pending: { index: 257 } } });
+  assert(received[1].aborted);
+  release(transition());
+  await pending;
+  assert.deepEqual(seeks, []);
+  readback.update({ ...context, snapshot: { ...snapshot, disabled_paths: [{ path: source.path, mode: "zero" }] } });
+  assert.equal(result.summary, "Running source disabled");
+  assert.equal(result.checks[0].state, "Unavailable");
+});
 
 test("Mimic motion is a deterministic bounded pose for clock, signed shaft and valve readings", () => {
   const running = { mode: "running" };

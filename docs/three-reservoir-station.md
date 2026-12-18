@@ -17,6 +17,14 @@ Click **B · Receiving** at 4 s to inspect its level, inflow and outflow. Its Le
 
 At ×1 the marked impeller turns while its pump is running. P-101 stops at 0.5 s and P-102 takes over at 1 s. The motion is a running cue. Flow badges and equipment cards report the measured m³/s. On XV-201 and XV-301 the stem marker shows the measured opening. At the same paused 1 s position, the half-open XV-201 branch has its marker halfway along the guide in Live and at the full-open end in its initial accepted frame. [Equipment motion](graphical-editor.md#show-pump-rotation-and-valve-travel)
 
+### Inspect pump permissives
+
+In the station Mimic, inspect P-102 before advancing and expand **Why stopped?**. Standby is in reserve and its delay check is **Not applicable**. With the baseline plan, look at 0.5 or 0.75 s to see the primary unavailable and the standby delay still unqualified. P-102 reports running at 1 s. Standby returns to reserve when the primary recovers at 2.5 s.
+
+At the accepted 4 s boundary, both pump cards report **Receiver high interlock** and a receiver level near 1.63035 m. The check shows the latched relay output of 1, with configured thresholds of 1.7 and 1.55. Standby had already stopped at 2.5 s. This card shows which blocks are active at the selected position.
+
+Under **Receiver interlock clear**, choose **Seek to recorded transition**. At the nominal RK4 step this goes to accepted index 225 near 3.5001005034 s. Seek to 3.5 s with the Playback time field to compare index 224. In the editor, **View source** selects the specific relay output in **Station control**. The standalone read-only observer can open the same cards and seek without moving the editor's cursor. A branch made at 4 s inherits the latched condition and starts its own journal. [Configure diagnostic checks](graphical-editor.md#explain-pump-conditions)
+
 ## Follow the process in the editor
 
 In Full, follow the heads out of each reservoir and the flow lines into its `qin` and `qout` inputs. Both pump flows enter **Combined pump flow**. Its sum drains A and enters B. The transfer valve sends flow from B to C. The discharge valve drains C to the fixed-head sink, and **Discharged volume** integrates that flow. Use **Compact** and **Names** to see the equipment tags A, B, C, P-101, P-102, XV-201 and XV-301. On a small screen, use **Find**, **Focus selection** and zoom to inspect one part at a time.

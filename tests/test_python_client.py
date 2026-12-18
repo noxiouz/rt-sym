@@ -2393,6 +2393,39 @@ class TestMimicSvg(unittest.TestCase):
 
 
 class TestMimic(unittest.TestCase):
+    def test_pump_diagnostics_save_exact_selectors_and_detached_rows(self):
+        diagram = Diagram.load(ROOT / "examples" / "three_reservoir_station.json")
+        scene = diagram.mimic
+        pump, standby = [item for item in scene["items"] if item["kind"] == "pump"]
+        self.assertEqual(pump["diagnostics"]["command"],
+                         {"kind": "output", "path": ["Station control"], "port": "primary_run"})
+        high = standby["diagnostics"]["checks"][1]
+        self.assertEqual(high["source"]["path"], ["Station control", "Receiver high relay"])
+        self.assertEqual(high["context"]["source"]["path"], ["Receiving reservoir"])
+        self.assertEqual(high["pass_value"], 0)
+        row = {"label": "Permit 🔧", "block_text": "Waiting for permissive", "pass_value": 1,
+               "source": {"kind": "output", "path": ["Bay / A", "Enable.β"], "port": "y / [2]", "lane": 2},
+               "when": {"value": 0}, "context": {"label": "Level", "unit": "m³"}}
+        good = {"checks": [row], "command": pump["diagnostics"]["command"]}
+        pump["diagnostics"] = good
+        diagram.set_mimic(scene)
+        saved = diagram.to_dict()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "checks.json"
+            diagram.save(path)
+            self.assertEqual(Diagram.load(path).to_dict(), saved)
+        for invalid in (None, {"checks": []}, {"checks": [row] * 6}, {**good, "command": None},
+                        {"checks": [{**row, "pass_value": True}]},
+                        {"checks": [{**row, "block_text": "é" * 81}]},
+                        {"checks": [{**row, "when": {"value": "0"}}]},
+                        {"checks": [{**row, "context": {"label": "depth", "unit": "🔧" * 13}}]},
+                        {"checks": [{**row, "source": {"kind": "state", "path": ["Bay"], "member": "h"}}]}):
+            with self.subTest(invalid=invalid):
+                pump["diagnostics"] = invalid
+                with self.assertRaises(ValueError):
+                    diagram.set_mimic(scene)
+                self.assertEqual(diagram.to_dict(), saved)
+
     def test_saved_pump_rotation_and_custom_travel_are_bounded_and_detachable(self):
         example = Path(__file__).resolve().parents[1] / "examples" / "three_reservoir_station.json"
         diagram = Diagram.load(example)

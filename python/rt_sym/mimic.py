@@ -417,7 +417,7 @@ def _process_item(item: Mapping, shape: dict, where: str) -> None:
     required = fields + ("threshold",) if kind == "lamp" and item.get("mode") == "threshold" else fields
     optional = ("source", "unit", "bindings") + (("details",) if kind in _DETAIL_KINDS else ())
     if kind == "pump":
-        optional += ("rotation",)
+        optional += ("rotation", "diagnostics")
     _record(item, _GEOMETRY + required, where, optional)
     if "source" in item:
         shape["source"] = _source(item["source"], f"{where} source")
@@ -482,6 +482,46 @@ def _pump_rotation(rotation: object, where: str) -> dict:
     if "source" in rotation:
         result["source"] = _source(rotation["source"], f"{name} source")
     return result
+
+
+def _diagnostic_output(owner: Mapping, key: str, name: str) -> dict:
+    if key not in owner:
+        return {}
+    value = owner[key]
+    if not isinstance(value, Mapping) or value.get("kind") != "output":
+        raise ValueError(f"{name} must be an output selector.")
+    return {key: _source(value, name)}
+
+
+def _pump_diagnostics(diagnostics: object, where: str) -> dict:
+    name = f"{where} diagnostics"
+    _record(diagnostics, ("checks",), name, ("command",))
+    rows = diagnostics["checks"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 5:
+        raise ValueError(f"{name} needs 1 to 5 checks.")
+    checks = []
+    for index, row in enumerate(rows, 1):
+        label = f"{name} check {index}"
+        _record(row, ("label", "pass_value"), label, ("block_text", "source", "when", "context"))
+        check = {"label": _text(row["label"], 96, f"{label} label"),
+                 "pass_value": _whole(row["pass_value"], 0, 1, f"{label} pass value"),
+                 **_diagnostic_output(row, "source", f"{label} source")}
+        if "block_text" in row:
+            check["block_text"] = _text(row["block_text"], 160, f"{label} block text")
+        if "when" in row:
+            when = row["when"]
+            _record(when, ("value",), f"{label} prerequisite", ("source",))
+            check["when"] = {"value": _whole(when["value"], 0, 1, f"{label} prerequisite value"),
+                             **_diagnostic_output(when, "source", f"{label} prerequisite source")}
+        if "context" in row:
+            context = row["context"]
+            _record(context, ("label",), f"{label} context", ("source", "unit"))
+            check["context"] = {"label": _text(context["label"], 96, f"{label} context label"),
+                                **_diagnostic_output(context, "source", f"{label} context source")}
+            if "unit" in context:
+                check["context"]["unit"] = _text(context["unit"], 48, f"{label} context unit", nonblank=False)
+        checks.append(check)
+    return {**_diagnostic_output(diagnostics, "command", f"{name} command"), "checks": checks}
 
 
 def _valve_travel(travel: object, where: str) -> dict:
@@ -591,6 +631,8 @@ def normalize_mimic(scene: Mapping) -> dict:
             shape["rotation"] = _pump_rotation(item["rotation"], where)
         if "travel" in item:
             shape["travel"] = _valve_travel(item["travel"], where)
+        if "diagnostics" in item:
+            shape["diagnostics"] = _pump_diagnostics(item["diagnostics"], where)
         items.append(shape)
     normalized = {"version": 1, "artboard": artboard, "items": items}
     if library:

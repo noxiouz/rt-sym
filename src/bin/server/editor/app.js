@@ -37,7 +37,7 @@ import { createRunUntil } from "./run-until.js";
 import { createExperimentEditor, preparePumpingStationExperiment, prepareThreeReservoirExperiment, reflectScheduledParameters } from "./experiment.js";
 import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
 import { createMimicEditor } from "../mimic/editor.js";
-import { groupedMimic, pruneMimicSources, renamedMimic } from "../mimic/bindings.js";
+import { groupedMimic, mimicSource, pruneMimicSources, renamedMimic } from "../mimic/bindings.js";
 import { detachedMimicControls, mimicCapabilities, mirrorSwitch, resolveMimicControl } from "../mimic/controls.js";
 import { isMimicControl, validateMimic } from "../mimic/model.js";
 import { createMimicReadback } from "../mimic/readings.js";
@@ -204,6 +204,13 @@ const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
   visible: mimicVisible, editable: canEdit(), scene: draft.mimic ?? null, document: draft, revision: draftRevision,
 }), (scene, label) => savePresentation("mimic", scene, label), {
   inspect: (selection, retry) => mimicReadback.select(selection, retry),
+  viewSource(source) {
+    if (!mimicVisible || !run || !viewControlsAvailable() || !mimicSource(draft, source)) return;
+    const target = source.kind === "state" ? { path: source.path }
+      : { path: source.path, side: "outputs", port: source.port, lane: source.lane };
+    if (switchWorkspace("diagram")) jumpTo(target);
+  },
+  seekTransition: index => mimicReadback.seekTransition(index),
   create: (item, origin) => instrumentEditor.open(undefined, origin, { mimicItemId: item.id, label: item.name }),
   apply: (id, setting, expected) => mimicVisible && !isPlayback() && !run?.restartPending
     && controlClient.apply(id, setting, expected),
@@ -213,6 +220,11 @@ const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
 const mimicReadback = createMimicReadback({
   read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
   readHistory: (session, body, signal) => readRecorded(session, "samples/query", signal, body),
+  readJournal: (session, query, signal) => readRecorded(session, `journal?${query}`, signal),
+  seek: (session, generation, index) => {
+    if (mimicVisible && session === run && !run.restartPending) playback.seek({ index }, generation);
+  },
+  publishTransition: mimicEditor.diagnosticsNotice,
   publish: mimicEditor.readings,
   publishCard: mimicEditor.equipmentReadings,
   publishHistory: mimicEditor.equipmentHistory,

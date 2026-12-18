@@ -3,6 +3,7 @@ import { createFrameProjection } from "../playback/cursor.js";
 import { mimicSource } from "./bindings.js";
 import { createEquipmentHistory } from "./equipment-history.js";
 import { equipmentReadings } from "./model.js";
+import { diagnosticSources, evaluatePumpDiagnostics, findRecordedTransition, planPumpDiagnostics } from "./pump-diagnostics.js";
 
 function sourceEntry(document, source, shapes) {
   const selector = mimicSource(document, source, shapes);
@@ -27,7 +28,7 @@ function planItems(document, scene, shapes) {
 function inactive(entry, disabled) {
   if (!entry.selector) return false;
   const placement = disabledMembership(disabled, entry.selector.instance);
-  return placement && (entry.state || !placement.direct);
+  return placement && (entry.requireActive || entry.state || !placement.direct);
 }
 
 function selectorsFor(entries, disabled, skip = new Set()) {
@@ -42,7 +43,8 @@ function selectorsFor(entries, disabled, skip = new Set()) {
   return { selectors, keys };
 }
 
-export function createMimicReadback({ read, publish, rejected, readHistory, publishCard = () => {}, publishHistory = () => {} }) {
+export function createMimicReadback({ read, publish, rejected, readHistory, readJournal, seek,
+  publishCard = () => {}, publishHistory = () => {}, publishTransition = () => {} }) {
   let context = {};
   let planned;
   let model;
@@ -54,6 +56,9 @@ export function createMimicReadback({ read, publish, rejected, readHistory, publ
   let card;
   let cardPosition;
   let cardPlan = [];
+  let diagnostics;
+  let evidence;
+  let lookup;
   let observedSnapshot;
   let observations;
   let updating = false;
@@ -93,6 +98,7 @@ export function createMimicReadback({ read, publish, rejected, readHistory, publ
 
   function show() {
     if (!context.visible || !context.session || !plan.length && !cardPlan.length) {
+      setEvidence(null);
       publish(new Map(), "", new Map(), null);
       publishCard(new Map(), "");
       return;
@@ -120,9 +126,55 @@ export function createMimicReadback({ read, publish, rejected, readHistory, publ
     const selected = card;
     publish(values, basis, rules, historical ? frame?.time ?? null : snapshot?.time ?? null, motion);
     if (selected !== card || !card) return;
-    publishCard(new Map(cardPlan.map(entry => [
+    const readings = new Map(cardPlan.map(entry => [
       entry.id, valueFor(entry, artKeys.has(entry.namespace + entry.key) ? artwork : details),
-    ])), basis);
+    ]));
+    const index = historical ? frame?.index : snapshot?.sample_count - 1;
+    const confirmed = Boolean(snapshot && (historical ? frame && !artwork.pending && !details.pending : !stale));
+    const result = diagnostics && evaluatePumpDiagnostics(diagnostics, readings, snapshot?.disabled_paths ?? [], confirmed);
+    setEvidence(result && confirmed && Number.isSafeInteger(index) && index >= 0
+      ? { session: context.session, generation: snapshot.generation, index, historical, item: cardPosition, checks: result.checks }
+      : null);
+    publishCard(readings, basis, result);
+  }
+
+  function setEvidence(next) {
+    evidence = next;
+    if (!lookup) return;
+    const { position, row, controller } = lookup;
+    const check = next?.checks[row.index];
+    if (next && next.session === position.session && next.generation === position.generation
+        && next.index === position.index && next.historical === position.historical && next.item === position.item
+        && check?.state === "Block" && check.actual === row.actual && check.control === row.control) return;
+    lookup = null;
+    controller.abort();
+    publishTransition("");
+  }
+
+  async function seekTransition(index) {
+    const position = evidence;
+    const row = position?.checks[index];
+    if (!readJournal || row?.state !== "Block" || !row.control || row.actual === null) return;
+    lookup?.controller.abort();
+    const controller = new AbortController();
+    const request = { position, row, controller };
+    lookup = request;
+    publishTransition("Looking for a recorded transition…", index);
+    let record = null;
+    try {
+      record = await findRecordedTransition((query, signal) => readJournal(position.session, query, signal),
+        position, row.control, row.actual, controller.signal);
+    } catch {
+      // An unavailable journal leaves the current check intact.
+    }
+    if (lookup !== request || controller.signal.aborted) return;
+    if (!record) {
+      publishTransition("Recorded transition unavailable.");
+      return;
+    }
+    lookup = null;
+    publishTransition("");
+    seek(position.session, position.generation, record.index);
   }
 
   function update(next) {
@@ -144,8 +196,10 @@ export function createMimicReadback({ read, publish, rejected, readHistory, publ
     const item = visible && session && card && scene?.items.find(item => item.id === card.item);
     if (item !== cardPosition) {
       cardPosition = item;
+      diagnostics = item && planPumpDiagnostics(document, item);
       cardPlan = item && shapes
-        ? equipmentReadings(item).map(row => ({ ...row, ...sourceEntry(document, row.source, shapes) })) : [];
+        ? [...equipmentReadings(item), ...diagnosticSources(item)]
+          .map(row => ({ ...row, ...sourceEntry(document, row.source, shapes) })) : [];
     }
     const disabled = snapshot?.disabled_paths ?? [];
     const art = selectorsFor(frame ? plan : [], disabled);
@@ -169,7 +223,9 @@ export function createMimicReadback({ read, publish, rejected, readHistory, publ
 
   return {
     update,
+    seekTransition,
     select(next, retry = false) {
+      if (next?.item !== card?.item) setEvidence(null);
       card = next;
       if (retry) history?.update(null);
       update(context);
