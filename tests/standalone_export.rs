@@ -6,12 +6,15 @@ use rt_sym::run::Run;
 use rt_sym::solver::{advance, ForwardEuler, RungeKutta4, Stepper};
 use rt_sym::Document;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "../src/bin/export_preview/fixed.rs"]
+mod fixed;
 #[path = "fixtures/unit_delay_models.rs"]
 mod unit_delay_models;
 
@@ -52,10 +55,9 @@ fn checked(command: &mut Command) -> Output {
     output
 }
 
-fn run_moved_artifact(root: &Path, library: &Path, host_source: &str, args: &[&str]) -> String {
+fn build_native_host(root: &Path, header: &Path, host_source: &str) -> PathBuf {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
     let host = root.join("host");
-    let header = library.parent().unwrap();
     let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
     let mut build = Command::new(compiler);
     build
@@ -72,7 +74,12 @@ fn run_moved_artifact(root: &Path, library: &Path, host_source: &str, args: &[&s
         build.arg("-ldl");
     }
     checked(&mut build);
+    host
+}
 
+fn run_moved_artifact(root: &Path, library: &Path, host_source: &str, args: &[&str]) -> String {
+    let header = library.parent().unwrap();
+    let host = build_native_host(root, header, host_source);
     let isolated = root.join("isolated");
     fs::create_dir(&isolated).unwrap();
     let moved_host = isolated.join("host");
@@ -107,6 +114,117 @@ fn rows(text: &str) -> Vec<Vec<f64>> {
                 .collect()
         })
         .collect()
+}
+
+const STATION: &str = include_str!("../examples/three_reservoir_station.json");
+const STATION_STEP: f64 = 1.0 / 64.0;
+const STATION_STEPS: usize = 256;
+
+fn check_station_preview<S: Stepper>(
+    document: &Document,
+    stepper: S,
+    output: Output,
+    encode: fn(&str) -> String,
+) {
+    #[derive(serde::Deserialize)]
+    struct HostRow {
+        status: i32,
+        time: f64,
+        signal: Vec<(Vec<String>, String, f64)>,
+    }
+
+    let (run, status) = fixed::host_run(document, stepper, STATION_STEP, STATION_STEPS).unwrap();
+    status.unwrap();
+    assert_eq!(run.trace().len(), STATION_STEPS + 1);
+    let columns: Vec<_> = run
+        .names()
+        .signals
+        .iter()
+        .map(|(name, &slot)| {
+            let path: Vec<_> = name.instance.iter().map(|part| encode(part)).collect();
+            ((path, encode(&name.member)), name, slot)
+        })
+        .collect();
+    assert_eq!(
+        columns.len(),
+        56,
+        "37 leaf outputs and 19 subsystem aliases"
+    );
+    let mut rows = serde_json::Deserializer::from_slice(&output.stdout).into_iter::<HostRow>();
+    for (index, sample) in run.trace().iter().enumerate() {
+        let row = rows.next().expect("missing host row").unwrap();
+        assert_eq!(row.status, 0, "host row {index}");
+        assert_eq!(row.time, index as f64 * STATION_STEP);
+        assert_eq!(row.time, sample.time);
+        assert_eq!(row.signal.len(), columns.len());
+        let readings: BTreeMap<_, _> = row
+            .signal
+            .into_iter()
+            .map(|(path, member, value)| ((path, member), value))
+            .collect();
+        for (key, name, slot) in &columns {
+            let actual = readings
+                .get(key)
+                .unwrap_or_else(|| panic!("missing {name} at row {index}"));
+            let expected = sample.snapshot[*slot];
+            assert!(
+                (actual - expected).abs() <= 1e-12,
+                "{name} at row {index}: host {actual}, preview {expected}"
+            );
+        }
+    }
+    assert!(rows.next().is_none(), "unexpected extra host row");
+}
+
+#[test]
+fn native_station_matches_every_preview_row() {
+    let root = Scratch::new();
+    let document = Document::from_json(STATION).unwrap();
+    let bundle = root.0.join("native");
+    let library = export_native(&document, &bundle).unwrap();
+    let host = build_native_host(&root.0, &bundle, "tests/fixtures/native_wasm_host.c");
+    let run = |solver: &str| {
+        checked(
+            Command::new(&host)
+                .arg(&library)
+                .arg(solver)
+                .args(vec![format!("1:{STATION_STEP}"); STATION_STEPS]),
+        )
+    };
+    // The C fixture prints each UTF-8 name segment as hexadecimal bytes.
+    let hex = |part: &str| part.bytes().map(|byte| format!("{byte:02x}")).collect();
+    check_station_preview(&document, ForwardEuler, run("euler"), hex);
+    check_station_preview(&document, RungeKutta4, run("rk4"), hex);
+}
+
+#[test]
+#[ignore = "requires rustc target wasm32-unknown-unknown and Node.js"]
+fn wasm_target_station_matches_every_preview_row() {
+    let root = Scratch::new();
+    let document = Document::from_json(STATION).unwrap();
+    let bundle = root.0.join("wasm");
+    export_wasm(&document, &bundle).unwrap();
+    for (name, source) in [
+        ("wasm_cases.mjs", include_str!("fixtures/wasm_cases.mjs")),
+        (
+            "station_host.mjs",
+            include_str!("fixtures/station_host.mjs"),
+        ),
+    ] {
+        fs::write(bundle.join(name), source).unwrap();
+    }
+    let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
+    let run = |solver: &str| {
+        checked(
+            Command::new(&node)
+                .current_dir(&bundle)
+                .args(["station_host.mjs", solver])
+                .arg(STATION_STEP.to_string())
+                .arg(STATION_STEPS.to_string()),
+        )
+    };
+    check_station_preview(&document, ForwardEuler, run("euler"), str::to_owned);
+    check_station_preview(&document, RungeKutta4, run("rk4"), str::to_owned);
 }
 
 #[test]
@@ -1322,24 +1440,12 @@ fn unicode_model() -> Document {
 #[ignore = "requires rustc target wasm32-unknown-unknown, Node.js and a native C compiler"]
 fn wasm_target_matches_moved_native_and_node_hosts() {
     let root = Scratch::new();
-    let host = root.0.join("host");
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
-    let mut build = Command::new(compiler);
-    build
-        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-        .arg("-I")
-        .arg(checkout.join("src/standalone"))
-        .arg("-I")
-        .arg(checkout.join("examples/native"))
-        .arg(checkout.join("tests/fixtures/native_wasm_host.c"))
-        .arg("-o")
-        .arg(&host)
-        .arg("-lm");
-    if cfg!(target_os = "linux") {
-        build.arg("-ldl");
-    }
-    checked(&mut build);
+    let host = build_native_host(
+        &root.0,
+        &checkout.join("src/standalone"),
+        "tests/fixtures/native_wasm_host.c",
+    );
 
     let overflow = Document::from_json(&json!({
         "version":1,

@@ -5,6 +5,8 @@ for Node.js or a browser. The generated module contains the compiled model,
 parameters, initial state, and names. It runs without the source model,
 the simulation server, or a Rust toolchain. Export resolves project variables and exposed subsystem parameters from the saved document and keeps the same JavaScript ABI.
 
+To [preview a host loop](standalone-export.md#preview-a-host-loop), use `--target wasm --preview` with a solver, interval, step count and optional experiment. The preview runs locally through the Rust engine. Building the portable bundle below is a separate step.
+
 ## Build a portable bundle
 
 Export needs the rt-sym build and a `rustc` with the

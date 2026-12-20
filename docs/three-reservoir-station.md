@@ -4,6 +4,8 @@ The [station diagram](../examples/three_reservoir_station.json) connects a sourc
 
 To compare several recovery times or check the source level, use the [scenario workflow](experiments.md#compare-cases-in-the-editor). A single file can reproduce the model, settings and checks on a fresh server.
 
+Before running the station in a native or WebAssembly host, [preview the host loop](standalone-export.md#preview-a-host-loop). The baseline outage is scheduled in the experiment file. An export of the diagram alone keeps `primary_available` at its saved value of 1.
+
 ## Operate and compare two runs
 
 1. Check that the draft says **Experiment attached · 2 writes · 3 alarms**. The preset suggests **Runge–Kutta 4**, **Locate events**, a step of `0.015625` s and a 512-step budget. Choose **Create run**, set **Simulation speed** to ×1, and use **Run until** to advance to `1` s. The standby pump delivers flow at index 64. The process readings and the confirmed commands are shown separately. At narrow widths, use **Fit** for the overview and zoom or pan to read the equipment. To operate a command, choose its placement under **Control** and use **Zoom to control**.

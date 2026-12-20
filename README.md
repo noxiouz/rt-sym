@@ -17,6 +17,7 @@ The first pilot follows a position controller from a change in its setpoint to t
 - [Saved scenario checks](docs/scenarios.md) reproduce a short standby pulse and a negative reservoir level from a single file per test.
 - [Custom Mimic symbols](docs/graphical-editor.md#import-a-custom-mimic-symbol) shows how to import a sample valve drawing and reuse it on an artboard.
 - [Phase portrait example](docs/graphical-editor.md#plot-a-phase-portrait) shows position versus velocity for a damped oscillator.
+- [Preview a host loop](docs/standalone-export.md#preview-a-host-loop) compares fixed steps, event location and a scheduled experiment before export.
 - [Standalone native export](docs/standalone-export.md) shows how to export and run a model in a C host with optional browser observation and control.
 - [Standalone WebAssembly export](docs/wasm-export.md) runs a compiled model in Node.js or a browser.
 - [Task tracker](tasks/README.md) lists the pilot work in dependency order and links to each ticket.

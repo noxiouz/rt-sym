@@ -139,6 +139,16 @@ pub struct ExperimentPlan {
 }
 
 impl ExperimentPlan {
+    /// Checked writes in execution order, including groups outside a run's time range.
+    pub fn writes(&self) -> &[ExperimentWrite] {
+        &self.writes
+    }
+
+    /// Exact output probes declared by the plan, in declaration order.
+    pub fn alarms(&self) -> &[ExperimentAlarm] {
+        &self.alarms
+    }
+
     /// Read and validate a version-1 experiment JSON document.
     pub fn from_json(json: &str) -> Result<Self, BlockError> {
         #[derive(Deserialize)]
@@ -385,7 +395,7 @@ impl RuntimeExperiment {
     }
 
     pub fn alarms(&self) -> &[ExperimentAlarm] {
-        &self.plan.alarms
+        self.plan.alarms()
     }
 
     pub fn latest(&self) -> Option<&ExperimentStamp> {

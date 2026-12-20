@@ -6,6 +6,42 @@ You can export a file saved by the browser editor. Native export uses the execut
 
 For a browser or Node.js host, see [Standalone WebAssembly export](wasm-export.md).
 
+## Preview a host loop
+
+Use `--preview` before exporting to check whether a proposed host loop reproduces an experiment. Build the exporter once. The preview itself needs no server, target toolchain or output directory. The CLI reserves `--preview` as an option in either mode. Use `./--preview` for a path with that name.
+
+```sh
+cargo build --locked --bin rt-sym-export
+target/debug/rt-sym-export --target native --preview \
+  --solver rk4 --step 0.015625 --steps 256 \
+  --experiment examples/three_reservoir_station_experiment.json \
+  examples/three_reservoir_station.json
+```
+
+Choose `native` (default) or `wasm`. Supply `--solver euler` or `--solver rk4`, a finite positive interval in seconds and 1–10,000 steps. The host loop uses that same interval for each step. An actual host can choose other intervals. Live parameter edits and interactive speed settings belong to the server run.
+
+The preview starts fresh from the saved diagram for each comparison.
+
+1. The proposed host loop runs the embedded control logic at the requested fixed steps.
+2. The event-aware run also locates supported events and advances to the host loop's final time.
+3. With `--experiment`, a third run executes the plan's scheduled writes at their model times. The report identifies the writes omitted by the host. Omit this option for a two-run comparison.
+
+The report compares outputs at equal accepted times and identifies extra sample boundaries separately. For each alarm it probes the named signal across all runs. An initially high output differs from a recorded rise from 0 to 1. Missing or non-Boolean readings leave gaps in the evidence. A disabled subsystem keeps its effective boundary outputs, while internal signals are unavailable. The export includes the diagram's logic. The plan, alarm monitor, event locator and adaptive solver stay outside the bundle.
+
+For the [station](three-reservoir-station.md#expected-handovers-and-levels), the command above reaches 4 s. The initial sample counts as one row.
+
+| Run | Accepted rows | First receiver high | Standby running at 1 s |
+| --- | ---: | ---: | ---: |
+| Proposed host loop | 257 | 2.65625 s | 0 |
+| Event-aware | 258 | ≈2.651301526 s | 0 |
+| Event-aware with plan | 258 | ≈3.500100504 s | 1 |
+
+The plan changes `Station control / primary_available` to 0 at 0.5 s and restores it to 1 at 2.5 s. At the first write the combined pump flow falls to zero. It is about 1.57 m³/s at the same time without the plan. Event location alone shifts the first receiver trip by about 5 ms. Reproducing the standby sequence also requires those availability changes.
+
+Each run is limited to 10,000 advances and 64 MiB of recorded output values. An incomplete calculation or invalid input returns a nonzero exit code. Check each run's last accepted index and time. If the host loop stops early, its recorded probe readings remain available and comparisons are skipped. If event processing fails at startup, a write at time zero may still allow the planned run to proceed.
+
+A completed comparison can contain differences. The preview runs the Rust engine without building or loading an artifact. Check the generated library or Wasm module separately in the intended host.
+
 ## Export and run the pilot
 
 Run these commands from the repository root. The export machine needs Cargo to build the exporter and a host Rust toolchain with its standard library and platform linker. The exporter invokes `rustc` from `PATH` or the executable supplied in `RUSTC`. It invokes the compiler directly with no network access or dependency resolution. The example host needs a C11 compiler.
