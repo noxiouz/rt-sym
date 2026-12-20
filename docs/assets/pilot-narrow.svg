@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 390" role="img" aria-labelledby="title desc">
+  <title id="title">Position control loop</title>
+  <desc id="desc">The controller receives reference r minus measured position q. Disturbance d adds to the controller force. The mass, spring and damper return the measured position.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0 0 6 3 0 6Z" fill="#087368"/>
+    </marker>
+  </defs>
+  <rect width="320" height="390" rx="12" fill="#f2f7f7"/>
+  <g stroke="#96b6b4" stroke-width="1.5" fill="#fff">
+    <rect x="58" y="16" width="148" height="52" rx="7"/>
+    <rect x="58" y="91" width="148" height="48" rx="7"/>
+    <rect x="58" y="162" width="148" height="48" rx="7" fill="#d6f2eb" stroke="#087368"/>
+    <rect x="58" y="233" width="120" height="56" rx="7"/>
+    <rect x="201" y="233" width="110" height="56" rx="7"/>
+    <rect x="58" y="312" width="148" height="60" rx="7"/>
+  </g>
+  <g fill="none" stroke="#087368" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M132 68V88"/>
+    <path d="M132 139V159"/>
+    <path d="M132 210V230"/>
+    <path d="M201 261H181"/>
+    <path d="M132 289V309"/>
+    <path d="M58 342H19V115H55"/>
+  </g>
+  <g fill="#182f3e" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" font-weight="550">
+    <text x="132" y="38">Position<tspan x="132" dy="18">reference r</tspan></text>
+    <text x="132" y="120">Error r − q</text>
+    <text x="132" y="191">PI controller</text>
+    <text x="118" y="256">Sum of<tspan x="118" dy="19">forces</tspan></text>
+    <text x="256" y="256">Disturbance<tspan x="256" dy="19">force d</tspan></text>
+    <text x="132" y="338">Mass, spring<tspan x="132" dy="19">and damper</tspan></text>
+    <text transform="translate(41 228) rotate(-90)" fill="#086359">Measured position q</text>
+  </g>
+</svg>

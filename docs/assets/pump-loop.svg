@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 804 236" role="img" aria-labelledby="title desc">
+  <title id="title">Fill and drain a tank</title>
+  <desc id="desc">Pump P-101 feeds tank T-101. Valve XV-101 drains the tank. Both flows depend on the level. The graph shows the level approaching two metres, starting at one metre and reaching 1.95 metres in four seconds.</desc>
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1" fill="#c9dfdc"/>
+    </pattern>
+    <marker id="signal" viewBox="0 0 8 8" markerWidth="6" markerHeight="6" refX="7" refY="4" orient="auto">
+      <path fill="#087368" d="M0 0 8 4 0 8Z"/>
+    </marker>
+  </defs>
+  <rect width="804" height="236" rx="14" fill="#f2f8f7"/>
+  <rect width="804" height="236" rx="14" fill="url(#dots)"/>
+  <g stroke="#183b4c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path d="M29 109H59M91 78H215M327 132H393M453 132H490"/>
+    <path d="M29 101V117M490 124V140"/>
+    <path d="M160 70l10 8-10 8M354 124l10 8-10 8" stroke-width="3"/>
+    <circle cx="91" cy="109" r="31" fill="#fff"/>
+    <path d="M80 94l26 15-26 15Z" fill="#087368" stroke="#087368" stroke-width="3"/>
+    <path d="M215 57V147Q215 157 225 157H317Q327 157 327 147V57" fill="#fff"/>
+    <path d="M218 93H324V146Q324 154 316 154H226Q218 154 218 146Z" stroke="none" fill="#9fe2d9"/>
+    <path d="M218 93H324" stroke="#087368" stroke-width="3"/>
+    <path d="M393 112l60 40v-40l-60 40ZM423 132V86M405 86H441" fill="#fff"/>
+  </g>
+  <g fill="none" stroke="#087368" stroke-width="2.4" stroke-dasharray="5 4" marker-end="url(#signal)">
+    <path d="M271 157V186H91V144"/>
+    <path d="M271 186H423V145"/>
+  </g>
+  <circle cx="271" cy="186" r="4" fill="#087368"/>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#183b4c" font-weight="650" font-size="18">
+    <text x="91" y="40">P-101</text>
+    <text x="271" y="40">T-101</text>
+    <text x="423" y="40">XV-101</text>
+    <text x="271" y="130">1.95 m</text>
+    <text x="271" y="215" font-size="16" fill="#086359" font-weight="500">Level feedback</text>
+    <rect x="519" y="16" width="269" height="204" rx="10" fill="#fff" stroke="#c8dddb"/>
+    <text x="541" y="47" text-anchor="start">Tank level</text>
+    <g fill="#526476" font-size="15" font-weight="500">
+      <text x="561" y="75">2 m</text>
+      <text x="561" y="171">1 m</text>
+      <text x="590" y="196">0</text>
+      <text x="670" y="196">2</text>
+      <text x="750" y="196">4 s</text>
+    </g>
+  </g>
+  <path stroke="#ccdcde" fill="none" d="M590 70H750M590 118H750M590 70V166H750M670 70V166M750 70V166"/>
+  <path id="level" stroke="#087368" stroke-width="3.5" stroke-linejoin="round" fill="none" d="M590 166C603.33 142 616.67 126.69 630 115.35S656.67 96.78 670 91.42S696.67 82.65 710 80.12S736.67 75.97 750 74.78"/>
+  <circle cx="750" cy="74.78" r="5.5" fill="#087368" stroke="#fff" stroke-width="2"/>
+</svg>

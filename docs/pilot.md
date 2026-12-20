@@ -4,15 +4,7 @@ Regulate the position of a load attached to a spring and damper. A step in the r
 
 ## Diagram
 
-```mermaid
-flowchart LR
-    ref["Position reference r"] --> error["Position error r - q"]
-    error --> controller["PI controller"]
-    controller --> force["Sum of forces"]
-    load["Disturbance force d"] --> force
-    force --> plant["Mass, spring and damper"]
-    plant -->|"Measured position q"| error
-```
+[![The PI controller acts on the error r − q. Disturbance d adds to its force on a mass, spring and damper. Measured position q feeds back to the error block.](assets/pilot.svg)](assets/pilot.svg)
 
 Build the proportional-integral (PI) controller as a reusable subsystem. Its input is the position error `e`. Inside it, a gain produces `Kp*e`, an integrator accumulates `z' = e`, and a second gain produces `Ki*z`. Their sum is the controller output. Put the disturbance sum outside the subsystem so the controller can be reused with another plant.
 

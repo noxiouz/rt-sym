@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 258" role="img" aria-labelledby="title desc">
+  <title id="title">Position control loop</title>
+  <desc id="desc">Subtract measured position q from reference r. A PI controller converts the error to a force. An external disturbance d adds to the force applied to a mass, spring and damper. The plant returns q to the error block.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#087368"/>
+    </marker>
+  </defs>
+  <rect width="780" height="258" rx="14" fill="#f2f7f7"/>
+  <g stroke="#96b6b4" stroke-width="1.5" fill="#fff">
+    <rect x="20" y="103" width="125" height="68" rx="8"/>
+    <rect x="177" y="103" width="100" height="68" rx="8"/>
+    <rect x="309" y="103" width="122" height="68" rx="8" fill="#d6f2eb" stroke="#087368"/>
+    <rect x="463" y="103" width="111" height="68" rx="8"/>
+    <rect x="606" y="103" width="154" height="68" rx="8"/>
+    <rect x="425" y="19" width="187" height="50" rx="8"/>
+  </g>
+  <g fill="none" stroke="#087368" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M145 137H174"/>
+    <path d="M277 137H306"/>
+    <path d="M431 137H460"/>
+    <path d="M574 137H603"/>
+    <path d="M518 69V100"/>
+    <path d="M683 171V214H227V174"/>
+  </g>
+  <g fill="#182f3e" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" font-weight="550">
+    <text x="82" y="132">Position<tspan x="82" dy="22">reference r</tspan></text>
+    <text x="227" y="132">Error<tspan x="227" dy="22">r − q</tspan></text>
+    <text x="370" y="132">PI<tspan x="370" dy="22">controller</tspan></text>
+    <text x="518" y="132">Sum of<tspan x="518" dy="22">forces</tspan></text>
+    <text x="683" y="132">Mass, spring<tspan x="683" dy="22">and damper</tspan></text>
+    <text x="518" y="50">Disturbance d</text>
+    <text x="455" y="204" fill="#086359">Measured position q</text>
+  </g>
+</svg>

@@ -1,0 +1,71 @@
+site_name: rt-sym
+site_description: Build and simulate control systems in the browser and Python.
+site_url: https://noxiouz.github.io/rt-sym/
+site_dir: target/site/rt-sym
+repo_url: https://github.com/noxiouz/rt-sym
+edit_uri: ""
+
+nav:
+  - Overview: index.md
+  - Getting started: getting-started.md
+  - Modeling:
+      - Block library: blocks.md
+      - Graphical editor: graphical-editor.md
+      - Browser observer: browser-observer.md
+      - Experiments: experiments.md
+      - Scenarios: scenarios.md
+  - Examples:
+      - Pump and tank: hydraulics.md
+      - Pumping station: pumping-station.md
+      - Three reservoirs: three-reservoir-station.md
+      - Pump drive: pump-drive.md
+      - DC motor: dc-motor.md
+      - Pilot experiment: pilot.md
+  - Programming:
+      - Python client: python-client.md
+      - HTTP API: http-api.md
+  - Export:
+      - Native library: standalone-export.md
+      - WebAssembly: wasm-export.md
+  - Project:
+      - Product design: design.md
+      - Performance: large-model-performance.md
+      - Documentation: documentation.md
+
+theme:
+  name: material
+  custom_dir: tools/theme
+  logo: assets/rt-sym.svg
+  favicon: assets/rt-sym.svg
+  font: false
+  palette:
+    primary: custom
+    accent: custom
+  features:
+    - navigation.sections
+    - navigation.footer
+    - toc.follow
+    - search.highlight
+    - content.code.copy
+extra:
+  generator: false
+extra_css:
+  - assets/site.css
+
+plugins:
+  - search
+markdown_extensions:
+  - toc:
+      permalink: true
+      toc_depth: 4
+  - pymdownx.highlight
+  - pymdownx.superfences
+hooks:
+  - tools/docs.py
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn

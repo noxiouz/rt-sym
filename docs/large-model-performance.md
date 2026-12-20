@@ -1,5 +1,7 @@
 # Large coupled model performance
 
+The editor and Python client run diagrams on the server's CPU. The server has no GPU setting. The Metal implementation below runs one specific coupled model on an Apple GPU. It lets you compare the same workload with scalar and SIMD implementations on the CPU. It cannot run an arbitrary diagram.
+
 ## Workload and accuracy
 
 This benchmark advances one open chain of 256 identical PI-controlled masses. Adjacent masses share a 0.5 N/m spring. Each axis has mass 1 kg, damping 3 N·s/m, and a 1 N/m spring to ground. Both ends of a coupling read the same accepted position snapshot. There is no spring beyond either end of the chain.
