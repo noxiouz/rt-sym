@@ -245,7 +245,7 @@ The parameters stay fixed during the run, including when supplied through expose
 
 Several traces can share a time axis, for example the commanded and measured positions. The server advances simulation time according to the integration step. A client can redraw the incoming samples at its own refresh rate.
 
-The editor shows the active run, time and pause action alongside each workspace. In Live the pace controls the server. History exposes a separate recorded cursor and local Playback speed. Closing Run traces suspends the embedded observer. Reopening it on the same run keeps its channels. A different run starts with an empty selection. [Run workspace](../tasks/0101-run-workspace.md)
+The editor shows the active run, time and pause action alongside each workspace. The [run controls](../tasks/0107-run-strip.md) share one row with the clock when space permits. In Live the pace controls the server. History exposes a separate recorded cursor and local Playback speed. Closing Run traces suspends the embedded observer. Reopening it on the same run keeps its channels. A different run starts with an empty selection. [Run workspace](../tasks/0101-run-workspace.md)
 
 The run controller advances synchronously by one accepted step at a time. A paused edit addresses an individual leaf instance by its qualified path and updates the live observation after successful evaluation at the paused time and state. Recorded samples keep their original values, including the sample at the paused timestamp. Continuation appends one sample at each later accepted timestamp. The HTTP restart and its pause take effect together at an accepted boundary, and a failed restart preserves the run and its outstanding batch.
 
