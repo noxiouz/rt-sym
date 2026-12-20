@@ -10,14 +10,14 @@ import {
   applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemParameters, commitSubsystemPorts, copyBlocks, documentLibrarySection,
   comparisonReading, comparisonSymbol,
   definitionUses, draftDisabledMembership, draftParameterReading, effectiveParameters, emptyDocument, emptyGraph, endpoint,
-  equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
+  equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel, supportsEquipmentState,
   indexObservation, inputDriver, observationKey,
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, parameterOwner, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, prepareSubsystemParameters, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
   rectangleBetween, rectanglesOverlap,
   parseTankScale, removeParameterTargets, restoreLayouts, sampledSignalData, sampledSignalDefinition, sampledSignalRows, saveLayout, setAppearance, setEquipmentBinding, setEntry, setParameterReference, setPortEdge, subsystemParameterRows, subsystemPortRows, tankScale, transferDefinition, updatePlacedPortSides, variableReference, wire,
 } from "../src/bin/server/editor/model.js";
-import { materializeStarter } from "../src/bin/server/editor/library.js";
+import { compactCaption, matchingStarter, materializeStarter, starterSummary } from "../src/bin/server/editor/library.js";
 import catalog from "../python/rt_sym/block_library.json" with { type: "json" };
 import { captureDraft, DraftHistory, restoreDraft } from "../src/bin/server/editor/history.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "../src/bin/server/editor/layout.js";
@@ -1513,6 +1513,69 @@ test("Hydraulics starters round-trip as editable v1 equations in their saved sec
   assert.equal(materializeStarter(catalog, "hydraulic_pump").parameters.r, 1);
 });
 
+test("Hydraulic symbols travel with the equation and physical defaults stay in the catalog", () => {
+  for (const [id, symbol, lines] of [
+    ["hydraulic_tank", "tank", ["Surface area 1 m²", "Initial level 0.5 m"]],
+    ["hydraulic_pump", "pump", ["Shutoff head 3 m", "Resistance 1 s/m²"]],
+    ["hydraulic_valve", "gate_valve", ["Resistance 2 s/m²", "Forward flow only"]],
+    ["hydraulic_resistance", "hydraulic_resistance", ["Resistance 2 s/m²", "Bidirectional flow"]],
+  ]) {
+    const definition = materializeStarter(catalog, id);
+    const entry = matchingStarter(catalog, definition);
+    assert.equal(entry.id, id);
+    assert.equal(equipmentSymbol(definition), symbol);
+    assert.equal(definition.appearance.starter, id);
+    assert.equal(definition.hints, undefined);
+    if (symbol !== "tank") assert.equal(equipmentBinding(definition), null);
+    assert.deepEqual(starterSummary(entry), lines);
+    setAppearance(definition, "symbol", "");
+    assert.equal(equipmentSymbol(materializeStarter(catalog, id)), symbol);
+  }
+  const tank = structuredClone(matchingStarter(catalog, starters.hydraulic_tank));
+  tank.definition.parameters.area = 2;
+  tank.definition.initial_state.h = 1;
+  assert.deepEqual(starterSummary(tank), ["Surface area 2 m²", "Initial level 1 m"]);
+});
+
+test("Hydraulic hints require a marked equation with exact source, ordered ports and matching member sets", () => {
+  const pump = materializeStarter(catalog, "hydraulic_pump");
+  pump.parameters = { r: 4, shutoff_head: 12 };
+  pump.library_section = "Custom";
+  setAppearance(pump, "symbol", "tank");
+  const document = emptyDocument();
+  document.definitions["Booster / A"] = pump;
+  const saved = readDocument(JSON.stringify(document)).definitions["Booster / A"];
+  const entry = matchingStarter(catalog, saved);
+  assert.equal(entry.label, "Pump");
+  assert.equal(entry.hints.parameters.r.unit, "s/m²");
+  assert.equal(matchingStarter(null, pump), null);
+  assert.equal(matchingStarter({ starters: [] }, pump), null);
+  const incomplete = structuredClone(entry);
+  delete incomplete.hints.parameters.r;
+  assert.equal(matchingStarter({ starters: [incomplete] }, pump), null);
+  for (const edit of [
+    { appearance: undefined }, { appearance: { symbol: "pump" } }, { appearance: { starter: "unknown" } },
+    { appearance: { starter: "hydraulic_valve" } }, { kind: "built_in" }, { source: pump.source + " " },
+    { inputs: [...pump.inputs].reverse() }, { outputs: ["flow"] }, { outputs: ["q", "state"] },
+    { parameters: { r: 1 } }, { parameters: { r: 1, head: 3 } }, { initial_state: { q: 1 } },
+  ]) assert.equal(matchingStarter(catalog, { ...pump, ...edit }), null);
+  const tank = materializeStarter(catalog, "hydraulic_tank");
+  tank.initial_state.h = 1;
+  assert.equal(matchingStarter(catalog, tank).hints.initial_state.h.label, "Initial level");
+  assert.equal(matchingStarter(catalog, { ...tank, initial_state: { x: 1 } }), null);
+});
+
+test("Only generated IDs for a matching starter receive a compact equipment caption", () => {
+  const entry = matchingStarter(catalog, starters.hydraulic_pump);
+  assert.equal(compactCaption("hydraulic_pump", entry), "Pump");
+  assert.equal(compactCaption("hydraulic_pump_2", entry), "Pump 2");
+  assert.equal(compactCaption("hydraulic_pump_10", entry), "Pump 10");
+  assert.equal(compactCaption("hydraulic_pump", null), "hydraulic_pump");
+  for (const name of ["P-02", "hydraulic_pump_1", "hydraulic_pump_02", "hydraulic_pump_return", "hydraulic_tank"]) {
+    assert.equal(compactCaption(name, entry), name);
+  }
+});
+
 test("browser materializes all shipped starters and enforces counted options without mutating the catalog", () => {
   assert.deepEqual(catalog.starters.map(({ id }) => id), [
     "constant", "step", "sine", "signed_sum", "gain", "saturation", "dead_zone", "pid", "transport_delay",
@@ -1786,6 +1849,25 @@ test("equipment readings use exact occurrence paths and separate state and outpu
     ["Stopped", "Running", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown"]);
   assert.deepEqual([-0.01, 1.01, undefined].map(value => equipmentReading("gate_valve", value)),
     ["Unknown", "Unknown", "Unknown"]);
+});
+
+test("Static symbols keep dormant bindings and scales without requesting values or interpreting flow", () => {
+  const document = emptyDocument();
+  const tank = document.definitions.storage = materializeStarter(catalog, "hydraulic_tank");
+  setAppearance(tank, "symbol", "hydraulic_resistance");
+  const saved = readDocument(JSON.stringify(document)).definitions.storage;
+  assert.equal(equipmentSymbol(saved), "hydraulic_resistance");
+  assert.deepEqual(equipmentBinding(saved), { kind: "output", member: "h" });
+  assert(!canBindEquipment(saved, equipmentBinding(saved), () => assert.fail("static output lookup")));
+  for (const symbol of ["hydraulic_resistance", "future", ""]) {
+    assert(!supportsEquipmentState(symbol));
+    for (const flow of [0, 1]) assert.equal(equipmentReading(symbol, flow), "");
+  }
+  for (const symbol of ["pump", "gate_valve", "tank"]) assert(supportsEquipmentState(symbol));
+  setAppearance(saved, "symbol", "tank");
+  assert(canBindEquipment(saved, equipmentBinding(saved), () => "scalar"));
+  assert.deepEqual(tankScale(saved), { minimum: 0, maximum: 3, unit: "m" });
+  assert.deepEqual(saved, starters.hydraulic_tank);
 });
 
 test("equipment bindings preserve exact declared names and exclude vector outputs and missing states", () => {

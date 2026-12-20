@@ -481,6 +481,11 @@
       "id": "hydraulic_tank",
       "label": "Tank",
       "section": "Hydraulics",
+      "hints": {
+        "caption": "Tank",
+        "parameters": { "area": { "label": "Surface area", "unit": "m²" } },
+        "initial_state": { "h": { "label": "Initial level", "unit": "m" } }
+      },
       "definition": {
         "kind": "equation",
         "inputs": [
@@ -499,6 +504,7 @@
         "source": "h' = (qin - qout) / area\nh = h",
         "library_section": "Hydraulics",
         "appearance": {
+          "starter": "hydraulic_tank",
           "symbol": "tank",
           "binding": {
             "kind": "output",
@@ -516,6 +522,13 @@
       "id": "hydraulic_pump",
       "label": "Pump",
       "section": "Hydraulics",
+      "hints": {
+        "caption": "Pump",
+        "parameters": {
+          "shutoff_head": { "label": "Shutoff head", "unit": "m" },
+          "r": { "label": "Resistance", "unit": "s/m²" }
+        }
+      },
       "definition": {
         "kind": "equation",
         "inputs": [
@@ -531,13 +544,22 @@
         },
         "initial_state": {},
         "source": "q = min(1, max(0, command)) * max(0, shutoff_head - max(0, head_rise)) / r",
-        "library_section": "Hydraulics"
+        "library_section": "Hydraulics",
+        "appearance": {
+          "starter": "hydraulic_pump",
+          "symbol": "pump"
+        }
       }
     },
     {
       "id": "hydraulic_valve",
       "label": "Adjustable valve",
       "section": "Hydraulics",
+      "hints": {
+        "caption": "Valve",
+        "parameters": { "r": { "label": "Resistance", "unit": "s/m²" } },
+        "flow": "Forward flow only"
+      },
       "definition": {
         "kind": "equation",
         "inputs": [
@@ -552,13 +574,22 @@
         },
         "initial_state": {},
         "source": "q = min(1, max(0, opening)) * max(0, head_drop) / r",
-        "library_section": "Hydraulics"
+        "library_section": "Hydraulics",
+        "appearance": {
+          "starter": "hydraulic_valve",
+          "symbol": "gate_valve"
+        }
       }
     },
     {
       "id": "hydraulic_resistance",
       "label": "Linear resistance",
       "section": "Hydraulics",
+      "hints": {
+        "caption": "Resist.",
+        "parameters": { "r": { "label": "Resistance", "unit": "s/m²" } },
+        "flow": "Bidirectional flow"
+      },
       "definition": {
         "kind": "equation",
         "inputs": [
@@ -572,7 +603,11 @@
         },
         "initial_state": {},
         "source": "q = head_drop / r",
-        "library_section": "Hydraulics"
+        "library_section": "Hydraulics",
+        "appearance": {
+          "starter": "hydraulic_resistance",
+          "symbol": "hydraulic_resistance"
+        }
       }
     }
   ]

@@ -366,10 +366,9 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
 .block-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
 .block-icon text { fill: currentColor; text-anchor: middle; font: 600 17px system-ui, sans-serif; }
 .block-icon text.compact { font: 700 9px ui-monospace, monospace; }
-.block-type:has(> [data-equipment-symbol="tank"]) { position: relative; }
-.block-type:has(> [data-equipment-symbol="tank"]:only-of-type) { padding-left: 32px; }
-.block-type:has(> [data-equipment-symbol="tank"]) > .block-icon:not([data-equipment-symbol="tank"]) { visibility: hidden; }
-.block-type > [data-equipment-symbol="tank"] { position: absolute; left: 5px; height: 20px; }
+/* Symbols on text-only rows must not move the terminals. */
+.text-type:has(> .block-icon) { position: relative; padding-left: 34px; }
+.text-type > .block-icon { position: absolute; left: 5px; height: 20px; }
 .block-icon .tank-shell { fill: #f1f4f5; stroke: #294b5b; stroke-width: 1.5; }
 .equipment-state-background { fill: white; }
 .block-icon .equipment-state-mark { stroke-width: 1.45; stroke-linecap: round; }
@@ -500,7 +499,7 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
       display: inline-grid; width: 50%; grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px; text-align: end; vertical-align: middle;
     }
-    #equipment-symbol { width: 105px; }
+    #inspector > .inspect-value:has(> #equipment-symbol) { grid-template-columns: minmax(0, 1fr) auto; }
     #inspector > button { display: block; }
   }
 }
@@ -549,8 +548,15 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
 .library :is(.library-buttons, .library-authoring) button:enabled:hover { background: #eff8f6; border-color: #86bdb3; }
 .library-buttons button span { min-width: 0; overflow-wrap: anywhere; }
 .library-buttons button small { display: block; font-size: .73rem; color: var(--muted); }
+.library-buttons .equipment-starter {
+  flex: 0 0 calc((100% - 21px) / 4); gap: 12px; padding: 12px; font-size: .9rem; font-weight: 650;
+}
+.equipment-starter .block-icon { width: 44px; height: 44px; padding: 5px; background: #edf7f5; border-radius: 8px; }
+.equipment-starter small { font-weight: 450; font-variant-numeric: tabular-nums; }
+.equipment-starter small:first-child { margin-top: 3px; }
 .library-buttons button[aria-pressed="true"] { background: #d4eeea; border-color: #0e766a; box-shadow: inset 0 0 0 1px #0e766a; }
 @media (max-width: 1050px) {
+  .library-buttons .equipment-starter { flex-basis: calc((100% - 7px) / 2); }
   .library-heading .tool-heading { display: flex; width: 100%; }
   .library-authoring { margin-left: 0; }
   .library-settings:has(label:not([hidden])) { margin-left: 0; }
@@ -563,6 +569,14 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
   .library-filters :is(#library-section, #library-search) { width: 60%; max-width: none; }
   .library-authoring, .library-buttons { gap: 5px; }
   .library :is(.library-buttons, .library-authoring) button { font-size: .79rem; padding-inline: 6px; min-height: 38px; }
+  .library .library-buttons .equipment-starter { padding: 7px 9px; font-size: .85rem; }
+}
+@media (max-width: 520px) {
+  .library > .library-authoring { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--edge); }
+  .library-filters, .library-groups { margin-top: 8px; }
+  .library-filters { row-gap: 6px; }
+  .library-settings:not(:has(label:not([hidden]))) { display: none; }
+  .library .library-buttons .equipment-starter { flex-basis: 100%; padding-block: 5px; line-height: 1.35; }
 }
 #library-status { color: var(--muted); font-size: .83rem; }
 #library-status:not(:empty) { padding: 3px; }
@@ -753,6 +767,7 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
 .parameter-bindings ul { margin: 5px 0; padding: 0; list-style: none; }
 .parameter-bindings li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .parameter-caption { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.parameter-caption small { display: block; color: var(--muted); font-size: .75rem; font-weight: 450; }
 .inspect-value-with-note { flex-wrap: wrap; row-gap: 2px; }
 .parameter-owner { flex-basis: 100%; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
 

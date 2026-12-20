@@ -1,6 +1,6 @@
 # Hydraulic starter blocks
 
-Choose **Hydraulics** in the editor's Block library. Place **Tank**, **Pump**, **Adjustable valve**, or **Linear resistance**. Each starter creates an editable equation definition and keeps it in the Hydraulics section. Use **Edit definition** to inspect the source, or set a parameter or initial-state override for one placement in the inspector. [Graphical editor](graphical-editor.md#use-hydraulic-blocks)
+Open **Blocks** and choose **Hydraulics** under **Section**. Compare the starter symbols, units and default values. Choose a card, then click the drawing or press Enter. To change just this placement, select the block and open **Inspector**. Clear an override to use the definition default again. Use **Edit definition** to change the shared equation. [Graphical editor](graphical-editor.md#use-hydraulic-blocks)
 
 | Starter ID | Inputs | Output | Defaults |
 | --- | --- | --- | --- |
@@ -11,6 +11,8 @@ Choose **Hydraulics** in the editor's Block library. Place **Tank**, **Pump**, *
 
 Tank integrates the difference between inlet and outlet flow divided by the surface area. Use a positive area and a physically meaningful initial level. Keep the level within the tank's operating range. The ideal storage equation has no empty-tank or overflow clamp.
 
+New starters keep their symbols in Full and Compact. For a pump or valve, `q` is a flow rate. It does not measure shaft motion or valve travel. Both symbols start neutral. To show a measured state on a custom definition, choose a [state source](graphical-editor.md#live-equipment-states). Linear resistance uses a static zigzag.
+
 New Tank starters bind the water surface to `h` with a display range of 0 to 3 m. The fill and drain example starts one third full and approaches two thirds full. Change the range in the draft inspector to suit another operating range. Saved diagrams keep the range when opened from Python. [Tank display settings](graphical-editor.md#live-equipment-states)
 
 Pump scales its linear flow curve by `command` clamped to 0–1. It treats negative head rise as zero and delivers zero flow at or above shutoff head. Use positive resistance and nonnegative shutoff head. The adjustable valve clamps its opening to 0–1 and closes against reverse head. Linear resistance allows reverse flow. Both use positive resistance. Connect scalar heads and flows explicitly. The library does not solve a pressure or flow network. A direct instantaneous loop of flow blocks fails **Check diagram**. A tank breaks this feedback through its stored level. A zero area or resistance causes the ordinary qualified equation error.
@@ -19,7 +21,7 @@ Pump scales its linear flow curve by `command` clamped to 0–1. It treats negat
 
 Place one tank, pump and adjustable valve. Use the tank level as both the pump's head rise and the valve's head drop, relative to the tank bottom. Set command and opening to 1. Connect pump flow to the tank inlet and valve flow to its outlet. Set the tank's area to 2 m² and its initial level to 1 m. Wire the level `h` to Scope.
 
-For levels between 0 and 3 m, this model has `qin = 3 - h` and `qout = h/2`. Its steady level is 2 m, where both flows are 1 m³/s. Starting at level 1 m, the continuous solution is `h(t) = 2 - exp(-0.75*t)`. A single Runge–Kutta 4 step of 0.5 s gives approximately 1.31265 m. Use a smaller step and more samples for a smoother trace.
+For levels between 0 and 3 m, this model has `qin = 3 - h` and `qout = h/2`. Its steady level is 2 m, where both flows are 1 m³/s. Starting at level 1 m, the continuous solution is `h(t) = 2 - exp(-0.75*t)`. With a 0.5 s step, Forward Euler gives 1.375 m after one step and Runge–Kutta 4 gives approximately 1.31265 m. Use a smaller step and more samples for a smoother trace.
 
 The public Python library can create the same model offline. The following example saves a version-1 model that you can open in the editor or export for a fixed-step host. [Python block library](python-client.md#browse-the-block-library)
 

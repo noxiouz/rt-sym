@@ -42,7 +42,7 @@ Full and Compact show the same graph with independent block positions. Compact u
 
 A signal pin follows an exact output through subsystem aliases and bindings to its receiving inputs. It stays highlighted through navigation, including at bound terminals without a local wire. A vector is one signal, and traversal ends at each receiving block. Topology edits clear the pin. Layout, view, and parameter changes preserve it. [Pinned signal path](../tasks/0044-pin-signal-path.md)
 
-Compact diagrams can show a pump, gate-valve or tank symbol for a shared definition and a short tag for each placement. Full also shows Tank symbols. Full instance IDs remain available on the diagram and through Find. The saved appearance leaves executable fields and observations intact. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md)
+Both Full and Compact show the equipment symbol of a shared definition. Compact can also show a short tag for each placement. Full instance IDs remain available on the diagram and through Find. The saved appearance leaves executable fields and observations intact. [Equipment symbols and tags](../tasks/0045-equipment-symbols.md)
 
 A shared equipment definition can bind a scalar output or continuous state. Each placement reads its own value from the editor's current observation, including an exposed scalar output on a subsystem. Compact draws distinct states in the existing icon space. A confirmed pause keeps the last reading. A failed read, an uncertain command outcome, or two seconds without confirmation while running marks the state stale until the next confirmed observation. [Live equipment states](../tasks/0046-live-symbol-states.md)
 
@@ -187,6 +187,8 @@ Compilation resolves names and records the current inputs used by each output, i
 ### Hydraulic equation templates
 
 The shared Hydraulics catalog supplies an ideal tank, a linear pump curve, a one-way adjustable valve, and a signed linear resistance. They are ordinary version-1 equations with editable declarations and source. The tank publishes its stored level before its derivative reads the inlet and outlet flows. A feedback loop can use that level to drive the flow equations. Direct flow-to-flow algebraic loops still fail compilation. Positive area and resistance, nonnegative shutoff head, and a level in the tank's operating range are modeling assumptions. There is no automatic pressure network solve or enforced empty and overflow behavior. [Units and tank example](hydraulics.md) · [Hydraulic starters](../tasks/0073-hydraulic-block-library.md)
+
+The [equipment library](../tasks/0108-hydraulic-equipment.md) shows the symbol, defaults and units before placement. New definitions carry the symbol and a reference to the starter across browser and Python edits. The editor uses physical captions only while the source, ports and declared parameter and state names match that starter. Numeric defaults and per-instance values may vary. A symbol on its own makes no claim about the equation or its units. The tank reads its level from `h`. The pump and valve expose flow and have no automatic state binding. Linear resistance has a static symbol.
 
 ### Transfer Function
 

@@ -2,7 +2,7 @@ import { createJournalView } from "/journal/view.js";
 import { createFrameProjection, createPlayback, readPlayback } from "/playback/cursor.js";
 import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
-  effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
+  effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel, supportsEquipmentState,
   indexObservation, inputDriver, observationKey,
   comparisonReading, comparisonRelation, comparisonRelations, comparisonSymbol, isComparison,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
@@ -13,7 +13,7 @@ import {
   commitSubsystemPorts, parseTankScale, sameInputDriver, setAppearance, setEquipmentBinding, setEntry,
   setParameterReference, setPortEdge, tankScale, updatePlacedPortSides, wouldRecurse,
 } from "./model.js";
-import { materializeStarter } from "./library.js";
+import { compactCaption, matchingStarter, materializeStarter, starterSummary } from "./library.js";
 import { installEditorTools } from "./tools.js";
 import { definitionImportPreview } from "./definition-preview.js";
 import { equationEditor } from "./equation.js";
@@ -762,14 +762,18 @@ function armPlacement(kind, key, label, repeat, reveal) {
   message("Click blank space or press Enter to place. Escape cancels.");
 }
 
-function libraryButton(kind, key, definition, label, detail) {
+function libraryButton(kind, key, definition, label, detail, summary) {
   const control = button(undefined, (event) => armPlacement(kind, key, label, false, event.detail === 0));
   control.disabled = !canEdit();
   control.dataset.kind = kind;
   control.dataset.key = key;
-  const mark = blockIcon(definition, false, undefined, kind === "starter" ? key : undefined);
+  const mark = blockIcon(definition);
   if (mark) control.append(mark);
   const text = element("span", label);
+  if (summary?.length) {
+    control.classList.add("equipment-starter");
+    for (const line of summary) text.append(element("small", line));
+  }
   if (detail) text.append(element("small", detail));
   control.append(text);
   return control;
@@ -802,8 +806,8 @@ function showLibraryResults() {
   const starters = byId("starter-blocks");
   const visibleStarters = starterCatalog.starters.filter(({ id, label, section }) =>
     query ? matches(id, label) : selected === section);
-  starters.replaceChildren(...visibleStarters.map(({ id, label, definition, section }) =>
-    libraryButton("starter", id, definition, label, query ? `${section} · Starter` : "")));
+  starters.replaceChildren(...visibleStarters.map(entry =>
+    libraryButton("starter", entry.id, entry.definition, entry.label, query ? `${entry.section} · Starter` : "", starterSummary(entry))));
   byId("starter-group").hidden = !visibleStarters.length;
 
   const definitions = document.createDocumentFragment();
@@ -1915,7 +1919,7 @@ namesControl.addEventListener("change", updateViewControls);
 
 const identityControl = (target) => target instanceof Element
   ? target.closest("button.block-name, button.port")
-    ?? target.closest('.block-type [data-equipment-symbol="tank"]')?.closest(".block")?.querySelector(".block-name")
+    ?? target.closest(".block-type [data-equipment-symbol]")?.closest(".block")?.querySelector(".block-name")
   : null;
 const focusedIdentity = (target) => {
   const control = identityControl(target);
@@ -3423,13 +3427,8 @@ const blockMarks = new Map([
 const equipmentMarks = {
   pump: { path: "M1 12H3.5M10.5 5H19V2H23M10.5 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14ZM8 9L14 12L8 15Z" },
   gate_valve: { path: "M1 11H4M20 11H23M4 6L20 16V6L4 16ZM12 11V2M8.5 2H15.5" },
+  hydraulic_resistance: { path: "M2 11H5L7 6L10 16L13 6L16 16L19 11H22" },
 };
-
-const hydraulicStarterMarks = new Map([
-  ["hydraulic_pump", equipmentMarks.pump],
-  ["hydraulic_valve", equipmentMarks.gate_valve],
-  ["hydraulic_resistance", { path: "M2 11H5L7 6L10 16L13 6L16 16L19 11H22" }],
-]);
 
 const equipmentStateMarks = {
   Open: "M17 17L19.5 19.5L23.5 14.5",
@@ -3449,11 +3448,11 @@ function tankBlockIcon() {
   return icon;
 }
 
-function blockIcon(definition, compact = false, relation, starter) {
-  const symbol = compact ? equipmentSymbol(definition) : "";
-  if (symbol === "tank" || starter === "hydraulic_tank") return tankBlockIcon();
+function blockIcon(definition, compact = false, relation, withState = false) {
+  const symbol = equipmentSymbol(definition);
+  if (symbol === "tank") return tankBlockIcon();
   const comparison = !symbol && isComparison(definition);
-  const mark = equipmentMarks[symbol] || hydraulicStarterMarks.get(starter) || (comparison
+  const mark = equipmentMarks[symbol] || (comparison
     ? { text: relation ?? comparisonRelation(definition.parameters.relation)?.[0] ?? "?" }
     : definition.kind === "built_in" && blockMarks.get(definition.operation))
     || (compact ? { path: "M3 5H21V17H3ZM8 11H16" } : null);
@@ -3474,7 +3473,7 @@ function blockIcon(definition, compact = false, relation, starter) {
     if (comparison) text.classList.add("comparison-glyph");
     icon.append(text);
   }
-  if (symbol) {
+  if (withState && supportsEquipmentState(symbol) && equipmentBinding(definition)) {
     icon.append(svg("circle", { cx: 20, cy: 17.5, r: 4.8, class: "equipment-state-background" }),
       svg("path", { class: "equipment-state-mark" }));
   }
@@ -3489,10 +3488,13 @@ function blockType(definition, id, relation) {
   const starter = width && starterCatalog.starters.find(entry => entry.id === definition.operation);
   const label = relation ? comparisonExpression(relation) : definition.kind === "built_in"
     ? (width ? `${starter?.label ?? definition.operation} · ${width} ${width === 1 ? "lane" : "lanes"}`
-      : blockMarks.get(definition.operation)?.label ?? definition.operation.replaceAll("_", " ")) : `${definition.kind} · ${id}`;
+      : blockMarks.get(definition.operation)?.label ?? definition.operation.replaceAll("_", " "))
+    : matchingStarter(starterCatalog, definition)?.label ?? `${definition.kind} · ${id}`;
   const row = element("p", undefined, "block-type");
-  const icon = blockIcon(definition, false, relation);
-  if (icon) row.append(icon);
+  if (definition.kind !== "built_in") {
+    row.classList.add("text-type");
+    row.title = id;
+  }
   row.append(element("span", label, relation ? "comparison-expression" : undefined));
   return row;
 }
@@ -3517,7 +3519,7 @@ function bindingAvailable(definitionId, binding) {
 function equipmentState(definitionId, path) {
   const definition = draft.definitions[definitionId];
   const symbol = equipmentSymbol(definition);
-  if (!symbol) return { status: "" };
+  if (!supportsEquipmentState(symbol)) return { status: "" };
   const tank = symbol === "tank";
   const binding = equipmentBinding(definition);
   if (!binding) return { status: tank ? "Unbound" : "Unknown" };
@@ -3634,7 +3636,7 @@ function showEquipmentState(block, { status, fraction }, appearanceChanged = fal
   if (status) block.dataset.equipmentStatus = status;
   else delete block.dataset.equipmentStatus;
   const name = block.querySelector(".block-name");
-  name.querySelector(".equipment-state-mark")?.setAttribute("d", equipmentStateMarks[status] ?? equipmentStateMarks.Unknown);
+  block.querySelector(".equipment-state-mark")?.setAttribute("d", equipmentStateMarks[status] ?? equipmentStateMarks.Unknown);
   const tank = block.querySelector('[data-equipment-symbol="tank"]');
   if (tank) showTankLevel(tank, fraction);
   const detail = equipmentDescription(block.dataset);
@@ -3669,21 +3671,12 @@ function showBlockAppearance(block, id, instance, definition, state = equipmentS
   if (tag) block.dataset.equipmentTag = tag;
   else delete block.dataset.equipmentTag;
   const name = block.querySelector(".block-name");
-  const symbol = equipmentSymbol(definition);
-  if (presentation === "compact") {
-    const icon = name.querySelector(".block-icon");
-    if (!icon || (icon.dataset.equipmentSymbol ?? "") !== symbol) {
-      const replacement = blockIcon(definition, true, block.dataset.comparison);
-      if (icon) icon.replaceWith(replacement);
-      else name.prepend(replacement);
-    }
-    name.querySelector(".compact-name").textContent = tag || id;
-  } else {
-    const type = block.querySelector(".block-type");
-    const tank = type.querySelector('[data-equipment-symbol="tank"]');
-    if (symbol === "tank" && !tank) type.prepend(tankBlockIcon());
-    else if (symbol !== "tank") tank?.remove();
-  }
+  const compact = presentation === "compact";
+  const holder = compact ? name : block.querySelector(".block-type");
+  holder.querySelector(".block-icon")?.remove();
+  const icon = blockIcon(definition, compact, block.dataset.comparison, Boolean(run));
+  if (icon) holder.prepend(icon);
+  if (compact) name.querySelector(".compact-name").textContent = tag || compactCaption(id, matchingStarter(starterCatalog, definition));
   showEquipmentState(block, state, true);
 }
 
@@ -3764,7 +3757,7 @@ function blockElement(id, instance, position, preview) {
   if (!compact) block.append(blockType(definition, instance.definition, block.dataset.comparison));
   block.append(ports);
   if (bottom.childElementCount) block.append(bottom);
-  if (preview) showBlockAppearance(block, id, instance, definition, { status: equipmentSymbol(definition) ? "Unknown" : "" });
+  if (preview) showBlockAppearance(block, id, instance, definition, { status: "" });
   else {
     showBlockAppearance(block, id, instance, definition);
     attachDrag(name, id);
@@ -4096,22 +4089,24 @@ function renderDiagram() {
 
 const samePath = (a, b) => a.length === b.length && a.every((part, index) => part === b[index]);
 
-const sineUnits = new Map([["frequency", "Hz"], ["phase", "rad"]]);
-const timerUnits = new Map([["duration", "s"]]);
+const sineHints = new Map([["frequency", { unit: "Hz" }], ["phase", { unit: "rad" }]]);
+const timerHints = new Map([["duration", { unit: "s" }]]);
 const draftOnlyParameters = new Set(["transport_delay", "unit_delay", "hysteresis_relay", "sr_latch", "on_delay_timer"]);
 
-function numberField(parent, path, name, start, placeholder, change, unit) {
+function numberField(parent, path, name, start, placeholder, change, hint) {
   const member = identifierLabel(name);
-  const caption = unit ? `${member} (${unit})` : member;
+  const caption = hint?.unit ? `${member} (${hint.unit})` : member;
   const label = element("label", undefined, "inspect-value");
-  label.append(element("span", caption, "parameter-caption"));
+  const title = element("span", hint?.label ?? caption, "parameter-caption");
+  if (hint?.label) title.append(element("small", caption));
+  label.append(title);
   const field = element("input");
   field.type = "number";
   field.step = "any";
   const textValue = (number) => number === undefined ? "" : Object.is(number, -0) ? "-0" : String(number);
   field.value = textValue(start);
   field.placeholder = placeholder === undefined ? "" : String(placeholder);
-  field.setAttribute("aria-label", `${path} ${caption}`);
+  field.setAttribute("aria-label", `${path} ${caption}` + (hint?.label ? ` · ${hint.label}` : ""));
   field.readOnly = !change;
   if (change) field.addEventListener("change", async () => {
     const before = field.dataset.parameterConfirmed ?? textValue(start);
@@ -4129,13 +4124,13 @@ function numberField(parent, path, name, start, placeholder, change, unit) {
   return field;
 }
 
-function draftFields(title, table, overrides, optional, description, fields = entries(table), units, bindingPath) {
+function draftFields(title, table, overrides, optional, description, fields = entries(table), hints, bindingPath) {
   if (!fields.length) return;
   inspector.append(element("h3", title), element("p", description));
   for (const [name, value] of fields) {
     const reading = bindingPath ? draftParameterReading(draft, bindingPath, name) : null;
     if (reading?.owner && !ownedParameter(reading.owner, bindingPath, name)) {
-      const bound = numberField(inspector, title, name, reading.value, undefined, undefined, units?.get(name));
+      const bound = numberField(inspector, title, name, reading.value, undefined, undefined, hints?.get(name));
       labelBoundField(bound, reading.owner);
       continue;
     }
@@ -4165,7 +4160,7 @@ function draftFields(title, table, overrides, optional, description, fields = en
       recordDraftEdit(before, optional ? "edit instance value" : "edit definition default", { topologyChanged: false });
       message("Updated the draft.");
       return true;
-    }, units?.get(name));
+    }, hints?.get(name));
     if (optional) {
       field.dataset.defaultGroup = title;
       field.dataset.member = name;
@@ -4257,7 +4252,7 @@ function variableBindings(path, instance, definition) {
   inspector.append(panel);
 }
 
-function showObservedParameter(path, member, record, units) {
+function showObservedParameter(path, member, record, hints) {
   const key = observationKey(path, member);
   const own = ownedParameter(record.owner, path, member);
   const field = numberField(inspector, "Runtime parameter", member, record.value, undefined,
@@ -4266,7 +4261,7 @@ function showObservedParameter(path, member, record, units) {
       if (value === undefined || !Number.isFinite(value) || !latest?.active || latest.blocker
           || busy || run.snapshot.mode !== "paused") return false;
       return command("parameter", { instance: path, member, value, generation: Number(control.dataset.parameterGeneration) });
-    } : undefined, units?.get(member));
+    } : undefined, hints?.get(member));
   if (!own) labelBoundField(field, record.owner);
   field.dataset.parameterObservation = key;
   if (own) {
@@ -4537,7 +4532,7 @@ function refreshEditorFrame() {
     for (const [id, instance] of Object.entries(graph.instances)) {
       const definition = draft.definitions[instance.definition];
       const binding = equipmentBinding(definition);
-      if (!equipmentSymbol(definition) || !binding || !bindingAvailable(instance.definition, binding)) continue;
+      if (!binding || !bindingAvailable(instance.definition, binding)) continue;
       const path = [...scope, id];
       const disabled = blockDisabled(path);
       if (disabled && (!disabled.direct || binding.kind === "state")) continue;
@@ -4628,7 +4623,7 @@ function appearanceFields(id, instance, definition) {
     const values = element("dl", undefined, "live-values equipment-values");
     values.append(element("dt", "Equipment symbol"), element("dd", equipmentSymbols.get(symbol) ?? "Default"),
       element("dt", "Equipment tag"), element("dd", tag || "—"));
-    if (symbol) {
+    if (supportsEquipmentState(symbol)) {
       const binding = equipmentBinding(definition);
       const status = element("dd", equipmentState(instance.definition, [...scope, id]).status);
       status.id = "equipment-state";
@@ -4675,8 +4670,14 @@ function appearanceFields(id, instance, definition) {
     }
     if (value === previous) return;
     apply(definition, "symbol", value, "change equipment symbol");
-    if (value && !previous) fillBindings();
-    bindingLabel.hidden = statusLabel.hidden = !value;
+    const saved = libraryEntry(instance.definition);
+    if (saved) {
+      saved.querySelector(".block-icon")?.remove();
+      const icon = blockIcon(definition);
+      if (icon) saved.prepend(icon);
+    }
+    if (supportsEquipmentState(value) && !supportsEquipmentState(previous)) fillBindings();
+    bindingLabel.hidden = statusLabel.hidden = !supportsEquipmentState(value);
     status.textContent = equipmentState(instance.definition, [...scope, id]).status;
     showTankScaleFields();
     message("Updated the shared equipment symbol.");
@@ -4746,12 +4747,12 @@ function appearanceFields(id, instance, definition) {
     if (binding && !options.has(valueOf(binding))) addBinding(binding, true);
     bindingField.value = binding ? valueOf(binding) : "";
   }
-  if (symbol) fillBindings();
+  if (supportsEquipmentState(symbol)) fillBindings();
   bindingField.addEventListener("change", () => {
     const previous = equipmentBinding(definition);
     const previousValue = previous ? valueOf(previous) : "";
     const value = bindingField.value;
-    if (!canEdit() || !equipmentSymbol(definition) || !options.has(value)) {
+    if (!canEdit() || !supportsEquipmentState(equipmentSymbol(definition)) || !options.has(value)) {
       bindingField.value = previousValue;
       return;
     }
@@ -4769,7 +4770,7 @@ function appearanceFields(id, instance, definition) {
   const statusLabel = element("p", "Equipment state · ");
   const status = element("span", equipmentState(instance.definition, [...scope, id]).status);
   status.id = "equipment-state";
-  bindingLabel.hidden = statusLabel.hidden = !symbol;
+  bindingLabel.hidden = statusLabel.hidden = !supportsEquipmentState(symbol);
   bindingLabel.append(bindingField);
   statusLabel.append(status);
   inspector.append(bindingLabel, statusLabel);
@@ -4915,9 +4916,17 @@ function renderInspector() {
   const disabled = blockDisabled(path);
   const sampled = isSampledSignal(definition);
   const transfer = isTransferFunction(definition);
-  const units = definition.kind !== "built_in" ? undefined
-    : definition.operation === "sine" ? sineUnits
-      : definition.operation === "on_delay_timer" ? timerUnits : undefined;
+  const hints = matchingStarter(starterCatalog, definition)?.hints;
+  const parameterHints = hints ? new Map(Object.entries(hints.parameters ?? {}))
+    : definition.kind !== "built_in" ? undefined
+      : definition.operation === "sine" ? sineHints
+        : definition.operation === "on_delay_timer" ? timerHints : undefined;
+  function instanceFields(parameters) {
+    const help = "Leave blank to use the definition default.";
+    draftFields("Instance parameters", definition.parameters, instance.parameters, true, help, parameters, parameterHints, path);
+    draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, help, undefined,
+      hints?.initial_state && new Map(Object.entries(hints.initial_state)));
+  }
   inspector.append(element("h3", namePath(path)), element("p", `Definition ${identifierLabel(instance.definition)}`));
   if (definition.kind === "subsystem") {
     const actions = element("div", undefined, "actions subsystem-actions");
@@ -4941,6 +4950,7 @@ function renderInspector() {
   disabledFields(path, instance, definition, disabled);
   if (run && !isPlayback() && !run.restartPending && !disabled && canFreezeDefinition(draft.definitions, instance.definition)) freezeFields(path);
   updateFreezeFields();
+  if (!run && hints) instanceFields(Object.entries(definition.parameters));
   appearanceFields(chosen, instance, definition);
   if (!isPlayback() && !run?.restartPending) variableBindings(path, instance, definition);
   if (run) {
@@ -4996,11 +5006,11 @@ function renderInspector() {
         const key = observationKey(path, name);
         const reading = run.parameterReadings.get(key);
         if (reading) {
-          showObservedParameter(path, name, reading, units);
+          showObservedParameter(path, name, reading, parameterHints);
           continue;
         }
         if (fixed || disabled) {
-          numberField(inspector, "Runtime parameter", name, effectiveDraft, undefined, undefined, units?.get(name));
+          numberField(inspector, "Runtime parameter", name, effectiveDraft, undefined, undefined, parameterHints?.get(name));
           continue;
         }
         const unconfirmed = run.unconfirmed.has(key);
@@ -5024,7 +5034,7 @@ function renderInspector() {
             if (visible()) renderInspector();
             message("The parameter edit was not confirmed. Enter the desired value again while paused.", true);
           });
-        }, units?.get(name));
+        }, parameterHints?.get(name));
         field.classList.add("runtime-parameter");
         field.dataset.parameterKey = key;
         field.dataset.savedParameter = Object.is(effectiveDraft, -0) ? "-0" : String(effectiveDraft);
@@ -5041,13 +5051,12 @@ function renderInspector() {
     }
     return;
   }
-  draftFields("Instance parameters", definition.parameters, instance.parameters, true, "Leave blank to use the definition default.", parameters, units, path);
-  draftFields("Instance initial state", definition.initial_state, instance.initial_state, true, "Leave blank to use the definition default.");
+  if (!hints) instanceFields(parameters);
   if (definition.kind === "equation") {
     inspector.append(editDefinitionButton(instance.definition, definition));
   } else {
     if (transfer) inspector.append(editDefinitionButton(instance.definition, definition));
-    else if (definition.kind !== "subsystem") draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.", parameters, units);
+    else if (definition.kind !== "subsystem") draftFields("Definition parameters", definition.parameters, definition.parameters, false, "Applies to instances without overrides.", parameters, parameterHints);
     draftFields("Definition initial state", definition.initial_state, definition.initial_state, false, "Applies to instances without overrides.");
   }
 }
@@ -5999,6 +6008,16 @@ async function loadStarterCatalog() {
 
 const starterCatalogReady = loadStarterCatalog();
 const authoring = library.querySelector(".library-authoring");
+const narrowLibrary = matchMedia("(max-width: 520px)");
+function placeAuthoring() {
+  const parent = narrowLibrary.matches ? library : library.querySelector(".library-heading");
+  if (authoring.parentElement === parent) return;
+  const focused = authoring.querySelector(":focus");
+  parent.append(authoring);
+  focused?.focus();
+}
+placeAuthoring();
+narrowLibrary.addEventListener("change", placeAuthoring);
 const newTransfer = button(undefined, (event) => openDefinition(transfers, event.currentTarget));
 newTransfer.id = "new-transfer";
 newTransfer.setAttribute("aria-haspopup", "dialog");

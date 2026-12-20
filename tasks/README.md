@@ -117,6 +117,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0105 · Keep Fit active when switching between Full and Compact](0105-fit-presentation-switch.md)
 - [0106 · Keep the selected block in view with Inspector open](0106-narrow-inspector.md)
 - [0107 · Keep run controls on one row when they fit](0107-run-strip.md)
+- [0108 · Place hydraulic equipment with symbols and physical parameters](0108-hydraulic-equipment.md)
 
 ## Writing a task
 

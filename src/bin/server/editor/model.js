@@ -296,7 +296,10 @@ export function matchLibrary(query) {
   };
 }
 
-export const equipmentSymbols = new Map([["pump", "Pump"], ["gate_valve", "Gate valve"], ["tank", "Tank"]]);
+export const equipmentSymbols = new Map([
+  ["pump", "Pump"], ["gate_valve", "Gate valve"], ["tank", "Tank"], ["hydraulic_resistance", "Linear resistance"],
+]);
+export const supportsEquipmentState = symbol => symbol === "pump" || symbol === "gate_valve" || symbol === "tank";
 
 export function equipmentTagValue(value) {
   if (typeof value !== "string" || /[\r\n\v\f\u0085\u2028\u2029]/u.test(value)) return null;
@@ -342,6 +345,7 @@ export function tankScale(definition) {
 }
 
 export function canBindEquipment(definition, binding, outputShape) {
+  if (!supportsEquipmentState(equipmentSymbol(definition))) return false;
   return binding.kind === "output"
     ? definition.outputs.includes(binding.member) && outputShape(binding.member) === "scalar"
     : definition.kind !== "subsystem" && Object.hasOwn(definition.initial_state, binding.member);
@@ -361,6 +365,7 @@ export function indexObservation(snapshot) {
 }
 
 export function equipmentReading(symbol, value) {
+  if (symbol !== "gate_valve" && symbol !== "pump") return "";
   if (!Number.isFinite(value) || value < 0 || value > 1) return "Unknown";
   if (symbol === "gate_valve") return value === 0 ? "Closed" : value === 1 ? "Open" : "Partly open";
   return value === 0 ? "Stopped" : value === 1 ? "Running" : "Unknown";

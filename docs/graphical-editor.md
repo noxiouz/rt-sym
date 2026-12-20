@@ -24,7 +24,7 @@ Open **File** to start a new diagram, open a file or save the draft. **Save JSON
 
 On narrow screens, choose the current workspace name to switch views. Open **View and find** for Find, Full, Compact and Names when they no longer fit on the toolbar. On phones, **File** also contains Undo and Redo. Press Escape to close an open tool and return to its button. Clicking the drawing to dismiss a tool leaves the selection and wiring alone.
 
-Use **Section** to browse **Basic**, **Logic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. The Basic, Logic and Hydraulics sections contain starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled.
+On phones, the commands to create or import a definition follow the results. Use **Section** to browse **Basic**, **Logic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. The Basic, Logic and Hydraulics sections contain starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled.
 
 Place a starter to create a fresh definition. Place a document definition to reuse its existing parameters, source, or subsystem graph. Use **Section** beside a definition to assign it to an existing section or type a new one, even when the definition has no instances. Section names are one line and up to 48 characters after trimming. A blank section or **Document definitions** clears the assignment. The optional `library_section` field survives a Python round trip. Changing it takes one Undo step, and leaves the retained Scope and pinned signals in place.
 
@@ -145,19 +145,19 @@ The pin follows the whole vector on a vector wire and stops at each receiving bl
 
 ## Equipment symbols and tags
 
-Select a block in draft view. In its inspector, choose **Default**, **Pump**, **Gate valve**, or **Tank** under **Equipment symbol**. This applies to every placement of the same definition. Enter an optional **Equipment tag**, such as `P-101` or `XV-12`, for that placement. Tags have one line and up to 24 characters after trimming. A tag on a block inside a shared subsystem appears in each use of that subsystem.
+Select a block in draft view. In its inspector, choose **Default**, **Pump**, **Gate valve**, **Tank**, or **Linear resistance** under **Equipment symbol**. This applies to every placement of the same definition. Enter an optional **Equipment tag**, such as `P-101` or `XV-12`, for that placement. Tags have one line and up to 24 characters after trimming. A tag on a block inside a shared subsystem appears in each use of that subsystem.
 
 Compact shows the equipment symbol and uses the tag in place of the short instance name when **Names** is on and zoom is at least 75%. Hover or focus the card or one of its ports to see the full identity and tag. **Find** accepts tags without matching case and lists a separate path for each matching placement. During a run, the inspector shows the saved symbol and tag.
 
 Grouping carries the tags on the moved blocks. Pasted blocks use their existing shared definitions and start without a tag on the new placement. Tags on blocks inside a referenced subsystem still appear. Changing a symbol or tag takes one Undo step and preserves retained Scopes and pinned signals.
 
-**Save JSON** stores the optional symbol as `appearance.symbol` on the definition (`pump`, `gate_valve`, or `tank`) and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections, and calculations intact.
+**Save JSON** stores the optional symbol as `appearance.symbol` on the definition (`pump`, `gate_valve`, `tank`, or `hydraulic_resistance`) and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections, and calculations intact.
 
 ### Live equipment states
 
-Choose a symbol and use **State source** in the draft inspector to bind it to a scalar output or continuous state on the shared definition. A subsystem can use one of its exposed scalar outputs. Each placement displays its own reading. For example, bind a valve to an opening state between 0 and 1. Its symbol shows **Closed** at 0, **Open** at 1, and **Partly open** between them. A pump shows **Stopped** at 0 and **Running** at 1.
+Choose **Tank**, **Pump** or **Gate valve** and use **State source** in the draft inspector to bind it to a scalar output or continuous state on the shared definition. A subsystem can use one of its exposed scalar outputs. Each placement displays its own reading. For example, bind a valve to an opening state between 0 and 1. Its symbol shows **Closed** at 0, **Open** at 1, and **Partly open** between them. A pump shows **Stopped** at 0 and **Running** at 1.
 
-Compact uses different marks and colors for each state. Hover or focus the card or its ports, or select the card and read **Equipment state** in the inspector, even with **Names** off. For pumps and valves, **Unknown** covers drafts, missing or unbound properties, and readings outside the symbol's range. A confirmed pause keeps its reading. After a failed read, an uncertain command acknowledgement, or two seconds without confirmation while running, the symbol shows **Stale** until the next confirmed observation.
+A draft or an unbound pump or valve shows the symbol without a state mark. During a run, bound pumps and valves show different marks and colors for each state in Compact. Hover or focus the card or its ports, or select the card and read **Equipment state** in the inspector, even with **Names** off. For pumps and valves, **Unknown** covers drafts, missing or unbound properties, and readings outside the symbol's range. A confirmed pause keeps its reading. After a failed read, an uncertain command acknowledgement, or two seconds without confirmation while running, the symbol shows **Stale** until the next confirmed observation.
 
 The definition saves this choice as `appearance.binding` with `kind` (`output` or `state`) and the exact `member` name. Bindings survive a Python round trip and ordinary definition edits. Removing a member leaves its binding available to inspect and change. Binding edits can be undone and leave the retained Scope and its baseline available.
 
@@ -252,7 +252,9 @@ Known Step and Hold-table changes and timer deadlines also get their own boundar
 
 ## Use hydraulic blocks
 
-Choose **Hydraulics** for **Tank**, **Pump**, **Adjustable valve**, and **Linear resistance**. Place them like other starters. Their saved definitions stay in Hydraulics and **Edit definition** opens their equation source. The Tank has its own level state for every placement. Wire its level to Pump and Adjustable valve and send their flows back to the two Tank inputs to try a fill and drain loop. [Port units, operating limits and walkthrough](hydraulics.md)
+In **Blocks**, set **Section** to **Hydraulics**. Choose **Tank**, **Pump**, **Adjustable valve** or **Linear resistance** by symbol and default values. Each starter creates a new definition. To share one definition across placements, pick its entry under **Document definitions**. Both Full and Compact show the selected symbol. In Compact, generated IDs use short captions such as `Pump` and `Pump 2` until you set a tag.
+
+Select the placed block and open **Inspector** to adjust its physical parameters. For example, set a tank’s surface area and initial level. Editing a number keeps the unit captions. Editing the equation or its interface can remove those captions until the equation matches the starter again. Use **Edit definition** to inspect the source. The Tank has its own level state for every placement. Wire its level to Pump and Adjustable valve and send their flows back to the two Tank inputs to try a fill and drain loop. [Port units, operating limits and walkthrough](hydraulics.md)
 
 ## Author an equation block
 

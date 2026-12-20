@@ -95,19 +95,32 @@ def server(*, tcp=True, socket_path=None):
 
 
 class TestBlockLibrary(unittest.TestCase):
-    def test_tank_starter_display_range_survives_diagram_interchange(self):
+    def test_hydraulic_starters_keep_symbols_and_independent_overrides_through_diagram_interchange(self):
         model = Diagram()
-        model.add_starter("storage", "hydraulic_tank", parameters={"area": 2}, initial_state={"h": 1})
-        model.root.add_instance("basin / A", "storage")
-        saved = model.to_dict()
+        cases = (
+            ("Storage", "hydraulic_tank", "tank", {"area": 2}, {"h": 1}, {"area": 4}),
+            ("Booster", "hydraulic_pump", "pump", {"shutoff_head": 4, "r": 2}, {}, {"r": 0.5}),
+            ("Bypass", "hydraulic_valve", "gate_valve", {"r": 3}, {}, {"r": 1.25}),
+            ("Supply pipe", "hydraulic_resistance", "hydraulic_resistance", {"r": 6}, {}, {"r": 1.5}),
+        )
+        for name, starter, _, parameters, initial_state, overrides in cases:
+            model.add_starter(name, starter, parameters=parameters, initial_state=initial_state)
+            model.root.add_instance(f"{name} / A", name, parameters=overrides)
+            model.root.add_instance(f"{name} / B", name)
+        saved = json.loads(json.dumps(model.to_dict()))
         self.assertEqual(saved["version"], 1)
-        definition = saved["definitions"]["storage"]
-        self.assertEqual(definition["appearance"], {
-            "symbol": "tank", "binding": {"kind": "output", "member": "h"},
-            "tank_scale": {"minimum": "0", "maximum": "3", "unit": "m"},
-        })
-        self.assertEqual(definition["parameters"], {"area": 2})
-        self.assertEqual(definition["initial_state"], {"h": 1})
+        for name, starter, symbol, parameters, initial_state, overrides in cases:
+            definition = saved["definitions"][name]
+            appearance = {"starter": starter, "symbol": symbol}
+            if symbol == "tank":
+                appearance["binding"] = {"kind": "output", "member": "h"}
+                appearance["tank_scale"] = {"minimum": "0", "maximum": "3", "unit": "m"}
+            self.assertEqual(definition["appearance"], appearance)
+            self.assertNotIn("hints", definition)
+            self.assertEqual(definition["parameters"], parameters)
+            self.assertEqual(definition["initial_state"], initial_state)
+            self.assertEqual(saved["root"]["instances"][f"{name} / A"]["parameters"], overrides)
+            self.assertEqual(saved["root"]["instances"][f"{name} / B"]["parameters"], {})
         self.assertEqual(Diagram.from_dict(saved).to_dict(), saved)
 
     def test_offline_catalog_matches_packaged_defaults_and_count_options(self):

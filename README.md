@@ -12,6 +12,7 @@ The first pilot follows a position controller from a change in its setpoint to t
 - [Pilot experiment](docs/pilot.md) gives the diagram, parameters, and expected results.
 - [Cascaded DC motor demo](docs/dc-motor.md) runs three feedback loops and compares the position response before and after a gain edit.
 - [Operator panel example](docs/graphical-editor.md#adjust-a-run-from-the-panel) adjusts a command and gain with a saved switch and knob.
+- [Hydraulic equipment](docs/hydraulics.md) builds a pump, tank and drain loop from the shared browser and Python library.
 - [Pumping station demo](docs/pumping-station.md) follows a primary pump outage, automatic standby, and an outlet valve adjustment.
 - [Three-reservoir operator demo](docs/three-reservoir-station.md) opens an interactive Mimic, compares a checkpoint branch, and verifies both fault plans from Python.
 - [Pump drive example](docs/pump-drive.md) compares a motor that accelerates and confirms running with one that receives the same command but fails to start.
