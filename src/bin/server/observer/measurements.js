@@ -119,7 +119,7 @@ function readingTable({ kind, runId, generation, a, b, channels }) {
 }
 
 export function createMeasurements(redraw) {
-  const details = document.getElementById("measurements");
+  const panel = document.getElementById("measurements");
   const target = document.getElementById("cursor-target");
   const time = document.getElementById("cursor-time");
   const clear = document.getElementById("clear-cursors");
@@ -130,8 +130,6 @@ export function createMeasurements(redraw) {
   let datasets = [];
   let range = null;
   let lastReadings = "";
-  let visible = true;
-  details.hidden = !visible;
 
   const hasAnchors = () => cursorNames.some((name) => anchors[name] !== null);
   function refill() {
@@ -151,7 +149,7 @@ export function createMeasurements(redraw) {
     }
   }
   function showReadings() {
-    readings.hidden = !visible || !details.open || !hasAnchors();
+    readings.hidden = panel.hidden || !hasAnchors();
     if (!readings.hidden) {
       const results = datasets.map((dataset) => ({
         kind: dataset.kind, runId: dataset.runId, generation: dataset.generation, ...measureDataset(dataset, anchors),
@@ -190,13 +188,6 @@ export function createMeasurements(redraw) {
     readings.hidden = true;
   }
 
-  details.querySelector("summary").addEventListener("click", () => {
-    if (!details.open) refill();
-  });
-  details.addEventListener("toggle", () => {
-    showReadings();
-    redraw();
-  });
   target.addEventListener("change", refill);
   document.getElementById("measurement-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -210,18 +201,14 @@ export function createMeasurements(redraw) {
 
   return {
     hasAnchors,
-    isOpen: () => visible && details.open,
-    setVisible: (show) => {
-      visible = show;
-      details.hidden = !show;
-      showReadings();
-    },
+    isOpen: () => !panel.hidden,
+    refresh: showReadings,
     place,
-    reset: () => { reset(); details.open = false; },
+    reset,
     update: (next) => { datasets = next; showReadings(); },
     showWindow: (next) => { range = next; showAnchors(); },
     draw: (ctx, transform) => {
-      if (!details.open) return;
+      if (panel.hidden) return;
       const { left, right, top, bottom, x } = transform;
       const guides = cursorNames.filter((name) => anchors[name] !== null && inView(anchors[name]))
         .map((name) => ({ name, pixel: x(anchors[name]), color: name === "A" ? "#65439a" : "#21547a" }));

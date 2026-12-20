@@ -1,0 +1,203 @@
+/* Hosted Scope, observer and embedded Traces share one resizable plot. */
+.hosted #observer-trace {
+  container: plot / inline-size;
+  display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  background: white;
+}
+.plot-toolbar, .plot-summary, #plot-legend, #plot-zoom, #scope-plot-view, .legend-item {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.plot-toolbar { padding: 6px 16px; border-bottom: 1px solid var(--edge); gap: 8px; }
+.plot-toolbar button, #close-plot-tool {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+  min-height: 32px; min-width: 32px; border: 0; border-radius: 6px; padding: 5px 8px;
+  background: transparent; color: #384959; font-size: .835rem; font-weight: 530; white-space: nowrap;
+}
+.plot-toolbar button:enabled:hover, #close-plot-tool:hover { background: #edf3f5; color: var(--ink); }
+.plot-toolbar button:disabled, #plot-tools button:disabled { cursor: default; opacity: .46; }
+.plot-toolbar svg, #close-plot-tool svg {
+  width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+#signals-toggle, .plot-toolbar button[aria-expanded=true] { color: #07675b; background: #e3f4f0; }
+#signals-toggle { font-weight: 650; padding-inline: 11px; }
+#signals-toggle:enabled:hover, #signals-toggle[aria-expanded=true] { background: #ccebe5; }
+#scope-plot-view {
+  flex: none; gap: 2px; padding: 2px; margin-right: 4px; background: #eef3f5; border-radius: 7px;
+}
+#scope-plot-view button { min-height: 28px; padding: 2px 10px; }
+#scope-plot-view button[aria-pressed=true] {
+  color: #066457; font-weight: 650; background: #fff; box-shadow: 0 1px 3px #19334726;
+}
+#range-toggle[data-fixed] { color: #995315; background: #fff0de; }
+#compare-toggle .pin-key { display: none; }
+#compare-toggle[data-pinned] { color: #774117; }
+#compare-toggle[data-pinned] > :not(.pin-key) { display: none; }
+#compare-toggle[data-pinned] .pin-key { display: inline-flex; align-items: center; gap: 6px; }
+#compare-toggle[data-pinned] .pin-key::before { content: ""; width: 20px; border-top: 2px dashed; }
+.plot-summary { flex: 1; padding-inline: 6px; gap: 12px; font-size: .81rem; }
+#plot-legend { gap: 16px; color: #33485b; font-weight: 540; }
+.axis-badge { color: #07675b; font-weight: 750; }
+.legend-item > :last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sample-count { margin-left: auto; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+#observer-trace .swatch {
+  display: inline-block; width: 18px; height: 3px; border-radius: 2px; flex: none; background: #9cabb5;
+}
+#observer-trace .series-0 { background: #0c7771; }
+#observer-trace .series-1 { background: #9a471a; }
+#observer-trace .series-2 { background: #5555a0; }
+#observer-trace .series-3 { background: #a33164; }
+#observer-trace .series-4 { background: #356326; }
+#observer-trace .series-5 { background: #30618f; }
+#observer-trace .swatch.pinned { mask: repeating-linear-gradient(90deg, black 0 5px, transparent 5px 8px); }
+.plot-notices { max-height: 16dvh; overflow: auto; }
+#signal-condition { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plot-notices > p:not(:empty) {
+  padding: 4px 14px; background: #fff4e6; color: #804518; font-size: .81rem; overflow-wrap: anywhere;
+}
+.plot-surface { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; min-height: 0; }
+#accepted-plot { position: relative; min-height: 0; min-width: 0; margin: 12px 4px 5px; }
+#plot { display: block; width: 100%; height: 100%; user-select: none; }
+#plot.zoom-ready { cursor: crosshair; touch-action: pinch-zoom; }
+#plot-selection { position: absolute; pointer-events: none; border: 1px solid #137064; background: #208c7930; }
+#plot-empty, #no-signals {
+  display: grid; place-items: center; padding: 1rem; text-align: center;
+  color: var(--muted); font-size: .94rem; pointer-events: none;
+}
+#plot-empty { position: absolute; inset: 0; }
+#plot-tools {
+  container: readings / inline-size;
+  display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); width: clamp(360px, 34cqi, 470px);
+  border-left: 1px solid var(--edge); min-width: 0; min-height: 0; overflow-wrap: anywhere;
+}
+#plot-tools header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--edge);
+}
+#plot-tool-title { font-size: .96rem; }
+#plot-tools > [data-panel] {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px;
+  align-content: start; overflow: auto; scroll-padding: 8px; overscroll-behavior: contain;
+}
+#plot-tools :is(label, th) { color: #33485b; font-size: .825rem; font-weight: 600; }
+#plot-tools :is(input:not([type=checkbox]), select) { display: block; width: 100%; min-width: 0; margin-top: 3px; }
+#plot-tools :is(label, form, form > *) { min-width: 0; }
+#plot-tools :is(form, #pin-controls, #baseline-details, .phase-axes) {
+  display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr);
+}
+#plot-tools :is(button, input, select) { font-size: .84rem; }
+#plot-tools button { justify-self: start; }
+#plot-tools :is([type=submit], #pin-baseline):enabled { background: var(--accent); color: white; border-color: var(--accent); }
+#plot-tools :is([type=submit], #pin-baseline):enabled:hover { background: #066457; }
+#plot-tools > #signals-panel { scroll-padding-top: 56px; gap: 6px; }
+#plot-tools #signal-filter { position: sticky; top: 0; margin: 0; background: #fff; box-shadow: 0 0 0 14px #fff; }
+#signal-list .signal-option {
+  display: grid; grid-template-columns: 16px 18px minmax(0, 1fr); align-items: center; gap: 8px;
+  padding: 9px 6px; border-bottom: 1px solid #e7edef; font-weight: 500; cursor: pointer;
+}
+#signal-list .signal-option:hover { background: #f1f8f8; }
+#signal-list input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+#signal-list input:checked ~ :last-child { font-weight: 620; }
+.trace-identity { display: flex; align-items: center; gap: 8px; font-size: .845rem; font-weight: 650; }
+.trace-identity::before { content: ""; flex: 0 0 22px; border-top: 2px solid; }
+#baseline-identity::before { border-top-style: dashed; }
+#plot-tools :is(p:not(.trace-identity), #pin-controls label span) { color: var(--muted); font-size: .82rem; font-weight: 400; }
+#plot-tools p:empty { display: none; }
+#plot-tools #cursor-status { color: #9e302a; }
+#baseline-summary { margin-top: 5px; }
+.plot-range-fields, #plot-tools #measurement-form {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+}
+#plot-tools #measurement-form { grid-template-columns: 74px minmax(0, 1fr); }
+.measurement-actions { display: flex; gap: 8px; grid-column: 1 / -1; }
+.cursor-anchors { display: grid; gap: 4px; margin: 0; }
+.cursor-anchors > div { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; }
+.cursor-anchors dt { color: #65439a; font-weight: 650; font-size: .82rem; }
+.cursor-anchors > div:nth-child(2) dt { color: #21547a; }
+.cursor-anchors dd { margin: 0; font-size: .82rem; font-weight: 440; }
+#measurement-readings { display: grid; gap: 14px; }
+#plot-tools table { width: 100%; table-layout: fixed; }
+#plot-tools :is(th, td) { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#plot-tools :is(th,td):not(:first-child) { text-align: right; }
+#plot-tools th:first-child { width: 44%; }
+#plot-tools .measurement-dataset th:first-child { width: 32%; }
+#plot-tools :is(.state-panel, #baseline-inspection) th:first-child { width: 64%; }
+#plot-tools .swatch:not(.signal-option *) { width: 13px; margin: 0 5px 3px 0; }
+#plot-tools :is(h3, .state-panel h2, .sample-label) { font-size: .87rem; margin-bottom: 6px; }
+#plot-tools .measurement-index { display: block; color: var(--muted); font-size: .75rem; }
+#plot-tools .measurement-unavailable { color: var(--muted); }
+#plot-tools .phase-coordinate, .scope-window .state-panel { display: none; }
+#plot-tools .sample-selection { display: flex; flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums; }
+
+/* Give numeric columns the full row when a qualified signal name would crowd them. */
+@container readings (max-width: 442px) {
+  #plot-tools :is(#phase-inspection, #accepted-values, .measurement-dataset) thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  #plot-tools :is(#phase-inspection, #accepted-values, .measurement-dataset) :is(table, tbody) { display: block; }
+  #plot-tools :is(#phase-inspection, #accepted-values, .measurement-dataset) tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--edge); padding-block: 7px; gap: 4px;
+  }
+  #plot-tools #measurement-readings tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #plot-tools :is(#phase-inspection, #accepted-values) td:only-of-type { grid-column: 1 / -1; }
+  #plot-tools :is(#phase-inspection, #accepted-values, .measurement-dataset) tbody th {
+    grid-column: 1 / -1; width: auto; padding: 0; border: 0;
+  }
+  #plot-tools :is(#phase-inspection, #accepted-values, .measurement-dataset) td {
+    grid-row: 2; padding: 0; border: 0; text-align: left; font-size: .79rem;
+  }
+  #plot-tools .phase-coordinate, #values td::before, .measurement-dataset td::before {
+    display: block; color: var(--muted); font-weight: 500; font-size: .75rem;
+  }
+  #values td::before { content: "Live"; }
+  #values td:last-child::before { content: "Accepted"; }
+  .measurement-dataset td:nth-child(2)::before { content: "A"; }
+  .measurement-dataset td:nth-child(3)::before { content: "B"; }
+  .measurement-dataset td:nth-child(4)::before { content: "B − A"; }
+  #plot-tools :is(.state-panel, #baseline-inspection) th:first-child { width: 55%; }
+}
+
+@container plot (max-width: 1210px) {
+  .scope-window .plot-toolbar { flex-wrap: wrap; justify-content: space-between; row-gap: 4px; padding-inline: 10px; }
+  .scope-window .plot-summary { order: 1; flex-basis: 100%; }
+  .scope-window #plot-zoom { display: contents; }
+}
+@container plot (max-width: 760px) {
+  .plot-toolbar, #plot-zoom { gap: 3px; }
+  .plot-toolbar button { padding-inline: 6px; }
+  .scope-window #plot-zoom button:not(#compare-toggle) span { display: none; }
+}
+@container plot (max-width: 650px) {
+  .plot-surface:has(> #plot-tools:not([hidden])) { grid-template: minmax(0, 1fr) 54% / minmax(0, 1fr); }
+  #plot-tools { width: auto; border-left: 0; border-top: 1px solid var(--edge); }
+  #plot-tools header { padding-block: 3px; }
+  .plot-toolbar { flex-wrap: wrap; padding-inline: 8px; gap: 4px; }
+  .plot-summary { order: 1; flex-basis: 100%; padding-inline: 3px; gap: 6px; }
+  #plot-legend { gap: 7px; }
+  .hosted:not(.scope-window) #values-toggle { margin-left: auto; }
+  #sample-count { font-size: .775rem; }
+}
+@container plot (max-width: 510px) {
+  #compare-toggle span, .scope-window #values-toggle span, #sample-count .accepted { display: none; }
+  #compare-toggle[data-pinned] .pin-key { font-size: 0; gap: 0; }
+  .scope-window .plot-toolbar { padding-inline: 6px; gap: 2px; }
+  .scope-window #plot-zoom { gap: 2px; }
+  #scope-plot-view { margin-right: 0; }
+  #scope-plot-view button { padding-inline: 6px; }
+  #signals-toggle { padding-inline: 6px; }
+  #plot-tools :is(th,td) { font-size: .78rem; padding-inline: 3px; }
+}
+@container plot (max-width: 370px) {
+  .scope-window #signals-toggle svg { display: none; }
+  .scope-window #signals-toggle { padding-inline: 4px; }
+  #scope-plot-view button { padding-inline: 4px; min-width: 29px; }
+  .scope-window .plot-toolbar { padding-inline: 5px; }
+  .plot-summary { font-size: .76rem; }
+  #plot-legend .swatch { width: 10px; }
+}
+@media (max-height: 440px) {
+  .plot-toolbar { padding-block: 4px; }
+  #plot-tools header { padding-block: 2px; }
+  #accepted-plot { margin-block: 6px 2px; }
+}

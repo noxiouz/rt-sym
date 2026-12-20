@@ -17,6 +17,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/observer/phase-chart.js", get(phase_chart_script))
         .route("/observer/phase-view.js", get(phase_view_script))
         .route("/observer/readings.js", get(readings_script))
+        .route("/observer/host.js", get(host_script))
+        .route("/observer/plot-tools.js", get(plot_tools_script))
+        .route("/observer/host.css", get(host_styles))
+        .route("/observer/plot-tools.css", get(plot_tools_styles))
         .route("/observer/style.css", get(styles))
 }
 
@@ -106,5 +110,33 @@ async fn phase_chart_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("observer/phase-chart.js"),
+    )
+}
+
+async fn host_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("observer/host.js"),
+    )
+}
+
+async fn plot_tools_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("observer/plot-tools.js"),
+    )
+}
+
+async fn host_styles() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("observer/host.css"),
+    )
+}
+
+async fn plot_tools_styles() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("observer/plot-tools.css"),
     )
 }

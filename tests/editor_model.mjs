@@ -914,6 +914,15 @@ test("the run strip distinguishes the accepted frame from a pending seek and the
   });
 });
 
+test("a viewer can inherit a recorded position before its server snapshot arrives", () => {
+  assert.deepEqual(runReadout({ mode: "live", snapshot: null }), {
+    status: "Waiting for server", position: null, serverTime: null,
+  });
+  assert.deepEqual(runReadout({ mode: "playback", snapshot: null, frame: { index: 32, time: 1 } }), {
+    status: "Waiting for server", position: "Index 32 · 1 s", serverTime: null,
+  });
+});
+
 test("run-until interruption reports only the accepted boundary from its receipt", () => {
   const interrupted = { generation: 0, index: 1, time: 0.25 };
   const newerSnapshot = { generation: 0, sample_count: 4, time: 0.75, mode: "paused" };

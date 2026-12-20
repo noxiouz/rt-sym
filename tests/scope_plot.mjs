@@ -1,11 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { plotLegend } from "../src/bin/server/observer/plot-tools.js";
 import {
   axisFraction, axisTicks, axisValue, clipPlotSegment, clipSegment, fitAxis, plotTransform, selectedRange, validPlotRange,
 } from "../src/bin/server/observer/plot.js";
 
 const range = (timeStart, timeEnd, valueMin, valueMax) => ({timeStart, timeEnd, valueMin, valueMax});
 const point = (time, value) => ({time, value});
+
+test("the legend keeps duplicate taps distinct and reports inactive signals beyond its visible labels", () => {
+  const tap = channel => ({channel, source: "plant/y", axisName: channel, name: `${channel} · plant/y`, color: 1});
+  const position = tap("Position");
+  const copy = tap("Position copy");
+  const inactive = {...tap("Integral"), source: "controller/i", condition: "Inactive"};
+  const series = [position, copy, tap("Third"), inactive];
+  const legend = plotLegend(series);
+  assert.deepEqual(legend.visible.map(item => item.axisName), ["Position", "Position copy", "Third"]);
+  assert.equal(legend.more, 1);
+  assert.equal(legend.notice, "Inactive · Integral");
+  assert.equal(plotLegend([position]).notice, "");
+  const axes = [{channel: "Integral", axis: "X"}, {channel: "Position", axis: "Y"}];
+  assert.equal(plotLegend(series, null, axes).notice, "Inactive · Integral");
+  const pinned = plotLegend([position], {series: [position, copy]});
+  assert.equal(pinned.visible.length, 2);
+  assert.equal(pinned.visible[1].pinned, true);
+  assert.equal(pinned.visible[1].name, "Position copy · plant/y");
+});
 
 test("a plot selection fixes both axes and reverses without changing the window", () => {
   const fit = plotTransform(800, 350, range(0, 8, -4, 4));

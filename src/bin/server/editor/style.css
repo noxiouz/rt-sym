@@ -885,33 +885,6 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
 #pace-toggle:is([data-pending], [data-error]) { color: #8a500a; background: #fff1cf; }
 #pace-toggle[data-pending]::after { content: "…"; }
 #pace-toggle[data-error]::after { content: "!"; color: #95372d; font-weight: 700; }
-#playback-transport { display: contents; }
-.recorded-playback #run-tools { background: #f0f5fb; border-color: #d0ddec; }
-.recorded-playback #run-position { order: -1; color: #204a80; }
-#playback-live { background: #28578e; border-color: #28578e; }
-#playback-live:hover { background: #1d4475; }
-#playback-transport > #playback-play { color: #204a80; background: white; border: 1px solid #aac2df; font-weight: 600; white-space: nowrap; }
-#playback-pending, #playback-status { color: var(--muted); font-size: .8rem; }
-#playback-status { color: #993728; max-height: 18dvh; overflow: auto; }
-#playback-status.playback-announcement {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-}
-#playback-status:empty { display: none; }
-#history-panel { --tool-width: 476px; }
-.playback-timeline { display: grid; gap: 8px; margin-top: 12px; }
-.playback-position-controls, .playback-actions, .playback-actions label, .playback-seek-form {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
-}
-.playback-actions, .playback-seek-form { flex-wrap: wrap; justify-content: space-between; }
-.playback-actions { padding-block: 10px; margin-top: 10px; border-block: 1px solid var(--edge); }
-.playback-actions button { color: #204a80; border-color: #aac2df; padding-inline: 18px; font-weight: 600; }
-#playback-scrubber { flex: 1; min-width: 44px; padding: 0; margin: 0; accent-color: #28578e; }
-#playback-time { flex: 1; min-width: 74px; }
-.playback-meta, #playback-extent { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
-#playback-mode { color: var(--accent); margin-right: 5px; }
-#playback-position { color: var(--ink); font-weight: 550; }
-#playback-server-status { display: block; margin-top: 3px; }
-.recorded-playback #playback-mode { color: #204a80; }
 #run-details { --tool-width: 406px; }
 #run-details > :not(.tool-heading) { margin-top: 8px; }
 #run-details > .actions { border-top: 1px solid var(--edge); padding-top: 12px; }

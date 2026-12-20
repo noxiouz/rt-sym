@@ -6,6 +6,15 @@ const byId = (id) => document.getElementById(id);
 const axes = ["X", "Y"];
 const exactKey = (_, value) => Object.is(value, -0) ? "-0" : value;
 
+function axisLabel(channel, width) {
+  const text = channel?.axisName ?? "Channel";
+  const limit = Math.max(8, Math.floor((width - 120) / 8));
+  const letters = [...text];
+  if (letters.length <= limit) return text;
+  const tail = Math.floor(limit / 3);
+  return letters.slice(0, limit - tail - 1).join("") + "…" + letters.slice(-tail).join("");
+}
+
 function inspectionRow({ pinned, status, point }, timeLabel, coordinateLabels) {
   const row = document.createElement("tr");
   row.setAttribute("role", "row");
@@ -118,6 +127,7 @@ export function createPhaseView(onPairChange) {
   }
 
   return {
+    axes: () => pair.map((channel, index) => ({ ...channel, axis: axes[index] })),
     setChannels(channels) {
       const available = channels.map(({ channel, title, axisName, source }) => ({ channel, name: title, axisName, source }));
       const key = JSON.stringify(available.map(phaseKey));
@@ -138,7 +148,7 @@ export function createPhaseView(onPairChange) {
     draw(canvas, empty, datasets, inspected, options) {
       const missing = pair.flatMap((choice, index) => choice && !choices.has(phaseKey(choice)) ? [axes[index]] : []);
       const valid = ready();
-      const labels = pair.map((choice, index) => `${axes[index]} · ${choice?.axisName ?? "Channel"}`);
+      const labels = pair.map((choice, index) => `${axes[index]} · ${axisLabel(choice, options.size.width)}`);
       const traces = valid ? datasets.map((dataset) => cachedTrace(dataset, pair)).filter(Boolean) : [];
       const current = datasets.find(({ pinned }) => !pinned);
       const prior = datasets.find(({ pinned }) => pinned);

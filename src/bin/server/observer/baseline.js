@@ -10,9 +10,9 @@ export function captureBaseline(runId, generation, description, channels, sample
   }
   const times = new Float64Array(samples.length);
   const values = new Map();
-  const series = channels.map(({ channel, name, source, selector, color }) => {
+  const series = channels.map(({ channel, name, axisName, condition, source, selector, color }) => {
     if (!values.has(source)) values.set(source, new Float64Array(samples.length));
-    return { channel, name, source, selector: structuredClone(selector), color };
+    return { channel, name, axisName, condition, source, selector: structuredClone(selector), color };
   });
   for (const [index, sample] of samples.entries()) {
     times[index] = sample.time;

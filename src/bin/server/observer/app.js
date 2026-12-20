@@ -1,9 +1,12 @@
 import { createJournalView } from "/journal/view.js";
 import { createFrameProjection, createPlayback, readPlayback } from "/playback/cursor.js";
-import { mountPlaybackTransport } from "/playback/transport.js";
+import { simulationSpeedTarget } from "/playback/transport.js";
+import { mountRunStrip } from "/editor/run-strip.js";
+import { createViewer } from "./host.js";
 import { disabledMembership, identifierLabel } from "/editor/model.js";
 import { baselineLimit, baselineSize, captureBaseline, nearestSampleIndex } from "./baseline.js";
 import { createMeasurements } from "./measurements.js";
+import { createPlotTools } from "./plot-tools.js";
 import { createPhaseView } from "./phase-view.js";
 import { axisValue, selectedRange, validPlotRange } from "./plot.js";
 import { colors, drawObservationChart } from "./chart.js";
@@ -43,10 +46,11 @@ let xy = false;
 let displayedPlot = null;
 let plotDrag = null;
 const measurements = scopeWindow ? createMeasurements(redraw) : null;
+const plotTools = createPlotTools({ measurements, cancelDrag: cancelPlotDrag, redraw, fillRangeFields });
 const phaseView = scopeWindow ? createPhaseView(() => {
   cancelPlotDrag();
   usePlotRange(null);
-  if (rangeDetails.open) fillRangeFields();
+  if (!rangeDetails.hidden) fillRangeFields();
 }) : null;
 const operatorView = createPanelView(byId("operator-panel"), byId("operator-heading").parentElement);
 const panelReadback = createPanelReadback(operatorView.update);
@@ -64,6 +68,7 @@ const controlClient = createControlClient(state => {
 });
 const standalone = location.pathname === "/observer";
 const embedded = location.pathname === "/editor/monitor" && window.parent !== window;
+const viewer = createViewer({ standalone, embedded });
 const journalView = createJournalView(byId("journal-view"), null,
   (generation, index) => playback.seek({ index }, generation));
 let editorCursor = null;
@@ -91,7 +96,8 @@ const playback = createPlayback({
     if (!monitorSuspended) resumeProjection(session);
   },
 });
-const renderTransport = mountPlaybackTransport(byId("playback-transport"), playback, {
+const renderTransport = mountRunStrip(playback, {
+  observer: true,
   onFollow: scopeWindow ? follow => {
     wantsFollow = follow;
     if (!follow && active?.awaitingEditor) {
@@ -192,11 +198,12 @@ form.addEventListener("submit", (event) => {
     setConnection("Enter the run ID and observer credential.", true);
     return;
   }
-  credential.value = "";
   attach(runId, token);
 });
 
 function detach() {
+  viewer.disconnect();
+  plotTools.reset();
   if (active) {
     active.projection?.abort.abort();
     active.statusAbort?.abort();
@@ -228,6 +235,7 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
     return;
   }
   const previous = active;
+  credential.value = "";
   detach();
   const session = {
     runId, token, scoped: channels !== null, projection: null, timer: null, scopePath,
@@ -242,8 +250,9 @@ function attach(runId, token, channels = null, generation = null, scopePath = []
       const key = JSON.stringify([channel, lane ?? null]);
       const before = previous?.signalInfo.get(key);
       const checked = before?.source === keyOf(source) ? previous.selected.has(key) : true;
-      const label = identifierLabel(channel) + (lane === undefined ? "" : ` lane ${lane}`);
-      addSeries(session, key, `Channel ${label} · ${labelOf(source)}`, source, checked, label);
+      const suffix = lane === undefined ? "" : ` lane ${lane}`;
+      const title = `Channel ${identifierLabel(channel)}${suffix} · ${labelOf(source)}`;
+      addSeries(session, key, title, source, checked, channel + suffix);
     }
   }
   setConnection("Connecting…");
@@ -327,10 +336,10 @@ function showWorkspace(session) {
   byId("show-operator-panel").setAttribute("aria-pressed", String(panel));
   byId("show-journal").setAttribute("aria-pressed", String(journal));
   byId("show-mimic").setAttribute("aria-pressed", String(mimic));
-  byId("observer-workspace-switch").hidden = !standalone || !session;
   byId("show-operator-panel").hidden = !session?.instruments;
   byId("show-journal").hidden = !standalone;
   byId("show-mimic").hidden = !session?.mimic && !session?.mimicUnavailable;
+  viewer.workspace();
   updatePanel(session);
   updateJournal(session);
 }
@@ -399,6 +408,10 @@ byId("show-operator-panel").addEventListener("click", () => switchWorkspace("pan
 byId("show-mimic").addEventListener("click", () => switchWorkspace("mimic"));
 byId("show-journal").addEventListener("click", () => switchWorkspace("journal"));
 
+if (!standalone && !scopeWindow && !embedded) {
+  setConnection("Open Run traces from the editor to follow its active run.");
+}
+
 if (embedded) {
   document.body.classList.add("embedded-monitor");
   window.addEventListener("keydown", event => {
@@ -422,6 +435,7 @@ if (embedded) {
       attach(String(message.runId), message.credential, null, message.generation);
       if (changed && monitorSuspended) {
         // Keep the selection and scroll position, but wait for a fresh snapshot before showing readings.
+        viewer.suspend();
         byId("observation").style.visibility = "hidden";
         setConnection("Refreshing trace…");
       }
@@ -439,7 +453,6 @@ if (scopeWindow) {
   document.body.classList.add("scope-window");
   byId("scope-heading").hidden = false;
   byId("plot-zoom").hidden = false;
-  byId("scope-plot-view").hidden = false;
   byId("plot-time").addEventListener("click", () => showPhase(false));
   byId("plot-xy").addEventListener("click", () => showPhase(true));
   installPlotZoom();
@@ -463,7 +476,6 @@ if (scopeWindow) {
         xyRange = null;
         phaseView.reset();
         measurements.reset();
-        rangeDetails.open = false;
         byId("plot-feedback").textContent = "";
         byId("baseline-description").value = "";
         detach();
@@ -473,7 +485,9 @@ if (scopeWindow) {
         status.textContent = "The draft changed. Open Scope from the current diagram to see a new trace.";
         status.hidden = false;
       } else if (config?.type === "rt-sym-scope-config" && !invalidated) {
-        byId("scope-name").textContent = config.title;
+        byId("scope-name").textContent = byId("scope-name").title = config.title;
+        byId("run-scope").textContent = config.title;
+        byId("run-scope").hidden = false;
         document.title = config.title;
         status.textContent = config.status;
         status.hidden = !config.status;
@@ -496,10 +510,8 @@ if (scopeWindow) {
 }
 
 function setConnection(message, error = false, connected = false) {
-  const status = byId("connection");
-  status.hidden = connected && (scopeWindow || embedded);
-  if (status.textContent !== message) status.textContent = message;
-  status.toggleAttribute("data-error", error);
+  if (connected) viewer.connected(active.runId);
+  viewer.status(message, error, connected);
 }
 
 async function read(session, resource, parent, body) {
@@ -666,7 +678,6 @@ async function poll(session, controller) {
       render(session);
       loadPages(session);
     }
-    if (standalone) byId("observer-workspace-switch").hidden = false;
     setConnection(`Connected to run ${session.runId}`, false, true);
   } catch (error) {
     if (!ownsRequest()) return;
@@ -674,6 +685,7 @@ async function poll(session, controller) {
       detach();
       render(null);
       setConnection(error.message, true);
+      if (standalone && document.activeElement === document.body) byId("run-id").focus();
       return;
     }
     if (session.panelVisible && playback.view.mode === "live") panelReadback.unavailable();
@@ -750,9 +762,11 @@ function describeDisabledSeries(session, paths) {
     : "";
   for (const info of session.signalInfo.values()) {
     const source = disabledMembership(paths, info.selector.instance);
-    const suffix = scope || (source && !source.direct) ? " · Inactive"
-      : source ? (source.mode === "bypass" ? " · Bypass output" : " · Zero output") : "";
-    info.name = info.title + suffix;
+    // An inactive Scope already has its own notice above the plot.
+    info.condition = scope || !source ? "" : !source.direct ? "Inactive"
+      : source.mode === "bypass" ? "Bypass output" : "Zero output";
+    const status = scope ? "Inactive" : info.condition;
+    info.name = status ? `${info.title} · ${status}` : info.title;
     info.label.textContent = info.name;
   }
 }
@@ -779,7 +793,8 @@ function showSnapshot(session, snapshot) {
     byId("adaptive-last-step").textContent = adaptive.last_step === null ? "—" : `${displayNumber(adaptive.last_step)} s`;
     byId("adaptive-rejected-steps").textContent = countText(adaptive.rejected_steps);
   }
-  byId("model-time").textContent = displayNumber(snapshot.time);
+  byId("model-time").textContent = snapshot.time;
+  byId("server-pace").textContent = simulationSpeedTarget(snapshot.speed);
   showRuntimeDetails(snapshot);
   const failure = byId("run-failure");
   failure.hidden = !snapshot.failure;
@@ -787,9 +802,8 @@ function showSnapshot(session, snapshot) {
   const hasSignals = snapshot.signals.length > 0;
   if (!session.scoped) {
     byId("no-signals").hidden = hasSignals;
-    byId("signals-panel").hidden = !hasSignals;
+    byId("signals-toggle").disabled = !hasSignals;
     byId("accepted-plot").hidden = !hasSignals;
-    byId("accepted-values").hidden = !hasSignals;
   }
   const disabled = snapshot.disabled_paths ?? [];
   showDisabledPaths(disabled);
@@ -809,6 +823,7 @@ function showSnapshot(session, snapshot) {
   }
   if (newSeries && disabled.length) session.disabledKey = null;
   describeDisabledSeries(session, disabled);
+  if (newSeries) plotTools.filterSignals();
   byId("observation").hidden = false;
 }
 
@@ -818,7 +833,7 @@ function showRuntimeDetails(snapshot) {
   showProjectVariables(live ? snapshot.project_variables ?? {} : {}, live ? snapshot.project_variable_blockers ?? {} : {});
 }
 
-function addSeries(session, key, title, source, checked, axisName = title) {
+function addSeries(session, key, title, source, checked, axisName = [...source.instance, source.member].join(" / ")) {
   const label = document.createElement("label");
   label.className = "signal-option";
   const checkbox = document.createElement("input");
@@ -896,9 +911,8 @@ function renderComparison(session, series, inspected) {
   byId("observation").hidden = !session && !baseline && !(xy ? xyRange : fixedRange) && !measurements.hasAnchors();
   byId("run-metrics").hidden = !session?.snapshotReady;
   if (!session?.snapshotReady) byId("run-failure").hidden = true;
-  byId("signals-panel").hidden = !session?.signalInfo.size;
+  byId("signals-toggle").disabled = !session?.signalInfo.size;
   byId("current-inspection").hidden = !inspected;
-  byId("trace-comparison").hidden = false;
   byId("current-identity").hidden = !session;
   byId("current-identity").textContent = session
     ? `Current · Run ${session.runId} · ${session.generation === null ? "Connecting" : `generation ${session.generation}`}`
@@ -935,7 +949,9 @@ function renderComparison(session, series, inspected) {
     swatch.setAttribute("aria-hidden", "true");
     name.append(swatch, info.name);
     const value = document.createElement("td");
-    value.textContent = index === null ? "—" : displayNumber(baseline.values.get(info.source)[index]);
+    const reading = index === null ? undefined : baseline.values.get(info.source)[index];
+    value.textContent = index === null ? "—" : displayNumber(reading);
+    if (Number.isFinite(reading)) value.title = String(reading);
     row.append(name, value);
     return row;
   }));
@@ -954,19 +970,24 @@ function render(session) {
   byId("trace-live-column").hidden = historical;
   const loaded = countText(count);
   const available = countText(session?.available ?? 0);
-  byId("sample-count").textContent = !session ? "" : count < session.available
-    ? `${loaded} of ${available} accepted samples`
-    : `${loaded} accepted ${count === 1 ? "sample" : "samples"}`;
+  byId("sample-count").hidden = !session;
+  byId("sample-total").textContent = count < session?.available ? `${loaded} of ${available}` : loaded;
+  byId("sample-unit").textContent = count === 1 && count === session?.available ? " sample" : " samples";
 
   for (const item of session?.signalInfo.values() ?? []) item.swatch.className = "swatch";
   const rows = [];
   const series = selectedSeries(session);
+  byId("values-empty").hidden = Boolean(series.length || xy);
+  byId("accepted-values").hidden = !series.length || xy;
   for (const info of series) {
     info.swatch.classList.add(`series-${info.color}`);
     const row = document.createElement("tr");
     const name = document.createElement("th");
     name.scope = "row";
-    name.textContent = info.name;
+    const swatch = document.createElement("span");
+    swatch.className = `swatch series-${info.color}`;
+    swatch.setAttribute("aria-hidden", "true");
+    name.append(swatch, info.name);
     row.append(name);
     const readings = historical ? [inspected?.values.get(info.source)]
       : [session.live.get(info.source), inspected?.values.get(info.source)];
@@ -993,6 +1014,7 @@ function render(session) {
     if (xy) phaseView.setChannels(session ? [...session.signalInfo.values()].filter(({ channel }) => session.selected.has(channel))
       : []);
   }
+  plotTools.updateLegend(series, baseline, xy ? phaseView.axes() : null);
   const datasets = traceDatasets(session, series);
   measurements?.update(datasets);
   draw(datasets, series, inspected);
@@ -1051,9 +1073,8 @@ function showPhase(visible) {
   byId("plot-time").setAttribute("aria-pressed", !xy);
   byId("plot-xy").setAttribute("aria-pressed", xy);
   byId("trace-title").textContent = xy ? "Phase portrait" : "Accepted trace";
-  byId("phase-settings").hidden = !xy;
   byId("accepted-plot").classList.toggle("phase-chart", xy);
-  byId("accepted-values").hidden = xy;
+  byId("phase-notice").hidden = !xy;
   if (!xy) {
     byId("phase-inspection").hidden = true;
     canvas.setAttribute("aria-label", "Selected signal values versus model time in seconds");
@@ -1064,17 +1085,18 @@ function showPhase(visible) {
     byId(id).textContent = labels[index];
   }
   byId("plot-feedback").textContent = "";
-  measurements.setVisible(!xy);
+  plotTools.phase(xy);
   render(active);
-  if (rangeDetails.open) fillRangeFields();
+  if (!rangeDetails.hidden) fillRangeFields();
 }
 
 function cancelPlotDrag() {
-  if (!plotDrag) return;
+  if (!plotDrag) return false;
   const { pointer } = plotDrag;
   plotDrag = null;
   plotPreview.hidden = true;
   if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+  return true;
 }
 
 function pointerPosition(event) {
@@ -1091,9 +1113,6 @@ function insidePlot({ x, y }, { left, right, top, bottom }) {
 }
 
 function installPlotZoom() {
-  rangeDetails.querySelector("summary").addEventListener("click", () => {
-    if (!rangeDetails.open) fillRangeFields();
-  });
   byId("plot-range-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const range = Object.fromEntries(Object.entries(rangeControls).map(([key, input]) => [key, input.valueAsNumber]));
@@ -1104,17 +1123,18 @@ function installPlotZoom() {
     }
     cancelPlotDrag();
     usePlotRange(range);
-    rangeDetails.open = false;
-    rangeDetails.querySelector("summary").focus();
+    plotTools.dismiss();
   });
   byId("fit-plot").addEventListener("click", () => {
+    const focused = document.activeElement === byId("fit-plot");
     cancelPlotDrag();
     usePlotRange(null);
-    if (rangeDetails.open) fillRangeFields();
+    if (!rangeDetails.hidden) fillRangeFields();
+    if (focused) byId("range-toggle").focus({ preventScroll: true });
   });
 
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "mouse" || !event.isPrimary || event.button !== 0 || plotDrag ||
+    if (event.defaultPrevented || !event.isPrimary || event.button !== 0 || plotDrag ||
         !displayedPlot?.drawable) return;
     const transform = displayedPlot.transform;
     const first = pointerPosition(event);
@@ -1160,6 +1180,7 @@ function installPlotZoom() {
       return;
     }
     usePlotRange(range);
+    if (!rangeDetails.hidden) fillRangeFields();
   });
   for (const name of ["pointercancel", "lostpointercapture"]) {
     canvas.addEventListener(name, (event) => {
@@ -1168,12 +1189,6 @@ function installPlotZoom() {
       redraw();
     });
   }
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !plotDrag) return;
-    event.preventDefault();
-    cancelPlotDrag();
-    redraw();
-  });
   window.addEventListener("resize", () => {
     if (!plotDrag) return;
     cancelPlotDrag();
@@ -1195,6 +1210,7 @@ function draw(datasets, series, inspected) {
   if (scopeWindow) {
     byId("plot-mode").hidden = !fixed;
     byId("fit-plot").disabled = !fixed;
+    byId("range-toggle").toggleAttribute("data-fixed", Boolean(fixed));
   }
   const size = canvas.getBoundingClientRect();
   if (plotDrag && (plotDrag.transform.width !== size.width || plotDrag.transform.height !== size.height)) {
@@ -1223,7 +1239,12 @@ new ResizeObserver(redraw).observe(canvas.parentElement);
 
 function attachFromEditor() {
   const parent = window.opener;
-  if (!standalone || new URLSearchParams(location.search).get("attach") !== "editor" || !parent) return;
+  if (!standalone || new URLSearchParams(location.search).get("attach") !== "editor") return;
+  const failure = "The editor attachment is unavailable. Open the observer again from the editor or connect manually.";
+  if (!parent) {
+    setConnection(failure, true);
+    return;
+  }
   const { port1, port2 } = new MessageChannel();
   function finish() {
     clearTimeout(timeout);
@@ -1232,7 +1253,7 @@ function attachFromEditor() {
   }
   function unavailable() {
     finish();
-    setConnection("The editor attachment is unavailable. Open the observer again from the editor or connect manually.", true);
+    setConnection(failure, true);
   }
   const timeout = setTimeout(unavailable, 5000);
   stopEditorAttachment = finish;

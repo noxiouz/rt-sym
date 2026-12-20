@@ -4,45 +4,70 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Run observer · rt-sym</title>
-  <link rel="stylesheet" href="/observer/style.css">
+  <link rel="stylesheet" href="/playback/style.css">
+  <link rel="stylesheet" href="/observer/host.css">
+  <link rel="stylesheet" href="/observer/plot-tools.css">
   <link rel="stylesheet" href="/panel/style.css">
   <link rel="stylesheet" href="/mimic/style.css">
   <script type="module" src="/observer/app.js"></script>
   <link rel="stylesheet" href="/journal/style.css">
-  <link rel="stylesheet" href="/playback/style.css">
 </head>
-<body>
+<body class="hosted">
   <main>
-    <header id="scope-heading" class="page-title" hidden>
-      <div><p class="brand">rt-sym</p><h1 id="scope-name">Scope</h1></div>
+    <header id="viewer-bar">
+      <div class="viewer-identity">
+        <strong class="brand"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span>rt-sym</span></strong>
+        <h1 class="observer-heading">Observer</h1>
+        <h1 id="scope-heading" hidden><span id="scope-name">Scope</span></h1>
+      </div>
+      <button id="workspace-toggle" type="button" popovertarget="observer-workspace-switch" title="Observation view">
+        <span>Trace</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="observer-workspace-switch" class="host-tool" role="group" aria-label="Observation view" hidden>
+        <button id="show-trace" type="button" aria-pressed="true" aria-controls="observer-trace"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 16c.5-2 1.5-7 4-7 2 0 2 3 4 3 2.5 0 4.5-5 5-7"/></svg><span>Trace</span></button>
+        <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg><span>Operator panel</span></button>
+        <button id="show-mimic" type="button" aria-pressed="false" aria-controls="mimic-view" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/></svg><span>Mimic</span></button>
+        <button id="show-journal" type="button" aria-pressed="false" aria-controls="journal-view" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9.5 8h5"/><path d="M9.5 12H16"/><path d="M9.5 16H14"/></svg><span>Event journal</span></button>
+      </div>
+      <div class="viewer-actions">
+        <button id="run-details-toggle" type="button" popovertarget="run-details" title="Run details" hidden>
+          <svg class="icon run-info" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span id="run-name"></span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button id="connection-toggle" type="button" popovertarget="connection-panel" title="Connection" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg><span>Connected</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
     </header>
-    <p id="scope-status" class="trace-status" role="status" hidden></p>
-    <header class="page-title observer-heading">
-      <div><p class="brand">rt-sym</p><h1>Run observer</h1></div>
-      <p>Follow a run controlled from Python.</p>
-    </header>
-    <section class="panel attachment" aria-labelledby="attach-title">
-      <div class="attach-heading"><h2 id="attach-title">Connect to a run</h2><p>Use the run ID and its read-only credential.</p></div>
+
+    <section id="connection-panel" class="host-tool" aria-labelledby="attach-title">
+      <div class="tool-heading">
+        <h2 id="attach-title">Connect to a run</h2>
+        <button type="button" popovertarget="connection-panel" popovertargetaction="hide" aria-label="Close connection settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <p>Enter the run ID and its read-only credential.</p>
       <form id="connect-form" method="post" autocomplete="off">
         <label for="run-id">Run ID<input id="run-id" type="text" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
         <label for="credential">Observer credential<input id="credential" type="password" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
-        <button type="submit">Connect</button>
+        <button type="submit" class="primary">Connect</button>
       </form>
       <p id="connection" role="status">Disconnected</p>
     </section>
-
-    <section id="observation" aria-label="Run observation" hidden>
-      <dl id="run-metrics" class="metrics panel">
+    <section id="run-details" class="host-tool" popover aria-labelledby="run-title">
+      <div class="tool-heading">
+        <h2 id="run-title">Run details</h2>
+        <button type="button" popovertarget="run-details" popovertargetaction="hide" aria-label="Close run details"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <p id="run-scope" hidden></p>
+      <dl id="run-metrics" hidden>
         <div><dt>Run mode</dt><dd id="mode"></dd></div>
         <div><dt>Live model time</dt><dd><span id="model-time"></span> <span class="unit">s</span></dd></div>
+        <div><dt>Server pace</dt><dd id="server-pace"></dd></div>
         <div><dt>Trace generation</dt><dd id="generation"></dd></div>
         <div><dt>Solver</dt><dd id="solver"></dd></div>
         <div id="last-adaptive-step" hidden><dt>Last accepted step</dt><dd id="adaptive-last-step"></dd></div>
         <div id="rejected-adaptive-steps" hidden><dt>Rejected steps</dt><dd id="adaptive-rejected-steps"></dd></div>
       </dl>
-      <p id="run-failure" class="failure" hidden></p>
       <p id="trace-status" class="trace-status" role="status"></p>
-      <section id="playback-transport" aria-label="Recorded playback" hidden></section>
       <details id="frozen-observation" class="trace-status" hidden>
         <summary id="frozen-count"></summary>
         <ul id="frozen-paths"></ul>
@@ -51,18 +76,32 @@
         <summary id="disabled-count"></summary>
         <ul id="disabled-paths"></ul>
       </details>
-      <p id="scope-inactive" class="trace-status" hidden></p>
       <details id="project-variable-observation" class="trace-status" hidden>
         <summary>Project variables</summary>
         <dl id="project-variable-values"></dl>
       </details>
-
-      <div id="observer-workspace-switch" class="panel-view-switch" role="group" aria-label="Observation view" hidden>
-        <button id="show-trace" type="button" aria-pressed="true" aria-controls="observer-trace">Trace</button>
-        <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">Operator panel</button>
-        <button id="show-mimic" type="button" aria-pressed="false" aria-controls="mimic-view" hidden>Mimic</button>
-        <button id="show-journal" type="button" aria-pressed="false" aria-controls="journal-view" hidden>Event journal</button>
+    </section>
+    <div id="viewer-feedback">
+      <p id="scope-status" role="status" hidden></p>
+      <p id="scope-inactive" hidden></p>
+      <p id="run-failure" role="alert" hidden></p>
+    </div>
+    <section id="observation" aria-label="Run observation" hidden>
+      <section id="playback-transport" aria-label="Recorded playback" hidden></section>
+      <div id="run-readout">
+        <span id="run-position" role="timer"></span>
+        <span><span id="run-status"></span> <span id="run-server-time" hidden></span></span>
       </div>
+      <button type="button" id="history-toggle" popovertarget="history-panel" title="History" aria-label="History">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>History</span>
+      </button>
+      <section id="history-panel" class="host-tool" popover aria-labelledby="history-title">
+        <div class="tool-heading">
+          <h2 id="history-title">History</h2>
+          <button type="button" popovertarget="history-panel" popovertargetaction="hide" aria-label="Close history"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
+      </section>
+
       <section id="journal-view" class="panel journal-view" aria-labelledby="journal-heading" hidden>
         <h2 id="journal-heading" tabindex="-1">Event and alarm journal</h2>
         <p class="journal-status" role="status"></p>
@@ -82,60 +121,112 @@
         <div id="mimic-preview" class="mimic-preview" hidden></div>
       </section>
       <div id="observer-trace">
-      <p id="trace-frame-status" class="trace-status" hidden></p>
-      <p id="history-status" class="trace-status" role="status" hidden></p>
-      <p id="no-signals" class="trace-status" hidden>This run declares no output signals.</p>
-      <div class="workspace">
-        <section id="signals-panel" class="panel signals-panel" aria-labelledby="signals-title">
-          <h2 id="signals-title">Signals</h2>
-          <p>Choose signals to compare on the plot.</p>
-          <fieldset id="signal-controls">
-            <legend class="visually-hidden">Signals to plot</legend>
-            <div id="signal-list"></div>
-          </fieldset>
-        </section>
-
-        <section class="panel plot-panel" aria-labelledby="trace-title">
-          <div class="plot-heading">
-            <h2 id="trace-title">Accepted trace</h2><span id="sample-count"></span>
-            <div id="scope-plot-view" role="group" aria-label="Plot view" hidden>
+        <h2 id="trace-title" class="visually-hidden">Accepted trace</h2>
+        <div class="plot-toolbar" role="group" aria-label="Plot controls">
+          <button id="signals-toggle" data-tool="signals" aria-controls="plot-tools" aria-expanded="false"
+              type="button" title="Signals" aria-label="Signals">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l4-9 4 18 4-9h4"/></svg>
+            <span>Signals</span>
+          </button>
+          <div class="plot-summary">
+            <div id="plot-legend"></div>
+            <span id="sample-count" hidden><span id="sample-total"></span><span class="accepted"> accepted</span><span id="sample-unit"></span></span>
+          </div>
+          <div id="plot-zoom" hidden>
+            <div id="scope-plot-view" role="group" aria-label="Plot view">
               <button id="plot-time" type="button" aria-pressed="true">Time</button>
               <button id="plot-xy" type="button" aria-pressed="false">XY</button>
             </div>
+            <button id="fit-plot" disabled
+                type="button" title="Fit" aria-label="Fit">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/></svg>
+              <span>Fit</span>
+            </button>
+            <button id="range-toggle" data-tool="range" aria-controls="plot-tools" aria-expanded="false"
+                type="button" title="Plot range" aria-label="Plot range">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v10m18-10v10M3 12h18M7 8l-4 4 4 4m10-8 4 4-4 4"/></svg>
+              <span>Plot range</span>
+            </button>
+            <button id="measurements-toggle" data-tool="measurements" aria-controls="plot-tools" aria-expanded="false"
+                type="button" title="Measurements" aria-label="Measurements">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16m14-16v16M2 12h20M9 9v3m6-3v3"/></svg>
+              <span>Measurements</span>
+            </button>
+            <button id="axes-toggle" data-tool="axes" aria-controls="plot-tools" aria-expanded="false" hidden
+                type="button" title="Axes" aria-label="Axes">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M6 9l4-4 4 4m-4-4v12m5-5 4 4-4 4"/></svg>
+              <span>Axes</span>
+            </button>
+            <button id="compare-toggle" data-tool="compare" aria-controls="plot-tools" aria-expanded="false"
+                type="button" title="Compare" aria-label="Compare">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16h3l3-5 4 9 4-9h4M3 9h2m3-4h2m3 6h2m3-6h3"/></svg>
+              <span>Compare</span><span class="pin-key">Baseline</span>
+            </button>
           </div>
-          <p id="playback-outside-range" class="trace-status" hidden>Selected frame is outside this plot window.</p>
-          <div id="trace-comparison" hidden>
-            <p id="current-identity" class="trace-identity"></p>
-            <div id="pin-controls">
-              <label for="baseline-description">Baseline description <span>(optional)</span>
-                <input id="baseline-description" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Kp = 2">
-              </label>
-              <button id="pin-baseline" type="button" disabled>Pin baseline</button>
-            </div>
-            <p id="pin-status" class="comparison-note" role="status"></p>
-            <div id="baseline-details" hidden>
-              <div>
-                <p id="baseline-identity" class="trace-identity"></p>
-                <p id="baseline-summary" class="comparison-note"></p>
+          <button id="values-toggle" data-tool="values" aria-controls="plot-tools" aria-expanded="false"
+              type="button" title="Values" aria-label="Values">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 9h18M3 14.5h18M10 9v11"/></svg>
+            <span>Values</span>
+          </button>
+          <div id="monitor-tools" hidden></div>
+        </div>
+        <div class="plot-notices">
+          <p id="trace-frame-status" class="trace-status" role="status" hidden></p>
+          <p id="history-status" class="trace-status" role="status" hidden></p>
+          <p id="signal-condition" role="status"></p>
+          <p id="phase-notice" role="status"></p>
+          <p id="plot-feedback" role="status"></p>
+          <p id="playback-outside-range" hidden>Selected frame is outside this plot window.</p>
+        </div>
+        <div class="plot-surface">
+          <p id="no-signals" hidden>This run declares no output signals.</p>
+          <div id="accepted-plot" role="region" aria-labelledby="trace-title">
+            <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use Playback and the table to inspect accepted values.</canvas>
+            <div id="plot-selection" aria-hidden="true" hidden></div>
+            <p id="plot-empty">Select a signal to plot its accepted samples.</p>
+          </div>
+          <aside id="plot-tools" aria-labelledby="plot-tool-title" hidden>
+            <header>
+              <h2 id="plot-tool-title"></h2>
+              <button id="close-plot-tool" type="button" aria-label="Close plot tool" title="Close plot tool">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </header>
+            <section id="signals-panel" data-panel="signals" hidden>
+              <label for="signal-filter" class="visually-hidden">Find a signal</label>
+              <input id="signal-filter" type="search" placeholder="Find a signal" autocomplete="off">
+              <fieldset id="signal-controls">
+              <legend class="visually-hidden">Signals to plot</legend>
+              <div id="signal-list"></div>
+              <p id="no-signal-matches" hidden>No matching signals.</p>
+              </fieldset>
+            </section>
+            <section id="trace-comparison" data-panel="compare" hidden>
+              <p id="current-identity" class="trace-identity"></p>
+              <div id="pin-controls">
+                <label for="baseline-description">Baseline description <span>(optional)</span>
+                  <input id="baseline-description" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Kp = 2">
+                </label>
+                <button id="pin-baseline" type="button" disabled>Pin baseline</button>
               </div>
-              <button id="remove-baseline" type="button">Remove baseline</button>
-            </div>
-          </div>
-          <div id="phase-settings" hidden>
-            <div class="phase-axes">
-              <label for="phase-x">X channel<select id="phase-x"></select></label>
-              <label for="phase-y">Y channel<select id="phase-y"></select></label>
-              <button id="swap-phase-axes" type="button" aria-label="Swap X and Y axes">Swap axes</button>
-            </div>
-            <p id="phase-notice" class="comparison-note" role="status"></p>
-          </div>
-          <div id="plot-zoom" hidden>
-            <div class="plot-fit-controls">
-              <span id="plot-mode" hidden>Fixed window</span>
-              <button id="fit-plot" type="button" disabled>Fit</button>
-            </div>
-            <details id="plot-range">
-              <summary>Plot range</summary>
+              <p id="pin-status" class="comparison-note" role="status"></p>
+              <div id="baseline-details" hidden>
+                <div>
+                  <p id="baseline-identity" class="trace-identity"></p>
+                  <p id="baseline-summary" class="comparison-note"></p>
+                </div>
+                <button id="remove-baseline" type="button">Remove baseline</button>
+              </div>
+            </section>
+            <section id="phase-settings" data-panel="axes" hidden>
+              <div class="phase-axes">
+                <label for="phase-x">X channel<select id="phase-x"></select></label>
+                <label for="phase-y">Y channel<select id="phase-y"></select></label>
+                <button id="swap-phase-axes" type="button" aria-label="Swap X and Y axes">Swap axes</button>
+              </div>
+            </section>
+            <section id="plot-range" data-panel="range" hidden>
+              <p id="plot-mode" hidden>Fixed window</p>
               <form id="plot-range-form" novalidate>
                 <div class="plot-range-fields">
                   <label><span id="range-first-label">Time start (s)</span><input id="time-start" type="number" step="any" required></label>
@@ -145,70 +236,65 @@
                 </div>
                 <button type="submit">Apply range</button>
               </form>
-            </details>
-            <p id="plot-feedback" class="comparison-note" role="status"></p>
-          </div>
-          <details id="measurements" hidden>
-            <summary>Measurements</summary>
-            <p class="comparison-note">Click the plot or enter a time to place the selected cursor.</p>
-            <form id="measurement-form" novalidate>
-              <label>Cursor<select id="cursor-target"><option>A</option><option>B</option></select></label>
-              <label>Anchor time (s)<input id="cursor-time" type="number" step="any" required></label>
-              <div class="measurement-actions">
-                <button type="submit">Set cursor</button>
-                <button id="clear-cursors" type="button" disabled>Clear cursors</button>
+            </section>
+            <section id="measurements" data-panel="measurements" hidden>
+              <p class="comparison-note">Click the plot or enter a time to place the selected cursor.</p>
+              <form id="measurement-form" novalidate>
+                <label>Cursor<select id="cursor-target"><option>A</option><option>B</option></select></label>
+                <label>Anchor time (s)<input id="cursor-time" type="number" step="any" required></label>
+                <div class="measurement-actions">
+                  <button type="submit">Set cursor</button>
+                  <button id="clear-cursors" type="button" disabled>Clear cursors</button>
+                </div>
+              </form>
+              <dl class="cursor-anchors" aria-live="polite">
+                <div><dt>Anchor A</dt><dd id="anchor-a">Not set</dd></div>
+                <div><dt>Anchor B</dt><dd id="anchor-b">Not set</dd></div>
+              </dl>
+              <p id="cursor-status" class="comparison-note" role="status"></p>
+              <section id="measurement-readings" aria-label="Cursor measurements" hidden></section>
+            </section>
+            <section id="plot-values" data-panel="values" hidden>
+              <p id="values-empty" hidden>No signals selected.</p>
+              <div id="current-inspection">
+                <div id="inspected-sample-label" class="sample-label">
+                  <p class="sample-selection"><span id="sample-number"></span><span id="sample-time"></span></p>
+                </div>
+                <div id="accepted-values" class="table-wrap">
+                  <table>
+                    <caption class="visually-hidden">Live values and values at the inspected accepted sample</caption>
+                    <thead><tr><th scope="col">Signal</th><th id="trace-live-column" scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>
+                    <tbody id="values"></tbody>
+                  </table>
+                </div>
               </div>
-            </form>
-            <dl class="cursor-anchors" aria-live="polite">
-              <div><dt>Anchor A</dt><dd id="anchor-a">Not set</dd></div>
-              <div><dt>Anchor B</dt><dd id="anchor-b">Not set</dd></div>
-            </dl>
-            <p id="cursor-status" class="comparison-note" role="status"></p>
-          </details>
-          <div id="accepted-plot" class="chart">
-            <canvas id="plot" role="img" aria-label="Selected signal values versus model time in seconds">Use Playback and the table to inspect accepted values.</canvas>
-            <div id="plot-selection" aria-hidden="true" hidden></div>
-            <p id="plot-empty">Select a signal to plot its accepted samples.</p>
-          </div>
-          <section id="measurement-readings" aria-label="Cursor measurements" hidden></section>
-          <div id="current-inspection">
-            <div id="inspected-sample-label" class="sample-label">
-              <p class="sample-selection"><span id="sample-number"></span><span id="sample-time"></span></p>
-            </div>
-            <div id="accepted-values" class="table-wrap">
-              <table>
-                <caption class="visually-hidden">Live values and values at the inspected accepted sample</caption>
-                <thead><tr><th scope="col">Signal</th><th id="trace-live-column" scope="col">Live value</th><th scope="col">Accepted value</th></tr></thead>
-                <tbody id="values"></tbody>
-              </table>
-            </div>
-          </div>
-          <section id="phase-inspection" aria-label="Inspected X and Y values" hidden>
-            <table role="table">
-              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Accepted sample</th><th scope="col" role="columnheader">X</th><th scope="col" role="columnheader">Y</th></tr></thead>
-              <tbody id="phase-values" role="rowgroup"></tbody>
-            </table>
-          </section>
-          <div id="baseline-inspection" aria-labelledby="baseline-values-title" hidden>
-            <div class="sample-label">
-              <h3 id="baseline-values-title">Baseline values</h3>
-              <p id="baseline-sample" class="comparison-note"></p>
-            </div>
-            <table>
-              <thead><tr><th scope="col">Pinned channel</th><th scope="col">Accepted value</th></tr></thead>
-              <tbody id="baseline-values"></tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-      <section class="panel state-panel" aria-labelledby="state-title">
-        <h2 id="state-title">Live continuous state</h2>
-        <p id="no-state" hidden>This run declares no continuous state.</p>
-        <table id="state-table" hidden>
-          <thead><tr><th scope="col">State</th><th id="state-value-heading" scope="col">Live value</th></tr></thead>
-          <tbody id="state-values"></tbody>
-        </table>
-      </section>
+              <section id="phase-inspection" aria-label="Inspected X and Y values" hidden>
+                <table role="table">
+                  <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Accepted sample</th><th scope="col" role="columnheader">X</th><th scope="col" role="columnheader">Y</th></tr></thead>
+                  <tbody id="phase-values" role="rowgroup"></tbody>
+                </table>
+              </section>
+              <div id="baseline-inspection" aria-labelledby="baseline-values-title" hidden>
+                <div class="sample-label">
+                  <h3 id="baseline-values-title">Baseline values</h3>
+                  <p id="baseline-sample" class="comparison-note"></p>
+                </div>
+                <table>
+                  <thead><tr><th scope="col">Pinned channel</th><th scope="col">Accepted value</th></tr></thead>
+                  <tbody id="baseline-values"></tbody>
+                </table>
+              </div>
+              <section class="state-panel" aria-labelledby="state-title">
+                <h2 id="state-title">Live continuous state</h2>
+                <p id="no-state" hidden>This run declares no continuous state.</p>
+                <table id="state-table" hidden>
+                  <thead><tr><th scope="col">State</th><th id="state-value-heading" scope="col">Live value</th></tr></thead>
+                  <tbody id="state-values"></tbody>
+                </table>
+              </section>
+            </section>
+          </aside>
+        </div>
       </div>
     </section>
   </main>

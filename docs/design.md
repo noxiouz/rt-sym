@@ -56,6 +56,8 @@ The editor can copy a selection and paste it into the same draft, including betw
 
 The [Scope block](../tasks/0016-oscilloscope.md) opens a separate browser tab for the accepted history of its wired inputs. The tab overlays the connected channels on one model-time axis. A Scope can live inside a subsystem, where its channels follow the selected subsystem instance. It has no outputs or simulation state. The editor keeps its schematic and run controls in the original tab.
 
+The [Scope and observer workspaces](../tasks/0103-scope-workspace.md) keep the chart, position and compact legend in view. **Signals** identifies full channel sources and **Values** presents the selected readings. Opening a tool or resizing the chart preserves the selection and accepted history. Scope adds comparison, range, measurement and axis controls. The standalone observer offers connection settings and its own **History** controls. **Run traces** uses the editor's connection and cursor.
+
 A Scope can pin one set of accepted channel curves as a baseline. The tab overlays the baseline and the current trace by their recorded model times, with each run, generation, and capture extent identified. The baseline survives Restart and a new run of the same executable draft. It stays in the open Scope tab and clears when the draft's executable model changes or the tab reloads. [Scope run comparison](../tasks/0025-compare-scope-runs.md)
 
 In Scope, drag a rectangle on the plot or enter time and value limits to inspect a smaller region. The selected limits stay fixed as the traces update. **Fit** restores the full extent of the displayed curves. Playback continues to inspect the current run by accepted index or time. [Scope plot zoom](../tasks/0026-zoom-scope-plot.md)

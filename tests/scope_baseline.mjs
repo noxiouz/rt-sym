@@ -6,7 +6,7 @@ import {
 
 const source = JSON.stringify([["branch / A", "__proto__"], "y"]);
 const channel = (name) => ({
-  channel: name, name: `Channel ${name}`, source,
+  channel: name, name: `Channel ${name}`, axisName: name, source,
   selector: {instance: ["branch / A", "__proto__"], member: "y"}, color: 2,
 });
 const sample = (time, value) => ({time, values: new Map([[source, value]])});
@@ -16,6 +16,7 @@ test("a baseline detaches from the projection and keeps channel labels with one 
   const samples = [sample(0, 4), sample(0.125, 7)];
   const baseline = captureBaseline("18", 3, "Kp = 2", channels, samples);
   channels[0].selector.instance[0] = "new path";
+  channels[0].axisName = "renamed";
   channels.pop();
   samples[1].values.set(source, 19);
   samples[0].time = 1;
@@ -24,6 +25,7 @@ test("a baseline detaches from the projection and keeps channel labels with one 
   assert.equal(baseline.generation, 3);
   assert.equal(baseline.description, "Kp = 2");
   assert.deepEqual(baseline.series.map(({channel}) => channel), ["reference A", "reference  A"]);
+  assert.equal(baseline.series[0].axisName, "reference A");
   assert.deepEqual(baseline.series[0].selector.instance, ["branch / A", "__proto__"]);
   assert.deepEqual([...baseline.times], [0, 0.125]);
   assert.equal(baseline.values.size, 1);
