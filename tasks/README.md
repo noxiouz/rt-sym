@@ -115,6 +115,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0103 · Put the plot first in Scope and the connected observer](0103-scope-workspace.md)
 - [0104 · Keep a fitted diagram centered when its viewport changes](0104-responsive-diagram-fit.md)
 - [0105 · Keep Fit active when switching between Full and Compact](0105-fit-presentation-switch.md)
+- [0106 · Keep the selected block in view with Inspector open](0106-narrow-inspector.md)
 
 ## Writing a task
 

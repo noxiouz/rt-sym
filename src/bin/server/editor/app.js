@@ -67,6 +67,7 @@ const inspectorPanel = inspector.closest("aside");
 const inspectorToggle = byId("inspector-toggle");
 const inspectorSheet = matchMedia("(max-width: 850px)");
 let inspectorOpen = null;
+let lastInspected = null;
 const workspace = inspectorPanel.parentElement;
 const workspaceScroll = byId("workspace-scroll");
 const monitor = byId("monitor");
@@ -489,6 +490,7 @@ function setScope(path, view, origin = view?.origin) {
 function setDocument({ layout, ...document }, name, settings = null) {
   tools.close();
   inspectorOpen = null;
+  lastInspected = null;
   experiment.replaced();
   if (settings) restoreScenarioSettings(settings);
   else scenarios.replaced();
@@ -1320,6 +1322,8 @@ function setSelection(ids) {
   selected = ids;
   updateTools();
   renderInspector();
+  // A new selection can replace a short form with a taller one.
+  if (inspectorSheet.matches && !inspectorPanel.hidden) revealInspectorSelection();
 }
 
 function singleSelection() {
@@ -1349,13 +1353,19 @@ function keepSelectionVisible(afterLayout = false) {
   const left = view.left + 8 * scale.x;
   const gap = matchMedia("(min-width: 851px)").matches ? 40 : 8;
   const right = view.left + (viewport.clientWidth - gap) * scale.x;
-  if (box.right > right) viewport.scrollLeft += (box.right - right) / scale.x;
+  const narrowInspector = inspectorSheet.matches && !inspectorPanel.hidden;
+  if (narrowInspector && box.width > right - left) viewport.scrollLeft += (box.left - left) / scale.x;
+  else if (box.right > right) viewport.scrollLeft += (box.right - right) / scale.x;
   else if (box.left < left) viewport.scrollLeft += (box.left - left) / scale.x;
   if (!afterLayout) return;
 
   const { top: visibleTop, bottom: visibleBottom } = visibleWorkspace();
   const canvasTop = view.top + viewport.clientTop * scale.y;
-  const canvasBottom = canvasTop + viewport.clientHeight * scale.y;
+  let canvasBottom = canvasTop + viewport.clientHeight * scale.y;
+  if (narrowInspector) {
+    const tools = viewTools.getBoundingClientRect();
+    if (card.getBoundingClientRect().right > tools.left - toolGap * scale.x) canvasBottom = Math.min(canvasBottom, tools.top);
+  }
   const inset = 8 * scale.y;
   const tall = box.height > canvasBottom - canvasTop - 2 * inset;
   const target = tall ? card.querySelector(".block-head") : card;
@@ -1377,18 +1387,32 @@ function keepSelectionVisible(afterLayout = false) {
   }
 }
 
+function revealInspectorSelection() {
+  if (!diagramVisible() || canvasGestureActive() || pendingFit || fittedView) return;
+  if (viewport.clientWidth && viewport.clientHeight) keepSelectionVisible(inspectorSheet.matches);
+}
+
 function syncInspector() {
-  const single = singleSelection() !== null;
+  const id = singleSelection();
+  const single = id !== null;
   inspectorToggle.disabled = !single || Boolean(canvasGestureActive());
   byId("close-inspector").disabled = inspectorToggle.disabled;
   if (canvasGestureActive()) return;
   if (!single) inspectorOpen = null;
   const shown = single && (inspectorOpen ?? !inspectorSheet.matches);
-  if (inspectorPanel.hidden === !shown) return;
-  inspectorPanel.hidden = !shown;
-  inspectorToggle.setAttribute("aria-expanded", String(shown));
-  workspace.classList.toggle("inspecting", shown);
-  if (shown) keepSelectionVisible();
+  const changed = inspectorPanel.hidden === shown;
+  if (changed) {
+    inspectorPanel.hidden = !shown;
+    inspectorToggle.setAttribute("aria-expanded", String(shown));
+    workspace.classList.toggle("inspecting", shown);
+  }
+  if (!shown) return;
+  // A selection made while hidden can only reset the scroll box on open.
+  if (lastInspected?.id !== id || !samePath(lastInspected.scope, scope)) {
+    lastInspected = { id, scope };
+    if (inspectorSheet.matches) inspector.scrollTop = 0;
+  }
+  if (changed) revealInspectorSelection();
 }
 
 function toggleInspector(open) {
@@ -1410,6 +1434,19 @@ inspectorSheet.addEventListener("change", () => {
   if (inspectorPanel.contains(document.activeElement)) inspectorOpen = true;
   syncInspector();
 });
+
+// Reflowing paired fields into one column can move the active input out of view.
+new ResizeObserver(() => {
+  const field = document.activeElement;
+  if (!inspector.contains(field) || field === inspector || !inspector.clientHeight) return;
+  const pane = inspector.getBoundingClientRect();
+  const style = getComputedStyle(inspector);
+  const top = pane.top + parseFloat(style.scrollPaddingTop);
+  const bottom = pane.bottom - parseFloat(style.scrollPaddingBottom);
+  const box = field.getBoundingClientRect();
+  if (box.top < top) inspector.scrollTop += box.top - top;
+  else if (box.bottom > bottom) inspector.scrollTop += box.bottom - bottom;
+}).observe(inspector);
 
 function toggleBlock(id) {
   if (!draftControlsAvailable()) {

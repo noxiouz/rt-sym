@@ -198,7 +198,7 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
   }
   main:has(.workspace.inspecting:not([hidden])) .notice:has(#message:not([data-error])) { display: none; }
 }
-@media (min-width: 541px) and (max-width: 850px) {
+@media (min-width: 640px) and (max-width: 850px) and (max-height: 500px) {
   main:has(.workspace.inspecting:not([hidden])) .notices { max-width: calc(100vw - 366px); }
 }
 
@@ -469,17 +469,6 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
 #inspector { padding: 0 16px 20px; overflow: auto; overscroll-behavior: contain; scroll-padding: 8px; }
 #inspector :is(input, select, button) { max-width: 100%; }
 #inspector h3:first-child { font-size: 1rem; }
-@media (max-width: 850px) {
-  .workspace.inspecting { grid-template-columns: minmax(0, 1fr); }
-  .inspector {
-    position: absolute; z-index: 1; right: 0; bottom: 0; width: min(340px, 100%);
-    max-height: calc(100% - 48px); border-top: 1px solid var(--edge);
-    border-top-left-radius: 10px; box-shadow: var(--elevation);
-  }
-}
-@media (max-width: 540px) {
-  .inspector { width: 100%; max-height: min(76%, 100% - 48px); border-top-right-radius: 10px; border-left: none; }
-}
 .inspector p { color: var(--muted); font-size: .81rem; margin-top: 6px; }
 .inspector h3 { margin-top: 15px; }
 #inspector > h3:not(:first-child) { border-top: 1px solid var(--edge); padding-top: 14px; }
@@ -490,6 +479,31 @@ main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
 .subsystem-actions button:first-child, #edit-subsystem-parameters { grid-column: 1 / -1; }
 .subsystem-actions button:first-child { background: #eaf5f2; color: var(--accent); font-weight: 600; }
 #inspector #disable-block { color: var(--muted); background: #f4f7f9; border-color: transparent; }
+/* A short landscape window still has room for the side column. */
+@media (width < 640px), (max-width: 850px) and (height > 500px) {
+  .workspace.inspecting { grid-template: minmax(0, 1fr) fit-content(36%) / minmax(0, 1fr); }
+  .workspace.inspecting #view-tools { right: 8px; bottom: 8px; }
+  .inspector { border-left: 0; border-top: 1px solid var(--edge); }
+  .inspector .tool-heading { padding-block: 4px; }
+  #inspector { padding-bottom: 12px; }
+  #inspector > h3:first-child, #inspector > h3:first-child + p {
+    display: inline-block; margin-top: 8px; padding-right: 12px; max-width: 100%;
+  }
+  #inspector > .disable-actions:nth-child(3):has(button:only-child) {
+    display: inline-flex; margin: 6px 0 0;
+  }
+  #inspector > h3:not(:first-child) { margin-top: 8px; padding-top: 8px; }
+  #inspector > h3:not(:first-child) + p { margin-top: 2px; }
+  #inspector .subsystem-actions { display: flex; }
+  @media (min-width: 580px) {
+    #inspector > .inspect-value:not(.inspect-value-with-note):has(> input, > #equipment-symbol) {
+      display: inline-grid; width: 50%; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px; text-align: end; vertical-align: middle;
+    }
+    #equipment-symbol { width: 105px; }
+    #inspector > button { display: block; }
+  }
+}
 .inspect-value { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin-top: 5px; }
 .inspect-value input { width: 105px; flex: 0 0 auto; }
 .comparison-choice { align-items: start; flex-direction: column; }

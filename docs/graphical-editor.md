@@ -55,7 +55,7 @@ Choose **Repeat** beside a saved definition. Click blank space for each placemen
 
 Each placement uses the shared definition and starts with its defaults and no instance tag. Every placement has its own Undo step. Ending the mode before placing leaves draft history and any retained Scope intact. Use Copy and Paste to carry an existing placement's overrides and internal wiring.
 
-Open **Edit** and choose **Auto layout** to arrange the current draft from left to right, with room for feedback and Scopes near the signals they observe. Inside a subsystem, it arranges that shared definition. **Undo** restores the previous positions in one step. Close **Inspector** to recover the space while keeping the current selection. Open it again from the right end of the diagram toolbar. On small screens, select a block and choose **Inspector** to open its properties over the lower part of the drawing.
+Open **Edit** and choose **Auto layout** to arrange the current draft from left to right, with room for feedback and Scopes near the signals they observe. Inside a subsystem, it arranges that shared definition. **Undo** restores the previous positions in one step. Close **Inspector** to recover the space while keeping the current selection. Open it again from the right end of the diagram toolbar. In a narrow window, select a block and choose **Inspector**. The properties open below the drawing or beside it in a short, wide window. Scroll the properties to reach more fields. Reopening the same block keeps your place. Selecting another block starts at its heading. In a wide bottom pane, Tab follows pairs of fields from left to right. Press Escape to close the pane and return to its button.
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Connecting to an already driven input replaces its previous driver. Wires use right-angle turns and an arrow into each input. A dot marks where a signal branches. A small gap at a crossing identifies separate signals. Hover over any connected port or focus it with Tab to highlight that signal's output and all of its inputs. Tracing also works during a run.
 
@@ -121,7 +121,7 @@ PY
 
 Use **−** and **+** on the canvas to zoom between 25% and 200%. Click the current percentage to reset to 100%. **Fit diagram** centers the current graph in the available space up to 100%. If the graph is too large to fit at 25%, scroll to reach the rest. **Focus selection** centers the selected blocks at the current scale.
 
-After opening a saved diagram or choosing **Fit**, switch between **Full** and **Compact** to see each layout centered at its own scale. Resizing the window or opening a docked Inspector fits the diagram to the remaining space. Changing a project variable keeps the fit.
+After opening a saved diagram or choosing **Fit**, switch between **Full** and **Compact** to see each layout centered at its own scale. Resizing the window or opening Inspector fits the diagram to the remaining space. Changing a project variable keeps the fit.
 
 Pan, scroll, choose a zoom level or jump to a block to take control of the view. Switching presentations then keeps your zoom level. Changing the layout, editing a connection or moving to another graph also ends automatic fitting. Choose **Fit** to resume it.
 
