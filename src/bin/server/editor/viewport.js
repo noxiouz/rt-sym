@@ -1,3 +1,5 @@
+import { rectanglesOverlap, validPosition } from "./model.js";
+
 const zoomSteps = [.25, .33, .5, .67, .75, 1, 1.25, 1.5, 1.75, 2];
 
 export function stepZoom(scale, direction) {
@@ -5,27 +7,60 @@ export function stepZoom(scale, direction) {
   return zoomSteps.findLast((step) => step < scale) ?? zoomSteps[0];
 }
 
-export function fitZoom(bounds, width, height) {
+export function fitZoom(bounds, width, height, margin = { x: 0, y: 0 }, overlays = []) {
   if (!bounds) return 1;
-  const scale = Math.min(width / (bounds.right - bounds.left), height / (bounds.bottom - bounds.top));
-  return Math.max(zoomSteps[0], Math.min(1, Math.floor(scale * 100) / 100));
+  const scale = Math.min(1, width / (bounds.right - bounds.left + 2 * margin.x),
+    height / (bounds.bottom - bounds.top + 2 * margin.y));
+  const center = boundsCenter(bounds);
+  const cards = bounds.cards ?? [bounds];
+  // Test the actual cards at each available percentage. Blank corners of
+  // the graph can sit under the tools without reducing the whole diagram.
+  for (let percent = Math.floor(scale * 100); percent > zoomSteps[0] * 100; percent--) {
+    const zoom = percent / 100;
+    const offset = centeredScroll(center, zoom, width, height);
+    const covered = overlays.some(({ left, top, right, bottom }) => {
+      const area = {
+        left: (left + offset.left) / zoom, top: (top + offset.top) / zoom,
+        right: (right + offset.left) / zoom, bottom: (bottom + offset.top) / zoom,
+      };
+      return cards.some(card => rectanglesOverlap(card, area));
+    });
+    if (!covered) return zoom;
+  }
+  return zoomSteps[0];
 }
 
 export function centeredScroll({ x, y }, scale, width, height) {
   return { left: x * scale - width / 2, top: y * scale - height / 2 };
 }
 
-export function focusPadding({ left, top }, width, height, contentWidth, contentHeight) {
+export function focusPadding({ left, top }, width, height, contentWidth, contentHeight, previous) {
   return {
-    left: Math.ceil(Math.max(0, -left)),
-    top: Math.ceil(Math.max(0, -top)),
-    right: Math.ceil(Math.max(0, left + width - contentWidth)),
-    bottom: Math.ceil(Math.max(0, top + height - contentHeight)),
+    left: Math.ceil(Math.max(previous?.left ?? 0, -left)),
+    top: Math.ceil(Math.max(previous?.top ?? 0, -top)),
+    right: Math.ceil(Math.max(previous?.right ?? 0, left + width - contentWidth)),
+    bottom: Math.ceil(Math.max(previous?.bottom ?? 0, top + height - contentHeight)),
   };
 }
 
 export function boundsCenter({ left, top, right, bottom }) {
   return { x: (left + right) / 2, y: (top + bottom) / 2 };
+}
+
+// Fit and Focus can expose space before the saved layout origin. Move the
+// origin only when placing there, and only if every position can still be saved.
+export function planPlacement({ x, y }, layout) {
+  const shift = { x: Math.max(0, -x), y: Math.max(0, -y) };
+  const position = { x: x + shift.x, y: y + shift.y };
+  if (!validPosition(position)) return null;
+  if (!shift.x && !shift.y) return { position, layout };
+  const shifted = new Map();
+  for (const [id, point] of layout) {
+    const next = { x: point.x + shift.x, y: point.y + shift.y };
+    if (!validPosition(next)) return null;
+    shifted.set(id, next);
+  }
+  return { position, layout: shifted, shift };
 }
 
 export function diagramPoint({ x, y }, { left, top, width, height }, scale, clip = false) {

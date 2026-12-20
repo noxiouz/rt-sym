@@ -32,7 +32,9 @@ Branch insertion places a compatible one-input, one-output block between an inpu
 
 **Auto layout** arranges the current graph in layers using measured cards and ports. It keeps a forward path through feedback loops and places Scopes near their sources or a block reading the same signals. Usable saved positions anchor the arrangement when the editor fills missing positions. An explicit layout change takes one layout-only history step. [Feedback-aware auto layout](../tasks/0040-feedback-aware-auto-layout.md)
 
-The editor can pan, zoom, fit the current graph, and center selected blocks in draft and run views. These actions change the local viewport without changing the saved positions, draft history, or Scope. Placement, wiring, and layout continue to use diagram coordinates. [Viewport](../tasks/0041-diagram-viewport.md)
+The active workspace fills the editor window. File actions, draft tools and run settings open from the app bar. **Blocks** opens the library above the diagram while the user chooses a block. A single selection can open an inspector that can be dismissed without changing the selection. These controls affect the local view only. [Diagram workspace](../tasks/0100-diagram-workspace.md)
+
+The editor centers a loaded graph the first time Diagram is visible. It can pan, zoom, fit the current graph, and center selected blocks in draft and run views. These actions change the local viewport without changing the saved positions, draft history, or Scope. Placement, wiring, and layout use diagram coordinates. Placing a block before the origin translates only the current graph and presentation to keep saved coordinates nonnegative. Undo restores the original positions and removes the block in one step. [Viewport](../tasks/0041-diagram-viewport.md)
 
 Full and Compact show the same graph with independent block positions. Compact uses block symbols and fixed spaces for names, which can be hidden and disappear below 75% zoom. Hover or focus a block or terminal to read its full name. Shared subsystem definitions have one layout per presentation, and saved files can carry both layouts. [Compact diagram](../tasks/0042-compact-diagram.md)
 

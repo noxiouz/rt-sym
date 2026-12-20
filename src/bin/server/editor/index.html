@@ -13,54 +13,97 @@
 </head>
 <body>
   <main>
-    <header class="header">
-      <div><p class="brand">rt-sym</p><h1>Diagram editor</h1></div>
-      <a id="open-observer" href="/observer" target="_blank" rel="noopener noreferrer">Open read-only observer</a>
-    </header>
-    <div id="draft-tools" class="toolbar panel">
-      <div class="actions">
-        <button type="button" id="new-document">New</button>
-        <label class="button file-button">Open JSON<input id="open-file" type="file" accept=".json,application/json"></label>
-        <button type="button" id="save-document">Save JSON</button>
-        <div class="actions" role="group" aria-label="Draft history">
-          <button type="button" id="undo" disabled>Undo</button>
-          <button type="button" id="redo" disabled>Redo</button>
+    <header class="app-bar">
+      <div class="app-start">
+        <h1 class="brand" aria-label="rt-sym">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+          <span>rt-sym</span>
+        </h1>
+        <div id="draft-tools">
+          <button type="button" id="file-toggle" popovertarget="file-menu" aria-label="File" title="File">
+            <svg class="icon phone-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg><span>File</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="file-menu" class="tool-panel command-menu" popover role="group" aria-label="File">
+            <button type="button" id="new-document"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></svg>New</button>
+            <label class="button file-button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>Open JSON<input id="open-file" type="file" accept=".json,application/json"></label>
+            <button type="button" id="save-document"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Save JSON</button>
+          </div>
         </div>
-        <button type="button" id="check-diagram" aria-controls="diagram-check">Check diagram</button>
-        <button type="button" id="draft-project-variables" aria-haspopup="dialog">Project variables</button>
-        <button type="button" id="draft-experiment" aria-haspopup="dialog">Experiment plan</button>
-        <button type="button" id="draft-scenarios" aria-haspopup="dialog">Scenarios</button>
-        <span id="experiment-attachment" role="status">No experiment attached</span>
+        <button type="button" id="tools-toggle" popovertarget="tools-menu" aria-label="Tools" title="Tools">
+          <svg class="icon phone-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Tools</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="tools-menu" class="tool-panel command-menu" popover role="group" aria-label="Tools">
+          <div id="draft-commands">
+            <button type="button" id="check-diagram" aria-controls="diagram-check"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>Check diagram</button>
+            <button type="button" id="draft-project-variables" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21s-4-3-4-9 4-9 4-9"/><path d="M16 3s4 3 4 9-4 9-4 9"/><line x1="15" x2="9" y1="9" y2="15"/><line x1="9" x2="15" y1="9" y2="15"/></svg>Project variables</button>
+            <button type="button" id="draft-experiment" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg>Experiment plan</button>
+            <span id="experiment-attachment" role="status">No experiment attached</span>
+            <button type="button" id="draft-scenarios" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>Scenarios</button>
+          </div>
+          <a id="open-observer" href="/observer" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open read-only observer</a>
+        </div>
+        <div id="history-tools" role="group" aria-label="Draft history">
+          <button type="button" id="undo" title="Undo" aria-label="Undo" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg><span>Undo</span></button>
+          <button type="button" id="redo" title="Redo" aria-label="Redo" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg><span>Redo</span></button>
+        </div>
       </div>
-      <form id="create-run" class="actions" method="post">
-        <label for="step-size" id="step-size-label">Step (s)</label>
-        <input id="step-size" type="number" min="0" step="any" value="0.001" required>
-        <label for="solver">Solver</label>
-        <select id="solver" name="solver">
-          <option value="euler">Forward Euler</option>
-          <option value="rk4">Runge–Kutta 4</option>
-          <option value="dopri5">Dormand–Prince 5(4)</option>
-        </select>
-        <label class="locate-events"><input id="locate-events" type="checkbox"> Locate events</label>
-        <div class="record-states-setting">
-          <label><input id="record-states" type="checkbox" checked aria-describedby="record-states-help"> Record continuous states</label>
-          <p id="record-states-help">64 MiB state limit per run. Clear for output-only recording.</p>
-        </div>
-        <button type="submit" class="primary">Create run</button>
-        <fieldset id="adaptive-settings" hidden disabled>
-          <legend>Adaptive step settings</legend>
-          <p id="adaptive-settings-status" role="status" hidden></p>
-          <label>Minimum step (s)<input id="adaptive-min-step" type="number" min="0" step="any" value="0.000001" required></label>
-          <label>Maximum step (s)<input id="adaptive-max-step" type="number" min="0" step="any" value="0.1" required></label>
-          <label>Absolute tolerance<input id="adaptive-abs-tol" type="number" min="0" step="any" value="0.000001" required></label>
-          <label>Relative tolerance<input id="adaptive-rel-tol" type="number" min="0" step="any" value="0.001" required></label>
-        </fieldset>
-      </form>
-    </div>
-    <section id="diagram-check" class="panel" aria-label="Diagram check" hidden>
-      <p id="diagram-check-status" role="status"></p>
-      <ul id="diagram-check-targets" aria-label="Diagnostic targets"></ul>
-    </section>
+      <button id="workspace-toggle" type="button" popovertarget="workspace-view" aria-label="Switch workspace">
+        <span id="workspace-name">Diagram</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="workspace-view" class="tool-panel" role="group" aria-label="Workspace view">
+        <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>Diagram
+        </button>
+        <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>Operator panel
+        </button>
+        <button id="show-mimic" type="button" aria-pressed="false" aria-controls="mimic-workspace">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/></svg>Mimic
+        </button>
+        <button id="show-journal" type="button" aria-pressed="false" aria-controls="journal-view" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9.5 8h5"/><path d="M9.5 12H16"/><path d="M9.5 16H14"/></svg>Event journal
+        </button>
+      </div>
+      <div class="app-end">
+        <span id="session-mode">Draft</span>
+        <button id="settings-toggle" type="button" popovertarget="run-settings" aria-label="Run settings" title="Run settings">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+        </button>
+        <form id="create-run" method="post">
+          <button type="submit" class="primary" aria-label="Create run">
+            <svg class="icon play-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg><span>Create run</span>
+          </button>
+          <section id="run-settings" class="tool-panel" popover aria-labelledby="settings-title">
+            <div class="tool-heading">
+              <h2 id="settings-title">Run settings</h2>
+              <button type="button" popovertarget="run-settings" popovertargetaction="hide" aria-label="Close run settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+            <label for="solver">Solver</label>
+            <select id="solver" name="solver">
+              <option value="euler">Forward Euler</option>
+              <option value="rk4">Runge–Kutta 4</option>
+              <option value="dopri5">Dormand–Prince 5(4)</option>
+            </select>
+            <label for="step-size" id="step-size-label">Step (s)</label>
+            <input id="step-size" type="number" min="0" step="any" value="0.001" required>
+            <p id="adaptive-settings-status" role="alert" hidden></p>
+            <fieldset id="adaptive-settings" hidden disabled>
+              <legend>Adaptive step settings</legend>
+              <label>Minimum step (s)<input id="adaptive-min-step" type="number" min="0" step="any" value="0.000001" required></label>
+              <label>Maximum step (s)<input id="adaptive-max-step" type="number" min="0" step="any" value="0.1" required></label>
+              <label>Absolute tolerance<input id="adaptive-abs-tol" type="number" min="0" step="any" value="0.000001" required></label>
+              <label>Relative tolerance<input id="adaptive-rel-tol" type="number" min="0" step="any" value="0.001" required></label>
+            </fieldset>
+            <label class="locate-events"><input id="locate-events" type="checkbox"> Locate events</label>
+            <div class="record-states-setting">
+              <label><input id="record-states" type="checkbox" checked aria-describedby="record-states-help"> Record continuous states</label>
+              <p id="record-states-help">64 MiB state limit per run. Clear for output-only recording.</p>
+            </div>
+          </section>
+        </form>
+      </div>
+    </header>
+    <div id="workspace-scroll">
     <section id="playback-transport" aria-label="Recorded playback" hidden></section>
     <div id="checkpoint-markers" class="actions" role="group" aria-label="Checkpoints in this trace" hidden></div>
     <section id="run-tools" class="toolbar panel" aria-label="Server run controls" hidden>
@@ -165,42 +208,6 @@
       </details>
       <p id="checkpoint-status" role="status" hidden></p>
     </section>
-    <div id="workspace-view" class="panel-view-switch" role="group" aria-label="Workspace view">
-      <button id="show-diagram" type="button" aria-pressed="true" aria-controls="diagram-workspace">Diagram</button>
-      <button id="show-operator-panel" type="button" aria-pressed="false" aria-controls="operator-panel">Operator panel</button>
-      <button id="show-mimic" type="button" aria-pressed="false" aria-controls="mimic-workspace">Mimic</button>
-      <button id="show-journal" type="button" aria-pressed="false" aria-controls="journal-view" hidden>Event journal</button>
-    </div>
-    <section id="block-library" class="panel library" aria-labelledby="library-title">
-      <div class="library-heading">
-        <h2 id="library-title">Block library</h2>
-        <div class="actions library-authoring" role="group" aria-label="Author definitions">
-          <button type="button" class="primary" id="new-equation" aria-haspopup="dialog">New equation block</button>
-          <button type="button" id="import-definition" aria-haspopup="dialog">Import definition</button>
-        </div>
-      </div>
-      <div class="library-filters">
-        <label>Section <select id="library-section"></select></label>
-        <label>Search blocks <input id="library-search" type="search" placeholder="All sections" autocomplete="off" spellcheck="false"></label>
-      </div>
-      <div class="library-settings">
-        <label id="scope-options" class="scope-count" hidden><span></span><input id="scope-count" type="number"></label>
-        <label id="vector-options" class="scope-count" hidden><span></span><input id="vector-width" type="number"></label>
-      </div>
-      <div id="library-results" class="library-groups">
-        <div id="starter-group" class="library-group">
-          <h3 id="starters-title">Starter blocks</h3>
-          <div id="starter-blocks" class="library-buttons" role="group" aria-labelledby="starters-title"></div>
-        </div>
-        <div id="saved-group" class="library-group" hidden>
-          <h3 id="saved-title">Document definitions</h3>
-          <div id="saved-blocks" class="library-buttons" role="group" aria-labelledby="saved-title"></div>
-        </div>
-      </div>
-      <p id="library-status" role="status"></p>
-    </section>
-    <p id="message" role="status"></p>
-
     <section id="journal-view" class="panel journal-view" aria-labelledby="journal-heading" hidden>
       <h2 id="journal-heading" tabindex="-1">Event and alarm journal</h2>
       <p class="journal-status" role="status"></p>
@@ -220,52 +227,92 @@
 
     <section id="mimic-workspace" aria-label="Mimic workspace" hidden></section>
     <section id="diagram-workspace" class="workspace" aria-label="Diagram workspace">
-      <div class="panel drawing">
+      <div class="drawing">
         <div class="drawing-bar">
-          <div class="actions">
-            <nav id="diagram-path" class="graph-path" aria-label="Diagram path">
-              <span id="ancestor-path"></span>
-              <button id="up" type="button" hidden>Up</button>
-              <h2 id="graph-title" aria-current="location">Root diagram</h2>
-            </nav>
-            <div class="actions graph-navigation" role="group" aria-label="Diagram navigation">
-              <button id="diagram-back" type="button" disabled>Back</button>
-              <button id="find-diagram" type="button" aria-haspopup="dialog">Find</button>
-            </div>
-            <div id="diagram-mode" role="group" aria-label="Diagram presentation">
-              <button type="button" data-mode="full" aria-pressed="true">Full</button>
-              <button type="button" data-mode="compact" aria-pressed="false">Compact</button>
-            </div>
-            <label id="compact-names-label" hidden><input id="compact-names" type="checkbox" checked> Names</label>
-          </div>
-          <div id="view-tools" class="actions" role="group" aria-label="Diagram view">
-            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-            <output id="zoom-level" aria-label="Diagram zoom">100%</output>
-            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
-            <button id="zoom-reset" type="button" aria-label="Reset zoom to 100%">100%</button>
-            <button id="fit-diagram" type="button">Fit diagram</button>
-            <button id="focus-selection" type="button" disabled>Focus selection</button>
-          </div>
-          <div id="edit-tools" class="actions">
-            <button id="auto-layout" type="button" disabled>Auto layout</button>
-            <span id="selection-count" role="status">0 selected</span>
-            <button id="select-all" type="button" disabled>Select all</button>
-            <button id="copy-blocks" type="button" disabled>Copy</button>
-            <button id="paste-blocks" type="button" disabled>Paste</button>
-            <button id="group" type="button" disabled>Group</button>
-            <button id="delete-block" type="button" disabled>Delete</button>
-          </div>
-          <div id="repeat-placement" class="actions" hidden>
+          <nav id="diagram-path" aria-label="Diagram path">
+            <button id="diagram-back" type="button" title="Back" aria-label="Back" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
+            <button id="up" type="button" title="Up" aria-label="Up" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+            <button id="path-toggle" type="button" popovertarget="ancestor-path" title="Diagram path" aria-label="Diagram path" hidden>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/></svg>
+            </button>
+            <div id="ancestor-path" class="tool-panel command-menu" popover role="group" aria-label="Ancestors"></div>
+            <h2 id="graph-title" aria-current="location">Root diagram</h2>
+          </nav>
+          <button id="blocks-toggle" type="button" popovertarget="block-library" title="Block library" aria-label="Blocks">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Blocks
+          </button>
+          <div id="repeat-placement" class="placement" hidden>
             <span id="repeat-placement-label" role="status"></span>
             <button id="done-placement" type="button">Done</button>
           </div>
-          <div id="insert-placement" class="actions" hidden>
-            <span id="insert-placement-label" role="status"></span>
-            <button id="insert-suggested" type="button">Use suggested position</button>
+          <div id="insert-placement" class="placement" hidden>
+            <span id="insert-placement-label" role="status" tabindex="0"></span>
+            <button id="insert-suggested" type="button" aria-label="Use suggested position">Use suggestion</button>
             <button id="cancel-insertion" type="button">Cancel</button>
           </div>
+          <div class="drawing-options">
+            <button id="view-toggle" type="button" popovertarget="drawing-view" title="View and find" aria-label="View and find">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="drawing-view" class="tool-panel" role="group" aria-label="Diagram display">
+              <button id="find-diagram" type="button" aria-haspopup="dialog" aria-label="Find" title="Find">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Find</span>
+              </button>
+              <div id="diagram-mode" role="group" aria-label="Diagram presentation">
+                <button type="button" data-mode="full" aria-pressed="true">Full</button>
+                <button type="button" data-mode="compact" aria-pressed="false">Compact</button>
+              </div>
+              <label id="compact-names-label" hidden><input id="compact-names" type="checkbox" checked> Names</label>
+            </div>
+            <button id="edit-toggle" type="button" popovertarget="edit-tools" title="Edit diagram" aria-label="Edit diagram">
+              <span>Edit</span><svg class="icon dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="edit-tools" class="tool-panel command-menu" popover role="group" aria-label="Edit diagram">
+              <span id="selection-count" role="status">0 selected</span>
+              <button id="select-all" type="button" disabled>Select all</button>
+              <button id="copy-blocks" type="button" disabled>Copy</button>
+              <button id="paste-blocks" type="button" disabled>Paste</button>
+              <button id="group" type="button" disabled>Group</button>
+              <button id="delete-block" type="button" disabled>Delete</button>
+              <button id="auto-layout" type="button" disabled>Auto layout</button>
+            </div>
+            <button id="inspector-toggle" type="button" aria-controls="inspector-panel" aria-label="Inspector" title="Inspector" aria-expanded="false" disabled>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+            </button>
+          </div>
         </div>
-        <section id="signal-pin" aria-labelledby="signal-pin-title" hidden>
+        <section id="block-library" class="tool-panel library" popover aria-labelledby="library-title">
+          <div class="library-heading">
+            <div class="tool-heading">
+              <h2 id="library-title">Block library</h2>
+              <button type="button" popovertarget="block-library" popovertargetaction="hide" aria-label="Close block library"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+            <div class="actions library-authoring" role="group" aria-label="Author definitions">
+              <button type="button" id="new-equation" aria-haspopup="dialog">New equation block</button>
+              <button type="button" id="import-definition" aria-haspopup="dialog">Import definition</button>
+            </div>
+          </div>
+          <div class="library-filters">
+            <label>Section <select id="library-section"></select></label>
+            <label>Search blocks <input id="library-search" type="search" placeholder="All sections" autofocus autocomplete="off" spellcheck="false"></label>
+          </div>
+          <div class="library-settings">
+            <label id="scope-options" class="scope-count" hidden><span></span><input id="scope-count" type="number"></label>
+            <label id="vector-options" class="scope-count" hidden><span></span><input id="vector-width" type="number"></label>
+          </div>
+          <div id="library-results" class="library-groups">
+            <div id="starter-group" class="library-group">
+              <h3 id="starters-title">Starter blocks</h3>
+              <div id="starter-blocks" class="library-buttons" role="group" aria-labelledby="starters-title"></div>
+            </div>
+            <div id="saved-group" class="library-group" hidden>
+              <h3 id="saved-title">Document definitions</h3>
+              <div id="saved-blocks" class="library-buttons" role="group" aria-labelledby="saved-title"></div>
+            </div>
+          </div>
+          <p id="library-status" role="status"></p>
+        </section>
+        <section id="signal-pin" class="tool-panel" popover aria-labelledby="signal-pin-title">
           <div class="actions pin-heading">
             <h3 id="signal-pin-title">Pinned signal</h3>
             <button id="pin-source" type="button" hidden></button>
@@ -284,20 +331,46 @@
           </div>
           <button id="more-pin-results" type="button" hidden>Show more</button>
         </section>
-        <div id="viewport" tabindex="0" aria-label="Scrollable diagram" aria-describedby="graph-instructions">
-          <div id="diagram-extent">
-            <div id="surface">
-              <svg id="wires" aria-hidden="true"></svg>
-              <div id="blocks"></div>
-              <div id="selection-rectangle" aria-hidden="true" hidden></div>
-              <p id="empty-graph">Choose a block to place on the diagram.</p>
+        <div class="canvas">
+          <div id="viewport" tabindex="0" aria-label="Scrollable diagram" aria-describedby="graph-instructions">
+            <div id="diagram-extent">
+              <div id="surface">
+                <svg id="wires" aria-hidden="true"></svg>
+                <div id="blocks"></div>
+                <div id="selection-rectangle" aria-hidden="true" hidden></div>
+              </div>
             </div>
           </div>
+          <div id="empty-graph">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>
+            <h3>Start a diagram</h3>
+            <div>
+              <button id="empty-add" type="button" popovertarget="block-library"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Add a block</button>
+              <button id="empty-open" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>Open JSON</button>
+            </div>
+          </div>
+          <div id="view-tools" role="group" aria-label="Diagram view">
+            <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <button id="zoom-reset" type="button" aria-label="Reset zoom to 100%" title="Reset zoom to 100%"><output id="zoom-level" aria-label="Diagram zoom">100%</output></button>
+            <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+            <button id="fit-diagram" type="button" aria-label="Fit diagram" title="Fit diagram">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg><span>Fit</span>
+            </button>
+            <button id="focus-selection" type="button" aria-label="Focus selection" title="Focus selection" disabled>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <button type="button" id="pin-toggle" popovertarget="signal-pin" aria-label="Pinned signal" title="Pinned signal" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg><span>Pinned signal</span>
+          </button>
         </div>
-        <p id="graph-instructions">Drag block headers to move them. Drag on blank canvas to select blocks.</p>
+        <p id="graph-instructions" class="visually-hidden">Drag block headers to move them. Drag on blank canvas to select blocks.</p>
       </div>
-      <aside class="panel inspector" aria-labelledby="inspector-title" hidden>
-        <h2 id="inspector-title">Inspector</h2>
+      <aside id="inspector-panel" class="inspector" aria-labelledby="inspector-title" hidden>
+        <div class="tool-heading">
+          <h2 id="inspector-title">Inspector</h2>
+          <button id="close-inspector" type="button" title="Close inspector" aria-label="Close inspector"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
         <div id="inspector"></div>
       </aside>
     </section>
@@ -353,6 +426,18 @@
     <section id="monitor-section" class="panel monitor" aria-labelledby="monitor-title" hidden>
       <h2 id="monitor-title">Run traces</h2>
       <iframe id="monitor" src="/editor/monitor" title="Read-only plots and named states for this editor run"></iframe>
+    </section>
+    </div>
+    <div class="notices">
+      <button type="button" id="check-toggle" popovertarget="diagram-check" hidden>Diagram check</button>
+      <div class="notice">
+        <p id="message" role="status"></p>
+        <button type="button" id="dismiss-message" aria-label="Dismiss message"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+    </div>
+    <section id="diagram-check" class="tool-panel" popover aria-label="Diagram check">
+      <p id="diagram-check-status" role="status"></p>
+      <ul id="diagram-check-targets" aria-label="Diagnostic targets"></ul>
     </section>
   </main>
   <dialog id="project-variables-dialog" aria-labelledby="project-variables-title">
@@ -789,4 +874,45 @@ y = max(0, x)</code></pre>
     </form>
   </dialog>
 </body>
+<!--
+Toolbar icons from lucide-static 0.468.0 (https://lucide.dev).
+
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The MIT License (MIT)
+
+Copyright (c) 2013-2023 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
 </html>

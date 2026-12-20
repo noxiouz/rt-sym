@@ -33,6 +33,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/editor/block-library.json", get(block_catalog))
         .route("/editor/app.js", get(script))
+        .route("/editor/tools.js", get(tools_script))
         .route(
             "/editor/definition-preview.js",
             get(definition_preview_script),
@@ -155,6 +156,13 @@ async fn script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/app.js"),
+    )
+}
+
+async fn tools_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/tools.js"),
     )
 }
 

@@ -24,7 +24,7 @@ import { arrangeGraph, insertionFits, suggestInsertion } from "../src/bin/server
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { arrowPoints, routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
-import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "../src/bin/server/editor/viewport.js";
+import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, planPlacement, stepZoom } from "../src/bin/server/editor/viewport.js";
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel, prepareSubsystemFork, resolveTarget,
   revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
@@ -2113,6 +2113,64 @@ test("fit uses both graph dimensions without magnifying or zooming below 25 perc
   assert.equal(stepZoom(0.25, -1), 0.25);
 });
 
+test("Fit reserves equal routing margins even at the diagram origin", () => {
+  const bounds = { left: 0, top: 0, right: 940, bottom: 344 };
+  const margin = { x: 30, y: 28 };
+  assert.equal(fitZoom(bounds, 800, 500, margin), .8);
+  assert.equal(fitZoom(bounds, 1100, 300, margin), .75);
+  assert.equal(fitZoom(bounds, 160, 300, margin), .25);
+  assert.equal(fitZoom(bounds, 1366, 660, margin), 1);
+  assert.deepEqual(boundsCenter(bounds), { x: 470, y: 172 });
+});
+
+test("Fit clears a bottom tool covering a card and keeps the scale for an empty corner", () => {
+  const margin = { x: 30, y: 28 };
+  const tools = [{ left: 598, top: 250, right: 834, bottom: 302 }];
+  const bounds = { left: 32, top: 35, right: 984, bottom: 352, cards: [
+    { left: 32, top: 35, right: 226, bottom: 134 },
+    { left: 790, top: 253, right: 984, bottom: 352 },
+  ] };
+  assert.equal(fitZoom(bounds, 844, 304, margin), .81);
+  assert.equal(fitZoom(bounds, 844, 304, margin, tools), .61);
+  const reversed = { ...bounds, cards: [
+    { left: 32, top: 253, right: 226, bottom: 352 },
+    { left: 790, top: 35, right: 984, bottom: 134 },
+  ] };
+  assert.equal(fitZoom(reversed, 844, 304, margin, tools), .81);
+  assert.equal(fitZoom(bounds, 844, 304, margin, [{ ...tools[0], top: 152, left: 422 }]), .25);
+});
+
+test("placing in Fit padding translates the active layout and origin together", () => {
+  const layout = new Map([["s", { x: 10, y: 0 }], ["g", { x: 350.5, y: 155 }]]);
+  const origin = { x: -350.5, y: -142 };
+  const scale = .5;
+  const point = diagramPoint({ x: 10, y: 5 }, { left: -origin.x * scale, top: -origin.y * scale },
+    { x: scale, y: scale });
+  const plan = planPlacement(point, layout);
+  assert.deepEqual(plan.position, { x: 0, y: 0 });
+  assert.deepEqual(plan.shift, { x: 330.5, y: 132 });
+  assert.deepEqual(plan.layout.get("s"), { x: 340.5, y: 132 });
+  assert.deepEqual(plan.layout.get("g"), { x: 681, y: 287 });
+  assert.deepEqual(layout.get("s"), { x: 10, y: 0 });
+  const next = { x: origin.x + plan.shift.x, y: origin.y + plan.shift.y };
+  assert.equal((plan.position.x - next.x) * scale, 10);
+  assert.equal((plan.position.y - next.y) * scale, 5);
+  assert.equal((plan.layout.get("g").x - next.x) * scale, (layout.get("g").x - origin.x) * scale);
+  assert.equal((plan.layout.get("g").y - next.y) * scale, (layout.get("g").y - origin.y) * scale);
+});
+
+test("placement keeps valid coordinates and refuses a shift past the saved limit without clipping", () => {
+  const layout = new Map([["a", { x: 0, y: 5 }], ["b", { x: maxLayoutCoordinate, y: 10 }]]);
+  const point = { x: 2.5, y: 15 };
+  assert.deepEqual(planPlacement(point, layout), { position: point, layout });
+  assert.equal(planPlacement({ x: -1, y: 0 }, layout), null);
+  assert.equal(planPlacement({ x: 0, y: maxLayoutCoordinate + 1 }, layout), null);
+  assert.deepEqual(layout.get("a"), { x: 0, y: 5 });
+  const vertical = planPlacement({ x: 50, y: -20 }, layout);
+  assert.deepEqual(vertical.position, { x: 50, y: 0 });
+  assert.deepEqual(vertical.layout.get("b"), { x: maxLayoutCoordinate, y: 30 });
+});
+
 test("panning follows both axes and measures movement from the original scroll", () => {
   const start = { x: 200, y: 90, left: 300, top: 220 };
   assert.deepEqual(panScroll(start, { x: 239, y: 31 }, { x: 1, y: 1 }), { left: 261, top: 279 });
@@ -2127,6 +2185,8 @@ test("focus adds only the viewport space needed to center an edge selection", ()
     { left: 30, top: 0, right: 0, bottom: 111 });
   assert.deepEqual(focusPadding({ left: 2700.5, top: -44.5 }, 600, 400, 3000, 1000),
     { left: 0, top: 45, right: 301, bottom: 0 });
+  const padded = { left: 210, top: 130, right: 0, bottom: 0 };
+  assert.deepEqual(focusPadding({ left: -50, top: -20 }, 600, 400, 3000, 1000, padded), padded);
 });
 
 test("points in Focus margins convert to placement coordinates and can still be clipped for marquee", () => {

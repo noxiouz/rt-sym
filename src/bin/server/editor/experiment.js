@@ -353,6 +353,11 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
 
   function renderAttachment() {
     attachmentStatus.textContent = attachmentText();
+    const tools = byId("tools-toggle");
+    if (attached || needsReview) tools.dataset.plan = attached ? "attached" : "review";
+    else delete tools.dataset.plan;
+    tools.title = attached || needsReview ? `Tools · ${attachmentStatus.textContent}` : "Tools";
+    tools.setAttribute("aria-label", tools.title);
     locateEvents.disabled = !context().canEdit || Boolean(attached);
     const editing = editIndex !== null;
     add.disabled = editing || (plan?.writes.length ?? 0) >= MAX_WRITES;

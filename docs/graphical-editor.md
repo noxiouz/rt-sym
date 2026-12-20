@@ -8,9 +8,23 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 ## Build and save a diagram
 
-The editor opens on an empty diagram. Choose a starter in the **Block library** above the workspace, then click where it should go on the diagram. With the keyboard, press Enter or Space on the library button and then Enter on the diagram. Press Escape to cancel before placing. Drag a block header to move it. **Save JSON** records the arranged positions for the root diagram and its shared subsystem definitions. **Open JSON** restores usable positions and automatically arranges blocks that lack them.
+On an empty diagram, choose **Blocks** to open the library across the top. Choose **Constant**. The library closes so you can click anywhere on the blank canvas to place the block. Open **Blocks** again, choose **Integrator** and place it to the right. Select the Constant output `y` and then the Integrator input `u`. Drag either header to adjust its position.
 
-Use **Section** to browse **Basic**, **Logic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. The Basic, Logic and Hydraulics sections contain starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled. Use **Find** above the canvas to locate an instance already placed in the diagram.
+With the keyboard, press Enter or Space on a library item, then Enter on the diagram. Escape cancels placement. Use **Find** for blocks already on the diagram.
+
+Open **File** to start a new diagram, open a file or save the draft. **Save JSON** records positions at the root and inside shared subsystems. **Open JSON** restores saved positions and arranges blocks with no usable position. The editor centers the graph when you first view it.
+
+| To do this | Open |
+| --- | --- |
+| Browse, import or define a block | **Blocks** |
+| Configure the solver, step, event location and state recording | **Run settings** |
+| Check the diagram, set project variables, attach a plan or compare scenarios | **Tools** |
+| Arrange, copy, group or delete selected blocks | **Edit** |
+| Inspect another workspace | **Operator panel** or **Mimic** |
+
+On narrow screens, choose the current workspace name to switch views. Open **View and find** for Find, Full, Compact and Names when they no longer fit on the toolbar. On phones, **File** also contains Undo and Redo. Press Escape to close an open tool and return to its button. Clicking the drawing to dismiss a tool leaves the selection and wiring alone.
+
+Use **Section** to browse **Basic**, **Logic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. The Basic, Logic and Hydraulics sections contain starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled.
 
 Place a starter to create a fresh definition. Place a document definition to reuse its existing parameters, source, or subsystem graph. Use **Section** beside a definition to assign it to an existing section or type a new one, even when the definition has no instances. Section names are one line and up to 48 characters after trimming. A blank section or **Document definitions** clears the assignment. The optional `library_section` field survives a Python round trip. Changing it takes one Undo step, and leaves the retained Scope and pinned signals in place.
 
@@ -41,7 +55,7 @@ Choose **Repeat** beside a saved definition. Click blank space for each placemen
 
 Each placement uses the shared definition and starts with its defaults and no instance tag. Every placement has its own Undo step. Ending the mode before placing leaves draft history and any retained Scope intact. Use Copy and Paste to carry an existing placement's overrides and internal wiring.
 
-Choose **Auto layout** above the diagram to arrange the current draft from left to right, with room for feedback and Scopes near the signals they observe. Inside a subsystem, it arranges that shared definition. **Undo** restores the previous positions in one step. The canvas uses the full workspace until you select a block. Opening its inspector keeps the selected card in view.
+Open **Edit** and choose **Auto layout** to arrange the current draft from left to right, with room for feedback and Scopes near the signals they observe. Inside a subsystem, it arranges that shared definition. **Undo** restores the previous positions in one step. Close **Inspector** to recover the space while keeping the current selection. Open it again from the right end of the diagram toolbar. On small screens, select a block and choose **Inspector** to open its properties over the lower part of the drawing.
 
 Choose an output and then an input to connect them. You can also drag from an output to an input. Connecting to an already driven input replaces its previous driver. Wires use right-angle turns and an arrow into each input. A dot marks where a signal branches. A small gap at a crossing identifies separate signals. Hover over any connected port or focus it with Tab to highlight that signal's output and all of its inputs. Tracing also works during a run.
 
@@ -105,21 +119,23 @@ PY
 
 ## Navigate a large diagram
 
-Use **−** and **+** above the canvas to zoom between 25% and 200%. Choose **100%** to restore the original scale around the current view. **Fit diagram** shows the current graph up to 100%. If the graph is too large to fit at 25%, scroll to reach the rest. **Focus selection** centers the selected blocks at the current scale.
+Use **−** and **+** on the canvas to zoom between 25% and 200%. Click the current percentage to reset to 100%. **Fit diagram** centers the current graph in the available space up to 100%. If the graph is too large to fit at 25%, scroll to reach the rest. **Focus selection** centers the selected blocks at the current scale.
 
 Focus the canvas, then hold Space and drag from an empty area with the mouse to pan. Press Escape during the drag to return to its starting point. You can also use the scrollbars or scroll by touch. Dragging from an empty area without Space still selects blocks.
 
 The controls work in both draft and run views. Pan, zoom, fit and focus leave saved positions, Undo and Redo, and Scope samples intact.
 
-Choose **Compact** beside the diagram title to work with smaller block symbols. Use **Names** to show or hide short instance names. Names also hide below 75% diagram zoom. Hover over a symbol or terminal, or focus it with Tab, to read its full name. Squares mark vector ports and circles mark scalar ports. Filled marks identify outputs.
+You can place a block in the space above or to the left of a centered graph. If the new position would be negative, the editor shifts the saved coordinates of the active layout together and keeps the existing blocks in place on screen. Undo reverses both changes at once. The other presentation and other graphs keep their coordinates.
+
+Choose **Compact** to work with smaller block symbols. Use **Names** to show or hide short instance names. Names also hide below 75% diagram zoom. Hover over a symbol or terminal, or focus it with Tab, to read its full name. Squares mark vector ports and circles mark scalar ports. Filled marks identify outputs.
 
 Full and Compact have separate positions. **Auto layout** and block movement apply to the current presentation. Switching presentation leaves Undo, Redo, the active run, and its Scope available. New blocks get positions in the other presentation when you first show it.
 
 Choose **Find** and type an instance name, qualified path, or port. Results show the occurrence and, for ports, the input or output name. Use Down Arrow to move into the results, then Enter to jump. Within a subsystem, turn on **Current subtree** to narrow the search. The dialog tells you when the result limit is reached.
 
-Choose an ancestor above the canvas to move up, or use the diagram's **Back** to restore the previous selection, focus, presentation, zoom and scroll position. Finding a Scope selects its card. Activate that card to open its plot. Find and Back are available during a run and leave the accepted samples and draft history intact.
+Inside a subsystem, open **Diagram path** to jump to an ancestor. Use the diagram's **Back** to restore the previous selection, focus, presentation, zoom and scroll position. Finding a Scope selects its card. Activate that card to open its plot. Find and Back are available during a run and leave the accepted samples and draft history intact.
 
-Right-click an output or a driven input and choose **Pin signal**. From the keyboard, focus the terminal and press Shift+F10 to open the same action. Use the pinned source, receiver, and subsystem port links to follow the signal. **Back** restores your previous view with the signal still highlighted. **Show more** continues a long trace. **Clear pin** returns to ordinary hover and focus highlighting.
+Right-click an output or a driven input and choose **Pin signal**. From the keyboard, focus the terminal and press Shift+F10 to open the same action. Open **Pinned signal** on the diagram to revisit a trace. Use the pinned source, receiver, and subsystem port links to follow the signal. **Back** restores your previous view with the signal still highlighted. **Show more** continues a long trace. **Clear pin** returns to ordinary hover and focus highlighting.
 
 The pin follows the whole vector on a vector wire and stops at each receiving block. A bound terminal can be highlighted even when the current diagram has no local wire. Pinning a signal leaves the run and Scope baseline in place. Model topology changes clear the pin.
 
@@ -147,7 +163,7 @@ The water rises from the bottom in proportion to the reading. Hover or focus the
 
 ## Share parameters with project variables
 
-Choose **Project variables** in the draft toolbar. Enter an exact name and a finite number, then choose **Add variable**. Use **Apply** next to a variable to change its saved value. Choose **Delete** after detaching every reference, including those in unused saved definitions.
+In the draft, open **Tools** and choose **Project variables**. Enter an exact name and a finite number, then choose **Add variable**. Use **Apply** next to a variable to change its saved value. Choose **Delete** after detaching every reference, including those in unused saved definitions.
 
 Select a block and expand **Project variable bindings** in its inspector. Choose a parameter and a variable, then choose **Bind**. Binding replaces the instance's literal override. Inside a shared subsystem, that edit applies to every occurrence. The inspector shows each bound parameter's variable name. **Detach** keeps the current saved value as a literal override. Clear that override to use the definition default.
 
@@ -385,11 +401,11 @@ An assignment detaches when the saved switch is removed or its owner or position
 
 ## Run from a draft
 
-Choose **Check diagram** to validate and compile the draft. If a required input is unwired or the diagram has an instantaneous loop, use the links in the result to select the reported ports. For vector ports, a link names the physical port and its lane. **Back** restores the previous diagram view. Checking keeps the current selection, Undo, Redo, signal pin, and retained Scope available. The result clears when the draft changes or you try to create a run.
+Open **Tools** and choose **Check diagram** to validate and compile the draft. If a required input is unwired or the diagram has an instantaneous loop, use the links in the result to select the reported ports. For vector ports, a link names the physical port and its lane. **Back** restores the previous diagram view. Checking keeps the current selection, Undo, Redo, signal pin, and retained Scope available. The result clears when the draft changes or you try to create a run.
 
 A successful check confirms that the draft compiles. **Create run** also checks the requested step and evaluates the initial state, where a numerical failure can still occur.
 
-Choose a step size and **Solver**, then select **Create run**. **Forward Euler** is selected initially. Choose **Runge–Kutta 4** to use the classical four-stage fixed-step solver. The server accepts the draft at time zero and reports the solver in the active run and trace panel. The choice stays with that run across continuation and restart. Saving the diagram saves its model configuration. Use **Start / continue** to request a step batch. The schematic remains visible. The block library is available when you return to the draft. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.
+Open **Run settings** to choose a step size and **Solver**, then select **Create run**. **Forward Euler** is selected initially. Choose **Runge–Kutta 4** to use the classical four-stage fixed-step solver. The server accepts the draft at time zero and reports the solver in the active run and trace panel. The choice stays with that run across continuation and restart. Saving the diagram saves its model configuration. Use **Start / continue** to request a step batch. The schematic remains visible. The block library is available when you return to the draft. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.
 
 **Record continuous states** is checked by default. It saves each accepted continuous-state row for the [frame API](http-api.md#read-a-recorded-frame), with a 64 MiB state limit per run. For a large run, clear the checkbox to record outputs only. The editor keeps this choice when you switch drafts or open an example.
 

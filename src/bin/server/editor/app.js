@@ -15,6 +15,7 @@ import {
   setParameterReference, setPortEdge, tankScale, updatePlacedPortSides, wouldRecurse,
 } from "./model.js";
 import { materializeStarter } from "./library.js";
+import { installEditorTools } from "./tools.js";
 import { definitionImportPreview } from "./definition-preview.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
@@ -23,7 +24,7 @@ import { subsystemPortEditor } from "./subsystem-ports.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { arrowPoints, routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "./layout.js";
-import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, stepZoom } from "./viewport.js";
+import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, planPlacement, stepZoom } from "./viewport.js";
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel as namePath, prepareSubsystemFork,
   resolveTarget, revalidateView, sharedOccurrences, subsystemForkTarget } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
@@ -49,7 +50,10 @@ import { createMimicReadback } from "../mimic/readings.js";
 import { formatMimicNumber, showTankLevel, tankInterior } from "../mimic/equipment.js";
 
 const byId = (id) => document.getElementById(id);
+const tools = installEditorTools();
 const viewport = byId("viewport");
+const viewTools = byId("view-tools");
+const toolGap = 6;
 const diagramExtent = byId("diagram-extent");
 const surface = byId("surface");
 const modeControls = byId("diagram-mode").querySelectorAll("button");
@@ -59,7 +63,11 @@ const wires = byId("wires");
 const selectionRectangle = byId("selection-rectangle");
 const inspector = byId("inspector");
 const inspectorPanel = inspector.closest("aside");
+const inspectorToggle = byId("inspector-toggle");
+const inspectorSheet = matchMedia("(max-width: 850px)");
+let inspectorOpen = null;
 const workspace = inspectorPanel.parentElement;
+const workspaceScroll = byId("workspace-scroll");
 const monitor = byId("monitor");
 const checkDiagramButton = byId("check-diagram");
 const diagramCheckPanel = byId("diagram-check");
@@ -121,7 +129,8 @@ let panelVisible = false;
 let journalVisible = false;
 let mimicVisible = false;
 const diagramVisible = () => !panelVisible && !journalVisible && !mimicVisible;
-let diagramScroll = [0, 0];
+let diagramOrigin = { x: 0, y: 0 };
+let pendingFit = false;
 let instruments = [];
 let panelDocument = null;
 let panelRevision = -1;
@@ -296,6 +305,7 @@ const runUntil = createRunUntil({
 });
 
 let messageRevision = 0;
+let messageTimer;
 let fileName = "diagram.json";
 let portElements = new Map();
 let wirePorts = new Map();
@@ -410,10 +420,16 @@ function button(text, action) {
 }
 
 function message(text, error = false) {
-  byId("message").textContent = text;
-  byId("message").toggleAttribute("data-error", error);
+  clearTimeout(messageTimer);
+  const status = byId("message");
+  status.textContent = text;
+  status.toggleAttribute("data-error", error);
+  status.parentElement.hidden = !text;
+  if (text && !error) messageTimer = setTimeout(() => { status.parentElement.hidden = true; }, 5000);
   return ++messageRevision;
 }
+
+byId("dismiss-message").addEventListener("click", () => message(""));
 
 function graphAt(path) {
   return resolveTarget(draft, { kind: "graph", path });
@@ -436,19 +452,18 @@ function removePositions(graph, ids) {
   }
 }
 
-function setScope(path, view) {
+function setScope(path, view, origin = view?.origin) {
   forgetInsertion();
   cancelBlockDrag();
   cancelMarquee();
   cancelPan();
   const sameGraph = samePath(scope, path);
-  const scroll = view?.scroll ?? (sameGraph ? !diagramVisible() ? diagramScroll : [viewport.scrollLeft, viewport.scrollTop] : [0, 0]);
-  if (!sameGraph) viewPadding = null;
+  if (sameGraph && !view && diagramVisible()) origin ??= viewOrigin();
+  if (!sameGraph || view) viewPadding = view?.padding ?? null;
   if (view) {
     presentation = view.presentation;
     namesControl.checked = view.names;
     applyZoom(view.zoom);
-    viewPadding = view.padding;
   }
   scope = path;
   selected = new Set(view?.selected);
@@ -460,11 +475,15 @@ function setScope(path, view) {
   placement = null;
   placementPress = null;
   render();
-  if (!diagramVisible()) diagramScroll = scroll;
-  else viewport.scrollTo(...scroll);
+  if (!diagramVisible()) {
+    if (!sameGraph) diagramOrigin = viewOrigin();
+  } else if (origin) setView(diagramZoom, viewCenter(origin), viewPadding);
+  else viewport.scrollTo(0, 0);
 }
 
 function setDocument({ layout, ...document }, name, settings = null) {
+  tools.close();
+  inspectorOpen = null;
   experiment.replaced();
   if (settings) restoreScenarioSettings(settings);
   else scenarios.replaced();
@@ -489,9 +508,7 @@ function setDocument({ layout, ...document }, name, settings = null) {
   prunePanelSources(draft);
   if (draft.mimic) draft.mimic = detachedMimicControls(draft);
   mimicEditor.update(true);
-  diagramScroll = [0, 0];
   fileName = name;
-  viewport.classList.remove("expanded-example");
   diagramZoom = 1;
   presentation = "full";
   viewPadding = null;
@@ -499,6 +516,8 @@ function setDocument({ layout, ...document }, name, settings = null) {
   viewport.scrollTo(0, 0);
   layouts = restoreLayouts(document, layout);
   setScope([]);
+  // A preset can switch to Mimic or the Operator panel before the first paint.
+  queueMicrotask(fitDiagram);
 }
 
 function canEdit() {
@@ -556,11 +575,11 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
   });
 }
 
-function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope } = {}) {
+function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope, shift } = {}) {
   if ((topologyChanged || modelChanged) && panelCards(draft).length) prunePanelSources(draft);
   if (topologyChanged || modelChanged) pruneMimicSources(draft);
   if (draft.mimic && (topologyChanged || modelChanged)) draft.mimic = detachedMimicControls(draft);
-  history.record({ state, label, modelChanged, topologyChanged, path: [...path] });
+  history.record({ state, label, modelChanged, topologyChanged, path: [...path], shift });
   draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
 }
@@ -623,9 +642,10 @@ function changeHistory(direction) {
   if (change.presentation) {
     applyPresentation(change.state);
   } else {
+    const origin = shiftPlacementViews(change.shift, change.path, direction === "undo" ? -1 : 1);
     ({ draft, layouts } = restoreDraft(change.state));
     draftChanged(change.modelChanged, change.topologyChanged);
-    setScope(survivingScope(change.path));
+    setScope(survivingScope(change.path), null, origin);
     mimicEditor.update();
   }
   message(`${direction === "undo" ? "Undid" : "Redid"} ${change.label}.`);
@@ -644,6 +664,8 @@ byId("new-document").addEventListener("click", () => {
   setDocument(emptyDocument(), "diagram.json");
   message("New empty diagram.");
 });
+
+byId("empty-open").addEventListener("click", () => byId("open-file").click());
 
 byId("open-file").addEventListener("change", async (event) => {
   const file = event.target.files[0];
@@ -696,8 +718,10 @@ function starterDefinition(key, reportError = true) {
     if (reportError) {
       placement = null;
       updateTools();
-      message(error.message, true);
+      byId("library-status").textContent = error.message;
+      tools.open(library);
       field?.focus();
+      field?.reportValidity();
     }
     return null;
   }
@@ -714,11 +738,12 @@ function armPlacement(kind, key, label, repeat, reveal) {
   cancelInsertion();
   pendingWire = null;
   if (kind === "starter" && starterDefinition(key) === null) return;
-  placement = { kind, key, repeat };
+  dismissInspectorSheet();
+  placement = { kind, key, label, repeat };
+  tools.close();
   updateTools();
   viewport.focus({ preventScroll: !reveal });
-  message(repeat ? "Click blank space or press Enter to place. Escape or Done ends placement."
-    : `Selected ${label}. Click the diagram or press Enter to place it. Escape cancels.`);
+  message("Click blank space or press Enter to place. Escape cancels.");
 }
 
 function libraryButton(kind, key, definition, label, detail) {
@@ -798,6 +823,10 @@ function showLibraryResults() {
   for (const [option, field] of countFields) field.closest("label").hidden = !counts.has(option);
   byId("library-status").textContent = visibleStarters.length || saved.childElementCount
     ? "" : starterCatalogStatus || (query ? "No matching blocks." : `No blocks in ${selected}.`);
+}
+
+for (const field of countFields.values()) {
+  field.addEventListener("input", () => { byId("library-status").textContent = ""; });
 }
 
 function libraryEntry(id) {
@@ -1080,6 +1109,22 @@ function sameDefinition(previous, definition) {
     });
 }
 
+// A shared subsystem has one layout per presentation. Keep all views of
+// this layout anchored to the same cards when its saved origin moves.
+function shiftPlacementViews(shift, path, direction) {
+  if (!shift) return;
+  const graph = graphAt(path).graph;
+  const translate = ({ x, y }) => ({ x: x + direction * shift.x, y: y + direction * shift.y });
+  for (const view of backStack) {
+    if (view.presentation === shift.presentation && graphAt(view.path)?.graph === graph) {
+      view.origin = translate(view.origin);
+    }
+  }
+  if (presentation !== shift.presentation || currentGraph().graph !== graph) return;
+  if (diagramVisible()) return translate(viewOrigin());
+  diagramOrigin = translate(diagramOrigin);
+}
+
 function placeAt(position) {
   if (!placement || !canEdit()) return false;
   const { kind, key, repeat } = placement;
@@ -1091,24 +1136,29 @@ function placeAt(position) {
   }
   const starter = kind === "starter" ? starterDefinition(key) : null;
   if (kind === "starter" && starter === null) return false;
-  const before = beforeDraftEdit(true);
   const { graph } = currentGraph();
+  const plan = planPlacement(position, positions(graph));
+  if (!plan) {
+    message("That point is outside the saved layout bounds. Choose another position.", true);
+    return false;
+  }
+  const before = beforeDraftEdit(true);
+  const shift = plan.shift && { ...plan.shift, presentation };
+  const origin = shiftPlacementViews(shift, scope, 1) ?? (!viewPadding ? viewOrigin() : null);
   let definitionId = key;
   if (kind === "starter") {
     definitionId = availableName(draft.definitions, key);
     setEntry(draft.definitions, definitionId, structuredClone(starter));
   }
   const id = availableName(graph.instances, key);
-  const layout = positions(graph);
   setEntry(graph.instances, id, { definition: definitionId, parameters: {}, initial_state: {} });
-  layout.set(id, {
-    x: Math.min(maxLayoutCoordinate, position.x),
-    y: Math.min(maxLayoutCoordinate, position.y),
-  });
-  recordDraftEdit(before, "place block");
+  plan.layout.set(id, plan.position);
+  if (shift) layouts[presentation].set(graph, plan.layout);
+  recordDraftEdit(before, "place block", { shift });
   if (!repeat) placement = null;
   selected = new Set([id]);
   render();
+  if (origin) setView(diagramZoom, viewCenter(origin));
   viewport.focus({ preventScroll: true });
   message(`Placed ${id}.`);
   return true;
@@ -1162,6 +1212,11 @@ document.addEventListener("keydown", (event) => {
       message("Placement cancelled.");
       return;
     }
+    if (!inspectorPanel.hidden && (inspectorSheet.matches || inspectorPanel.contains(target))) {
+      event.preventDefault();
+      toggleInspector(false);
+      return;
+    }
     if (!textControl && canEdit()) setSelection(new Set());
     return;
   }
@@ -1209,10 +1264,13 @@ diagramExtent.addEventListener("click", (event) => {
 });
 
 byId("done-placement").addEventListener("click", () => {
-  if (!placement?.repeat) return;
-  endRepeatedPlacement();
+  if (!placement) return;
+  const repeat = placement.repeat;
+  placement = null;
+  placementPress = null;
+  updateTools();
   viewport.focus({ preventScroll: true });
-  message("Finished placing blocks.");
+  message(repeat ? "Finished placing blocks." : "Placement cancelled.");
 });
 
 viewport.addEventListener("keydown", (event) => {
@@ -1235,10 +1293,7 @@ viewport.addEventListener("keydown", (event) => {
       message("There is no room below these blocks. Click the diagram to place this block.", true);
       return;
     }
-    if (placeAt(point)) {
-      viewport.scrollTop = Math.max(0, point.y - 40) * diagramZoom + diagramPadding().top;
-      keepSelectionVisible(true);
-    }
+    if (placeAt(point)) keepSelectionVisible(true);
   } else if (event.target === viewport && event.key === " " && !event.altKey && !event.ctrlKey
       && !event.metaKey && (panReady || viewControlsAvailable())) {
     event.preventDefault();
@@ -1257,6 +1312,19 @@ function singleSelection() {
   return selected.size === 1 ? selected.values().next().value : null;
 }
 
+function visibleWorkspace() {
+  const rect = workspaceScroll.getBoundingClientRect();
+  const screen = window.visualViewport;
+  const x = screen?.offsetLeft ?? 0;
+  const y = screen?.offsetTop ?? 0;
+  return {
+    left: Math.max(x, rect.left),
+    top: Math.max(y, rect.top),
+    right: Math.min(x + (screen?.width ?? innerWidth), rect.left + workspaceScroll.clientWidth),
+    bottom: Math.min(y + (screen?.height ?? innerHeight), rect.top + workspaceScroll.clientHeight),
+  };
+}
+
 function keepSelectionVisible(afterLayout = false) {
   const chosen = singleSelection();
   const card = [...byId("blocks").children].find((block) => block.dataset.instance === chosen);
@@ -1271,8 +1339,7 @@ function keepSelectionVisible(afterLayout = false) {
   else if (box.left < left) viewport.scrollLeft += (box.left - left) / scale.x;
   if (!afterLayout) return;
 
-  const visibleTop = window.visualViewport?.offsetTop ?? 0;
-  const visibleBottom = visibleTop + (window.visualViewport?.height ?? window.innerHeight);
+  const { top: visibleTop, bottom: visibleBottom } = visibleWorkspace();
   const canvasTop = view.top + viewport.clientTop * scale.y;
   const canvasBottom = canvasTop + viewport.clientHeight * scale.y;
   const inset = 8 * scale.y;
@@ -1297,13 +1364,38 @@ function keepSelectionVisible(afterLayout = false) {
 }
 
 function syncInspector() {
+  const single = singleSelection() !== null;
+  inspectorToggle.disabled = !single || Boolean(canvasGestureActive());
+  byId("close-inspector").disabled = inspectorToggle.disabled;
   if (canvasGestureActive()) return;
-  const shown = singleSelection() !== null;
+  if (!single) inspectorOpen = null;
+  const shown = single && (inspectorOpen ?? !inspectorSheet.matches);
   if (inspectorPanel.hidden === !shown) return;
   inspectorPanel.hidden = !shown;
+  inspectorToggle.setAttribute("aria-expanded", String(shown));
   workspace.classList.toggle("inspecting", shown);
   if (shown) keepSelectionVisible();
 }
+
+function toggleInspector(open) {
+  if (inspectorToggle.disabled) return;
+  inspectorOpen = open;
+  syncInspector();
+  (open ? byId("close-inspector") : inspectorToggle).focus({ preventScroll: true });
+}
+
+function dismissInspectorSheet() {
+  if (!inspectorSheet.matches || inspectorPanel.hidden) return;
+  inspectorOpen = false;
+  syncInspector();
+}
+
+inspectorToggle.addEventListener("click", () => toggleInspector(inspectorPanel.hidden));
+byId("close-inspector").addEventListener("click", () => toggleInspector(false));
+inspectorSheet.addEventListener("change", () => {
+  if (inspectorPanel.contains(document.activeElement)) inspectorOpen = true;
+  syncInspector();
+});
 
 function toggleBlock(id) {
   if (!draftControlsAvailable()) {
@@ -1361,8 +1453,8 @@ function updateViewControls() {
   byId("fit-diagram").disabled = !enabled;
   byId("focus-selection").disabled = !enabled || !selected.size;
   byId("find-diagram").disabled = !enabled;
-  byId("diagram-back").disabled = !enabled || !backStack.length;
   for (const crumb of byId("diagram-path").querySelectorAll("button")) crumb.disabled = !enabled;
+  byId("diagram-back").disabled = !enabled || !backStack.length;
   for (const control of modeControls) {
     control.setAttribute("aria-pressed", String(control.dataset.mode === presentation));
     control.disabled = !enabled;
@@ -1373,8 +1465,7 @@ function updateViewControls() {
   showIdentity();
 }
 
-function viewCenter() {
-  const { x, y } = viewOrigin();
+function viewCenter({ x, y } = viewOrigin()) {
   return {
     x: x + viewport.clientWidth / (2 * diagramZoom),
     y: y + viewport.clientHeight / (2 * diagramZoom),
@@ -1394,23 +1485,29 @@ function applyZoom(scale) {
   surface.style.transform = scale === 1 ? "none" : `scale(${scale})`;
 }
 
-function setView(scale, center = viewCenter(), pad = true) {
+function setView(scale, center = viewCenter(), previousPadding) {
+  pendingFit = false;
   applyZoom(scale);
   const { width, height } = sizeSurface();
-  const offset = centeredScroll(center, scale, viewport.clientWidth, viewport.clientHeight);
+  const offset = center ? centeredScroll(center, scale, viewport.clientWidth, viewport.clientHeight) : { left: 0, top: 0 };
+  alignView(offset, width, height, previousPadding);
+  scheduleWires();
+  updateViewControls();
+}
+
+function alignView(offset, width, height, previousPadding) {
   const routing = routePadding();
   offset.left += routing.left;
   offset.top += routing.top;
-  viewPadding = pad ? focusPadding(offset, viewport.clientWidth, viewport.clientHeight, width, height) : null;
+  viewPadding = focusPadding(offset, viewport.clientWidth, viewport.clientHeight, width, height, previousPadding);
   sizeExtent(width, height);
-  viewport.scrollTo(offset.left + (viewPadding?.left ?? 0), offset.top + (viewPadding?.top ?? 0));
-  scheduleWires();
-  updateViewControls();
+  viewport.scrollTo(offset.left + viewPadding.left, offset.top + viewPadding.top);
 }
 
 function cardBounds(ids) {
   const layout = positions(currentGraph().graph);
   const scale = surfaceScale();
+  const cards = [];
   let bounds = null;
   for (const card of byId("blocks").children) {
     const id = card.dataset.instance;
@@ -1419,12 +1516,14 @@ function cardBounds(ids) {
     const rect = card.getBoundingClientRect();
     const right = x + rect.width / scale.x;
     const bottom = y + rect.height / scale.y;
+    const box = { left: x, top: y, right, bottom };
+    cards.push(box);
     bounds = bounds ? {
       left: Math.min(bounds.left, x), top: Math.min(bounds.top, y),
       right: Math.max(bounds.right, right), bottom: Math.max(bounds.bottom, bottom),
-    } : { left: x, top: y, right, bottom };
+    } : box;
   }
-  return bounds;
+  return bounds && { ...bounds, cards };
 }
 
 function canvasTarget(control) {
@@ -1463,8 +1562,7 @@ function focusControl(target) {
 function captureView() {
   return {
     path: [...scope], selected: [...selected], focus: lastCanvasFocus,
-    presentation, names: namesControl.checked, zoom: diagramZoom, padding: viewPadding,
-    scroll: [viewport.scrollLeft, viewport.scrollTop],
+    presentation, names: namesControl.checked, zoom: diagramZoom, origin: viewOrigin(), padding: viewPadding,
   };
 }
 
@@ -1483,7 +1581,7 @@ function sameTarget(a, b) {
 }
 
 function navigationStatus(target) {
-  const label = target.path.length ? namePath(target.path) : "Root diagram";
+  const label = target.path.length ? identifierLabel(target.path.at(-1)) : "Root diagram";
   const lane = target.lane ? ` · lane ${target.lane}` : "";
   message(target.side ? `${label} · ${target.side.slice(0, -1)} ${identifierLabel(target.port)}${lane}` : label);
 }
@@ -1495,26 +1593,32 @@ function portRevealTarget(control) {
     ? control.firstElementChild : control;
 }
 
-function revealInWindow(control) {
-  if (control === viewport) return;
-  control = portRevealTarget(control);
-  const box = control.getBoundingClientRect();
+function revealInWorkspace(control) {
+  const box = portRevealTarget(control).getBoundingClientRect();
   const canvas = viewport.getBoundingClientRect();
   // Keep Back's restored canvas offsets even if the original control had been scrolled out of view.
   if (box.left < canvas.left - 1 || box.right > canvas.right + 1
       || box.top < canvas.top - 1 || box.bottom > canvas.bottom + 1) return;
-  const top = (window.visualViewport?.offsetTop ?? 0) + 6;
-  const bottom = top + (window.visualViewport?.height ?? innerHeight) - 12;
-  if (box.top < top) window.scrollBy(0, box.top - top);
-  else if (box.bottom > bottom) window.scrollBy(0, box.bottom - bottom);
+  const visible = visibleWorkspace();
+  const frame = workspace.getBoundingClientRect();
+  // Live controls and the monitor share this outer scroller. Reveal the whole
+  // diagram when possible, otherwise keep the requested block or port in view.
+  const horizontal = frame.width <= visible.right - visible.left ? frame : box;
+  const vertical = frame.height <= visible.bottom - visible.top ? frame : box;
+  workspaceScroll.scrollBy(
+    Math.min(0, horizontal.left - visible.left) || Math.max(0, horizontal.right - visible.right),
+    Math.min(0, vertical.top - visible.top) || Math.max(0, vertical.bottom - visible.bottom),
+  );
 }
 
 function jumpTo(target, journalEntry = null) {
   if (!viewControlsAvailable()) return false;
   const resolved = resolveTarget(draft, target);
   if (!resolved) return false;
+  tools.close();
   cancelInsertion();
   endRepeatedPlacement();
+  dismissInspectorSheet();
   const graphJump = target.kind === "graph";
   const path = graphJump ? target.path : resolved.scope;
   const sameGraph = samePath(path, scope);
@@ -1524,11 +1628,10 @@ function jumpTo(target, journalEntry = null) {
       const control = focusControl(target);
       const box = control.getBoundingClientRect();
       const view = viewport.getBoundingClientRect();
-      if (box.left >= view.left && box.right <= view.right && box.top >= Math.max(0, view.top)
-          && box.bottom <= Math.min(innerHeight, view.bottom)) {
+      if (box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom) {
         control.focus({ preventScroll: true });
         navigationStatus(target);
-        revealInWindow(control);
+        revealInWorkspace(control);
         return true;
       }
     }
@@ -1541,10 +1644,11 @@ function jumpTo(target, journalEntry = null) {
     setScope(path);
     viewport.focus({ preventScroll: true });
     navigationStatus(target);
+    revealInWorkspace(viewport);
     return true;
   }
   if (sameGraph) setSelection(new Set([resolved.id]));
-  else setScope(path, { ...previous, selected: [resolved.id], padding: null, scroll: [0, 0] });
+  else setScope(path, { ...previous, selected: [resolved.id], origin: null, padding: null });
   const control = focusControl(target);
   const bounds = cardBounds(selected);
   const area = surface.getBoundingClientRect();
@@ -1556,7 +1660,7 @@ function jumpTo(target, journalEntry = null) {
   setView(diagramZoom, center);
   control.focus({ preventScroll: true });
   navigationStatus(target);
-  revealInWindow(control);
+  revealInWorkspace(control);
   return true;
 }
 
@@ -1566,6 +1670,7 @@ byId("diagram-back").addEventListener("click", () => {
   while (backStack.length) {
     const view = revalidateView(draft, backStack.pop());
     if (!view || JSON.stringify(view) === current) continue;
+    dismissInspectorSheet();
     setScope(view.path, view);
     const entry = view.journalEntry;
     if (entry && run && entry.session === run.id && entry.generation === run.snapshot.generation) {
@@ -1577,7 +1682,7 @@ byId("diagram-back").addEventListener("click", () => {
     control.focus({ preventScroll: true });
     const chosen = singleSelection();
     navigationStatus(view.focus?.path ? view.focus : { path: chosen === null ? scope : [...scope, chosen] });
-    revealInWindow(control);
+    revealInWorkspace(control);
     break;
   }
   updateViewControls();
@@ -1586,10 +1691,14 @@ byId("diagram-back").addEventListener("click", () => {
 function renderPath() {
   const up = byId("up");
   const nameAt = (depth) => depth ? identifierLabel(scope[depth - 1]) : "Root diagram";
-  byId("ancestor-path").replaceChildren(...scope.slice(1).map((_, depth) =>
+  const location = element("span", nameAt(scope.length));
+  location.setAttribute("aria-current", "location");
+  byId("ancestor-path").replaceChildren(location, ...scope.map((_, depth) =>
     button(nameAt(depth), () => jumpTo({ kind: "graph", path: scope.slice(0, depth) }))));
+  byId("path-toggle").hidden = scope.length === 0;
   up.hidden = scope.length === 0;
-  if (scope.length) up.textContent = nameAt(scope.length - 1);
+  if (scope.length) up.title = `Up to ${nameAt(scope.length - 1)}`;
+  byId("graph-title").title = nameAt(scope.length);
   byId("graph-title").textContent = nameAt(scope.length);
 }
 
@@ -1655,24 +1764,44 @@ for (const [id, direction] of [["zoom-out", -1], ["zoom-in", 1], ["zoom-reset", 
   });
 }
 
-byId("fit-diagram").addEventListener("click", () => {
-  if (!viewControlsAvailable()) return;
+function diagramOverlays() {
+  const view = viewport.getBoundingClientRect();
+  const scale = viewportScale();
+  return [viewTools, byId("pin-toggle"), byId("check-toggle")].filter(control => !control.hidden).map(control => {
+    const box = control.getBoundingClientRect();
+    return {
+      left: (box.left - view.left) / scale.x - toolGap, top: (box.top - view.top) / scale.y - toolGap,
+      right: (box.right - view.left) / scale.x + toolGap, bottom: (box.bottom - view.top) / scale.y + toolGap,
+    };
+  });
+}
+
+function fitDiagram() {
+  pendingFit = !diagramVisible() || !viewport.clientWidth || !viewport.clientHeight;
+  if (pendingFit) return;
   const bounds = cardBounds();
   if (!bounds) {
-    setView(1, { x: 0, y: 0 }, false);
+    setView(1, null);
     return;
   }
-  bounds.left = Math.max(-routeInset.left, bounds.left - layoutMargin.x);
-  bounds.top = Math.max(-routeInset.top, bounds.top - layoutMargin.y);
-  bounds.right += layoutMargin.x;
-  bounds.bottom += layoutMargin.y;
-  setView(fitZoom(bounds, viewport.clientWidth, viewport.clientHeight), boundsCenter(bounds), false);
+  const center = boundsCenter(bounds);
+  // Applying zoom and focus padding can add or remove native scrollbars.
+  const { clientWidth, clientHeight } = viewport;
+  setView(fitZoom(bounds, clientWidth, clientHeight, layoutMargin, diagramOverlays()), center);
+  if (viewport.clientWidth !== clientWidth || viewport.clientHeight !== clientHeight) {
+    setView(fitZoom(bounds, viewport.clientWidth, viewport.clientHeight, layoutMargin, diagramOverlays()), center);
+  }
+}
+
+byId("fit-diagram").addEventListener("click", () => {
+  if (viewControlsAvailable()) fitDiagram();
 });
 
 byId("focus-selection").addEventListener("click", () => {
   if (!viewControlsAvailable() || !selected.size) return;
+  dismissInspectorSheet();
   const bounds = cardBounds(selected);
-  if (bounds) setView(diagramZoom, boundsCenter(bounds), true);
+  if (bounds) setView(diagramZoom, boundsCenter(bounds));
 });
 
 for (const control of modeControls) {
@@ -1711,9 +1840,9 @@ function showIdentity(control = identityTarget) {
   }
   const rect = control.getBoundingClientRect();
   const canvas = viewport.getBoundingClientRect();
-  const width = document.documentElement.clientWidth;
-  if (rect.right < Math.max(0, canvas.left) || rect.left > Math.min(width, canvas.right)
-      || rect.bottom < Math.max(0, canvas.top) || rect.top > Math.min(innerHeight, canvas.bottom)) {
+  const visible = visibleWorkspace();
+  if (rect.right < Math.max(visible.left, canvas.left) || rect.left > Math.min(visible.right, canvas.right)
+      || rect.bottom < Math.max(visible.top, canvas.top) || rect.top > Math.min(visible.bottom, canvas.bottom)) {
     identity.hidden = true;
     return;
   }
@@ -1721,9 +1850,9 @@ function showIdentity(control = identityTarget) {
   if (identity.textContent !== label) identity.textContent = label;
   identity.hidden = false;
   const { offsetWidth, offsetHeight } = identity;
-  identity.style.left = `${Math.max(8, Math.min(width - offsetWidth - 8, (rect.left + rect.right - offsetWidth) / 2))}px`;
-  identity.style.top = `${rect.bottom + offsetHeight + 14 < innerHeight
-    ? rect.bottom + 6 : Math.max(8, rect.top - offsetHeight - 6)}px`;
+  identity.style.left = `${Math.max(visible.left + 8, Math.min(visible.right - offsetWidth - 8, (rect.left + rect.right - offsetWidth) / 2))}px`;
+  identity.style.top = `${rect.bottom + offsetHeight + 14 < visible.bottom
+    ? rect.bottom + 6 : Math.max(visible.top + 8, rect.top - offsetHeight - 6)}px`;
 }
 
 surface.addEventListener("pointerover", (event) => {
@@ -1963,7 +2092,7 @@ function applySubsystemPortEdit(context, plan) {
     return;
   }
   const scroll = [viewport.scrollLeft, viewport.scrollTop];
-  const pageScroll = [window.scrollX, window.scrollY];
+  const outerScroll = [workspaceScroll.scrollLeft, workspaceScroll.scrollTop];
   const before = beforeDraftEdit();
   renamePanelOutputs(draft, context.id, plan.renames.outputs);
   commitSubsystemPorts(draft, plan);
@@ -1972,7 +2101,7 @@ function applySubsystemPortEdit(context, plan) {
   render();
   message(`Updated ports of ${identifierLabel(context.id)}.`);
   viewport.scrollTo(...scroll);
-  window.scrollTo(...pageScroll);
+  workspaceScroll.scrollTo(...outerScroll);
   byId("edit-ports")?.focus({ preventScroll: true });
 }
 
@@ -2090,7 +2219,7 @@ byId("fork-form").addEventListener("submit", (event) => {
     return;
   }
   const scroll = [viewport.scrollLeft, viewport.scrollTop];
-  const pageScroll = [window.scrollX, window.scrollY];
+  const outerScroll = [workspaceScroll.scrollLeft, workspaceScroll.scrollTop];
   closeForkDialog(false);
   const before = beforeDraftEdit();
   commitSubsystemFork(draft, layouts, current, plan);
@@ -2098,7 +2227,7 @@ byId("fork-form").addEventListener("submit", (event) => {
   render();
   message(`Made ${namePath(path)} independent as ${identifierLabel(plan.id)}.`);
   viewport.scrollTo(...scroll);
-  window.scrollTo(...pageScroll);
+  workspaceScroll.scrollTo(...outerScroll);
   byId("make-independent")?.focus({ preventScroll: true });
 });
 
@@ -2297,6 +2426,7 @@ function chooseInsertion(candidate, event) {
     ghost.hidden = !suggested;
     if (suggested) moveBlock(ghost, suggested);
     insertDialog.close();
+    dismissInspectorSheet();
     updateTools();
     sizeSurface();
     viewport.focus({ preventScroll: true });
@@ -2805,7 +2935,7 @@ function advancePin(state) {
 
 function revealPinAnchor(state) {
   if (!state.loading && (!state.source || state.projection?.done) && state.anchor) {
-    if (document.activeElement === state.anchor) revealInWindow(state.anchor);
+    if (document.activeElement === state.anchor) revealInWorkspace(state.anchor);
     state.anchor = null;
   }
 }
@@ -2832,7 +2962,8 @@ function projectPin(state, pathKey) {
 function clearPin(restoreFocus = false) {
   if (!pin) return;
   pin = null;
-  pinPanel.hidden = true;
+  if (pinPanel.matches(":popover-open")) pinPanel.hidePopover();
+  byId("pin-toggle").hidden = true;
   pinSource.hidden = true;
   pinReceivers.replaceChildren();
   pinBoundaries.replaceChildren();
@@ -2850,10 +2981,10 @@ pinAction.addEventListener("click", () => {
     shown: 0, limit: pinPageSize, incomplete: false, loading: true, anchor: action.control,
   };
   pin = state;
-  pinPanel.hidden = false;
+  byId("pin-toggle").hidden = false;
   if (action.origin) acceptPinResult(state, action.origin);
   advancePin(state);
-  revealInWindow(action.control);
+  revealInWorkspace(action.control);
 });
 pinSource.addEventListener("click", () => {
   if (pin?.source) jumpTo(pin.source);
@@ -2943,7 +3074,7 @@ diagramExtent.addEventListener("pointerdown", (event) => {
     viewport.focus({ preventScroll: true });
     if (placement === armed || insertion === armed) placementPress = {
       armed, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      left: viewport.scrollLeft, top: viewport.scrollTop, windowX: scrollX, windowY: scrollY,
+      left: viewport.scrollLeft, top: viewport.scrollTop, outerLeft: workspaceScroll.scrollLeft, outerTop: workspaceScroll.scrollTop,
     };
   }
   if (event.button === 0) {
@@ -3050,7 +3181,7 @@ function finishPlacementPress(event, commit) {
   const armed = insertion?.candidate ? insertion : placement;
   if (!commit || !event.isTrusted || event.button !== 0 || press.moved || press.armed !== armed
       || viewport.scrollLeft !== press.left || viewport.scrollTop !== press.top
-      || scrollX !== press.windowX || scrollY !== press.windowY) return;
+      || workspaceScroll.scrollLeft !== press.outerLeft || workspaceScroll.scrollTop !== press.outerTop) return;
   const target = document.elementFromPoint(event.clientX, event.clientY);
   if (!target || !diagramExtent.contains(target) || target.closest(".block")) return;
   const point = surfacePoint({ x: event.clientX, y: event.clientY });
@@ -3058,11 +3189,7 @@ function finishPlacementPress(event, commit) {
     insertionPressResult = { action: insertion, point };
     return;
   }
-  if (placement.repeat && (point.x > maxLayoutCoordinate || point.y > maxLayoutCoordinate)) {
-    message("That point is outside the saved layout bounds. Choose another position.", true);
-    return;
-  }
-  placeAt({ x: Math.max(16, point.x), y: Math.max(16, point.y) });
+  placeAt(point);
 }
 
 function translateBlocks(members, dx, dy) {
@@ -3577,6 +3704,8 @@ function positionCards(blocks, layout) {
 
 function sizeSurface() {
   const layout = positions(currentGraph().graph);
+  // Even at the minimum zoom, the bottom row can scroll clear of the unscaled controls.
+  const bottomMargin = Math.max(36, (viewport.clientHeight - viewTools.offsetTop + toolGap) / diagramZoom);
   let width = 0;
   let height = 0;
   let nearLeft = false;
@@ -3584,23 +3713,31 @@ function sizeSurface() {
   for (const block of byId("blocks").children) {
     const { x, y } = layout.get(block.dataset.instance);
     width = Math.max(width, x + block.offsetWidth + 36);
-    height = Math.max(height, y + block.offsetHeight + 36);
+    height = Math.max(height, y + block.offsetHeight + bottomMargin);
     nearLeft ||= x < 20 && Object.hasOwn(block.dataset, "leftPorts");
     nearTop ||= y < 20 && Object.hasOwn(block.dataset, "topPorts");
   }
-  if (!blockDrag?.moved) routeInset = { left: nearLeft ? 24 : 0, top: nearTop ? 24 : 0 };
+  // Moving a port across the routing threshold must not shift the cards in a padded view.
+  let origin;
+  if (!blockDrag?.moved) {
+    const left = nearLeft ? 24 : 0;
+    const top = nearTop ? 24 : 0;
+    if (viewPadding && (left !== routeInset.left || top !== routeInset.top)) origin = viewOrigin();
+    routeInset = { left, top };
+  }
   width = Math.max(width, viewport.clientWidth / diagramZoom - routeInset.left);
   height = Math.max(height, viewport.clientHeight / diagramZoom - routeInset.top);
   if (insertion?.suggested) {
     const { suggested, size } = insertion;
     width = Math.max(width, suggested.x + size.width + 36);
-    height = Math.max(height, suggested.y + size.height + 36);
+    height = Math.max(height, suggested.y + size.height + bottomMargin);
   }
   surface.style.width = `${width}px`;
   surface.style.height = `${height}px`;
   const scaledWidth = (width + routeInset.left) * diagramZoom;
   const scaledHeight = (height + routeInset.top) * diagramZoom;
-  sizeExtent(scaledWidth, scaledHeight);
+  if (origin) alignView({ left: origin.x * diagramZoom, top: origin.y * diagramZoom }, scaledWidth, scaledHeight);
+  else sizeExtent(scaledWidth, scaledHeight);
   return { width: scaledWidth, height: scaledHeight };
 }
 
@@ -3773,7 +3910,9 @@ function drawWires() {
 
 function updateTools() {
   const inserting = Boolean(insertion?.candidate) && canEdit();
-  surface.classList.toggle("placing", (Boolean(placement) || inserting) && canEdit());
+  const placing = Boolean(placement) && canEdit();
+  surface.classList.toggle("placing", placing || inserting);
+  byId("empty-graph").hidden = placing || inserting || !canEdit() || Boolean(byId("blocks").childElementCount);
   byId("insert-placement").hidden = !inserting;
   if (inserting) {
     const input = targetEndpoint(insertion.target);
@@ -3781,14 +3920,15 @@ function updateTools() {
     if (byId("insert-placement-label").textContent !== caption) byId("insert-placement-label").textContent = caption;
     byId("insert-suggested").disabled = !insertion.suggested;
   }
-  const repeat = placement?.repeat && canEdit();
-  byId("repeat-placement").hidden = !repeat;
+  const repeat = placing && placement.repeat;
+  byId("repeat-placement").hidden = !placing;
   const label = byId("repeat-placement-label");
-  const caption = repeat ? `Placing ${identifierLabel(placement.key)} repeatedly` : "";
+  const caption = placing ? `${repeat ? "Repeat" : "Place"} · ${placement.label}` : "";
+  byId("done-placement").textContent = repeat ? "Done" : "Cancel";
   if (label.textContent !== caption) label.textContent = caption;
   const instructions = byId("graph-instructions");
   const help = inserting ? "Choose the suggested position or click a free spot. Hold Space and drag to pan."
-    : repeat ? "Click blank space or press Enter on the canvas to place. Hold Space and drag to pan."
+    : placing ? "Click blank space or press Enter on the canvas to place. Escape ends placement."
     : run ? `Select a block to inspect ${isPlayback() ? "recorded" : "live"} values. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 on it to pin a signal.`
       : "Drag block headers to move them or drag blank space to select. Select an output, then an input, to connect. Hold Space and drag the focused canvas to pan. Right-click a port or press Shift+F10 for Pin signal and Port side.";
   if (instructions.textContent !== help) instructions.textContent = help;
@@ -3801,6 +3941,7 @@ function updateTools() {
   }
   const enabled = draftControlsAvailable();
   const count = selected.size;
+  byId("blocks").classList.toggle("multi-selection", count > 1);
   byId("selection-count").textContent = `${count} selected`;
   byId("select-all").disabled = !enabled || !Object.keys(currentGraph().graph.instances).length;
   byId("group").disabled = !enabled || count === 0;
@@ -3833,8 +3974,8 @@ function renderDiagram() {
   shapeFor = portShapes(draft.definitions);
   const { graph, definitionId } = currentGraph();
   renderPath();
-  byId("empty-graph").hidden = Object.keys(graph.instances).length > 0;
-  byId("edit-tools").hidden = run !== null;
+  byId("edit-toggle").hidden = run !== null;
+  byId("blocks-toggle").hidden = run !== null;
   if (!run) showLibrary(definitionId);
   portElements = new Map();
   hoveredPort = null;
@@ -4847,7 +4988,8 @@ function clearDiagramCheck() {
   if (!diagramCheck) return;
   diagramCheck.controller.abort();
   diagramCheck = null;
-  diagramCheckPanel.hidden = true;
+  if (diagramCheckPanel.matches(":popover-open")) diagramCheckPanel.hidePopover();
+  byId("check-toggle").hidden = true;
   diagramCheckStatus.textContent = "";
   diagramCheckTargets.replaceChildren();
 }
@@ -4856,26 +4998,32 @@ function currentDiagramCheck(check) {
   return diagramCheck === check && draft === check.model && draftRevision === check.revision && canEdit();
 }
 
-function reportDiagramCheck(text, error = false) {
+function reportDiagramCheck(text, label, error = false) {
   diagramCheckStatus.textContent = text;
   diagramCheckStatus.toggleAttribute("data-error", error);
+  byId("check-toggle").textContent = label;
+  byId("check-toggle").toggleAttribute("data-error", error);
 }
 
 checkDiagramButton.addEventListener("click", async () => {
   if (!canEdit() || editorDialogOpen()) return;
+  dismissInspectorSheet();
   clearDiagramCheck();
   const check = { model: draft, revision: draftRevision, controller: new AbortController() };
   diagramCheck = check;
-  diagramCheckPanel.hidden = false;
-  reportDiagramCheck("Checking diagram…");
+  byId("check-toggle").hidden = false;
+  reportDiagramCheck("Checking diagram…", "Checking…");
+  tools.close();
+  byId("check-toggle").focus({ preventScroll: true });
+  tools.open(diagramCheckPanel);
   try {
     const result = await request("/v1/diagrams/check", "POST", { model: modelWithFeatures(check.model) }, undefined, check.controller.signal);
     if (!currentDiagramCheck(check)) return;
     if (result?.valid !== true) throw new Error("The server did not confirm the diagram check.");
-    reportDiagramCheck("Diagram passed compilation.");
+    reportDiagramCheck("Diagram passed compilation.", "Check passed");
   } catch (error) {
     if (!currentDiagramCheck(check)) return;
-    reportDiagramCheck(error.message, true);
+    reportDiagramCheck(error.message, "Check failed", true);
     for (const target of diagramDiagnosticTargets(draft, error.diagnostic)) {
       const item = element("li");
       const control = button(`Go to ${signalLabel(target)}`, () => {
@@ -4883,7 +5031,9 @@ checkDiagramButton.addEventListener("click", async () => {
         if (!resolveTarget(draft, target)) {
           clearDiagramCheck();
           message("That diagnostic target is no longer available. Check the diagram again.", true);
-        } else if (!jumpTo(target)) message("Finish the current diagram action before jumping.", true);
+        } else if (!switchWorkspace("diagram") || !jumpTo(target)) {
+          message("Finish the current diagram action before jumping.", true);
+        }
       });
       if (target.lane !== undefined) {
         control.append(" · ", element("span", `lane ${target.lane}`, "diagram-check-lane"));
@@ -5091,6 +5241,7 @@ function updateJournal() {
 
 function switchWorkspace(view) {
   if (editorDialogOpen() || (view === "journal" && !run)) return false;
+  tools.close();
   const showPanel = view === "panel";
   const showJournal = view === "journal";
   const showMimic = view === "mimic";
@@ -5105,7 +5256,7 @@ function switchWorkspace(view) {
     closePortActions();
     wireDrag = pendingWire = scopePress = null;
     placement = placementPress = null;
-    diagramScroll = [viewport.scrollLeft, viewport.scrollTop];
+    diagramOrigin = viewOrigin();
   }
   panelVisible = showPanel;
   journalVisible = showJournal;
@@ -5117,13 +5268,13 @@ function switchWorkspace(view) {
   byId("show-operator-panel").setAttribute("aria-pressed", String(showPanel));
   byId("show-journal").setAttribute("aria-pressed", String(showJournal));
   byId("show-mimic").setAttribute("aria-pressed", String(showMimic));
+  byId("workspace-name").textContent = showMimic ? "Mimic" : showPanel ? "Panel" : showJournal ? "Journal" : "Diagram";
   refreshEditorFrame();
   monitorSession();
   updateRunControls();
   if (diagramVisible()) {
-    sizeSurface();
-    drawWires();
-    viewport.scrollTo(...diagramScroll);
+    if (pendingFit) fitDiagram();
+    else setView(diagramZoom, viewCenter(diagramOrigin), viewPadding);
   }
   return true;
 }
@@ -5192,7 +5343,11 @@ function updateRunControls() {
   const locked = busy || historical || run?.restartPending;
   mimicEditor.update();
   updateMimicReadback();
-  byId("draft-tools").hidden = run !== null;
+  for (const id of ["draft-tools", "draft-commands", "history-tools", "settings-toggle", "create-run"]) {
+    byId(id).hidden = run !== null;
+  }
+  const phase = historical ? "Playback" : run ? "Live" : "Draft";
+  if (byId("session-mode").textContent !== phase) byId("session-mode").textContent = phase;
   if (run) updateHistoryControls();
   else updateTools();
   library.hidden = run !== null || !diagramVisible();
@@ -5200,7 +5355,6 @@ function updateRunControls() {
   vectorWidth.disabled = !canEdit();
   librarySection.disabled = librarySearch.disabled = !canEdit();
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
-  surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
   updateSimulationSpeed(run, locked);
   checkpointTools.update();
@@ -5217,7 +5371,7 @@ function updateRunControls() {
   byId("pause-run").disabled = locked || mode !== "running";
   byId("restart-run").disabled = Boolean(locked);
   byId("return-draft").disabled = Boolean(locked);
-  byId("create-run").querySelector("button").disabled = busy;
+  byId("create-run").querySelector("[type=submit]").disabled = busy;
   byId("locate-events").disabled = busy || experiment.attached();
   experiment.update(run, busy);
   scenarios.update(run, busy);
@@ -5368,7 +5522,10 @@ async function pollRun(current, loop = current.pollLoop = Symbol()) {
   if (current === run && current.pollLoop === loop) current.timer = setTimeout(() => pollRun(current, loop), 240);
 }
 
-byId("create-run").addEventListener("invalid", clearDiagramCheck, true);
+byId("create-run").addEventListener("invalid", () => {
+  clearDiagramCheck();
+  tools.open(byId("run-settings"));
+}, true);
 
 function syncSolverFields() {
   const adaptive = byId("solver").value === "dopri5";
@@ -5413,14 +5570,20 @@ function restoreScenarioSettings(settings) {
 }
 
 function configuredSolver() {
+  const settings = solverFields();
   try {
-    return solverSettings(solverFields());
+    return solverSettings(settings);
   } catch (error) {
-    if (byId("adaptive-settings").hidden) throw error;
+    tools.open(byId("run-settings"));
     const status = byId("adaptive-settings-status");
     status.textContent = error.message;
     status.hidden = false;
-    status.scrollIntoView({ block: "nearest" });
+    const { step_size, adaptive } = settings;
+    const field = !(step_size > 0) || !adaptive ? "step-size"
+      : !(adaptive.min_step > 0 && adaptive.min_step <= step_size) ? "adaptive-min-step"
+      : !(adaptive.max_step >= step_size) ? "adaptive-max-step"
+      : !(adaptive.abs_tol > 0) ? "adaptive-abs-tol" : "adaptive-rel-tol";
+    byId(field).focus();
     return null;
   }
 }
@@ -5474,6 +5637,7 @@ async function activateCheckpointRun(source, choice) {
 }
 
 function prepareRun() {
+  tools.close();
   clearDiagramCheck();
   cancelInsertion();
   cancelBlockDrag();
@@ -5666,7 +5830,6 @@ async function loadStartupExample() {
     const attachment = prepareExperiment ? prepareExperiment(document, JSON.parse(planText)) : null;
     setDocument(document, filename);
     if (attachment) experiment.attachPreset(attachment);
-    if (example === "dc-motor" || pumping) viewport.classList.add("expanded-example");
     for (const [control, initial, suggested] of settings) {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
     }
@@ -5685,7 +5848,10 @@ async function loadStartupExample() {
   }
 }
 
-new ResizeObserver(scheduleWires).observe(viewport);
+new ResizeObserver(() => {
+  if (pendingFit) fitDiagram();
+  else scheduleWires();
+}).observe(viewport);
 
 async function loadStarterCatalog() {
   try {
