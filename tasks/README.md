@@ -103,6 +103,12 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0091 · Explain pump permissives and interlocks](0091-mimic-pump-diagnostics.md)
 - [0092 · Keep the Comparison operator visible in Playback](0092-playback-comparison.md)
 - [0093 · Set a custom live speed or an interval between steps](0093-live-speed-and-step-delay.md)
+- [0094 · Replay saved scenarios and check accepted outputs](0094-scenario-checks.md)
+- [0095 · Author scenarios and inspect violations in Playback](0095-scenario-editor.md)
+- [0096 · Preview and import a revised definition side by side](0096-side-by-side-library-import.md)
+- [0097 · Separate measured pump stops from current interlocks](0097-pump-stop-evidence.md)
+- [0098 · Preview a standalone export against a planned run](0098-standalone-export-preview.md)
+- [0099 · Demonstrate pump drive acceleration and failed starts](0099-pump-drive-example.md)
 
 ## Writing a task
 
