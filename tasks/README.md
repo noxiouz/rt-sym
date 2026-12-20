@@ -114,6 +114,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0102 · Fit the station Mimic and open its tools on demand](0102-mimic-workspace.md)
 - [0103 · Put the plot first in Scope and the connected observer](0103-scope-workspace.md)
 - [0104 · Keep a fitted diagram centered when its viewport changes](0104-responsive-diagram-fit.md)
+- [0105 · Keep Fit active when switching between Full and Compact](0105-fit-presentation-switch.md)
 
 ## Writing a task
 

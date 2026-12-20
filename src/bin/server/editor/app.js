@@ -1855,11 +1855,17 @@ for (const control of modeControls) {
   control.addEventListener("click", () => {
     const next = control.dataset.mode;
     if (!viewControlsAvailable() || presentation === next) return;
+    // A manual scroll may have moved the old layout before its event fires.
+    const refit = pendingFit || (fittedView && fitChange(fittedView, viewport) !== "scroll");
     cancelInsertion();
     clearFit();
     presentation = next;
     viewPadding = null;
     render();
+    if (refit) {
+      fitDiagram();
+      return;
+    }
     viewport.scrollTo(0, 0);
     if (selected.size) {
       const bounds = cardBounds(selected);

@@ -121,7 +121,9 @@ PY
 
 Use **−** and **+** on the canvas to zoom between 25% and 200%. Click the current percentage to reset to 100%. **Fit diagram** centers the current graph in the available space up to 100%. If the graph is too large to fit at 25%, scroll to reach the rest. **Focus selection** centers the selected blocks at the current scale.
 
-After opening a saved diagram or choosing **Fit**, you can resize the window or open a docked Inspector. The editor fits the diagram to the remaining space. Pan, scroll, choose a zoom level or jump to a block to take control of the view. Adding, moving or removing blocks, undoing or redoing layout changes, switching between Full and Compact, and moving to another graph also end automatic fitting. Changing a project variable keeps the fit. Choose **Fit** to resume it.
+After opening a saved diagram or choosing **Fit**, switch between **Full** and **Compact** to see each layout centered at its own scale. Resizing the window or opening a docked Inspector fits the diagram to the remaining space. Changing a project variable keeps the fit.
+
+Pan, scroll, choose a zoom level or jump to a block to take control of the view. Switching presentations then keeps your zoom level. Changing the layout, editing a connection or moving to another graph also ends automatic fitting. Choose **Fit** to resume it.
 
 Focus the canvas, then hold Space and drag from an empty area with the mouse to pan. Press Escape during the drag to return to its starting point. You can also use the scrollbars or scroll by touch. Dragging from an empty area without Space still selects blocks.
 
