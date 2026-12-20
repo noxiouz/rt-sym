@@ -25,6 +25,8 @@ The primary agent acts as team lead. Choose a ticket whose prerequisites are met
 
 ## Verification
 
+Use `http://127.0.0.1:61575/editor` for local browser previews so browser permissions carry over between builds. Start the server with `cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:61575`. Reuse the running preview when it serves the current build. Restart only a preview you own with no active user run. If the port is occupied by another service, report the conflict before changing the browser address. Automated tests can still use isolated ephemeral ports.
+
 For documentation changes, resolve relative links from each changed file and run `git diff --cached --check` on the staged changes. When documenting a numerical result, check it against the equations and initial conditions in the example.
 
 Build the Rust library and server with `cargo build --locked` and run the Rust tests with `cargo test --locked`. Run the [Python client tests](docs/python-client.md#run-the-client-tests) against the built server. The [pilot checks](docs/pilot.md#pilot-checks) describe the behavior future editor and Python tests should exercise.
