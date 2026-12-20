@@ -14,6 +14,7 @@ The first pilot follows a position controller from a change in its setpoint to t
 - [Operator panel example](docs/graphical-editor.md#adjust-a-run-from-the-panel) adjusts a command and gain with a saved switch and knob.
 - [Pumping station demo](docs/pumping-station.md) follows a primary pump outage, automatic standby, and an outlet valve adjustment.
 - [Three-reservoir operator demo](docs/three-reservoir-station.md) opens an interactive Mimic, compares a checkpoint branch, and verifies both fault plans from Python.
+- [Pump drive example](docs/pump-drive.md) compares a motor that accelerates and confirms running with one that receives the same command but fails to start.
 - [Saved scenario checks](docs/scenarios.md) reproduce a short standby pulse and a negative reservoir level from a single file per test.
 - [Custom Mimic symbols](docs/graphical-editor.md#import-a-custom-mimic-symbol) shows how to import a sample valve drawing and reuse it on an artboard.
 - [Phase portrait example](docs/graphical-editor.md#plot-a-phase-portrait) shows position versus velocity for a damped oscillator.

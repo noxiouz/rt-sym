@@ -1,0 +1,638 @@
+{
+  "version": 1,
+  "definitions": {
+    "Constant": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 0
+      },
+      "initial_state": {}
+    },
+    "Speed response": {
+      "inputs": [
+        "cmd",
+        "available"
+      ],
+      "outputs": [
+        "speed"
+      ],
+      "parameters": {
+        "rated": 20,
+        "tau": 0.25
+      },
+      "initial_state": {
+        "n": 0
+      },
+      "kind": "equation",
+      "source": "n' = (rated * cmd * available - n) / tau\nspeed = n"
+    },
+    "Speed comparison": {
+      "kind": "built_in",
+      "operation": "comparison",
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "relation": 4
+      },
+      "initial_state": {}
+    },
+    "On-delay timer": {
+      "kind": "built_in",
+      "operation": "on_delay_timer",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "duration": 1
+      },
+      "initial_state": {}
+    },
+    "Boolean NOT": {
+      "kind": "built_in",
+      "operation": "logic_not",
+      "inputs": [
+        "u"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "Boolean AND": {
+      "kind": "built_in",
+      "operation": "logic_and",
+      "inputs": [
+        "a",
+        "b"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {},
+      "initial_state": {}
+    },
+    "Pump drive": {
+      "inputs": [
+        "cmd",
+        "available"
+      ],
+      "outputs": [
+        "speed",
+        "running",
+        "start_failed"
+      ],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "subsystem",
+      "graph": {
+        "instances": {
+          "Shaft": {
+            "definition": "Speed response",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Threshold": {
+            "definition": "Constant",
+            "parameters": {
+              "value": 10
+            },
+            "initial_state": {},
+            "appearance": {
+              "tag": "Limit"
+            }
+          },
+          "At speed": {
+            "definition": "Speed comparison",
+            "parameters": {},
+            "initial_state": {}
+          },
+          "Confirm running": {
+            "definition": "On-delay timer",
+            "parameters": {
+              "duration": 0.125
+            },
+            "initial_state": {},
+            "appearance": {
+              "tag": "Confirm",
+              "port_sides": {
+                "outputs": {
+                  "y": "bottom"
+                }
+              }
+            }
+          },
+          "Not running": {
+            "definition": "Boolean NOT",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Not run",
+              "port_sides": {
+                "inputs": {
+                  "u": "top"
+                },
+                "outputs": {
+                  "y": "left"
+                }
+              }
+            }
+          },
+          "Awaiting start": {
+            "definition": "Boolean AND",
+            "parameters": {},
+            "initial_state": {},
+            "appearance": {
+              "tag": "Waiting",
+              "port_sides": {
+                "inputs": {
+                  "a": "right",
+                  "b": "top"
+                },
+                "outputs": {
+                  "y": "left"
+                }
+              }
+            }
+          },
+          "Start failed": {
+            "definition": "On-delay timer",
+            "parameters": {
+              "duration": 0.5
+            },
+            "initial_state": {},
+            "appearance": {
+              "tag": "Failed",
+              "port_sides": {
+                "inputs": {
+                  "u": "right"
+                },
+                "outputs": {
+                  "y": "left"
+                }
+              }
+            }
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "Shaft",
+              "port": "speed"
+            },
+            "destination": {
+              "instance": "At speed",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Threshold",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "At speed",
+              "port": "b"
+            }
+          },
+          {
+            "source": {
+              "instance": "At speed",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Confirm running",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Confirm running",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Not running",
+              "port": "u"
+            }
+          },
+          {
+            "source": {
+              "instance": "Not running",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Awaiting start",
+              "port": "a"
+            }
+          },
+          {
+            "source": {
+              "instance": "Awaiting start",
+              "port": "y"
+            },
+            "destination": {
+              "instance": "Start failed",
+              "port": "u"
+            }
+          }
+        ]
+      },
+      "bindings": {
+        "inputs": {
+          "cmd": [
+            {
+              "instance": "Shaft",
+              "port": "cmd"
+            },
+            {
+              "instance": "Awaiting start",
+              "port": "b"
+            }
+          ],
+          "available": [
+            {
+              "instance": "Shaft",
+              "port": "available"
+            }
+          ]
+        },
+        "outputs": {
+          "speed": {
+            "instance": "Shaft",
+            "port": "speed"
+          },
+          "running": {
+            "instance": "Confirm running",
+            "port": "y"
+          },
+          "start_failed": {
+            "instance": "Start failed",
+            "port": "y"
+          }
+        }
+      },
+      "appearance": {
+        "symbol": "pump",
+        "binding": {
+          "kind": "output",
+          "member": "running"
+        }
+      }
+    },
+    "Speed channels": {
+      "inputs": [
+        "Drive A",
+        "Drive B"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    },
+    "Status channels": {
+      "inputs": [
+        "Command",
+        "A running",
+        "A failed",
+        "B running",
+        "B failed"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {},
+      "kind": "built_in",
+      "operation": "scope"
+    }
+  },
+  "root": {
+    "instances": {
+      "Command": {
+        "definition": "Constant",
+        "parameters": {
+          "value": 1
+        },
+        "initial_state": {}
+      },
+      "Enable A": {
+        "definition": "Constant",
+        "parameters": {
+          "value": 1
+        },
+        "initial_state": {}
+      },
+      "Enable B": {
+        "definition": "Constant",
+        "parameters": {
+          "value": 0
+        },
+        "initial_state": {}
+      },
+      "Drive A": {
+        "definition": "Pump drive",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "port_sides": {
+            "inputs": {
+              "available": "top"
+            },
+            "outputs": {
+              "running": "bottom",
+              "start_failed": "bottom"
+            }
+          }
+        }
+      },
+      "Drive B": {
+        "definition": "Pump drive",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "port_sides": {
+            "outputs": {
+              "running": "top",
+              "start_failed": "top"
+            }
+          }
+        }
+      },
+      "Speed (turns/s)": {
+        "definition": "Speed channels",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "Speed"
+        }
+      },
+      "Status": {
+        "definition": "Status channels",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "port_sides": {
+            "inputs": {
+              "A running": "top",
+              "A failed": "top",
+              "B running": "bottom",
+              "B failed": "bottom"
+            }
+          }
+        }
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "Command",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Status",
+          "port": "Command"
+        }
+      },
+      {
+        "source": {
+          "instance": "Command",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Drive A",
+          "port": "cmd"
+        }
+      },
+      {
+        "source": {
+          "instance": "Enable A",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Drive A",
+          "port": "available"
+        }
+      },
+      {
+        "source": {
+          "instance": "Drive A",
+          "port": "speed"
+        },
+        "destination": {
+          "instance": "Speed (turns/s)",
+          "port": "Drive A"
+        }
+      },
+      {
+        "source": {
+          "instance": "Drive A",
+          "port": "running"
+        },
+        "destination": {
+          "instance": "Status",
+          "port": "A running"
+        }
+      },
+      {
+        "source": {
+          "instance": "Drive A",
+          "port": "start_failed"
+        },
+        "destination": {
+          "instance": "Status",
+          "port": "A failed"
+        }
+      },
+      {
+        "source": {
+          "instance": "Command",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Drive B",
+          "port": "cmd"
+        }
+      },
+      {
+        "source": {
+          "instance": "Enable B",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Drive B",
+          "port": "available"
+        }
+      },
+      {
+        "source": {
+          "instance": "Drive B",
+          "port": "speed"
+        },
+        "destination": {
+          "instance": "Speed (turns/s)",
+          "port": "Drive B"
+        }
+      },
+      {
+        "source": {
+          "instance": "Drive B",
+          "port": "running"
+        },
+        "destination": {
+          "instance": "Status",
+          "port": "B running"
+        }
+      },
+      {
+        "source": {
+          "instance": "Drive B",
+          "port": "start_failed"
+        },
+        "destination": {
+          "instance": "Status",
+          "port": "B failed"
+        }
+      }
+    ]
+  },
+  "layout": {
+    "root": {
+      "Command": {
+        "x": 20,
+        "y": 257
+      },
+      "Enable A": {
+        "x": 20,
+        "y": 30
+      },
+      "Enable B": {
+        "x": 20,
+        "y": 479
+      },
+      "Drive A": {
+        "x": 288,
+        "y": 30
+      },
+      "Drive B": {
+        "x": 288,
+        "y": 422
+      },
+      "Speed (turns/s)": {
+        "x": 560,
+        "y": 244
+      },
+      "Status": {
+        "x": 288,
+        "y": 226
+      }
+    },
+    "subsystems": {
+      "Pump drive": {
+        "Shaft": {
+          "x": 20,
+          "y": 20
+        },
+        "Threshold": {
+          "x": 20,
+          "y": 157
+        },
+        "At speed": {
+          "x": 272,
+          "y": 20
+        },
+        "Confirm running": {
+          "x": 524,
+          "y": 20
+        },
+        "Not running": {
+          "x": 524,
+          "y": 288
+        },
+        "Awaiting start": {
+          "x": 272,
+          "y": 288
+        },
+        "Start failed": {
+          "x": 20,
+          "y": 319
+        }
+      }
+    },
+    "compact": {
+      "root": {
+        "Command": {
+          "x": 12,
+          "y": 181
+        },
+        "Enable A": {
+          "x": 12,
+          "y": 25
+        },
+        "Enable B": {
+          "x": 12,
+          "y": 343
+        },
+        "Drive A": {
+          "x": 183,
+          "y": 25
+        },
+        "Drive B": {
+          "x": 183,
+          "y": 299
+        },
+        "Speed (turns/s)": {
+          "x": 354,
+          "y": 170
+        },
+        "Status": {
+          "x": 183,
+          "y": 159
+        }
+      },
+      "subsystems": {
+        "Pump drive": {
+          "Shaft": {
+            "x": 12,
+            "y": 16
+          },
+          "Threshold": {
+            "x": 12,
+            "y": 115
+          },
+          "At speed": {
+            "x": 178,
+            "y": 16
+          },
+          "Confirm running": {
+            "x": 344,
+            "y": 16
+          },
+          "Not running": {
+            "x": 344,
+            "y": 216
+          },
+          "Awaiting start": {
+            "x": 178,
+            "y": 216
+          },
+          "Start failed": {
+            "x": 12,
+            "y": 238
+          }
+        }
+      }
+    }
+  }
+}

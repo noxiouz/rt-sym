@@ -4,6 +4,8 @@ The [station diagram](../examples/three_reservoir_station.json) connects a sourc
 
 To compare several recovery times or check the source level, use the [scenario workflow](experiments.md#compare-cases-in-the-editor). A single file can reproduce the model, settings and checks on a fresh server.
 
+The station uses positive flow to indicate that a pump is running. Its ideal pumps respond immediately. The separate [pump drive example](pump-drive.md) measures shaft speed and shows the delay between a start command, confirmed rotation and a failed-start indication.
+
 Before running the station in a native or WebAssembly host, [preview the host loop](standalone-export.md#preview-a-host-loop). The baseline outage is scheduled in the experiment file. An export of the diagram alone keeps `primary_available` at its saved value of 1.
 
 ## Operate and compare two runs
