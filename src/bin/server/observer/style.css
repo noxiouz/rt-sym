@@ -42,6 +42,7 @@ dd { margin: 2px 0 0; font-size: 1.18rem; font-weight: 700; font-variant-numeric
 .workspace:has(> .signals-panel[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .signals-panel, .plot-panel, .state-panel { padding: 16px; min-width: 0; }
 .state-panel { margin-top: 14px; }
+#mimic-view { height: max(280px, 100dvh - 96px); }
 .state-panel table, .state-panel p { margin-top: 10px; }
 .state-panel p { color: var(--muted); font-size: .875rem; }
 .state-panel th:first-child { width: 66%; }

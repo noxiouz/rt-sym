@@ -34,27 +34,111 @@ function paint(node, item, commands, editable, drawing) {
   } else paintEquipment(node, item);
 }
 
+// Keep a single picker and a single set of view controls at every width.
+// Container queries expose the corresponding toggle when the group no longer fits.
+function mimicTools(toolbar) {
+  const groups = Array.from(toolbar.querySelectorAll("[popovertarget]"), button => ({
+    button, panel: toolbar.querySelector("#" + button.getAttribute("popovertarget")),
+  }));
+  const current = () => groups.find(({ panel }) => panel.matches(":popover-open"));
+
+  function position({ button, panel }) {
+    const anchor = button.getBoundingClientRect();
+    const bottom = toolbar.getBoundingClientRect().bottom;
+    const below = innerHeight - bottom;
+    const above = below < 160 && anchor.top > below;
+    panel.style.setProperty("--mimic-tool-left", `${anchor.left}px`);
+    panel.style.setProperty("--mimic-tool-space", `${(above ? anchor.top : below) - 12}px`);
+    panel.style.top = above ? "auto" : `${bottom + 4}px`;
+    panel.style.bottom = above ? `${innerHeight - anchor.top + 4}px` : "auto";
+  }
+
+  function update() {
+    for (const group of groups) {
+      const { button, panel } = group;
+      const compact = getComputedStyle(button).display !== "none";
+      if (panel.matches(":popover-open")) {
+        if (!button.getClientRects().length) panel.hidePopover();
+        else position(group);
+      }
+      if (button.classList.contains("mimic-toggle") && panel.hasAttribute("popover") !== compact) {
+        const focused = document.activeElement;
+        panel.toggleAttribute("popover", compact);
+        if (compact && panel.contains(focused)) button.focus({ preventScroll: true });
+        if (!compact && focused === button) panel.querySelector("select, button:enabled")?.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  for (const group of groups) {
+    group.panel.addEventListener("beforetoggle", event => {
+      if (event.newState === "open") position(group);
+    });
+  }
+  new ResizeObserver(update).observe(toolbar);
+  window.addEventListener("scroll", () => current()?.panel.hidePopover());
+  toolbar.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    const group = current();
+    if (!group) return;
+    event.preventDefault();
+    event.stopPropagation();
+    group.panel.hidePopover();
+    group.button.focus({ preventScroll: true });
+  });
+  return () => current()?.panel.hidePopover();
+}
+
 // Both surfaces use the same board, item elements and viewport transform.
 export function createMimicView(root, hooks = {}) {
   root.innerHTML = `
     <div class="mimic-tools">
-      <div class="actions" role="group" aria-label="Artboard view">
-        <button id="mimic-fit" type="button">Fit</button>
-        <button id="mimic-zoom-out" type="button" aria-label="Zoom out">−</button>
-        <output id="mimic-zoom" aria-label="Artboard zoom"></output>
-        <button id="mimic-zoom-in" type="button" aria-label="Zoom in">+</button>
-        <button id="mimic-pan" type="button" aria-pressed="false">Pan</button>
-        <button id="mimic-center" type="button" hidden>Center item</button>
-        <label id="mimic-control-nav" hidden>Control <select id="mimic-control-focus"></select></label>
-        <button id="mimic-control-zoom" type="button" hidden>Zoom to control</button>
-        <label id="mimic-equipment-nav" hidden>Equipment <select id="mimic-equipment-select"></select></label>
-        <button id="mimic-open-equipment" type="button" hidden>Inspect</button>
+      <div class="mimic-authoring"></div>
+      <div id="mimic-control-nav" hidden>
+        <button type="button" class="mimic-toggle" id="mimic-control-toggle" popovertarget="mimic-control-panel">
+          Control<svg class="mimic-icon mimic-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="mimic-control-panel" class="mimic-picker">
+          <label>Control <select id="mimic-control-focus"></select></label>
+          <button id="mimic-control-zoom" type="button">Zoom to control</button>
+        </div>
       </div>
-      <p id="mimic-basis" hidden></p>
-      <details id="mimic-fallbacks" hidden>
-        <summary>Presentation fallbacks</summary>
-        <ul id="mimic-fallback-list"></ul>
-      </details>
+      <div id="mimic-equipment-nav" hidden>
+        <button type="button" class="mimic-toggle" id="mimic-equipment-toggle" popovertarget="mimic-equipment-panel">
+          Equipment<svg class="mimic-icon mimic-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="mimic-equipment-panel" class="mimic-picker">
+          <label>Equipment <select id="mimic-equipment-select"></select></label>
+          <button id="mimic-open-equipment" type="button">Inspect</button>
+        </div>
+      </div>
+      <button type="button" id="mimic-status-toggle" popovertarget="mimic-status-panel" title="Reading status" aria-label="Reading status" hidden>
+        <svg class="mimic-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span>Readings</span>
+      </button>
+      <div id="mimic-status-panel" popover role="group" aria-label="Reading status">
+        <p id="mimic-basis" hidden></p>
+        <details id="mimic-fallbacks" hidden>
+          <summary>Presentation fallbacks</summary>
+          <ul id="mimic-fallback-list"></ul>
+        </details>
+      </div>
+      <div class="mimic-navigation">
+        <button type="button" class="mimic-toggle" id="mimic-view-toggle" popovertarget="mimic-view-panel">
+          View<svg class="mimic-icon mimic-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="mimic-view-panel" role="group" aria-label="Artboard view">
+          <div class="mimic-magnification">
+            <button id="mimic-zoom-out" type="button" aria-label="Zoom out" title="Zoom out"><svg class="mimic-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <output id="mimic-zoom" aria-label="Artboard zoom"></output>
+            <button id="mimic-zoom-in" type="button" aria-label="Zoom in" title="Zoom in"><svg class="mimic-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+          </div>
+          <button id="mimic-fit" type="button" title="Fit artboard"><svg class="mimic-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>Fit</button>
+          <button id="mimic-pan" type="button" aria-pressed="false"><svg class="mimic-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>Pan</button>
+          <button id="mimic-center" type="button" aria-label="Center item" title="Center item" hidden>
+            <svg class="mimic-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></svg><span>Center item</span>
+          </button>
+        </div>
+      </div>
     </div>
     <div class="mimic-surface">
     <div id="mimic-viewport" class="mimic-viewport" tabindex="0" aria-label="Mimic artboard viewport">
@@ -71,6 +155,9 @@ export function createMimicView(root, hooks = {}) {
     <section id="mimic-equipment-card" aria-labelledby="mimic-card-title" hidden></section>
     </div>`;
   const get = id => root.querySelector(`#mimic-${id}`);
+  const closeTool = mimicTools(root.querySelector(".mimic-tools"));
+  const surface = root.querySelector(".mimic-surface");
+  const cardPanel = get("equipment-card");
   const viewport = get("viewport");
   const board = get("artboard");
   const stage = root.querySelector(".mimic-stage");
@@ -83,19 +170,25 @@ export function createMimicView(root, hooks = {}) {
     panning: () => get("pan").getAttribute("aria-pressed") === "true",
   });
   const nodes = new Map();
-  const card = createEquipmentCard(get("equipment-card"), {
+  function syncEquipmentSheet() {
+    const covered = !cardPanel.hidden && getComputedStyle(cardPanel).position === "absolute";
+    if (covered && viewport.contains(document.activeElement)) get("card-title").focus({ preventScroll: true });
+    viewport.inert = covered;
+  }
+  const card = createEquipmentCard(cardPanel, {
     select(next, retry) {
+      commands.cancel();
+      syncEquipmentSheet();
       for (const node of nodes.values()) {
         if (node.hasAttribute("data-equipment-card")) node.setAttribute("aria-expanded", String(node.dataset.itemId === next?.item));
       }
-      if (fitting) fit();
       hooks.inspect?.(next, retry);
     },
     viewSource: hooks.viewSource, seekTransition: hooks.seekTransition, seekStop: hooks.seekStop,
     returnFocus(origin) {
-      const element = origin?.isConnected && !origin.hidden ? origin
-        : !get("equipment-nav").hidden ? get("equipment-select") : get("fit");
-      element.focus();
+      const control = [origin, get("equipment-toggle"), get("equipment-select"), get("view-toggle"), get("fit")]
+        .find(node => node?.getClientRects().length);
+      control?.focus({ preventScroll: !viewport.contains(control) });
     },
   });
   const painted = new WeakMap();
@@ -134,17 +227,19 @@ export function createMimicView(root, hooks = {}) {
   }
 
   function fit() {
-    if (!scene || !viewport.clientWidth || !viewport.clientHeight) return;
     fitting = true;
+    if (!scene || !viewport.clientWidth || !viewport.clientHeight || pan || hooks.gesturing?.()) return;
     const { width, height } = scene.artboard;
-    scale = Math.max(0.01, Math.min(4, (viewport.clientWidth - fittedPadding) / width,
-      (viewport.clientHeight - fittedPadding) / height));
+    scale = clamp(Math.min((viewport.clientWidth - fittedPadding) / width,
+      (viewport.clientHeight - fittedPadding) / height), 0.01, 4);
     layout();
     viewport.scrollTo(0, 0);
   }
 
   function zoom(factor) {
-    if (!scene) return;
+    if (!scene || pan || hooks.gesturing?.()) return;
+    commands.cancel();
+    revealDrawing();
     fitting = false;
     const bounds = board.getBoundingClientRect();
     const window = viewport.getBoundingClientRect();
@@ -210,11 +305,13 @@ export function createMimicView(root, hooks = {}) {
     const sizeChanged = scene?.artboard.width !== next?.artboard.width || scene?.artboard.height !== next?.artboard.height;
     const replaced = scene !== next || editable !== authored;
     if (replaced) {
+      closeTool();
       if (editable !== authored) {
         nodes.clear();
         layer.replaceChildren();
       }
       editable = authored;
+      root.querySelector(".mimic-authoring").hidden = !editable;
       scene = next;
       const items = scene?.items ?? [];
       const library = new Map((scene?.symbols ?? []).map(symbol => [symbol.id, { symbol, key: JSON.stringify(symbol) }]));
@@ -257,7 +354,7 @@ export function createMimicView(root, hooks = {}) {
       });
     }
     root.hidden = !scene;
-    if (scene) {
+    if (scene && (reset || replaced)) {
       if (fitting && (sizeChanged || reset)) fit();
       layout();
     }
@@ -292,15 +389,33 @@ export function createMimicView(root, hooks = {}) {
     if (!previous) return;
     if (restore) viewport.scrollTo(previous.left, previous.top);
     if (viewport.hasPointerCapture(previous.id)) viewport.releasePointerCapture(previous.id);
+    if (fitting) fit();
   }
 
-  get("fit").addEventListener("click", fit);
+  function revealDrawing() {
+    if (editable) hooks.reveal?.();
+    else if (viewport.inert) card.close();
+  }
+
+  get("fit").addEventListener("click", () => {
+    commands.cancel();
+    closeTool();
+    revealDrawing();
+    fit();
+  });
   get("zoom-in").addEventListener("click", () => zoom(1.25));
   get("zoom-out").addEventListener("click", () => zoom(0.8));
-  get("center").addEventListener("click", center);
+  get("center").addEventListener("click", () => {
+    closeTool();
+    revealDrawing();
+    center();
+    nodes.get(selected)?.focus({ preventScroll: true });
+  });
   get("control-zoom").addEventListener("click", () => {
     const item = scene?.items.find(item => item.id === get("control-focus").value);
     if (!item) return;
+    closeTool();
+    revealDrawing();
     commands.cancel();
     fitting = false;
     scale = clamp(Math.min((viewport.clientWidth - 24) / item.width,
@@ -309,12 +424,36 @@ export function createMimicView(root, hooks = {}) {
     centerAt(item.x + item.width / 2, item.y + item.height / 2);
   });
   get("pan").addEventListener("click", () => {
+    closeTool();
+    revealDrawing();
     commands.cancel();
     const on = get("pan").getAttribute("aria-pressed") !== "true";
     get("pan").setAttribute("aria-pressed", String(on));
     viewport.classList.toggle("mimic-panning", on);
     paintControls();
   });
+
+  // A light dismissal over the drawing must not also press a switch or start a drag.
+  let dismissed = false;
+  surface.addEventListener("pointerdown", event => {
+    dismissed = false;
+    if (cardPanel.contains(event.target) || event.target.closest(".mimic-inspector")) return;
+    const popover = document.querySelector(":popover-open");
+    if (popover) popover.hidePopover();
+    else if (card.item && viewport.inert) card.close(true);
+    else return;
+    dismissed = true;
+    commands.cancel();
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  surface.addEventListener("click", event => {
+    if (dismissed && event.detail) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    dismissed = false;
+  }, true);
 
   viewport.addEventListener("pointerdown", event => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -350,7 +489,7 @@ export function createMimicView(root, hooks = {}) {
       if (type === "pointercancel" && equipmentPress?.id === event.pointerId) equipmentPress = null;
     });
   }
-  viewport.addEventListener("keydown", event => {
+  document.addEventListener("keydown", event => {
     if (event.key === "Escape" && pan) {
       cancelPan();
       event.preventDefault();
@@ -372,7 +511,13 @@ export function createMimicView(root, hooks = {}) {
     const item = event.target.closest(".mimic-item");
     if (editable && item) hooks.select?.(item.dataset.itemId);
   });
-  new ResizeObserver(() => { if (fitting) fit(); }).observe(viewport);
+  function reflow() {
+    commands.cancel();
+    equipmentPress = null;
+    if (card.item) syncEquipmentSheet();
+    if (fitting) fit();
+  }
+  new ResizeObserver(reflow).observe(viewport);
 
   function paintFallbacks() {
     const list = get("fallback-list");
@@ -456,6 +601,10 @@ export function createMimicView(root, hooks = {}) {
       else showEquipmentReading(node, reading, { time: shown ? time : null, motion: measured, reduced: reduction.matches });
     }
     showFallbacks(failures);
+    const status = get("status-toggle");
+    status.hidden = editable || !basis && !failures.length;
+    status.title = basis || "Reading status";
+    status.toggleAttribute("data-warning", Boolean(failures.length || basis.includes("Stale")));
     updateEquipmentMenu();
   }
 
@@ -484,7 +633,10 @@ export function createMimicView(root, hooks = {}) {
     if (card.item && !items.includes(card.item)) card.close(true);
   }
 
-  get("open-equipment").addEventListener("click", event => openEquipment(get("equipment-select").value, event.currentTarget));
+  get("open-equipment").addEventListener("click", event => {
+    closeTool();
+    openEquipment(get("equipment-select").value, event.currentTarget);
+  });
 
   function equipmentContext(session) {
     if (equipmentSession === session) return;
@@ -516,9 +668,10 @@ export function createMimicView(root, hooks = {}) {
     paintControls();
   }
 
-  return { viewport, board, render, preview, center, select, cancelPan, readings, previewBindings, updateControls,
+  return { viewport, board, render, preview, center, select, cancelPan, readings, previewBindings, updateControls, reflow,
     equipmentContext, diagnosticsNotice: card.diagnosticsNotice, equipmentReadings: card.readings, equipmentHistory: card.history,
     get scale() { return scale; },
+    get gesturing() { return Boolean(pan); },
     grid(on) { board.classList.toggle("mimic-grid", on); },
     focus(id) { nodes.get(id)?.focus({ preventScroll: true }); },
   };

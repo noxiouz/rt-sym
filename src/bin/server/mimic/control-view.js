@@ -75,6 +75,7 @@ export function createMimicControlView(viewport, hooks = {}) {
       if (press?.button === event.target) cancel();
     });
     window.addEventListener("blur", cancel);
+    window.addEventListener("resize", cancel);
     document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
     viewport.addEventListener("keydown", event => {
       if (event.key === "Escape") cancel();

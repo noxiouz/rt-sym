@@ -10,7 +10,8 @@
 body { margin: 0; overflow: hidden; }
 main { position: relative; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 #workspace-scroll { min-height: 0; overflow: auto; }
-#workspace-scroll > :is(#operator-panel, #journal-view, #mimic-workspace) { margin: 12px; }
+#workspace-scroll > :is(#operator-panel, #journal-view) { margin: 12px; }
+#mimic-workspace { height: 100%; min-width: 0; }
 main:has(#run-tools:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 h1, h2, h3, p { margin: 0; }
 h2 { font-size: 1.07rem; }
@@ -172,6 +173,18 @@ label { font-size: .84rem; font-weight: 600; }
 .notice:has(#message[data-error]), #check-toggle[data-error] { background: #fff6f3; border-color: #e6b8ad; color: #932e1c; pointer-events: auto; }
 .notice:has(#message:empty), .notice:has(#message:not([data-error])) button { display: none; }
 #message { overflow-wrap: anywhere; max-height: 22dvh; overflow: auto; }
+main:has(#mimic-workspace:not([hidden]) :is(.mimic-inspector, #mimic-equipment-card):not([hidden]))
+  .notice:has(#message:not([data-error])) { display: none; }
+/* Keep receipts off the station commands and narrow equipment sheets. */
+main:has(#mimic-workspace:not([hidden])) .notices { bottom: 8px; }
+@media (max-width: 1090px), (max-height: 699px), (min-aspect-ratio: 9/5) {
+  main:has(#mimic-workspace:not([hidden])) .notices:has(#run-until-status:not([hidden]), #message[data-error]) {
+    position: static; max-width: none;
+  }
+  main:has(#mimic-workspace:not([hidden])) :is(.run-notice, .notice:has(#message[data-error])) {
+    width: 100%; justify-content: space-between; padding-block: 3px; border-radius: 0; box-shadow: none;
+  }
+}
 @media (min-width: 851px) {
   main:has(.workspace.inspecting:not([hidden])) .notices { max-width: min(480px, 100vw - 582px); }
 }

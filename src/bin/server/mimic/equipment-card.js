@@ -135,12 +135,13 @@ export function createEquipmentCard(root, { select, returnFocus, viewSource, see
   }
 
   function open(next, origin) {
+    opener = origin;
     if (item === next) {
+      root.scrollTop = 0;
       title.focus();
       return;
     }
     item = next;
-    opener = origin;
     rows = equipmentReadings(next);
     title.textContent = next.name;
     labels = new Map(rows.map(row => {
@@ -163,6 +164,7 @@ export function createEquipmentCard(root, { select, returnFocus, viewSource, see
     root.hidden = false;
     readings(new Map(), "");
     choose();
+    root.scrollTop = 0;
     title.focus();
   }
 

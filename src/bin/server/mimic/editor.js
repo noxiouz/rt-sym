@@ -25,6 +25,18 @@ const kinds = { label: "Label", rectangle: "Rectangle", separator: "Separator", 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const symbolTint = "#23695F";
+const tools = {
+  add: ["Add", "M12 5v14M5 12h14"],
+  layers: ["Layers", "m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"],
+  properties: ["Properties", "M4 6h4m4 0h8M4 12h9m4 0h3M4 18h3m4 0h9M8 4v4h4V4ZM13 10v4h4v-4ZM7 16v4h4v-4Z"],
+  artboard: ["Artboard", "M6 2v20M18 2v20M2 6h20M2 18h20"],
+};
+
+function addGroup(title, items) {
+  return `<section><h3>${title}</h3><div class="mimic-add-group">
+    ${items.map(kind => `<button type="button" id="mimic-add-${kind}">${kinds[kind]}</button>`).join("")}
+  </div></section>`;
+}
 
 function symbolName(filename) {
   const encoder = new TextEncoder();
@@ -70,41 +82,53 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     </div>
     <div class="mimic-editor" id="mimic-editor" hidden>
       <div id="mimic-preview" class="mimic-preview"></div>
-      <aside id="mimic-inspector" class="mimic-inspector" aria-label="Mimic authoring">
-        <section id="mimic-symbols" aria-label="Symbols">
-          <div class="mimic-heading"><h2>Symbols <span id="mimic-symbol-cap" hidden>32 / 32</span></h2>
-            <button id="mimic-import-symbol" type="button">Import SVG</button></div>
-          <input id="mimic-symbol-file" type="file" accept=".svg,image/svg+xml" hidden>
-          <div id="mimic-symbol-library" hidden>
-            <label class="mimic-field">Saved symbol <select id="mimic-symbol-list"></select></label>
-            <div id="mimic-symbol-preview" role="img"></div>
-            <p id="mimic-symbol-usage"></p>
-            <div class="actions">
-              <button id="mimic-symbol-place" type="button">Place symbol</button>
-              <button id="mimic-symbol-remove" type="button" aria-describedby="mimic-symbol-usage">Remove symbol</button>
+      <aside id="mimic-inspector" class="mimic-inspector" aria-labelledby="mimic-inspector-title" hidden>
+        <header class="tool-heading">
+          <h2 id="mimic-inspector-title"></h2>
+          <button type="button" id="mimic-close-inspector" aria-label="Close authoring tool">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </header>
+        <div id="mimic-palette" data-tool="add" hidden>
+          <p id="mimic-cap" hidden>Item limit reached · 256 / 256</p>
+          ${addGroup("Artwork", ["label", "rectangle", "separator"])}
+          ${addGroup("Process equipment", Object.keys(shapes))}
+          ${addGroup("Controls", ["button", "switch"])}
+          <section id="mimic-symbols" aria-label="Symbols">
+            <div class="mimic-heading"><h3>Symbols <span id="mimic-symbol-cap" hidden>32 / 32</span></h3>
+              <button id="mimic-import-symbol" type="button">Import SVG</button></div>
+            <input id="mimic-symbol-file" type="file" accept=".svg,image/svg+xml" hidden>
+            <div id="mimic-symbol-library" hidden>
+              <label class="mimic-field">Saved symbol <select id="mimic-symbol-list"></select></label>
+              <div id="mimic-symbol-preview" role="img"></div>
+              <p id="mimic-symbol-usage"></p>
+              <div class="actions">
+                <button id="mimic-symbol-place" type="button">Place symbol</button>
+                <button id="mimic-symbol-remove" type="button" aria-describedby="mimic-symbol-usage">Remove symbol</button>
+              </div>
             </div>
-          </div>
-          <p id="mimic-symbol-status" class="mimic-status" role="status" hidden></p>
-        </section>
-        <section id="mimic-palette">
-          <div class="mimic-heading"><h2>Items <span id="mimic-cap" hidden>256 / 256</span></h2>
-            <label><input id="mimic-grid" type="checkbox"> Grid and snap</label></div>
-          <div class="actions" role="group" aria-label="Add item">
-            ${Object.entries(kinds).map(([kind, label]) => `<button type="button" id="mimic-add-${kind}">${label}</button>`).join("")}
-          </div>
-          <div id="mimic-notices"></div>
+            <p id="mimic-symbol-status" class="mimic-status" role="status" hidden></p>
+          </section>
+        </div>
+        <section data-tool="layers" hidden>
           <label class="mimic-field" id="mimic-search">Find item <input type="search" id="mimic-find" autocomplete="off"></label>
           <ol id="mimic-item-list" aria-label="Layer order, front to back"></ol>
-          <p id="mimic-items-empty">Add artwork or process equipment.</p>
+          <p id="mimic-items-empty">Use Add to place your first item.</p>
+          <p id="mimic-no-matches" hidden>No matching items.</p>
         </section>
-        <section id="mimic-item-inspector" hidden>
-          <h2>Selected item</h2>
+        <section id="mimic-item-inspector" data-tool="properties" hidden>
           <label class="mimic-field">Name <input id="mimic-item-name" type="text" data-item-field="name"></label>
           <div class="mimic-fields">${[
             ["x", "X"], ["y", "Y"], ["width", "Width"], ["height", "Height"],
           ].map(([field, label]) => `<label class="mimic-field">${label}
             <input id="mimic-item-${field}" type="number" min="${field.length === 1 ? 0 : 1}" max="4096" step="1" data-item-field="${field}">
           </label>`).join("")}</div>
+          <div class="actions" role="group" aria-label="Selected item actions">
+            <button id="mimic-duplicate" type="button">Duplicate</button>
+            <button id="mimic-delete" type="button">Delete item</button>
+            <button id="mimic-forward" type="button">Bring forward</button>
+            <button id="mimic-backward" type="button">Send backward</button>
+          </div>
           <details id="mimic-presentation"></details>
           <section id="mimic-control" aria-label="Control assignment" hidden>
             <h2>Control assignment</h2>
@@ -170,33 +194,42 @@ export function createMimicEditor(root, context, commit, commands = {}) {
             <ol id="mimic-points"></ol>
             <div><button type="button" id="mimic-add-point">Add waypoint</button></div>
           </section>
-          <div class="actions" role="group" aria-label="Selected item actions">
-            <button id="mimic-duplicate" type="button">Duplicate</button>
-            <button id="mimic-delete" type="button">Delete item</button>
-            <button id="mimic-forward" type="button">Bring forward</button>
-            <button id="mimic-backward" type="button">Send backward</button>
-          </div>
         </section>
-        <details id="mimic-settings">
-          <summary>Artboard settings</summary>
+        <section id="mimic-settings" data-tool="artboard" hidden>
+          <label><input id="mimic-grid" type="checkbox"> Grid and snap</label>
           <div class="mimic-fields">
             <label class="mimic-field">Width <input id="mimic-board-width" type="number" min="320" max="4096" step="1" data-board-field="width"></label>
             <label class="mimic-field">Height <input id="mimic-board-height" type="number" min="240" max="4096" step="1" data-board-field="height"></label>
           </div>
           <label class="mimic-field">Background <input id="mimic-board-background" type="text" data-board-field="background" spellcheck="false"></label>
           <button id="mimic-remove" type="button">Remove artboard</button>
-        </details>
+        </section>
       </aside>
     </div>
-    <p id="mimic-status" class="mimic-status" role="status" hidden></p>`;
+    <div id="mimic-notices"><p id="mimic-status" class="mimic-status" role="status" hidden></p></div>`;
   const get = id => root.querySelector(`#mimic-${id}`);
   const layerList = get("item-list");
   const itemFields = [...root.querySelectorAll("[data-item-field]")];
   const boardFields = [...root.querySelectorAll("[data-board-field]")];
   const listNodes = new Map();
+  const inspector = get("inspector");
+  const sheetOpen = () => !inspector.hidden && getComputedStyle(inspector).position === "absolute";
+  let activeTool = null;
+  let drag = null;
   const art = createMimicView(get("preview"), { interactive: true, select, start,
+    gesturing: () => drag !== null,
+    reveal() { if (sheetOpen()) showTool(null); },
     applyControl: commands.apply, retryControl: commands.retry, inspect: commands.inspect,
     viewSource: commands.viewSource, seekTransition: commands.seekTransition, seekStop: commands.seekStop });
+  const surface = root.querySelector(".mimic-surface");
+  surface.append(inspector, get("notices"));
+  const authoring = root.querySelector(".mimic-authoring");
+  authoring.innerHTML = Object.entries(tools).map(([id, [label, path]]) => `
+    <button id="mimic-${id}-toggle" type="button" aria-controls="mimic-inspector" aria-expanded="false"
+        aria-label="${label}" title="${label}">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>
+      <span>${label}</span>
+    </button>`).join("");
   const ruleEditor = createRuleEditor(get("presentation"), {
     documentNow: () => context().document,
     commit(bindings, label) {
@@ -240,7 +273,6 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   let shownItem;
   let shownBoard;
   let listedScene;
-  let drag = null;
   let invalidField;
   let sourceChoices = [];
   let sourceRevision;
@@ -250,6 +282,53 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   let listedSymbols;
   let previewedSymbol;
   let importSequence = 0;
+
+  function syncSheet() {
+    if (drag) return;
+    const covered = sheetOpen();
+    if (covered && art.viewport.contains(document.activeElement)) get("close-inspector").focus();
+    art.viewport.inert = covered;
+  }
+
+  function showTool(next) {
+    if (next === activeTool) return;
+    if (activeTool === "add") importSequence += 1;
+    activeTool = next;
+    inspector.hidden = !next;
+    for (const panel of inspector.querySelectorAll("[data-tool]")) {
+      const current = panel.dataset.tool === next;
+      panel.hidden = !current;
+      get(`${panel.dataset.tool}-toggle`).setAttribute("aria-expanded", String(current));
+    }
+    if (next) get("inspector-title").textContent = next === "add" ? "Add item" : tools[next][0];
+    syncSheet();
+  }
+
+  function closeTool() {
+    const toggle = get(`${activeTool}-toggle`);
+    showTool(null);
+    toggle.focus({ preventScroll: true });
+  }
+
+  function focusSelection() {
+    showTool(null);
+    art.reflow();
+    art.center();
+    art.focus(selected);
+  }
+
+  for (const id in tools) get(`${id}-toggle`).addEventListener("click", event => {
+    if (!editable || !scene || drag || art.gesturing) return;
+    if (id === activeTool) return closeTool();
+    showTool(id);
+    if (id === "layers" && scene.items.length) get("find").focus();
+    else if (!event.detail) get("close-inspector").focus();
+  });
+  get("close-inspector").addEventListener("click", closeTool);
+  new ResizeObserver(() => { if (activeTool) syncSheet(); }).observe(surface);
+  surface.addEventListener("click", event => {
+    if (event.target === surface && sheetOpen()) closeTool();
+  });
 
   function status(text = "", field) {
     const note = get("status");
@@ -365,7 +444,8 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       button.setAttribute("aria-pressed", String(id === selected));
       button.tabIndex = button === tabStop ? 0 : -1;
     }
-    get("item-inspector").hidden = !item;
+    get("properties-toggle").disabled = !item;
+    if (!item && activeTool === "properties") showTool(null);
     detailEditor.update(editable ? item : null, context().revision);
     motionEditor.update(editable ? item : null, context().revision);
     diagnosticsEditor.update(editable ? item : null, context().revision);
@@ -453,7 +533,10 @@ export function createMimicEditor(root, context, commit, commands = {}) {
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.itemId = item.id;
-        button.addEventListener("click", () => select(item.id));
+        button.addEventListener("click", () => {
+          select(item.id);
+          focusSelection();
+        });
         button.addEventListener("focus", () => select(item.id));
         row.append(button);
         listNodes.set(item.id, row);
@@ -461,6 +544,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       const button = row.firstElementChild;
       if (button.textContent !== item.name) button.textContent = item.name;
       button.title = item.name;
+      button.dataset.kind = kinds[item.kind] ?? "Symbol";
       if (layerList.children[index] !== row) layerList.insertBefore(row, layerList.children[index] ?? null);
     });
     get("items-empty").hidden = items.length > 0;
@@ -473,6 +557,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   function filterList() {
     const query = get("find").value.trim().toLowerCase();
     for (const row of listNodes.values()) row.hidden = !row.firstElementChild.textContent.toLowerCase().includes(query);
+    get("no-matches").hidden = !listNodes.size || Boolean(layerList.querySelector("li:not([hidden])"));
     syncSelection();
   }
 
@@ -483,7 +568,8 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       symbolStatus();
     }
     if (reset || latest.scene !== scene || !latest.visible || latest.editable !== editable) cancel();
-    if (reset || !latest.visible || !latest.editable) ruleEditor.cancel();
+    if (reset || !latest.editable || !latest.scene) showTool(null);
+    if (reset || !latest.editable) ruleEditor.cancel();
     if (latest.scene !== scene || !latest.editable) status();
     if (reset) {
       get("presentation").open = false;
@@ -508,7 +594,6 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     if (!find()) selected = null;
     art.render(scene, { authored: editable, active: selected, reset });
     art.grid(editable && get("grid").checked);
-    get("inspector").hidden = !editable;
     if (editable) syncSymbols();
     if (scene !== listedScene || reset) syncList();
     if (scene?.artboard !== shownBoard) {
@@ -555,6 +640,10 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       if (art.viewport.hasPointerCapture(gesture.pointer)) art.viewport.releasePointerCapture(gesture.pointer);
     }
     art.cancelPan();
+    if (gesture) {
+      syncSheet();
+      art.reflow();
+    }
   }
 
   function start(event, id, resize, point) {
@@ -594,9 +683,11 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     const label = gesture.point !== null ? "move pipe waypoint" : gesture.resize ? "resize Mimic item" : "move Mimic item";
     if (changed && replace(changed, label)) art.focus(changed.id);
   });
-  for (const type of ["pointercancel", "lostpointercapture"]) {
-    document.addEventListener(type, event => { if (drag?.pointer === event.pointerId) cancel(); });
-  }
+  document.addEventListener("pointercancel", event => { if (drag?.pointer === event.pointerId) cancel(); });
+  art.viewport.addEventListener("lostpointercapture", event => {
+    // A touch target loses its implicit capture when the viewport takes over.
+    if (event.target === art.viewport && drag?.pointer === event.pointerId) cancel();
+  });
 
   function newId(kind = "item") {
     let id;
@@ -636,7 +727,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
         get("find").value = "";
         filterList();
       }
-      listNodes.get(id)?.firstElementChild.focus({ preventScroll: true });
+      focusSelection();
     }
   }
 
@@ -647,7 +738,12 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     const items = scene.items.filter(previous => previous !== item);
     const next = items[Math.min(index, items.length - 1)]?.id ?? null;
     if (apply({ ...scene, items }, "delete Mimic item", next)) {
-      (listNodes.get(next)?.firstElementChild ?? get("add-label")).focus({ preventScroll: true });
+      if (!next) {
+        showTool(null);
+        get("add-toggle").focus();
+      } else if (activeTool === "layers") {
+        (layerList.querySelector("button[tabindex='0']") ?? get("find")).focus();
+      } else focusSelection();
     }
   }
 
@@ -658,7 +754,9 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       if (index < 0 || other < 0 || other >= scene.items.length) return;
       const items = scene.items.slice();
       [items[index], items[other]] = [items[other], items[index]];
-      apply({ ...scene, items }, "reorder Mimic layers");
+      if (apply({ ...scene, items }, "reorder Mimic layers") && get(id).disabled) {
+        get(step > 0 ? "backward" : "forward").focus();
+      }
     });
   }
   for (const kind in kinds) get(`add-${kind}`).addEventListener("click", () => add(kind));
@@ -670,7 +768,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     event.target.value = "";
     const initial = context();
     const sequence = ++importSequence;
-    if (!file || !initial.visible || !initial.editable || !initial.scene) return;
+    if (!file || activeTool !== "add" || !initial.visible || !initial.editable || !initial.scene) return;
     symbolStatus();
     function current() {
       const latest = context();
@@ -684,8 +782,10 @@ export function createMimicEditor(root, context, commit, commands = {}) {
       const symbol = importMimicSvg(bytes, { id: newId("symbol"), name: symbolName(file.name) });
       const previous = symbolSelection;
       symbolSelection = symbol.id;
-      if (!apply({ ...scene, symbols: [...(scene.symbols ?? []), symbol] }, "import Mimic symbol",
-        selected, undefined, symbolStatus)) symbolSelection = previous;
+      if (apply({ ...scene, symbols: [...(scene.symbols ?? []), symbol] }, "import Mimic symbol",
+        selected, undefined, symbolStatus)) {
+        (get("symbol-place").disabled ? get("symbol-list") : get("symbol-place")).focus();
+      } else symbolSelection = previous;
     } catch (error) {
       if (current()) symbolStatus(error.message);
     }
@@ -709,6 +809,12 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   get("delete").addEventListener("click", removeItem);
   get("grid").addEventListener("change", event => art.grid(event.target.checked));
   get("find").addEventListener("input", filterList);
+  get("find").addEventListener("keydown", event => {
+    if (!event.isComposing && (event.key === "ArrowDown" || event.key === "Enter")) {
+      event.preventDefault();
+      layerList.querySelector("li:not([hidden]) button")?.focus();
+    }
+  });
   get("control-card").addEventListener("change", () => { get("attach-control").disabled = !get("control-card").value; });
   get("attach-control").addEventListener("click", () => {
     const item = find();
@@ -761,7 +867,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
     }
   });
   get("create").addEventListener("click", () => {
-    if (apply({ version: 1, artboard: defaultBoard, items: [] }, "create Mimic artboard")) get("add-label").focus();
+    if (apply({ version: 1, artboard: defaultBoard, items: [] }, "create Mimic artboard")) get("add-toggle").focus();
   });
   get("remove").addEventListener("click", () => {
     if (confirm("Remove the Mimic artboard and its items?") && apply(null, "remove Mimic artboard", null)) get("create").focus();
@@ -795,9 +901,11 @@ export function createMimicEditor(root, context, commit, commands = {}) {
 
   root.addEventListener("keydown", event => {
     if (event.isComposing || event.defaultPrevented) return;
-    if (event.key === "Escape" && drag) {
-      cancel();
+    if (event.key === "Escape" && (drag || activeTool)) {
+      if (drag) cancel();
+      else closeTool();
       event.preventDefault();
+      return;
     }
     const id = event.target.closest("[data-item-id]")?.dataset.itemId;
     if (id && layerList.contains(event.target) && ["Home", "End", "PageUp", "PageDown"].includes(event.key)) {
