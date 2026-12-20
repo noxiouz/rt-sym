@@ -139,8 +139,11 @@ class _Transport:
         data: Optional[dict] = None,
         deadline: Optional[float] = None,
         compact_json: bool = False,
+        timeout: Optional[float] = None,
     ) -> dict:
-        request_timeout = _bounded_timeout(self._timeout, deadline)
+        if timeout is None:
+            timeout = self._timeout
+        request_timeout = _bounded_timeout(timeout, deadline)
         connection = (
             _UnixConnection(self._socket_path, request_timeout)
             if self._socket_path is not None
@@ -158,9 +161,9 @@ class _Transport:
         try:
             if deadline is not None:
                 connection.connect()
-                connection.sock.settimeout(_bounded_timeout(self._timeout, deadline))
+                connection.sock.settimeout(_bounded_timeout(timeout, deadline))
                 connection.response_class = lambda sock, **kwargs: http.client.HTTPResponse(
-                    _DeadlineSocket(sock, self._timeout, deadline), **kwargs
+                    _DeadlineSocket(sock, timeout, deadline), **kwargs
                 )
             connection.request(method, path, body=body, headers=headers)
             with connection.getresponse() as response:
@@ -173,7 +176,7 @@ class _Transport:
         finally:
             connection.close()
 
-        _bounded_timeout(self._timeout, deadline)
+        _bounded_timeout(timeout, deadline)
         try:
             payload = json.loads(content)
         except (ValueError, UnicodeError) as error:
@@ -181,7 +184,7 @@ class _Transport:
                 raise ServerError(status, "server returned a non-JSON error") from error
             raise ProtocolError("server returned invalid JSON") from error
         finally:
-            _bounded_timeout(self._timeout, deadline)
+            _bounded_timeout(timeout, deadline)
         if not 200 <= status < 300:
             message = payload.get("error") if isinstance(payload, dict) else None
             generation = payload.get("generation") if isinstance(payload, dict) else None

@@ -327,6 +327,42 @@ At a paced batch's last accepted boundary, `pace_pending` can be true even thoug
 
 Use `ExperimentPlan.from_dict`, `to_dict`, `save` and `load` to work with a schedule offline. Pass it to `Client.create_run(..., events=True, experiment=plan)`. `Snapshot.experiment` reports the count of applied groups, the next time and the most recent application stamp. Restart restores the uploaded values of scheduled owners before applying any time-zero writes. Unscheduled owners retain their confirmed settings. [Runnable example and file details](experiments.md)
 
+### Replay a saved scenario
+
+Use a [scenario](scenarios.md) to send another engineer the diagram, solver settings, named experiment plans and output checks in one file. `Scenario.from_dict(document)` takes a copy and validates the file structure. `scenario.to_dict()` gives you a detached copy to edit. Use `scenario.save(path)` and `Scenario.load(path)` for UTF-8 JSON files up to 2 MiB. The server resolves the chosen plan against the diagram and checks the recorded outputs.
+
+The client measures the 64 KiB checks limit using its compact UTF-8 JSON encoding. Number spellings can change the size of a file from another client near the limit. See [scenario size limits](scenarios.md).
+
+With the installed package and the [standby example](scenarios.md#find-a-brief-standby-command), use either listener.
+
+```sh
+python3 -m rt_sym.scenario standby.json --base-url http://127.0.0.1:8080 --report standby.txt
+python3 -m rt_sym.scenario standby.json --socket-path "$socket_dir/server.sock" --report local.txt
+```
+
+The command prints the named results. The optional `--report` writes the same text to a separate file. An error or incomplete coverage returns 2, even with known violations. With complete coverage the command returns 1 for any violation, 3 if every check was unexercised, and 0 otherwise.
+
+```python
+from rt_sym import Client, Scenario
+
+client = Client(base_url="http://127.0.0.1:8080")
+scenario = Scenario.load("standby.json")
+reports = client.run_scenario(scenario)
+for report in reports:
+    for result in report["checks"]:
+        print(report["name"], result["check"]["name"], result["status"])
+
+report, run = client.inspect_case(scenario, 2)
+assert report == reports[2]
+for record in run.journal().records:
+    if record.alarm == "Standby pump running":
+        print(record.index, record.time, record.kind)
+```
+
+`run_scenario` submits one case at a time and returns a tuple of report dictionaries in file order. These private runs leave no trace on the server after evaluation. Each report includes the server's plain text in `text`. An explicit `inspect_case` replays one zero-based case and returns its report and a fresh paused `Controller`. The inspected run stays on the server until shutdown. Its credentials belong to the controller and stay out of the report. [Compare evidence with recorded frames](scenarios.md#inspect-the-recorded-rows)
+
+The default request timeout is 120 seconds per scenario case and 5 seconds for ordinary requests. Set `Client(..., timeout=seconds)` to override both.
+
 ### Run to a target
 
 Use `Controller.run_until` with an absolute `time` or a `signal` pair of exact path and member plus a `threshold`. The result contains an immutable `endpoint` snapshot and a `stop_reason`. This example continues with the `located` run above at 1.375 s.
@@ -701,7 +737,7 @@ If the restore result is uncertain, pass the same `attempt_id` again to recover 
 
 ```sh
 cargo build --locked --bin rt-sym-server
-PYTHONPATH=python python3 -m unittest discover -s tests -p test_python_client.py -v
+PYTHONPATH=python python3 -m unittest discover -s tests -p 'test_python*.py' -v
 ```
 
 The tests start real server processes on OS-assigned loopback ports and, on Unix, temporary local sockets. Set `RT_SYM_SERVER` to use a server binary outside `target/debug`.

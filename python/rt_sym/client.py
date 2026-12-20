@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Literal, Mapping, Optional, Sequence, Union
 from urllib.parse import urlencode
 
+from ._scenario import Scenario, case_report
 from .experiment import ExperimentPlan, ExperimentProgress
 from .journal import JournalPage
 from .model import Diagram
@@ -439,9 +440,10 @@ class Client:
         *,
         base_url: Optional[str] = None,
         socket_path: Optional[Union[str, os.PathLike]] = None,
-        timeout: float = 5.0,
+        timeout: Optional[float] = None,
     ) -> None:
-        self._transport = _Transport(base_url, socket_path, timeout)
+        self._transport = _Transport(base_url, socket_path, 5.0 if timeout is None else timeout)
+        self._case_timeout = 120.0 if timeout is None else timeout
 
     def create_run(
         self, diagram: Diagram, step_size: float, *, solver: Optional[str] = None,
@@ -477,12 +479,41 @@ class Client:
             result = self._transport.request("POST", "/v1/runs", data=data, compact_json=True)
         else:
             result = self._transport.request("POST", "/v1/runs", data=data)
+        return self._created(result)
+
+    def _created(self, result: dict) -> Controller:
         return _decode(
             lambda data: Controller(
                 self._transport, data["run_id"], data["controller"], data["observer"]
             ),
             result,
         )
+
+    def run_scenario(self, scenario: Scenario) -> tuple[dict, ...]:
+        """Run each case privately and return its report in file order."""
+        if not isinstance(scenario, Scenario):
+            raise ValueError("scenario must be a Scenario")
+        data = scenario.to_dict()
+        return tuple(self._run_case(data, index) for index in range(len(data["cases"])))
+
+    def inspect_case(self, scenario: Scenario, case_index: int) -> tuple[dict, Controller]:
+        """Replay one case and keep its paused run for frame and journal reads."""
+        if not isinstance(scenario, Scenario):
+            raise ValueError("scenario must be a Scenario")
+        data = scenario.to_dict()
+        if type(case_index) is not int or not 0 <= case_index < len(data["cases"]):
+            raise ValueError("case_index must be a zero-based case index in this scenario")
+        return self._run_case(data, case_index, inspect=True)
+
+    def _run_case(self, data: dict, index: int, *, inspect: bool = False):
+        path = f"/v1/scenarios/run?case={index}" + ("&inspect=true" if inspect else "")
+        payload = self._transport.request(
+            "POST", path, data=data, compact_json=True, timeout=self._case_timeout,
+        )
+        report = _decode(lambda response: case_report(response, data, index), payload)
+        if inspect:
+            return report, self._created(payload.get("created"))
+        return report
 
     def observer(self, run_id: int, credential: str) -> Observer:
         """Attach using an observer handle obtained when the run was created."""

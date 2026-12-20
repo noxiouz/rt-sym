@@ -338,6 +338,11 @@ impl CompiledDiagram {
         &self.initial_state
     }
 
+    /// Number of stored values per compact output row, counting aliases only once.
+    pub fn output_slot_count(&self) -> usize {
+        self.plan.outputs.len()
+    }
+
     pub fn state_slot(&self, name: &QualifiedName) -> Option<usize> {
         self.names.states.get(name).copied()
     }

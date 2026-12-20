@@ -31,6 +31,7 @@ from .experiment import AppliedExperimentWrite, ExperimentPlan, ExperimentProgre
 from .journal import AlarmStatus, ControlMode, JournalGap, JournalPage, JournalRecord, JournalTarget
 from .library import BlockLibrary, LibraryEntry, StarterCount
 from .model import Diagram, Endpoint, Graph, ParameterTarget
+from ._scenario import Scenario
 from .transport import ClientError, ProtocolError, ServerError, TransportError
 
 __all__ = [
@@ -40,5 +41,5 @@ __all__ = [
     "JournalGap", "JournalPage", "JournalRecord", "JournalTarget",
     "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",
     "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RecordedFrame", "RunFailed", "RunUntilResult", "Sample",
-    "SamplePage", "ServerError", "Snapshot", "StarterCount", "StepInterval", "StopReason", "TraceResetError", "TransportError",
+    "SamplePage", "Scenario", "ServerError", "Snapshot", "StarterCount", "StepInterval", "StopReason", "TraceResetError", "TransportError",
 ]

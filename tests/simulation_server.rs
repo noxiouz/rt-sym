@@ -97,6 +97,10 @@ impl Server {
     fn create_request(&self, request: Value) -> Credentials {
         let (status, body) = self.request("POST", "/v1/runs", None, Some(request));
         assert_eq!(status, 201);
+        Self::credentials(&body)
+    }
+
+    fn credentials(body: &Value) -> Credentials {
         let controller = body["controller"].as_str().unwrap().to_owned();
         let observer = body["observer"].as_str().unwrap().to_owned();
         assert!(controller != observer);
@@ -3505,4 +3509,306 @@ fn three_reservoir_preset_serves_the_operator_diagram_and_separate_baseline() {
     assert_eq!(initial["mode"], "paused");
     assert_eq!(initial["sample_count"], 1);
     assert_eq!(initial["experiment"]["applied_writes"], 0);
+}
+
+fn scenario() -> Value {
+    let mut model = integrator_model();
+    model["layout"] = json!({"root":{"integral":{"x":80,"y":120}}});
+    model["metadata"] = json!({"readings":[0.25,"1e999"]});
+    let source = json!({"instance":["source.with.dot"],"member":"y"});
+    let mut plan = experiment_plan(json!([
+        scheduled_parameter(0., &["source.with.dot"], "value", 0.),
+        scheduled_parameter(0.375, &["source.with.dot"], "value", 1.),
+        scheduled_parameter(0.75, &["source.with.dot"], "value", 0.)
+    ]));
+    plan["alarms"] = json!([{"name":"On","signal":source}]);
+    json!({
+        "kind":"rt-sym-scenario","version":1,"model":model,
+        "settings":{"solver":"rk4","step_size":1.0,"events":true,"record_states":true,
+            "end_time":1.0,"max_steps":3},
+        "cases":[{"name":"Pulse","experiment":plan},
+            {"name":"Idle","experiment":experiment_plan(json!([]))}],
+        "checks":[
+            {"kind":"min_high","name":"Width","signal":source,"seconds":0.5},
+            {"kind":"range","name":"Integral","signal":{"instance":["integral"],"member":"y"},"min":0.0}
+        ]
+    })
+}
+
+const SCENARIO: &str = "/v1/scenarios/run?case=0";
+const INSPECT: &str = "/v1/scenarios/run?case=0&inspect=true";
+
+#[test]
+fn scenario_replays_the_ordinary_trace_and_publishes_only_explicit_inspections() {
+    let server = Server::launch();
+    let unrelated = server.create(integrator_model(), 0.25);
+    begin_until(&server, &unrelated, 2, json!({"time":0.5}));
+    let snapshot = server.read(&unrelated, "snapshot");
+    let trace = server.read(&unrelated, "samples");
+    for (i, solver) in ["euler", "rk4", "dopri5"].into_iter().enumerate() {
+        let mut body = scenario();
+        body["settings"]["solver"] = json!(solver);
+        if solver == "dopri5" {
+            body["settings"]["adaptive"] =
+                json!({"min_step":0.125,"max_step":1.0,"abs_tol":1e-6,"rel_tol":0.0});
+        }
+        let mut ordinary = body["settings"].clone();
+        ordinary.as_object_mut().unwrap().remove("end_time");
+        ordinary.as_object_mut().unwrap().remove("max_steps");
+        ordinary["experiment"] = body["cases"][0]["experiment"].clone();
+        ordinary["model"] = body["model"].clone();
+        let run = server.create_request(ordinary);
+        let done = begin_until(&server, &run, 3, json!({"time":1.0}));
+        assert_eq!(done["stop_reason"]["kind"], "time_reached");
+
+        let (status, private) = server.request("POST", SCENARIO, None, Some(body.clone()));
+        assert_eq!(status, 200, "{private}");
+        assert_eq!(private.as_object().unwrap().len(), 1);
+        assert_eq!(
+            server.request("POST", SCENARIO, None, Some(body.clone())),
+            (200, private.clone())
+        );
+        let (status, inspected) = server.request("POST", INSPECT, None, Some(body.clone()));
+        assert_eq!(status, 200, "{inspected}");
+        let report = &private["report"];
+        assert_eq!(&inspected["report"], report);
+        assert_eq!(report["settings"], body["settings"]);
+        assert_eq!(report["case_index"], 0);
+        assert_eq!(report["name"], "Pulse");
+        assert_eq!(report["stop_reason"], "time_reached");
+        assert_eq!(report["complete"], true);
+        assert_eq!(report["sample_count"], 4);
+        assert_eq!(report["end_time"], 1.0);
+        assert_eq!(report["checks"][0]["check"], body["checks"][0]);
+        assert_eq!(report["checks"][0]["status"], "fail");
+        assert_eq!(report["checks"][1]["status"], "pass");
+        assert!(report["text"].as_str().unwrap().ends_with('\n'));
+        assert!(report.get("reason").is_none());
+        assert_eq!(inspected["created"]["run_id"], 3 + i * 2);
+        let kept = Server::credentials(&inspected["created"]);
+        for secret in [
+            &kept.controller,
+            &kept.observer,
+            "run_id",
+            "run_scope",
+            "http://",
+        ] {
+            assert!(!report.to_string().contains(secret));
+        }
+        for resource in ["snapshot", "model", "samples", "journal"] {
+            assert_eq!(server.read(&kept, resource), server.read(&run, resource));
+        }
+        assert_eq!(server.read(&kept, "snapshot")["mode"], "paused");
+        let evidence = &report["checks"][0]["first_violation"];
+        assert_eq!(evidence["duration"], 0.375);
+        for (role, index) in [("origin", 1), ("failure", 2)] {
+            let row = &evidence[role];
+            assert_eq!(row["index"], index);
+            let query = json!({"generation":0,"index":index,"signals":[row["signal"]],
+                "states":[{"instance":["integral"],"member":"x"}]});
+            let frame = server.control(&kept, "samples/frame", Some(query.clone()), 200);
+            assert_eq!(
+                frame,
+                server.control(&run, "samples/frame", Some(query), 200)
+            );
+            assert_eq!(frame["time"], row["time"]);
+            assert_eq!(frame["signals"][0]["value"], row["value"]);
+            assert!(frame["states"][0]["value"].is_number());
+        }
+    }
+    assert_eq!(server.read(&unrelated, "snapshot"), snapshot);
+    assert_eq!(server.read(&unrelated, "samples"), trace);
+}
+
+#[test]
+fn scenario_keeps_prefix_failures_and_incomplete_coverage_after_early_stops() {
+    let server = Server::launch();
+    for stop in ["step_limit", "failed"] {
+        let mut body = scenario();
+        if stop == "step_limit" {
+            body["settings"]["max_steps"] = json!(2);
+        } else {
+            body["model"]["definitions"]["guard"] = json!({"kind":"equation","inputs":["u"],"outputs":["y"],
+                "source":"y = 1/(u-2)","parameters":{},"initial_state":{}});
+            body["model"]["root"]["instances"]["guard"] =
+                json!({"definition":"guard","parameters":{},"initial_state":{}});
+            body["model"]["root"]["connections"].as_array_mut().unwrap().push(json!({
+                "source":{"instance":"source.with.dot","port":"y"},"destination":{"instance":"guard","port":"u"}
+            }));
+            body["cases"][0]["experiment"]["writes"]
+                .as_array_mut()
+                .unwrap()
+                .push(scheduled_parameter(
+                    0.875,
+                    &["source.with.dot"],
+                    "value",
+                    2.,
+                ));
+        }
+        let (status, response) = server.request("POST", INSPECT, None, Some(body));
+        assert_eq!(status, 200, "{response}");
+        let report = &response["report"];
+        assert_eq!(report["complete"], false);
+        assert_eq!(report["stop_reason"], stop);
+        assert_eq!(report["end_time"], 0.75);
+        assert_eq!(report["sample_count"], 3);
+        assert_eq!(report["checks"][0]["status"], "fail");
+        assert_eq!(
+            report["checks"][0]["first_violation"]["failure"]["index"],
+            2
+        );
+        assert_eq!(report["checks"][1]["status"], "inconclusive");
+        for check in report["checks"].as_array().unwrap() {
+            assert!(check["reason"].as_str().unwrap().contains(stop));
+        }
+        let kept = Server::credentials(&response["created"]);
+        let paused = server.read(&kept, "snapshot");
+        assert_eq!(paused["mode"], "paused");
+        assert_eq!(paused["sample_count"], 3);
+        if stop == "failed" {
+            assert!(report["reason"]
+                .as_str()
+                .unwrap()
+                .contains("division by zero"));
+            assert_eq!(paused["failure"], report["reason"]);
+            assert_eq!(paused["experiment"]["next_time"], 0.875);
+            let journal = server.read(&kept, "journal");
+            let record = journal["records"].as_array().unwrap().last().unwrap();
+            assert_eq!(record["kind"], "batch_failed");
+            assert_eq!(record["index"], 2);
+        }
+    }
+}
+
+#[test]
+fn scenario_validates_the_file_but_resolves_owners_only_for_the_selected_plan() {
+    let server = Server::launch();
+    for query in [
+        "",
+        "?case=-1",
+        "?case=2",
+        "?case=0&case=1",
+        "?case=0&inspect=1",
+        "?case=0&run_id=1",
+    ] {
+        let path = format!("/v1/scenarios/run{query}");
+        let (status, error) = server.request("POST", &path, None, Some(scenario()));
+        assert_eq!(status, 400, "{path}: {error}");
+        assert!(error["error"].is_string());
+    }
+    let invalid = |body: Value| {
+        let (status, error) = server.request("POST", INSPECT, None, Some(body));
+        assert_eq!(status, 422, "{error}");
+        assert!(error["error"].is_string());
+    };
+    for (path, value) in [
+        ("/kind", json!("rt-sym-experiment")),
+        ("/version", json!(2)),
+        ("/version", json!(true)),
+        ("/settings", json!(["rk4", 1, null, true, true, 1, 3])),
+        ("/settings/solver", json!("dopri5")),
+        ("/settings/events", json!(false)),
+        ("/settings/record_states", json!(0)),
+        ("/settings/step_size", json!(0)),
+        ("/settings/end_time", json!(-1)),
+        ("/settings/max_steps", json!(0)),
+        ("/settings/max_steps", json!(10001)),
+        ("/settings/max_steps", json!(1.5)),
+        ("/cases", json!([])),
+        ("/cases/0", json!(["Pulse", experiment_plan(json!([]))])),
+        ("/cases/1/name", json!("Pulse")),
+        ("/cases/1/name", json!("  \t")),
+        ("/cases/1/name", json!("é".repeat(81))),
+        ("/cases/1/experiment/version", json!(2)),
+        ("/cases/1/experiment/writes", json!(null)),
+        ("/checks", json!([])),
+        ("/checks/1/name", json!("Width")),
+        ("/checks/0/signal", json!([["source.with.dot"], "y"])),
+        ("/checks/0/signal/member", json!("x".repeat(65536))),
+    ] {
+        let mut body = scenario();
+        *body.pointer_mut(path).unwrap() = value;
+        invalid(body);
+    }
+    for path in ["", "/settings", "/cases/0", "/checks/0", "/checks/0/signal"] {
+        let mut body = scenario();
+        body.pointer_mut(path).unwrap()["run_id"] = json!(42);
+        invalid(body);
+    }
+    let mut body = scenario();
+    body["settings"]["adaptive"] =
+        json!({"min_step":0.1,"max_step":1.0,"abs_tol":1e-6,"rel_tol":0.0});
+    invalid(body.clone());
+    body["settings"]["solver"] = json!("dopri5");
+    body["settings"]["adaptive"]
+        .as_object_mut()
+        .unwrap()
+        .remove("abs_tol");
+    invalid(body);
+
+    // The same spelling is fine in a string, but a nonfinite number in
+    // metadata must fail before inspection can publish a run.
+    let nonfinite = scenario().to_string().replace(r#""1e999""#, "1e999");
+    assert_eq!(
+        server
+            .request_json_text("POST", INSPECT, None, Some(&nonfinite))
+            .0,
+        422
+    );
+
+    let mut body = scenario();
+    body["cases"][0]["experiment"]["writes"][0]["target"]["path"] = json!(["unknown"]);
+    invalid(body.clone());
+    let (status, result) = server.request(
+        "POST",
+        "/v1/scenarios/run?case=1&inspect=true",
+        None,
+        Some(body),
+    );
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["report"]["case_index"], 1);
+    assert_eq!(result["report"]["name"], "Idle");
+    assert_eq!(result["report"]["checks"][0]["status"], "inconclusive");
+    assert_eq!(result["created"]["run_id"], 1);
+}
+
+#[test]
+fn scenario_limits_bound_requests_and_private_recording() {
+    let server = Server::launch();
+    let mut body = scenario();
+    body["cases"] = Value::Array(
+        (0..16)
+            .map(|i| {
+                json!({
+                    "name":format!("case {i}"),"experiment":experiment_plan(json!([]))
+                })
+            })
+            .collect(),
+    );
+    body["checks"] = Value::Array((0..32).map(|i| json!({
+        "kind":"range","name":format!("check {i}"),"signal":{"instance":["integral"],"member":"y"},"max":0.0
+    })).collect());
+    body["cases"][0]["name"] = json!("é".repeat(80));
+    body["checks"][0]["name"] = json!("é".repeat(80));
+    for field in ["cases", "checks"] {
+        let mut too_many = body.clone();
+        let mut extra = body[field][0].clone();
+        extra["name"] = json!("Extra");
+        too_many[field].as_array_mut().unwrap().push(extra);
+        assert_eq!(server.request("POST", INSPECT, None, Some(too_many)).0, 422);
+    }
+    let mut data = body.to_string();
+    data.push_str(&" ".repeat(2 * 1024 * 1024 - data.len()));
+    let (status, response) = server.request_json_text("POST", SCENARIO, None, Some(&data));
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(response["report"]["checks"].as_array().unwrap().len(), 32);
+    assert!(response["report"].to_string().len() <= 1024 * 1024);
+    data.push(' ');
+    assert_eq!(
+        server
+            .request_json_text("POST", INSPECT, None, Some(&data))
+            .0,
+        413
+    );
+    assert_eq!(server.create(integrator_model(), 0.5).path, "/v1/runs/1");
 }

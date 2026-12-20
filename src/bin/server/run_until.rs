@@ -19,6 +19,16 @@ pub(super) struct Start {
     pub until: Option<Target>,
 }
 
+impl Start {
+    pub fn at_time(steps: usize, generation: u64, time: f64) -> Self {
+        Self {
+            steps,
+            generation: Some(generation),
+            until: Some(Target::Time(JsonObject(TimeTarget { time }))),
+        }
+    }
+}
+
 fn present_target<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Target>, D::Error> {
     Target::deserialize(deserializer).map(Some)
 }

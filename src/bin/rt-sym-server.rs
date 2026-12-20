@@ -61,6 +61,8 @@ mod recorded_frames;
 
 #[path = "server/run_until.rs"]
 mod run_until;
+#[path = "server/scenarios.rs"]
+mod scenarios;
 use pacing::{Pacer, Speed};
 use run_until::{StartRequest, StopBasis, StopKind, StopReason, Until};
 
@@ -80,6 +82,10 @@ fn router() -> Router {
         .route("/v1/transfer-functions/validate", post(validate_transfer))
         .route("/v1/diagrams/check", post(check_diagram))
         .route("/v1/runs", post(create))
+        .route(
+            "/v1/scenarios/run",
+            post(scenarios::run).layer(DefaultBodyLimit::max(scenarios::REQUEST_BYTES)),
+        )
         .route("/v1/runs/{id}/model", get(model))
         .route("/v1/runs/{id}/snapshot", get(snapshot))
         .route(
@@ -156,6 +162,7 @@ struct HostedRun {
 struct Execution {
     run: CompactRun<Solver>,
     state_frames: Option<recorded_frames::StateFrames>,
+    max_output_rows: Option<usize>,
     speed: Speed,
     batch: Option<Batch>,
     last_batch_id: u64,
@@ -494,6 +501,12 @@ async fn create(
     request: Result<Json<CreateRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Json(CreateRequest(request)) = request.map_err(ApiError::json)?;
+    let execution = initialize(&request, None)?;
+    let hosted = HostedRun::prepare(request.model.into(), execution)?;
+    Ok((StatusCode::CREATED, Json(server.publish(hosted))))
+}
+
+fn initialize(request: &Create, max_output_values: Option<usize>) -> Result<Execution, ApiError> {
     let experiment = if let Some(plan) = &request.experiment {
         if request.events != Some(true) {
             return Err(ApiError::invalid(
@@ -506,6 +519,15 @@ async fn create(
     };
     let document = Document::from_json(request.model.get()).map_err(ApiError::invalid)?;
     let diagram = CompiledDiagram::compile(&document).map_err(ApiError::invalid)?;
+    // Compact traces store each physical output once, even with subsystem aliases.
+    // An empty output row costs no signal payload.
+    let max_output_rows =
+        max_output_values.and_then(|n| n.checked_div(diagram.output_slot_count()));
+    if max_output_rows == Some(0) {
+        return Err(ApiError::invalid(
+            "initial outputs exceed the scenario recording limit",
+        ));
+    }
     if !matches!(request.solver, Solver::Dopri5) && request.adaptive.is_some() {
         return Err(ApiError::invalid(
             "adaptive settings require the dopri5 solver",
@@ -547,20 +569,17 @@ async fn create(
     let panel_controls = operator_controls::Controls::load(&request.model, &document, &run);
     let journal = journal::Journal::new(&run);
 
-    let hosted = HostedRun::prepare(
-        request.model.into(),
-        Execution {
-            run,
-            state_frames,
-            panel_controls,
-            journal,
-            origin: None,
-            speed: Speed::default(),
-            batch: None,
-            last_batch_id: 0,
-        },
-    )?;
-    Ok((StatusCode::CREATED, Json(server.publish(hosted))))
+    Ok(Execution {
+        run,
+        state_frames,
+        max_output_rows,
+        panel_controls,
+        journal,
+        origin: None,
+        speed: Speed::default(),
+        batch: None,
+        last_batch_id: 0,
+    })
 }
 
 impl HostedRun {
@@ -645,69 +664,10 @@ async fn start(
 ) -> Result<Response, ApiError> {
     let run = server.authorized_run(&id, &headers, Role::Controller)?;
     let Json(StartRequest(request)) = request.map_err(ApiError::json)?;
-    if !(1..=MAX_STEPS).contains(&request.steps) {
-        return Err(ApiError::bad_request(format!(
-            "steps must be between 1 and {MAX_STEPS}"
-        )));
-    }
     let (batch_id, generation, response, drive_batch) = {
         let mut execution = run.execution.lock().unwrap();
-        if execution.batch_active() {
-            return Err(ApiError::conflict("a step batch is already active"));
-        }
-        let until = match (request.until, request.generation) {
-            (None, None) => None,
-            (Some(target), Some(generation)) => {
-                if generation != execution.run.trace_generation() {
-                    return Err(ApiError::conflict("trace generation changed"));
-                }
-                Some(Box::new(Until::resolve(target, &execution.run)?))
-            }
-            _ => {
-                return Err(ApiError::invalid(
-                    "run until requires both a stop target and its generation",
-                ))
-            }
-        };
-        let batch_id = execution
-            .last_batch_id
-            .checked_add(1)
-            .ok_or_else(|| ApiError::conflict("step batch identifier exhausted"))?;
-        execution.last_batch_id = batch_id;
-        let matched = until
-            .as_deref()
-            .and_then(|until| until.matched(&execution.run));
-        let (status, until) = if let Some(kind) = matched {
-            execution.run.pause();
-            (
-                BatchStatus::Completed(BatchEndpoint::capture(
-                    &execution.run,
-                    execution.speed,
-                    Some(StopReason {
-                        kind,
-                        basis: StopBasis::Live,
-                    }),
-                )),
-                None,
-            )
-        } else {
-            execution.run.resume();
-            (
-                BatchStatus::Active {
-                    remaining: request.steps,
-                },
-                until,
-            )
-        };
-        let drive_batch = matched.is_none();
-        let pacing = (drive_batch && execution.speed != Speed::Max)
-            .then(|| Pacer::new(Instant::now(), execution.run.time()));
-        execution.batch = Some(Batch {
-            id: batch_id,
-            status,
-            until,
-            pacing,
-        });
+        let batch_id = execution.start_batch(request)?;
+        let drive_batch = execution.batch_active();
         let response = (
             StatusCode::ACCEPTED,
             Json(StartAcknowledgement {
@@ -1295,6 +1255,69 @@ impl BatchEndpoint {
 }
 
 impl Execution {
+    fn start_batch(&mut self, request: run_until::Start) -> Result<u64, ApiError> {
+        if !(1..=MAX_STEPS).contains(&request.steps) {
+            return Err(ApiError::bad_request(format!(
+                "steps must be between 1 and {MAX_STEPS}"
+            )));
+        }
+        if self.batch_active() {
+            return Err(ApiError::conflict("a step batch is already active"));
+        }
+        let until = match (request.until, request.generation) {
+            (None, None) => None,
+            (Some(target), Some(generation)) => {
+                if generation != self.run.trace_generation() {
+                    return Err(ApiError::conflict("trace generation changed"));
+                }
+                Some(Box::new(Until::resolve(target, &self.run)?))
+            }
+            _ => {
+                return Err(ApiError::invalid(
+                    "run until requires both a stop target and its generation",
+                ))
+            }
+        };
+        let batch_id = self
+            .last_batch_id
+            .checked_add(1)
+            .ok_or_else(|| ApiError::conflict("step batch identifier exhausted"))?;
+        self.last_batch_id = batch_id;
+        let matched = until.as_deref().and_then(|until| until.matched(&self.run));
+        let (status, until) = if let Some(kind) = matched {
+            self.run.pause();
+            (
+                BatchStatus::Completed(BatchEndpoint::capture(
+                    &self.run,
+                    self.speed,
+                    Some(StopReason {
+                        kind,
+                        basis: StopBasis::Live,
+                    }),
+                )),
+                None,
+            )
+        } else {
+            self.run.resume();
+            (
+                BatchStatus::Active {
+                    remaining: request.steps,
+                },
+                until,
+            )
+        };
+        let drive_batch = matched.is_none();
+        let pacing = (drive_batch && self.speed != Speed::Max)
+            .then(|| Pacer::new(Instant::now(), self.run.time()));
+        self.batch = Some(Batch {
+            id: batch_id,
+            status,
+            until,
+            pacing,
+        });
+        Ok(batch_id)
+    }
+
     fn drive_step(
         &mut self,
         batch_id: u64,
@@ -1341,13 +1364,22 @@ impl Execution {
         };
 
         let before_experiment = run.experiment_applied();
-        let result = state_frames
-            .as_mut()
-            .map_or(Ok(()), recorded_frames::StateFrames::reserve_row)
-            .and_then(|()| match batch.until.as_deref() {
-                Some(until) => until.step(run),
-                None => run.step().map(|_| ()),
-            });
+        let result = if self
+            .max_output_rows
+            .is_some_and(|limit| run.trace().len() >= limit)
+        {
+            Err(BlockError::new(
+                "scenario output recording reached its 64 MiB limit",
+            ))
+        } else {
+            state_frames
+                .as_mut()
+                .map_or(Ok(()), recorded_frames::StateFrames::reserve_row)
+        }
+        .and_then(|()| match batch.until.as_deref() {
+            Some(until) => until.step(run),
+            None => run.step().map(|_| ()),
+        });
         if run.experiment_applied() != before_experiment {
             if let Some(panel) = panel_controls {
                 panel.revise();

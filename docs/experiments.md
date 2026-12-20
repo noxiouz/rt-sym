@@ -2,6 +2,8 @@
 
 An experiment plan is a separate JSON file. It sets exact parameter owners at model times. For example, set a pump availability variable to zero to model a failure, and set it back to one to restore availability.
 
+To share the diagram, solver settings, one or more plans and checks together, save a [scenario](scenarios.md). Each plan becomes a named case. The scenario can be replayed on another server.
+
 ## Attach a plan in the editor
 
 Open the diagram and choose **Experiment plan**. Use **Add write** to enter a time in seconds, an exact parameter owner, a value and an optional label. Use **Add alarm** to name a Boolean output. Search by its full path and choose a lane for a vector output. You can also open an existing plan. **Save plan** downloads its JSON separately from **Save JSON** for the diagram.

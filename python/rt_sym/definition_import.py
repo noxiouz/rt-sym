@@ -181,17 +181,17 @@ def _equal_json(left, right):
     return type(left) is type(right) and left == right
 
 
-def _check_json_data(name, definition):
+def check_json_data(label, document):
     try:
-        json.dumps({name: definition}, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, RecursionError) as error:
-        raise ValueError(f"definition {name!r} contains invalid JSON data: {error}") from error
+        raise ValueError(f"{label} contains invalid JSON data: {error}") from error
     # Python's JSON encoder permits integers outside the browser's finite range.
-    pending = [definition]
+    pending = [document]
     while pending:
         value = pending.pop()
         if type(value) in (int, float) and not _number(value):
-            raise ValueError(f"definition {name!r} contains a number outside the finite binary64 range")
+            raise ValueError(f"{label} contains a number outside the finite binary64 range")
         if isinstance(value, dict):
             pending.extend(value.values())
         elif isinstance(value, (list, tuple)):
@@ -262,7 +262,7 @@ def import_saved_definition(destination, source, selected):
         _check_declaration(name, definition)
         shapes[name] = (_subsystem_shapes(name, definition, definitions, shapes)
                         if definition["kind"] == "subsystem" else _leaf_shapes(definition))
-        _check_json_data(name, definition)
+        check_json_data(f"definition {name!r}", {name: definition})
         if definition["kind"] == "subsystem":
             check_parameter_bindings(name, definition, definitions)
             variables = check_references(definition["graph"], definitions, source_variables, f"subsystem {name!r}")

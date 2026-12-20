@@ -19,7 +19,7 @@ The Unix readiness line is `unix:PATH`. To expose both transports, supply both o
 
 The socket path must be unoccupied. Startup preserves existing files, symlinks, and active or stale sockets. On Unix, SIGINT and SIGTERM request bounded graceful shutdown. The server removes its own socket entry on shutdown or a later startup failure when the entry still matches the type, device, and inode recorded at bind. A forced exit can leave the path occupied.
 
-This pilot service uses HTTP/1 and JSON. Runs, uploaded models, and samples live in memory for the life of the process. Every run has two independent bearer credentials, scoped to its run ID. The controller can read and change the run. The observer can read it. Send the credential in `Authorization: Bearer TOKEN`.
+This pilot service uses HTTP/1 and JSON. Hosted runs, uploaded models and samples live in memory for the life of the process. Every hosted run has two independent bearer credentials, scoped to its run ID. The controller can read and change the run. The observer can read it. Send the credential in `Authorization: Bearer TOKEN`.
 
 ## Create a run
 
@@ -117,6 +117,46 @@ The same plan accepts an optional `alarms` array. Use an empty `writes` array fo
   ]
 }
 ```
+
+## Run a saved scenario
+
+Send a [scenario file](scenarios.md) as the complete body of `POST /v1/scenarios/run?case=0` with `Content-Type: application/json`. The required `case` index starts at zero. Submit cases one at a time in file order. Each request runs from the saved initial conditions at Max and needs no run credential. Existing run IDs and speed settings are invalid inputs.
+
+```sh
+curl -fsS "$base/v1/scenarios/run?case=0" -H 'Content-Type: application/json' \
+  --data-binary @standby.json | jq -rj '.report.text'
+```
+
+Use a UTF-8 JSON object of at most 2 MiB. The six required fields are as follows.
+
+| Field | Contents |
+| --- | --- |
+| `kind` | `"rt-sym-scenario"` |
+| `version` | Integer `1` |
+| `model` | A complete saved diagram including any presentation metadata. All numbers must be finite, including in metadata. |
+| `settings` | The [creation settings](#create-a-run) `solver`, `step_size`, `events` set to true and Boolean `record_states`, plus positive finite `end_time` in model seconds and integer `max_steps` from 1 to 10,000. Only `dopri5` takes `adaptive`, which then requires all four options. |
+| `cases` | 1 to 16 objects each with a `name` and a complete [version 1 plan](#attach-an-experiment-plan) in `experiment`. Empty `writes` are valid. |
+| `checks` | 1 to 32 checks, together at most 64 KiB of UTF-8 JSON. Count the entire array as received, excluding only whitespace between tokens. Number spellings, string escapes and spaces in strings count as sent. Each check has a `name`, `kind` and the fields below. |
+
+Names must be nonblank, unique within each list and at most 160 UTF-8 bytes. The server checks every plan's format and resolves owners and time-zero writes only for the selected case. All cases use the same settings and checks. Select an exact output with `{"instance":["Station control"],"member":"standby_run"}`. Use a one-based member such as `y[2]` for a vector lane.
+
+| Kind | Other fields | Accepted samples |
+| --- | --- | --- |
+| `range` | `signal` and at least one of `min`, `max` | Bounds are inclusive, finite and ordered. Each valid sample counts as an activation. Each contiguous excursion counts as one violation. |
+| `min_high` | `signal`, positive `seconds` | A high ends too early if the first low precedes the rise time plus `seconds`. |
+| `response` | `trigger`, `signal`, nonnegative `seconds` | Each trigger rise needs a high signal at an accepted row from the rise through the inclusive deadline. One high can satisfy several pending rises. |
+
+The server runs the ordinary [time target](#run-to-a-target) batch first and then checks the immutable trace including row zero and the final row. Temporal checks require exact 0 or 1. A rise is an activation and an initial 1 counts as a rise. Compare the recorded time directly with the binary64 sum of origin time and `seconds`. Checks never interpolate, change step boundaries or stop integration.
+
+HTTP 200 returns `{"report":{...}}`, including when a check fails or a batch stops early. The report contains `case_index`, `name`, `settings`, `stop_reason`, `complete`, `sample_count` including row zero, actual `end_time`, ordered `checks` and newline-terminated `text`. The case is complete only for `time_reached`. A `step_limit` or `failed` outcome includes a `reason` and preserves the last accepted row. Solver errors and recording failures both produce `failed`. A very long diagnostic retains its beginning and final cause with an ellipsis between them. A case has a 64 MiB output payload limit, counting each stored slot once per row. State capture has its own 64 MiB limit. The server checks capacity before advancing.
+
+Each result contains the original `check`, `status`, `activations` and `violations`. A proven violation yields `fail`. Otherwise incomplete evidence yields `inconclusive`, a temporal check without a rise yields `not_exercised`, and a completed, exercised check yields `pass`. A `reason` identifies incomplete coverage even alongside `fail`. This includes early stops, missing or inactive outputs, invalid Boolean values, unrepresentable thresholds and unfinished waits. The evidence ends at the first unavailable reading. Effective disabled boundary outputs remain readable.
+
+A failing result adds `first_violation` with `failure` and, when available, `origin`. Each row gives the `case` and `check` names, exact `signal`, zero-based `index`, `time` and `value`. A range shows the preceding row when present and the first excursion row. A short pulse shows the rise, first low and measured `duration`. A missed response shows the trigger rise, `deadline` and first response row at or after that deadline, even if that first later row already reads high. Further violations contribute to the count only.
+
+The report fits in 1 MiB including its text and carries no credentials or session identifiers. Concatenate each case's `text` unchanged to save a report. By default the server discards the execution. Add `&inspect=true` to replay and retain one paused run, including for an incomplete case. The response then adds a separate `created` object with `run_id`, `controller` and `observer`. Use generation zero and the evidence indices to read [frames](#read-a-recorded-frame) and compare [journal entries](#read-the-event-journal). Each inspection retains another run for the process lifetime. Avoid retrying it automatically after a lost reply.
+
+An invalid query or case index returns HTTP 400. Invalid scenario fields, unsupported versions, invalid plans and initialization errors return HTTP 422. An oversized request or report returns HTTP 413. Rejected requests create no hosted runs.
 
 ## Check a diagram
 

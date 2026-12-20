@@ -363,6 +363,7 @@ fn prepare(model: &Arc<RawValue>, saved: &Saved) -> Result<HostedRun, ApiError> 
         Execution {
             run,
             state_frames,
+            max_output_rows: None,
             panel_controls,
             journal,
             origin: Some(Arc::new(saved.origin.clone())),
