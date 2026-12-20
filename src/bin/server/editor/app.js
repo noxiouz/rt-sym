@@ -1,6 +1,5 @@
 import { createJournalView } from "/journal/view.js";
 import { createFrameProjection, createPlayback, readPlayback } from "/playback/cursor.js";
-import { mountPlaybackTransport } from "/playback/transport.js";
 import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
@@ -35,6 +34,7 @@ import { createPanelReadback, showRecordedPanel } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
+import { mountRunStrip } from "./run-strip.js";
 import { createRunUntil } from "./run-until.js";
 import { createSimulationSpeed } from "./simulation-speed.js";
 import { createExperimentEditor, preparePumpingStationExperiment, prepareThreeReservoirExperiment, reflectScheduledParameters } from "./experiment.js";
@@ -196,7 +196,7 @@ const playback = createPlayback({
     waitForRunConfirmation(session);
   },
 });
-const renderTransport = mountPlaybackTransport(byId("playback-transport"), playback, { showOrigin: false });
+const renderTransport = mountRunStrip(playback);
 const isPlayback = () => playback.view.mode === "playback";
 const frameProjection = createFrameProjection({
   read: (session, body, signal) => readRecorded(session, "samples/frame", signal, body),
@@ -262,7 +262,7 @@ const checkpointTools = createCheckpointTools({
     return { session: run, family: runFamily, locked,
       canSave: !locked && !isPlayback() && run?.snapshot.mode === "paused" && !run.equipmentStale };
   },
-  read: runRequest, operate: checkpointOperation, activate: activateCheckpointRun,
+  read: runRequest, operate: checkpointOperation, activate: activateCheckpointRun, message,
   seek: checkpoint => playback.seek({ index: checkpoint.index }, checkpoint.source_generation),
 });
 const leafReadback = createLeafReadback(runRequest, () => {
@@ -1601,8 +1601,7 @@ function revealInWorkspace(control) {
       || box.top < canvas.top - 1 || box.bottom > canvas.bottom + 1) return;
   const visible = visibleWorkspace();
   const frame = workspace.getBoundingClientRect();
-  // Live controls and the monitor share this outer scroller. Reveal the whole
-  // diagram when possible, otherwise keep the requested block or port in view.
+  // Reveal the whole diagram when possible, otherwise keep the target in view.
   const horizontal = frame.width <= visible.right - visible.left ? frame : box;
   const vertical = frame.height <= visible.bottom - visible.top ? frame : box;
   workspaceScroll.scrollBy(
@@ -5320,17 +5319,29 @@ byId("add-instrument").addEventListener("click", event => {
   if (panelVisible && canEdit()) instrumentEditor.open(undefined, event.currentTarget);
 });
 
+const monitorSection = byId("monitor-section");
+const tracesToggle = byId("traces-toggle");
+const tracesAvailable = () => run !== null && diagramVisible() && !run.restartPending;
+
 function monitorSession() {
+  const suspended = !tracesAvailable() || !monitorSection.matches(":popover-open");
   const data = run ? {
     type: "rt-sym-monitor-run", revision: ++playbackMessage, runId: run.id, credential: run.observer,
-    generation: run.snapshot.generation, suspended: !diagramVisible() || run.restartPending,
-    awaitingRun: run.restartPending, cursor: editorPlaybackCursor(),
+    generation: run.snapshot.generation, suspended,
+    awaitingRun: run.restartPending, cursor: suspended ? null : editorPlaybackCursor(),
   }
     : { type: "rt-sym-monitor-clear", revision: ++playbackMessage };
   monitor.contentWindow.postMessage(data, location.origin);
 }
 
+monitorSection.addEventListener("toggle", monitorSession);
 monitor.addEventListener("load", monitorSession);
+window.addEventListener("message", ({ origin, source, data }) => {
+  if (origin !== location.origin || source !== monitor.contentWindow || data?.type !== "rt-sym-monitor-close"
+      || !monitorSection.matches(":popover-open")) return;
+  monitorSection.hidePopover();
+  tracesToggle.focus({ preventScroll: true });
+});
 
 const updateSimulationSpeed = createSimulationSpeed((session, request) =>
   command("speed", request, undefined, error => {
@@ -5340,7 +5351,7 @@ const updateSimulationSpeed = createSimulationSpeed((session, request) =>
 function updateRunControls() {
   const mode = run?.snapshot.mode;
   const historical = isPlayback();
-  const locked = busy || historical || run?.restartPending;
+  const locked = !run || busy || historical || run.restartPending;
   mimicEditor.update();
   updateMimicReadback();
   for (const id of ["draft-tools", "draft-commands", "history-tools", "settings-toggle", "create-run"]) {
@@ -5355,12 +5366,23 @@ function updateRunControls() {
   vectorWidth.disabled = !canEdit();
   librarySection.disabled = librarySearch.disabled = !canEdit();
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
-  byId("run-tools").hidden = run === null;
+  // A tool may have reopened while creation or Return to draft was in flight.
+  const runTools = byId("run-tools");
+  if (runTools.hidden !== (run === null)) tools.close();
+  runTools.hidden = run === null;
+  byId("run-details-toggle").hidden = run === null;
+  byId("live-controls").hidden = historical || Boolean(run?.restartPending);
+  byId("start-run").hidden = mode === "running";
+  byId("pause-run").hidden = mode !== "running";
+  if (!run || historical || run.restartPending) {
+    document.querySelector(":is(#simulation-pacing, #run-target):popover-open")?.hidePopover();
+  }
   updateSimulationSpeed(run, locked);
   checkpointTools.update();
   leafReadback.update();
   runUntil.update(run, locked);
-  byId("monitor-section").hidden = run === null || !diagramVisible() || Boolean(run.restartPending);
+  tracesToggle.hidden = !tracesAvailable();
+  if (tracesToggle.hidden && monitorSection.matches(":popover-open")) monitorSection.hidePopover();
   byId("show-journal").hidden = run === null;
   document.body.classList.toggle("run-mode", run !== null);
   document.body.classList.toggle("recorded-playback", historical);
@@ -5628,7 +5650,6 @@ async function activateCheckpointRun(source, choice) {
   observerRunRevision += 1;
   run = target;
   message("");
-  byId("run-title").textContent = `Editor run ${run.id}`;
   updateSnapshot(snapshot);
   render();
   monitorSession();
@@ -5653,7 +5674,6 @@ function showRun(current) {
   runFamily.set(current.id, current);
   run = current;
   setScope([]);
-  byId("run-title").textContent = `Editor run ${run.id}`;
   updateSnapshot(run.snapshot);
   monitorSession();
   sendScopeWindows();
@@ -5739,14 +5759,19 @@ async function command(action, data, success, failure) {
 byId("start-run").addEventListener("click", () => {
   const steps = byId("run-steps").valueAsNumber;
   if (!Number.isInteger(steps) || steps < 1 || steps > 10000) {
-    message("Enter an integer from 1 to 10000.", true);
+    tools.open(byId("run-target"));
+    byId("run-steps").reportValidity();
     return;
   }
   command("start", { steps }, runUntil.clearReceipt);
 });
 byId("pause-run").addEventListener("click", () => command("pause"));
-byId("restart-run").addEventListener("click", () => command("restart"));
+byId("restart-run").addEventListener("click", () => {
+  tools.close();
+  command("restart");
+});
 byId("return-draft").addEventListener("click", () => {
+  tools.close();
   command("pause", undefined, (snapshot) => {
     if (snapshot.mode !== "paused") throw new Error("The server did not acknowledge the pause.");
     const previous = run;

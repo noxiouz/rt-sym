@@ -9,7 +9,6 @@
   <link rel="stylesheet" href="/mimic/style.css">
   <script type="module" src="/editor/app.js"></script>
   <link rel="stylesheet" href="/journal/style.css">
-  <link rel="stylesheet" href="/playback/style.css">
 </head>
 <body>
   <main>
@@ -42,6 +41,9 @@
           </div>
           <a id="open-observer" href="/observer" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open read-only observer</a>
         </div>
+        <button type="button" id="run-details-toggle" popovertarget="run-details" aria-label="Run details" title="Run details" hidden>
+          <span id="run-name"></span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
         <div id="history-tools" role="group" aria-label="Draft history">
           <button type="button" id="undo" title="Undo" aria-label="Undo" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg><span>Undo</span></button>
           <button type="button" id="redo" title="Redo" aria-label="Redo" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg><span>Redo</span></button>
@@ -66,6 +68,12 @@
       </div>
       <div class="app-end">
         <span id="session-mode">Draft</span>
+        <button id="checkpoints-toggle" type="button" popovertarget="checkpoint-tools" title="Checkpoints" aria-label="Checkpoints" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Checkpoints</span>
+        </button>
+        <button id="traces-toggle" type="button" popovertarget="monitor-section" title="Run traces" aria-label="Run traces" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16v5"/><path d="M16 14v7"/><path d="M20 10v11"/><path d="m22 3-8.646 8.646a.5.5 0 0 1-.708 0L9.354 8.354a.5.5 0 0 0-.707 0L2 15"/><path d="M4 18v3"/><path d="M8 14v7"/></svg><span>Run traces</span>
+        </button>
         <button id="settings-toggle" type="button" popovertarget="run-settings" aria-label="Run settings" title="Run settings">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
         </button>
@@ -103,17 +111,60 @@
         </form>
       </div>
     </header>
-    <div id="workspace-scroll">
-    <section id="playback-transport" aria-label="Recorded playback" hidden></section>
-    <div id="checkpoint-markers" class="actions" role="group" aria-label="Checkpoints in this trace" hidden></div>
-    <section id="run-tools" class="toolbar panel" aria-label="Server run controls" hidden>
-      <div class="actions">
-        <strong id="run-title"></strong><span id="run-summary"></span>
-        <span id="run-adaptive-summary" hidden></span>
-        <span id="run-confirmation-status" role="status" hidden>Waiting for a confirmed run boundary…</span>
+    <section id="run-tools" aria-label="Run controls" hidden>
+      <span id="run-confirmation-status" role="status" hidden>Waiting for a confirmed run boundary…</span>
+      <section id="playback-transport" aria-label="Recorded playback" hidden></section>
+      <div id="run-readout">
+        <span id="run-status"></span>
+        <span id="run-server-time" role="timer" hidden></span>
+        <span id="run-position" role="timer"></span>
       </div>
-      <div id="simulation-pacing" class="actions">
-        <label for="simulation-speed">Simulation speed</label>
+      <button type="button" id="history-toggle" popovertarget="history-panel" title="History" aria-label="History">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>History</span>
+      </button>
+      <section id="history-panel" class="tool-panel" popover aria-labelledby="history-title">
+        <div class="tool-heading">
+          <h2 id="history-title">History</h2>
+          <button type="button" popovertarget="history-panel" popovertargetaction="hide" aria-label="Close history"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
+      </section>
+      <div id="live-controls">
+        <button type="button" id="pace-toggle" popovertarget="simulation-pacing" title="Simulation speed" aria-label="Simulation speed" aria-describedby="simulation-speed-confirmed simulation-speed-pending">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><span id="pace"></span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button type="button" id="show-run-until" popovertarget="run-target" title="Steps and Run until" aria-label="Steps and Run until">
+          <span>Steps <span id="step-budget"></span></span><span class="until-label">Run until</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button type="button" id="start-run" class="primary" aria-label="Start / continue" title="Start / continue">
+          <svg class="icon play-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg><span>Start<span class="continue-label"> / continue</span></span>
+        </button>
+        <button type="button" id="pause-run" class="primary" aria-label="Pause run" title="Pause run" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>Pause run
+        </button>
+      </div>
+    </section>
+    <section id="run-details" class="tool-panel" popover aria-labelledby="run-title">
+      <div class="tool-heading">
+        <h2 id="run-title">Run details</h2>
+        <button type="button" popovertarget="run-details" popovertargetaction="hide" aria-label="Close run details"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <p id="run-summary"></p>
+      <p id="run-adaptive-summary" hidden></p>
+      <p id="experiment-progress" role="status" hidden></p>
+      <section id="scenario-evidence" aria-label="Scenario evidence" hidden></section>
+      <div class="actions">
+        <button type="button" id="run-project-variables" aria-haspopup="dialog" hidden>Project variables</button>
+        <button type="button" id="restart-run">Restart</button>
+        <button type="button" id="return-draft">Return to draft</button>
+      </div>
+    </section>
+    <section id="simulation-pacing" class="tool-panel" popover aria-labelledby="pacing-title">
+      <div class="tool-heading">
+        <h2 id="pacing-title">Simulation speed</h2>
+        <button type="button" popovertarget="simulation-pacing" popovertargetaction="hide" aria-label="Close simulation speed"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="actions">
+        <label for="simulation-speed">Pace</label>
         <select id="simulation-speed" aria-describedby="simulation-speed-confirmed simulation-speed-pending">
           <option value="max" selected>Max</option>
           <option value="0.1">×0.1</option><option value="1">×1 (real time)</option><option value="10">×10</option>
@@ -136,16 +187,18 @@
         <span id="simulation-speed-confirmed" role="status"></span>
         <span id="simulation-speed-pending" role="status" hidden></span>
       </div>
-      <div class="actions">
-        <label for="run-steps">Steps</label><input id="run-steps" type="number" min="1" max="10000" value="1000">
-        <button type="button" id="start-run" class="primary">Start / continue</button>
-        <button type="button" id="show-run-until" aria-expanded="false" aria-controls="run-until-form">Run until</button>
-        <button type="button" id="pause-run">Pause run</button>
-        <button type="button" id="restart-run">Restart</button>
-        <button type="button" id="return-draft">Return to draft</button>
-        <button type="button" id="run-project-variables" aria-haspopup="dialog" hidden>Project variables</button>
+    </section>
+    <section id="run-target" class="tool-panel" popover aria-labelledby="target-title">
+      <div class="tool-heading">
+        <h2 id="target-title">Steps and Run until</h2>
+        <button type="button" popovertarget="run-target" popovertargetaction="hide" aria-label="Close steps and run until"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
-      <form id="run-until-form" hidden novalidate aria-label="Run until">
+      <div class="actions step-limit">
+        <label for="run-steps">Steps</label>
+        <input id="run-steps" type="number" min="1" max="10000" value="1000" required aria-describedby="step-limit-hint">
+        <span id="step-limit-hint">1–10,000 accepted steps</span>
+      </div>
+      <form id="run-until-form" novalidate aria-label="Run until">
         <fieldset id="run-until-options">
           <legend>Stop at</legend>
           <div class="actions run-until-fields">
@@ -179,23 +232,24 @@
           </div>
           <div class="actions run-until-footer">
             <button type="submit" class="primary" id="start-run-until">Advance to target</button>
-            <p class="run-until-help">Steps sets the maximum number of accepted samples to add.</p>
+            <p class="run-until-help">Stops at the target or the step limit, whichever comes first.</p>
           </div>
         </fieldset>
         <p id="run-until-error" role="alert" hidden></p>
       </form>
-      <p id="run-until-status" role="status" hidden></p>
-      <p id="experiment-progress" role="status" hidden></p>
-      <section id="scenario-evidence" aria-label="Scenario evidence" hidden></section>
     </section>
-    <section id="checkpoint-tools" class="panel" aria-label="Run family and checkpoints" hidden>
+    <section id="checkpoint-tools" class="tool-panel" popover aria-labelledby="checkpoints-title">
+      <div class="tool-heading">
+        <h2 id="checkpoints-title">Checkpoints</h2>
+        <button type="button" popovertarget="checkpoint-tools" popovertargetaction="hide" aria-label="Close checkpoints"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <p id="checkpoint-status" role="status" hidden></p>
       <div class="actions">
         <label for="run-family-select">Run family</label>
         <select id="run-family-select"></select>
         <p id="run-origin" hidden></p>
       </div>
-      <details id="checkpoint-list">
-        <summary>Checkpoints</summary>
+      <div id="checkpoint-list">
         <form id="checkpoint-form" class="actions">
           <label for="checkpoint-label">Checkpoint label</label>
           <input id="checkpoint-label" type="text" required>
@@ -203,11 +257,12 @@
         </form>
         <p id="checkpoint-save-note" hidden></p>
         <p class="checkpoint-lifetime">Checkpoints last until the server stops. The editor’s run family ends when you return to the draft or reload.</p>
+        <div id="checkpoint-markers" class="actions" role="group" aria-label="Checkpoints in this trace" hidden></div>
         <ul id="checkpoint-entries"></ul>
         <p id="checkpoint-empty">No checkpoints for this run.</p>
-      </details>
-      <p id="checkpoint-status" role="status" hidden></p>
+      </div>
     </section>
+    <div id="workspace-scroll">
     <section id="journal-view" class="panel journal-view" aria-labelledby="journal-heading" hidden>
       <h2 id="journal-heading" tabindex="-1">Event and alarm journal</h2>
       <p class="journal-status" role="status"></p>
@@ -423,13 +478,20 @@
       </form>
     </dialog>
 
-    <section id="monitor-section" class="panel monitor" aria-labelledby="monitor-title" hidden>
-      <h2 id="monitor-title">Run traces</h2>
+    <section id="monitor-section" class="tool-panel monitor" popover aria-labelledby="monitor-title">
+      <div class="tool-heading">
+        <h2 id="monitor-title">Run traces</h2>
+        <button type="button" popovertarget="monitor-section" popovertargetaction="hide" aria-label="Close run traces"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
       <iframe id="monitor" src="/editor/monitor" title="Read-only plots and named states for this editor run"></iframe>
     </section>
     </div>
     <div class="notices">
       <button type="button" id="check-toggle" popovertarget="diagram-check" hidden>Diagram check</button>
+      <div class="notice run-notice">
+        <p id="run-until-status" role="status" hidden></p>
+        <button type="button" id="dismiss-run-status" aria-label="Dismiss Run until status"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
       <div class="notice">
         <p id="message" role="status"></p>
         <button type="button" id="dismiss-message" aria-label="Dismiss message"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>

@@ -51,6 +51,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(project_variables_script),
         )
         .route("/editor/history.js", get(history_script))
+        .route("/editor/run-strip.js", get(run_strip_script))
         .route("/editor/run-until.js", get(run_until_script))
         .route("/editor/simulation-speed.js", get(simulation_speed_script))
         .route("/editor/checkpoints.js", get(checkpoint_script))
@@ -268,6 +269,13 @@ async fn project_variables_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/project-variables.js"),
+    )
+}
+
+async fn run_strip_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/run-strip.js"),
     )
 }
 

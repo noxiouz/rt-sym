@@ -13,6 +13,7 @@ export function interruptedNotice(boundary, generation) {
 export function createRunUntil({ start, readReceipt }) {
   const byId = id => document.getElementById(id);
   const toggle = byId("show-run-until");
+  const panel = byId("run-target");
   const form = byId("run-until-form");
   const options = byId("run-until-options");
   const kind = byId("run-until-kind");
@@ -96,13 +97,10 @@ export function createRunUntil({ start, readReceipt }) {
     locate.disabled = !eventMode;
   }
 
-  function setOpen(open) {
-    form.hidden = !open;
-    toggle.setAttribute("aria-expanded", String(open));
-    if (open) {
-      configureFields();
-      filter();
-    }
+  function showBudget() {
+    const text = steps.validity.valid ? String(steps.valueAsNumber) : "—";
+    const budget = byId("step-budget");
+    if (budget.textContent !== text) budget.textContent = text;
   }
 
   function update(run, busy) {
@@ -111,7 +109,7 @@ export function createRunUntil({ start, readReceipt }) {
       clearReceipt();
       warn();
       if (run !== current) {
-        setOpen(false);
+        if (panel.matches(":popover-open")) panel.hidePopover();
         const disabled = run?.snapshot.disabled_paths ?? [];
         choices = (run?.snapshot.signals ?? []).filter(({instance}) =>
           !disabled.some(({path}) => instance.length > path.length && path.every((part, i) => part === instance[i])),
@@ -135,7 +133,8 @@ export function createRunUntil({ start, readReceipt }) {
       generation = nextGeneration;
     }
     const paused = run?.snapshot.mode === "paused";
-    toggle.disabled = busy || (!paused && form.hidden);
+    showBudget();
+    toggle.disabled = busy;
     options.disabled = busy || !paused;
   }
 
@@ -178,9 +177,15 @@ export function createRunUntil({ start, readReceipt }) {
     }
   }
 
-  toggle.addEventListener("click", () => {
-    setOpen(form.hidden);
-    if (!form.hidden) kind.focus();
+  panel.addEventListener("beforetoggle", event => {
+    if (event.newState !== "open") return;
+    configureFields();
+    filter();
+  });
+  byId("dismiss-run-status").addEventListener("click", () => notify());
+  steps.addEventListener("input", () => {
+    showBudget();
+    warn();
   });
   kind.addEventListener("change", () => {
     configureFields();
@@ -203,10 +208,6 @@ export function createRunUntil({ start, readReceipt }) {
   picker.addEventListener("change", showSelection);
   form.addEventListener("keydown", event => {
     if (event.key === "Enter" && (event.target === query || event.repeat)) event.preventDefault();
-    if (event.key === "Escape" && !form.hidden) {
-      setOpen(false);
-      toggle.focus();
-    }
   });
   form.addEventListener("input", () => warn());
   form.addEventListener("submit", event => {
@@ -215,6 +216,7 @@ export function createRunUntil({ start, readReceipt }) {
     const count = steps.valueAsNumber;
     if (!Number.isSafeInteger(count) || count < 1 || count > 10000) {
       warn("Enter a Steps value from 1 to 10000.");
+      steps.focus();
       return;
     }
     let until, signal;
@@ -239,6 +241,7 @@ export function createRunUntil({ start, readReceipt }) {
     }
     const run = current;
     const expectedGeneration = generation;
+    panel.hidePopover();
     start({ steps: count, generation: expectedGeneration, until }, ack => {
       if (run !== current || expectedGeneration !== generation || ack.generation !== generation) return;
       clearReceipt();

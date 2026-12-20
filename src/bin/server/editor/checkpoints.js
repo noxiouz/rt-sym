@@ -6,7 +6,7 @@ const runLabel = session => session.snapshot.origin
   ? `Run ${session.id} · ${session.snapshot.origin.label}`
   : `Run ${session.id}`;
 
-export function createCheckpointTools({ context, read, operate, activate, seek }) {
+export function createCheckpointTools({ context, read, operate, activate, seek, message }) {
   const tools = byId("checkpoint-tools");
   const markers = byId("checkpoint-markers");
   const selector = byId("run-family-select");
@@ -16,6 +16,7 @@ export function createCheckpointTools({ context, read, operate, activate, seek }
   const status = byId("checkpoint-status");
   const retryIds = new WeakMap();
   let current = null;
+  let generation;
   let pendingList = null;
   let checkpoints = [];
   let listed = false;
@@ -26,6 +27,7 @@ export function createCheckpointTools({ context, read, operate, activate, seek }
     status.textContent = text;
     status.hidden = !text;
     status.toggleAttribute("data-error", error);
+    if (error && !tools.matches(":popover-open")) message(text, true);
   }
 
   function action(source, className, title, checkpoint, callback) {
@@ -48,7 +50,7 @@ export function createCheckpointTools({ context, read, operate, activate, seek }
 
   function render() {
     const { session, family, locked, canSave } = context();
-    tools.hidden = !session;
+    byId("checkpoints-toggle").hidden = !session;
     markers.hidden = true;
     if (!session) return;
     const choices = [...family.values()].map(entry => [entry.id, runLabel(entry)]);
@@ -139,6 +141,10 @@ export function createCheckpointTools({ context, read, operate, activate, seek }
 
   function update() {
     const { session } = context();
+    if (generation !== session?.snapshot.generation) {
+      generation = session?.snapshot.generation;
+      report();
+    }
     if (current !== session) {
       pendingList?.abort();
       pendingList = null;
@@ -149,7 +155,7 @@ export function createCheckpointTools({ context, read, operate, activate, seek }
       label.value = "";
       if (session) refresh(session);
       else {
-        details.open = false;
+        if (tools.matches(":popover-open")) tools.hidePopover();
         rows.replaceChildren();
         markers.replaceChildren();
         renderedKey = "";
@@ -219,8 +225,8 @@ export function createCheckpointTools({ context, read, operate, activate, seek }
     });
   });
 
-  details.addEventListener("toggle", () => {
-    if (details.open && current && !pendingList) refresh(current);
+  tools.addEventListener("toggle", event => {
+    if (event.newState === "open" && current && !pendingList) refresh(current);
   });
   byId("checkpoint-form").addEventListener("submit", event => {
     event.preventDefault();

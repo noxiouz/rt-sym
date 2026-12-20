@@ -32,6 +32,7 @@ import { createFrameProjection, createPlayback, frameKey } from "../src/bin/serv
 import { simulationSpeedLabel, simulationSpeedTarget } from "../src/bin/server/playback/transport.js";
 import { speedChoice, speedPreview } from "../src/bin/server/editor/simulation-speed.js";
 import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
+import { runReadout } from "../src/bin/server/editor/run-strip.js";
 import { equipmentReadings, validateMimic, validateMimicBinding, validateMimicSymbol } from "../src/bin/server/mimic/model.js";
 import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
 import { findMimicSources, groupedMimic, mimicSource, pruneMimicSources, renamedMimic } from "../src/bin/server/mimic/bindings.js";
@@ -896,6 +897,21 @@ test("Mimic snaps only changed axes and keeps an off-grid collision at the exact
     { ...item, x: 350 });
   assert.deepEqual(mimicItemGeometry(item, board, 0, -23, { snap: true, resize: true }),
     { ...item, height: 165 });
+});
+
+test("the run strip distinguishes the accepted frame from a pending seek and the server clock", () => {
+  const snapshot = { mode: "running", sample_count: 1246, time: 1.2449999999999737, pace_pending: true };
+  assert.deepEqual(runReadout({ snapshot, mode: "live" }), {
+    status: "Running · Final pacing wait", position: "Index 1245 · 1.245 s", serverTime: null,
+  });
+  const replay = { snapshot, mode: "playback", pending: { time: 1.2 } };
+  assert.equal(runReadout(replay).position, null);
+  assert.deepEqual(runReadout({ ...replay, frame: { index: 1, time: 1e-12 } }), {
+    status: "Server running · Final pacing wait", position: "Index 1 · 1e-12 s", serverTime: "1.245 s",
+  });
+  assert.deepEqual(runReadout({ mode: "live", snapshot: { mode: "paused", sample_count: 1, time: 1 } }), {
+    status: "Paused", position: "Index 0 · 1 s", serverTime: null,
+  });
 });
 
 test("run-until interruption reports only the accepted boundary from its receipt", () => {

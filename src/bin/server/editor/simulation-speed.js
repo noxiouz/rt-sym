@@ -27,6 +27,7 @@ export function createSimulationSpeed(send) {
   const interval = byId("interval");
   const apply = byId("speed-apply");
   const cancel = byId("speed-cancel");
+  const pace = document.getElementById("pace");
   let session, generation, locked, editing, pending, rejection;
 
   function status(id, text, error = false) {
@@ -69,10 +70,15 @@ export function createSimulationSpeed(send) {
       apply.disabled = selector.disabled || Boolean(error);
       status("speed-preview", error ?? target, Boolean(error));
     }
-    status("speed-confirmed", `Confirmed ${simulationSpeedLabel(speed)}`);
+    const label = simulationSpeedLabel(speed);
+    status("speed-confirmed", `Confirmed ${label}`);
     const notice = uncertain ? "Checking current speed…"
       : pending ? `Applying ${simulationSpeedLabel(pending.speed)}…` : rejection;
     status("speed-pending", notice, Boolean(rejection && !uncertain));
+    if (pace.textContent !== label) pace.textContent = label;
+    pace.parentElement.title = `Simulation speed · Confirmed ${label}${notice ? ` · ${notice}` : ""}`;
+    pace.parentElement.toggleAttribute("data-pending", Boolean(pending || uncertain));
+    pace.parentElement.toggleAttribute("data-error", Boolean(rejection && !uncertain));
   }
 
   async function submit(speed) {
@@ -115,12 +121,15 @@ export function createSimulationSpeed(send) {
     render();
     selector.focus();
   });
+  byId("pacing").addEventListener("beforetoggle", event => {
+    if (event.newState !== "closed" || pending || !editing) return;
+    editing = false;
+    rejection = "";
+    render();
+  });
   byId("pacing").addEventListener("keydown", event => {
     if (event.isComposing || selector.disabled) return;
-    if (event.key === "Escape" && editing) {
-      event.preventDefault();
-      cancel.click();
-    } else if (event.key === "Enter" && (event.repeat || event.target === slider)) {
+    if (event.key === "Enter" && (event.repeat || event.target === slider)) {
       event.preventDefault();
       if (!event.repeat) form.requestSubmit();
     }

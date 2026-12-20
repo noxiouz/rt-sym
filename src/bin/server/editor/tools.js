@@ -5,16 +5,19 @@ export function installEditorTools() {
   const trigger = panel => document.querySelector(`[popovertarget="${panel.id}"]:not([popovertargetaction="hide"])`);
   const library = byId("block-library");
   const bar = document.querySelector(".drawing-bar");
+  const runBar = byId("run-tools");
   let origin = null;
 
   function position(panel) {
     const anchor = panel === library ? bar : trigger(panel);
     const bounds = anchor.getBoundingClientRect();
-    const below = innerHeight - bounds.bottom;
+    // Keep the active Pause control reachable while an app-bar tool is open.
+    const bottom = Math.max(bounds.bottom, runBar.getBoundingClientRect().bottom);
+    const below = innerHeight - bottom;
     const above = below < 180 && bounds.top > below;
     panel.style.setProperty("--tool-left", `${Math.round(bounds.left)}px`);
     panel.style.setProperty("--tool-space", `${Math.floor(above ? bounds.top : below) - 12}px`);
-    panel.style.top = above ? "auto" : `${Math.round(bounds.bottom) + 4}px`;
+    panel.style.top = above ? "auto" : `${Math.round(bottom) + 4}px`;
     panel.style.bottom = above ? `${innerHeight - Math.round(bounds.top) + 4}px` : "auto";
     if (panel === library) panel.style.setProperty("--tool-width", `${bounds.width - 16}px`);
   }
@@ -47,6 +50,7 @@ export function installEditorTools() {
     if (panel) position(panel);
   });
   resize.observe(document.querySelector(".app-bar"));
+  resize.observe(runBar);
   resize.observe(bar);
   resize.observe(document.querySelector(".drawing-options"));
   resize.observe(document.body);

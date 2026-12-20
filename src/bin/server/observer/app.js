@@ -169,7 +169,9 @@ function acceptEditorCursor(message) {
 }
 
 function updateVisibleFrame(session) {
+  // The monitor needs the first snapshot's state names to request the whole row at once.
   const frame = playback.view.mode === "playback" && session && !session.awaitingEditor
+    && (!embedded || session.snapshotReady)
     && !session.journalVisible && !session.mimicVisible && !monitorSuspended
     ? playback.view.frame : null;
   const panel = Boolean(session?.panelVisible);
@@ -399,6 +401,11 @@ byId("show-journal").addEventListener("click", () => switchWorkspace("journal"))
 
 if (embedded) {
   document.body.classList.add("embedded-monitor");
+  window.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+    event.preventDefault();
+    window.parent.postMessage({ type: "rt-sym-monitor-close" }, location.origin);
+  });
   window.addEventListener("message", (event) => {
     if (event.origin !== location.origin || event.source !== window.parent) return;
     const message = event.data;
@@ -413,6 +420,11 @@ if (embedded) {
       const changed = monitorSuspended !== Boolean(message.suspended);
       monitorSuspended = Boolean(message.suspended);
       attach(String(message.runId), message.credential, null, message.generation);
+      if (changed && monitorSuspended) {
+        // Keep the selection and scroll position, but wait for a fresh snapshot before showing readings.
+        byId("observation").style.visibility = "hidden";
+        setConnection("Refreshing trace…");
+      }
       if (message.awaitingRun) awaitEditor(active);
       else {
         resumeFromEditor(active);
@@ -485,7 +497,7 @@ if (scopeWindow) {
 
 function setConnection(message, error = false, connected = false) {
   const status = byId("connection");
-  status.hidden = connected && document.body.classList.contains("scope-window");
+  status.hidden = connected && (scopeWindow || embedded);
   if (status.textContent !== message) status.textContent = message;
   status.toggleAttribute("data-error", error);
 }
@@ -746,6 +758,7 @@ function describeDisabledSeries(session, paths) {
 }
 
 function showSnapshot(session, snapshot) {
+  if (embedded) byId("observation").style.visibility = "";
   session.snapshotReady = true;
   session.snapshot = snapshot;
   session.mimicConfirmed = performance.now();

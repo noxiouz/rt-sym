@@ -85,13 +85,11 @@ td { font-variant-numeric: tabular-nums; }
   th:first-child { width: 36%; }
 }
 .embedded-monitor { background: var(--surface); }
-.embedded-monitor main { width: calc(100% - 24px); margin: 12px auto; }
-.embedded-monitor .page-title, .embedded-monitor .attachment { display: none; }
-
-.scope-window .observer-heading, .scope-window .attach-heading,
-.scope-window #connect-form, .scope-window .state-panel,
-.scope-window .attachment:has(#connection[hidden]) { display: none; }
-.scope-window .attachment { display: block; padding: 8px 12px; }
+.embedded-monitor main { width: 100%; height: 100dvh; margin: 0; padding: 12px; overflow: auto; }
+.embedded-monitor .attachment { position: fixed; inset: 12px 12px auto; }
+.embedded-monitor .page-title, .scope-window .observer-heading, .scope-window .state-panel,
+:is(.embedded-monitor, .scope-window) :is(.attach-heading, #connect-form, .attachment:has(#connection[hidden])) { display: none; }
+:is(.embedded-monitor, .scope-window) .attachment { display: block; padding: 8px 12px; }
 .scope-window #scope-name { overflow-wrap: anywhere; }
 #trace-comparison { margin: 10px 0; border-block: 1px solid var(--edge); padding: 9px 0; }
 .trace-identity { display: flex; align-items: baseline; gap: 8px; font-size: .84rem; font-weight: 650; overflow-wrap: anywhere; }

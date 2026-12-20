@@ -472,6 +472,7 @@ export function createScenarios({ context, settings, saveModel, replace, experim
       controls();
       dialog.close();
       const evidence = byId("scenario-evidence");
+      byId("run-details").showPopover({ source: byId("run-details-toggle") });
       (evidence.querySelector("button:enabled") ?? evidence).focus();
     } catch (error) {
       if (job.current()) {
