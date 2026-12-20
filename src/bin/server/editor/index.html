@@ -551,6 +551,16 @@
     </div>
     <p id="port-action-status" role="status"></p>
   </div>
+  <dialog id="symbol-dialog" aria-labelledby="symbol-title" aria-describedby="symbol-notice">
+    <div class="tool-heading">
+      <h2 id="symbol-title">Choose symbol</h2>
+      <button type="button" id="close-symbols">Close <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    </div>
+    <div class="symbol-list">
+      <p id="symbol-notice">Applies to every placement of <bdi id="symbol-definition"></bdi>.</p>
+      <div id="symbol-choices" role="group" aria-labelledby="symbol-title"></div>
+    </div>
+  </dialog>
   <dialog id="insert-dialog" aria-labelledby="insert-title" aria-describedby="insert-branch">
     <div class="insert-heading">
       <h2 id="insert-title">Insert block</h2>

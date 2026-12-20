@@ -118,6 +118,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0106 · Keep the selected block in view with Inspector open](0106-narrow-inspector.md)
 - [0107 · Keep run controls on one row when they fit](0107-run-strip.md)
 - [0108 · Place hydraulic equipment with symbols and physical parameters](0108-hydraulic-equipment.md)
+- [0109 · Choose a block symbol from a visual gallery](0109-symbol-gallery.md)
 
 ## Writing a task
 

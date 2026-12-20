@@ -104,6 +104,7 @@ const pinAction = byId("pin-signal");
 const disconnectInput = byId("disconnect-input");
 const insertBlock = byId("insert-block");
 const branchDialog = byId("branch-dialog");
+const symbolDialog = byId("symbol-dialog");
 const branchQuery = byId("branch-query");
 const forkDialog = byId("fork-dialog");
 const forkName = byId("fork-name");
@@ -124,7 +125,7 @@ const scenariosDialog = byId("scenarios-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
   || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open || projectVariablesDialog.open
-  || subsystemParameterDialog.open || instrumentDialog.open || experimentDialog.open || scenariosDialog.open;
+  || subsystemParameterDialog.open || instrumentDialog.open || experimentDialog.open || scenariosDialog.open || symbolDialog.open;
 
 let draft = emptyDocument();
 let panelVisible = false;
@@ -502,6 +503,7 @@ function setDocument({ layout, ...document }, name, settings = null) {
   findQuery.value = "";
   findResults.replaceChildren();
   if (findDialog.open) findDialog.close();
+  if (symbolDialog.open) closeSymbols();
   if (importDialog.open) closeImport();
   if (forkDialog.open) closeForkDialog(false);
   if (subsystemPortsDialog.open) subsystemPorts.close(false);
@@ -583,18 +585,21 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
   });
 }
 
-function diagramEdited(modelChanged, topologyChanged) {
-  // Layout edits can move cards. Parameter and binding changes leave the
-  // viewport intact, and no edit should consume a pending first reveal.
-  if (!modelChanged || topologyChanged) fittedView = null;
+function diagramEdited({ modelChanged, topologyChanged, appearanceOnly }) {
+  // Layout edits can move cards. Parameters and equipment appearance leave
+  // their bounds intact. No edit should consume a pending first reveal.
+  if (topologyChanged || (!modelChanged && !appearanceOnly)) fittedView = null;
 }
 
-function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope, shift } = {}) {
-  diagramEdited(modelChanged, topologyChanged);
+function recordDraftEdit(state, label, {
+  modelChanged = true, topologyChanged = modelChanged, appearanceOnly = false, path = scope, shift,
+} = {}) {
+  const change = { state, label, modelChanged, topologyChanged, appearanceOnly, path: [...path], shift };
+  diagramEdited(change);
   if ((topologyChanged || modelChanged) && panelCards(draft).length) prunePanelSources(draft);
   if (topologyChanged || modelChanged) pruneMimicSources(draft);
   if (draft.mimic && (topologyChanged || modelChanged)) draft.mimic = detachedMimicControls(draft);
-  history.record({ state, label, modelChanged, topologyChanged, path: [...path], shift });
+  history.record(change);
   draftChanged(modelChanged, topologyChanged);
   updateHistoryControls();
 }
@@ -657,7 +662,7 @@ function changeHistory(direction) {
   if (change.presentation) {
     applyPresentation(change.state);
   } else {
-    diagramEdited(change.modelChanged, change.topologyChanged);
+    diagramEdited(change);
     const origin = shiftPlacementViews(change.shift, change.path, direction === "undo" ? -1 : 1);
     ({ draft, layouts } = restoreDraft(change.state));
     draftChanged(change.modelChanged, change.topologyChanged);
@@ -1435,22 +1440,28 @@ function dismissInspectorSheet() {
 inspectorToggle.addEventListener("click", () => toggleInspector(inspectorPanel.hidden));
 byId("close-inspector").addEventListener("click", () => toggleInspector(false));
 inspectorSheet.addEventListener("change", () => {
-  if (inspectorPanel.contains(document.activeElement)) inspectorOpen = true;
+  if (symbolDialog.open || inspectorPanel.contains(document.activeElement)) inspectorOpen = true;
   syncInspector();
 });
 
-// Reflowing paired fields into one column can move the active input out of view.
-new ResizeObserver(() => {
-  const field = document.activeElement;
-  if (!inspector.contains(field) || field === inspector || !inspector.clientHeight) return;
-  const pane = inspector.getBoundingClientRect();
-  const style = getComputedStyle(inspector);
+// Reflow can move both the active tile and its Inspector trigger out of view.
+function revealField(scroller, field) {
+  if (!scroller.contains(field) || field === scroller || !scroller.clientHeight) return;
+  const pane = scroller.getBoundingClientRect();
+  const style = getComputedStyle(scroller);
   const top = pane.top + parseFloat(style.scrollPaddingTop);
   const bottom = pane.bottom - parseFloat(style.scrollPaddingBottom);
   const box = field.getBoundingClientRect();
-  if (box.top < top) inspector.scrollTop += box.top - top;
-  else if (box.bottom > bottom) inspector.scrollTop += box.bottom - bottom;
+  if (box.top < top) scroller.scrollTop += box.top - top;
+  else if (box.bottom > bottom) scroller.scrollTop += box.bottom - bottom;
+}
+
+new ResizeObserver(() => {
+  if (symbolDialog.open && inspectorSheet.matches) revealInspectorSelection();
+  revealField(inspector, symbolDialog.open ? byId("equipment-symbol") : document.activeElement);
 }).observe(inspector);
+const symbolList = symbolDialog.querySelector(".symbol-list");
+new ResizeObserver(() => revealField(symbolList, document.activeElement)).observe(symbolList);
 
 function toggleBlock(id) {
   if (!draftControlsAvailable()) {
@@ -1479,7 +1490,7 @@ function canvasActionsAvailable() {
 
 function updateCanvasControls() {
   const enabled = canvasActionsAvailable();
-  for (const control of inspector.querySelectorAll("#disable-block, #disabled-mode")) {
+  for (const control of inspector.querySelectorAll("#disable-block, #disabled-mode, #equipment-symbol")) {
     control.disabled = !enabled || Boolean(insertion);
   }
   updateViewControls();
@@ -3428,6 +3439,11 @@ const equipmentMarks = {
   pump: { path: "M1 12H3.5M10.5 5H19V2H23M10.5 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14ZM8 9L14 12L8 15Z" },
   gate_valve: { path: "M1 11H4M20 11H23M4 6L20 16V6L4 16ZM12 11V2M8.5 2H15.5" },
   hydraulic_resistance: { path: "M2 11H5L7 6L10 16L13 6L16 16L19 11H22" },
+  motor: { path: "M1 11H3M19 11H23M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0ZM7.5 15V7L11 12L14.5 7V15" },
+  fan: { path: "M10.827 15.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412ZM10.5 11a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0" },
+  sensor: { path: "M3.5 10a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0ZM12 18.5V21.5M12 4V6M6 10H8M16 10H18M11 12L16 6" },
+  filter: { path: "M1 11H5M19 11H23M5 4H19V18H5ZM5 11L12 4M5 18L19 4M12 18L19 11M5 11L12 18M5 4L19 18M12 4L19 11" },
+  heat_exchanger: { path: "M3 11a9 9 0 1 0 18 0a9 9 0 1 0-18 0ZM1 5H5.3L18.7 17H23M1 17H5.3L10 12.8M14 9.2L18.7 5H23" },
 };
 
 const equipmentStateMarks = {
@@ -3448,8 +3464,7 @@ function tankBlockIcon() {
   return icon;
 }
 
-function blockIcon(definition, compact = false, relation, withState = false) {
-  const symbol = equipmentSymbol(definition);
+function blockIcon(definition, { compact, relation, symbol = equipmentSymbol(definition), withState } = {}) {
   if (symbol === "tank") return tankBlockIcon();
   const comparison = !symbol && isComparison(definition);
   const mark = equipmentMarks[symbol] || (comparison
@@ -3674,7 +3689,7 @@ function showBlockAppearance(block, id, instance, definition, state = equipmentS
   const compact = presentation === "compact";
   const holder = compact ? name : block.querySelector(".block-type");
   holder.querySelector(".block-icon")?.remove();
-  const icon = blockIcon(definition, compact, block.dataset.comparison, Boolean(run));
+  const icon = blockIcon(definition, { compact, relation: block.dataset.comparison, withState: Boolean(run) });
   if (icon) holder.prepend(icon);
   if (compact) name.querySelector(".compact-name").textContent = tag || compactCaption(id, matchingStarter(starterCatalog, definition));
   showEquipmentState(block, state, true);
@@ -4614,6 +4629,78 @@ function showSampledSignalSummary(path, instance, definition) {
   }
 }
 
+function closeSymbols(event) {
+  rememberDialogTap(event);
+  symbolDialog.close();
+  byId("symbol-choices").replaceChildren();
+  if (event) {
+    updateTools();
+    byId("equipment-symbol")?.focus({ preventScroll: true });
+  }
+}
+
+symbolDialog.addEventListener("keydown", protectDialogKeys);
+symbolDialog.addEventListener("cancel", event => {
+  event.preventDefault();
+  closeSymbols(event);
+});
+byId("close-symbols").addEventListener("click", closeSymbols);
+
+function symbolPicker(id, instance, definition, change) {
+  const trigger = button(undefined, open);
+  trigger.id = "equipment-symbol";
+  trigger.disabled = !canvasActionsAvailable() || Boolean(insertion);
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.addEventListener("keydown", protectDialogKeys);
+  const relation = isComparison(definition) ? comparisonSymbol(comparisonReading(draft, [...scope, id])?.value) : undefined;
+  const preview = symbol => blockIcon(definition, { compact: true, relation, symbol });
+  const current = () => trigger.isConnected && canvasActionsAvailable() && !insertion && singleSelection() === id
+    && currentGraph().graph.instances[id] === instance && draft.definitions[instance.definition] === definition;
+
+  function refresh() {
+    const value = equipmentSymbol(definition);
+    const name = equipmentSymbols.get(value) ?? "Default";
+    trigger.setAttribute("aria-label", `Equipment symbol · ${name}`);
+    const arrow = svg("svg", { class: "icon chevron", viewBox: "0 0 24 24", "aria-hidden": "true" });
+    arrow.append(svg("path", { d: "m9 18 6-6-6-6" }));
+    trigger.replaceChildren(preview(value), element("span", name), arrow);
+  }
+
+  function open(event) {
+    if (!current()) return;
+    endRepeatedPlacement();
+    closePortActions();
+    rememberDialogTap(event);
+    const revision = draftRevision;
+    const previous = equipmentSymbol(definition);
+    byId("symbol-definition").textContent = instance.definition;
+    const choices = byId("symbol-choices");
+    for (const [value, name] of [["", "Default"], ...equipmentSymbols]) {
+      const tile = button(undefined, event => {
+        if (!symbolDialog.open || !tile.isConnected) return;
+        closeSymbols(event);
+        if (value === previous || revision !== draftRevision || !current()) return;
+        change(value, previous);
+        refresh();
+      });
+      tile.dataset.symbol = value;
+      tile.setAttribute("aria-pressed", String(value === previous));
+      tile.append(preview(value), element("span", name));
+      if (value === previous) {
+        tile.autofocus = true;
+        const check = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+        check.append(svg("path", { d: "M20 6 9 17l-5-5" }));
+        tile.append(check);
+      }
+      choices.append(tile);
+    }
+    symbolDialog.showModal();
+    updateTools();
+  }
+  refresh();
+  return trigger;
+}
+
 function appearanceFields(id, instance, definition) {
   const symbol = equipmentSymbol(definition);
   const tag = equipmentTag(instance);
@@ -4650,25 +4737,10 @@ function appearanceFields(id, instance, definition) {
         showBlockAppearance(block, name, placed, definition);
       }
     }
-    recordDraftEdit(before, label, { modelChanged: false });
+    recordDraftEdit(before, label, { modelChanged: false, appearanceOnly: true });
     showIdentity();
   }
-  const symbolField = element("select");
-  symbolField.id = "equipment-symbol";
-  for (const [value, text] of [["", "Default"], ...equipmentSymbols]) {
-    const option = element("option", text);
-    option.value = value;
-    symbolField.append(option);
-  }
-  symbolField.value = symbol;
-  symbolField.addEventListener("change", () => {
-    const value = symbolField.value;
-    const previous = equipmentSymbol(definition);
-    if (!canEdit() || (value && !equipmentSymbols.has(value))) {
-      symbolField.value = previous;
-      return;
-    }
-    if (value === previous) return;
+  const symbolField = symbolPicker(id, instance, definition, (value, previous) => {
     apply(definition, "symbol", value, "change equipment symbol");
     const saved = libraryEntry(instance.definition);
     if (saved) {

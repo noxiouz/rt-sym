@@ -145,13 +145,30 @@ The pin follows the whole vector on a vector wire and stops at each receiving bl
 
 ## Equipment symbols and tags
 
-Select a block in draft view. In its inspector, choose **Default**, **Pump**, **Gate valve**, **Tank**, or **Linear resistance** under **Equipment symbol**. This applies to every placement of the same definition. Enter an optional **Equipment tag**, such as `P-101` or `XV-12`, for that placement. Tags have one line and up to 24 characters after trimming. A tag on a block inside a shared subsystem appears in each use of that subsystem.
+Select a block in the draft, open **Inspector** and click the preview under **Appearance → Equipment symbol**. The **Choose symbol** window names the shared definition. A check marks its current symbol. Click a tile to apply it to every placement of that definition. With the keyboard, use Tab or Shift+Tab to browse, Enter or Space to choose, and Escape to leave the drawing unchanged.
+
+**Default** previews the ordinary Compact icon for this block. It removes the symbol override. To restore a hydraulic starter's artwork, choose its equipment symbol again. Changing a symbol keeps any saved state source and tank range. Only Pump, Gate valve and Tank use these settings.
+
+Enter an optional **Equipment tag**, such as `P-101` or `XV-12`, for this placement. Tags have one line and up to 24 characters after trimming. A tag on a block inside a shared subsystem appears in each use of that subsystem.
 
 Compact shows the equipment symbol and uses the tag in place of the short instance name when **Names** is on and zoom is at least 75%. Hover or focus the card or one of its ports to see the full identity and tag. **Find** accepts tags without matching case and lists a separate path for each matching placement. During a run, the inspector shows the saved symbol and tag.
 
-Grouping carries the tags on the moved blocks. Pasted blocks use their existing shared definitions and start without a tag on the new placement. Tags on blocks inside a referenced subsystem still appear. Changing a symbol or tag takes one Undo step and preserves retained Scopes and pinned signals.
+Grouping carries the tags on the moved blocks. Pasted blocks use their existing shared definitions and start without a tag on the new placement. Tags on blocks inside a referenced subsystem still appear. Changing a symbol or tag takes one Undo step and preserves the current zoom mode, retained Scopes and pinned signals.
 
-**Save JSON** stores the optional symbol as `appearance.symbol` on the definition (`pump`, `gate_valve`, `tank`, or `hydraulic_resistance`) and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections, and calculations intact.
+**Save JSON** stores the optional symbol as `appearance.symbol` on the definition and the tag as `appearance.tag` on the placement. Python preserves this metadata with the diagram. Open ignores invalid symbols and tags. These fields leave block names, connections and calculations intact.
+
+| Gallery tile | Saved symbol | Display |
+| --- | --- | --- |
+| Default | Omitted | Ordinary block glyph |
+| Pump | `pump` | Running or stopped with a bound source |
+| Gate valve | `gate_valve` | Opening with a bound source |
+| Tank | `tank` | Level with a bound source and range |
+| Linear resistance | `hydraulic_resistance` | Static |
+| Motor | `motor` | Static |
+| Fan | `fan` | Static |
+| Sensor | `sensor` | Static |
+| Filter | `filter` | Static |
+| Heat exchanger | `heat_exchanger` | Static |
 
 ### Live equipment states
 

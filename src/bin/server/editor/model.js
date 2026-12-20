@@ -298,6 +298,7 @@ export function matchLibrary(query) {
 
 export const equipmentSymbols = new Map([
   ["pump", "Pump"], ["gate_valve", "Gate valve"], ["tank", "Tank"], ["hydraulic_resistance", "Linear resistance"],
+  ["motor", "Motor"], ["fan", "Fan"], ["sensor", "Sensor"], ["filter", "Filter"], ["heat_exchanger", "Heat exchanger"],
 ]);
 export const supportsEquipmentState = symbol => symbol === "pump" || symbol === "gate_valve" || symbol === "tank";
 

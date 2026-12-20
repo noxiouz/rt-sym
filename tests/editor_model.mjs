@@ -10,7 +10,7 @@ import {
   applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemParameters, commitSubsystemPorts, copyBlocks, documentLibrarySection,
   comparisonReading, comparisonSymbol,
   definitionUses, draftDisabledMembership, draftParameterReading, effectiveParameters, emptyDocument, emptyGraph, endpoint,
-  equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel, supportsEquipmentState,
+  equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel, supportsEquipmentState,
   indexObservation, inputDriver, observationKey,
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, parameterOwner, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, prepareSubsystemParameters, prepareSubsystemPorts, readDocument as parseDocument, readImportSource, readLibrarySections, sameSubsystemPortUses,
@@ -1853,21 +1853,45 @@ test("equipment readings use exact occurrence paths and separate state and outpu
 
 test("Static symbols keep dormant bindings and scales without requesting values or interpreting flow", () => {
   const document = emptyDocument();
-  const tank = document.definitions.storage = materializeStarter(catalog, "hydraulic_tank");
-  setAppearance(tank, "symbol", "hydraulic_resistance");
-  const saved = readDocument(JSON.stringify(document)).definitions.storage;
-  assert.equal(equipmentSymbol(saved), "hydraulic_resistance");
-  assert.deepEqual(equipmentBinding(saved), { kind: "output", member: "h" });
-  assert(!canBindEquipment(saved, equipmentBinding(saved), () => assert.fail("static output lookup")));
-  for (const symbol of ["hydraulic_resistance", "future", ""]) {
+  document.definitions.storage = materializeStarter(catalog, "hydraulic_tank");
+  document.root.instances.feed = { ...instance("storage"), appearance: { tag: "TK-1" } };
+  for (const [symbol, label] of [
+    ["hydraulic_resistance", "Linear resistance"], ["motor", "Motor"], ["fan", "Fan"],
+    ["sensor", "Sensor"], ["filter", "Filter"], ["heat_exchanger", "Heat exchanger"],
+  ]) {
+    assert.equal(equipmentSymbols.get(symbol), label);
+    setAppearance(document.definitions.storage, "symbol", symbol);
+    const reopened = readDocument(JSON.stringify(document));
+    const saved = reopened.definitions.storage;
+    assert.equal(equipmentSymbol(saved), symbol);
+    assert.equal(equipmentTag(reopened.root.instances.feed), "TK-1");
+    assert.equal(matchingStarter(catalog, saved).id, "hydraulic_tank");
+    assert.deepEqual(equipmentBinding(saved), { kind: "output", member: "h" });
+    assert(!canBindEquipment(saved, equipmentBinding(saved), () => assert.fail("static output lookup")));
     assert(!supportsEquipmentState(symbol));
     for (const flow of [0, 1]) assert.equal(equipmentReading(symbol, flow), "");
+    setAppearance(saved, "symbol", "tank");
+    assert(canBindEquipment(saved, equipmentBinding(saved), () => "scalar"));
+    assert.deepEqual(tankScale(saved), { minimum: 0, maximum: 3, unit: "m" });
+    assert.deepEqual(saved, starters.hydraulic_tank);
   }
   for (const symbol of ["pump", "gate_valve", "tank"]) assert(supportsEquipmentState(symbol));
-  setAppearance(saved, "symbol", "tank");
-  assert(canBindEquipment(saved, equipmentBinding(saved), () => "scalar"));
-  assert.deepEqual(tankScale(saved), { minimum: 0, maximum: 3, unit: "m" });
-  assert.deepEqual(saved, starters.hydraulic_tank);
+});
+
+test("Default and unknown symbols leave only the symbol override unset, even on a marked starter", () => {
+  const document = emptyDocument();
+  document.definitions.storage = materializeStarter(catalog, "hydraulic_tank");
+  for (const symbol of ["", "future", "__proto__"]) {
+    setAppearance(document.definitions.storage, "symbol", symbol);
+    const saved = readDocument(JSON.stringify(document)).definitions.storage;
+    assert.equal(equipmentSymbol(saved), "");
+    assert(!Object.hasOwn(saved.appearance, "symbol"));
+    assert(!supportsEquipmentState(symbol));
+    assert.equal(equipmentReading(symbol, 1), "");
+    assert(!canBindEquipment(saved, equipmentBinding(saved), () => assert.fail("default output lookup")));
+    setAppearance(saved, "symbol", "tank");
+    assert.deepEqual(saved, starters.hydraulic_tank);
+  }
 });
 
 test("equipment bindings preserve exact declared names and exclude vector outputs and missing states", () => {
