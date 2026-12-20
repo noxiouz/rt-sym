@@ -488,7 +488,7 @@ function setScope(path, view, origin = view?.origin) {
   else viewport.scrollTo(0, 0);
 }
 
-function setDocument({ layout, ...document }, name, settings = null) {
+function setDocument({ layout, ...document }, name, settings = null, initialMode = "full") {
   tools.close();
   inspectorOpen = null;
   lastInspected = null;
@@ -520,7 +520,7 @@ function setDocument({ layout, ...document }, name, settings = null) {
   fileName = name;
   clearFit();
   diagramZoom = 1;
-  presentation = "full";
+  presentation = initialMode;
   viewPadding = null;
   surface.style.transform = "none";
   viewport.scrollTo(0, 0);
@@ -5971,15 +5971,16 @@ byId("return-draft").addEventListener("click", () => {
 
 async function loadStartupExample() {
   const example = new URLSearchParams(location.search).get("example");
-  if (!["dc-motor", "operator-panel", "phase-portrait", "pumping-station", "three-reservoir-station"].includes(example)) return;
+  if (!["dc-motor", "operator-panel", "phase-portrait", "pump-tank", "pumping-station", "three-reservoir-station"].includes(example)) return;
   const panel = example === "operator-panel";
   const phase = example === "phase-portrait";
+  const pumpTank = example === "pump-tank";
   const pumping = example === "pumping-station";
   const reservoirs = example === "three-reservoir-station";
   const prepareExperiment = reservoirs ? prepareThreeReservoirExperiment : pumping ? preparePumpingStationExperiment : null;
   const filename = `${example.replaceAll("-", "_")}.json`;
   const label = panel ? "operator panel" : phase ? "phase portrait" : pumping ? "pumping station"
-    : reservoirs ? "three-reservoir station" : "DC motor";
+    : reservoirs ? "three-reservoir station" : pumpTank ? "pump and tank" : "DC motor";
   const original = draft;
   const revision = draftRevision;
   const initialOpenRequest = openRequest;
@@ -5999,15 +6000,20 @@ async function loadStartupExample() {
     byId("draft-experiment").addEventListener("click", abandon, { signal });
     byId("locate-events").addEventListener("change", abandon, { signal });
   }
+  let initialMode = pumpTank ? "compact" : "full";
+  if (pumpTank) {
+    for (const control of modeControls) {
+      control.addEventListener("click", () => { initialMode = control.dataset.mode; }, { signal });
+    }
+  }
   const edited = new Set();
-  const settings = panel ? [
-    [byId("step-size"), byId("step-size").defaultValue, "0.125"],
-    [byId("run-steps"), byId("run-steps").defaultValue, "1"],
-  ] : [
-    [byId("solver"), "euler", "rk4"],
-    [byId("step-size"), byId("step-size").defaultValue, prepareExperiment ? "0.015625" : phase ? "0.03125" : "0.0009765625"],
-    [byId("run-steps"), byId("run-steps").defaultValue, phase || prepareExperiment ? "512" : "3072"],
+  const [stepSize, steps] = panel ? ["0.125", "1"] : pumpTank ? ["0.00390625", "1024"]
+    : prepareExperiment ? ["0.015625", "512"] : phase ? ["0.03125", "512"] : ["0.0009765625", "3072"];
+  const settings = [
+    [byId("step-size"), byId("step-size").defaultValue, stepSize],
+    [byId("run-steps"), byId("run-steps").defaultValue, steps],
   ];
+  if (!panel) settings.push([byId("solver"), "euler", "rk4"]);
   for (const [control] of settings) {
     const markEdited = () => edited.add(control);
     control.addEventListener("input", markEdited, { signal });
@@ -6027,7 +6033,7 @@ async function loadStartupExample() {
     if (!current()) return;
     const document = readDocument(text, starterCatalog.sections);
     const attachment = prepareExperiment ? prepareExperiment(document, JSON.parse(planText)) : null;
-    setDocument(document, filename);
+    setDocument(document, filename, null, initialMode);
     if (attachment) experiment.attachPreset(attachment);
     for (const [control, initial, suggested] of settings) {
       if (!edited.has(control) && control.value === initial) control.value = suggested;
@@ -6039,6 +6045,7 @@ async function loadStartupExample() {
       : phase ? "Choose Create run, then Start / continue. Open Phase portrait and choose XY to see the oscillator."
         : pumping ? "Primary supply loss at 0.5 s and restoration at 2.5 s. Choose Create run, then Run until 1 s. Inspect the panel, Scopes and Event journal before continuing to 3.5 s."
           : reservoirs ? "Choose Create run, set Simulation speed to ×1, then Run until 1 s. Save a Live checkpoint before continuing."
+          : pumpTank ? "Choose Create run, then Start / continue. Open Level (m) to follow the tank level."
           : "Opened the DC motor example. Choose Create run, then Start / continue. Open Position Scope to inspect the move.");
   } catch (error) {
     if (current()) message(`Could not open the ${label} example. ${error.message}`, true);

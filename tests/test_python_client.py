@@ -224,6 +224,31 @@ class TestBlockLibrary(unittest.TestCase):
         self.assertEqual(diagram.library.get("definition", "gain").definition["parameters"]["gain"], 2)
         self.assertEqual(diagram.library.get("starter", "gain").definition["parameters"]["gain"], 1)
 
+    def test_pump_tank_example_uses_catalog_defaults_and_follows_the_level_curve(self):
+        path = ROOT / "examples" / "pump_tank.json"
+        starters = Diagram()
+        starters.add_starter("Drive", "constant")
+        starters.add_starter("Pump", "hydraulic_pump")
+        starters.add_starter("Tank", "hydraulic_tank")
+        starters.add_starter("Valve", "hydraulic_valve")
+        starters.add_starter("Level", "scope", channels=1)
+        with server() as base:
+            with urlopen(f"{base}/editor/examples/pump-tank.json", timeout=5) as response:
+                self.assertEqual(response.headers.get_content_type(), "application/json")
+                self.assertEqual(response.read(), path.read_bytes())
+            diagram = Diagram.load(path)
+            saved = diagram.to_dict()
+            self.assertEqual(saved["definitions"], starters.to_dict()["definitions"])
+            tank = saved["root"]["instances"]["Tank"]
+            self.assertEqual(tank["parameters"], {"area": 2})
+            self.assertEqual(tank["initial_state"], {"h": 1})
+            run = Client(base_url=base).create_run(diagram, step_size=1 / 256, solver="rk4")
+            self.assertEqual(run.advance(1024).sample_count, 1025)
+            for second in range(5):
+                sample = run.sample(second * 256)
+                self.assertEqual(sample.time, second)
+                self.assertAlmostEqual(sample.signal("Tank", "h"), 2 - math.exp(-0.75 * second), delta=1e-10)
+
     def test_server_serves_the_packaged_catalog_and_reused_motor_controller_matches(self):
         diagram = Diagram.load(ROOT / "examples" / "dc_motor.json")
         entry = diagram.library.get("definition", "Speed control")

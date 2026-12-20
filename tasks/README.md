@@ -119,6 +119,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0107 · Keep run controls on one row when they fit](0107-run-strip.md)
 - [0108 · Place hydraulic equipment with symbols and physical parameters](0108-hydraulic-equipment.md)
 - [0109 · Choose a block symbol from a visual gallery](0109-symbol-gallery.md)
+- [0110 · Open the pump and tank example directly in the editor](0110-pump-tank-example.md)
 
 ## Writing a task
 

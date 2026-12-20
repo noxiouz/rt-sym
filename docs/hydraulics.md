@@ -19,6 +19,12 @@ Pump scales its linear flow curve by `command` clamped to 0–1. It treats negat
 
 ## Fill and drain a tank
 
+Open `/editor?example=pump-tank` at the server's HTTP address. The [example file](../examples/pump_tank.json) opens as an editable draft. Choose **Create run**. To watch the water rise, switch **Max** to **×1 (real time)** before **Start / continue**. Open **Level (m)** for the trace. The included settings use Runge–Kutta 4 with a step of 1/256 s. After 1024 steps the level in T-101 reaches about 1.95021 m. The Scope has 1025 samples including the initial value.
+
+P-101 supplies water. XV-101 drains it. Both use the same enable signal and the tank level feeds back to each flow calculation. In the draft, select T-101 and open **Inspector** to change **Surface area** from 2 to 4 m². After the same 4 s run, the level reaches about 1.77687 m. With a larger surface the level rises more slowly toward the same steady level.
+
+### Rebuild the original loop
+
 Place one tank, pump and adjustable valve. Use the tank level as both the pump's head rise and the valve's head drop, relative to the tank bottom. Set command and opening to 1. Connect pump flow to the tank inlet and valve flow to its outlet. Set the tank's area to 2 m² and its initial level to 1 m. Wire the level `h` to Scope.
 
 For levels between 0 and 3 m, this model has `qin = 3 - h` and `qout = h/2`. Its steady level is 2 m, where both flows are 1 m³/s. Starting at level 1 m, the continuous solution is `h(t) = 2 - exp(-0.75*t)`. With a 0.5 s step, Forward Euler gives 1.375 m after one step and Runge–Kutta 4 gives approximately 1.31265 m. Use a smaller step and more samples for a smoother trace.

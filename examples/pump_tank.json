@@ -1,0 +1,281 @@
+{
+  "version": 1,
+  "definitions": {
+    "Drive": {
+      "kind": "built_in",
+      "operation": "constant",
+      "inputs": [],
+      "outputs": [
+        "y"
+      ],
+      "parameters": {
+        "value": 1
+      },
+      "initial_state": {}
+    },
+    "Pump": {
+      "kind": "equation",
+      "inputs": [
+        "command",
+        "head_rise"
+      ],
+      "outputs": [
+        "q"
+      ],
+      "parameters": {
+        "shutoff_head": 3,
+        "r": 1
+      },
+      "initial_state": {},
+      "source": "q = min(1, max(0, command)) * max(0, shutoff_head - max(0, head_rise)) / r",
+      "library_section": "Hydraulics",
+      "appearance": {
+        "starter": "hydraulic_pump",
+        "symbol": "pump"
+      }
+    },
+    "Tank": {
+      "kind": "equation",
+      "inputs": [
+        "qin",
+        "qout"
+      ],
+      "outputs": [
+        "h"
+      ],
+      "parameters": {
+        "area": 1
+      },
+      "initial_state": {
+        "h": 0.5
+      },
+      "source": "h' = (qin - qout) / area\nh = h",
+      "library_section": "Hydraulics",
+      "appearance": {
+        "starter": "hydraulic_tank",
+        "symbol": "tank",
+        "binding": {
+          "kind": "output",
+          "member": "h"
+        },
+        "tank_scale": {
+          "minimum": "0",
+          "maximum": "3",
+          "unit": "m"
+        }
+      }
+    },
+    "Valve": {
+      "kind": "equation",
+      "inputs": [
+        "opening",
+        "head_drop"
+      ],
+      "outputs": [
+        "q"
+      ],
+      "parameters": {
+        "r": 2
+      },
+      "initial_state": {},
+      "source": "q = min(1, max(0, opening)) * max(0, head_drop) / r",
+      "library_section": "Hydraulics",
+      "appearance": {
+        "starter": "hydraulic_valve",
+        "symbol": "gate_valve"
+      }
+    },
+    "Level": {
+      "kind": "built_in",
+      "operation": "scope",
+      "inputs": [
+        "in1"
+      ],
+      "outputs": [],
+      "parameters": {},
+      "initial_state": {}
+    }
+  },
+  "root": {
+    "instances": {
+      "Enable": {
+        "definition": "Drive",
+        "parameters": {},
+        "initial_state": {}
+      },
+      "Pump": {
+        "definition": "Pump",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "P-101",
+          "port_sides": {
+            "inputs": {
+              "head_rise": "top"
+            }
+          }
+        }
+      },
+      "Tank": {
+        "definition": "Tank",
+        "parameters": {
+          "area": 2
+        },
+        "initial_state": {
+          "h": 1
+        },
+        "appearance": {
+          "tag": "T-101",
+          "port_sides": {
+            "inputs": {
+              "qout": "bottom"
+            }
+          }
+        }
+      },
+      "Drain": {
+        "definition": "Valve",
+        "parameters": {},
+        "initial_state": {},
+        "appearance": {
+          "tag": "XV-101",
+          "port_sides": {
+            "inputs": {
+              "head_drop": "right"
+            },
+            "outputs": {
+              "q": "top"
+            }
+          }
+        }
+      },
+      "Level (m)": {
+        "definition": "Level",
+        "parameters": {},
+        "initial_state": {}
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "Enable",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Pump",
+          "port": "command"
+        }
+      },
+      {
+        "source": {
+          "instance": "Enable",
+          "port": "y"
+        },
+        "destination": {
+          "instance": "Drain",
+          "port": "opening"
+        }
+      },
+      {
+        "source": {
+          "instance": "Pump",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Tank",
+          "port": "qin"
+        }
+      },
+      {
+        "source": {
+          "instance": "Drain",
+          "port": "q"
+        },
+        "destination": {
+          "instance": "Tank",
+          "port": "qout"
+        }
+      },
+      {
+        "source": {
+          "instance": "Tank",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Pump",
+          "port": "head_rise"
+        }
+      },
+      {
+        "source": {
+          "instance": "Tank",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Drain",
+          "port": "head_drop"
+        }
+      },
+      {
+        "source": {
+          "instance": "Tank",
+          "port": "h"
+        },
+        "destination": {
+          "instance": "Level (m)",
+          "port": "in1"
+        }
+      }
+    ]
+  },
+  "layout": {
+    "root": {
+      "Enable": {
+        "x": 36,
+        "y": 94
+      },
+      "Pump": {
+        "x": 300,
+        "y": 94
+      },
+      "Tank": {
+        "x": 564,
+        "y": 94
+      },
+      "Level (m)": {
+        "x": 828,
+        "y": 94
+      },
+      "Drain": {
+        "x": 564,
+        "y": 340
+      }
+    },
+    "subsystems": {},
+    "compact": {
+      "root": {
+        "Enable": {
+          "x": 36,
+          "y": 76
+        },
+        "Pump": {
+          "x": 226,
+          "y": 76
+        },
+        "Tank": {
+          "x": 416,
+          "y": 76
+        },
+        "Level (m)": {
+          "x": 606,
+          "y": 76
+        },
+        "Drain": {
+          "x": 416,
+          "y": 247
+        }
+      },
+      "subsystems": {}
+    }
+  }
+}

@@ -269,6 +269,8 @@ Known Step and Hold-table changes and timer deadlines also get their own boundar
 
 ## Use hydraulic blocks
 
+For a connected example, open `/editor?example=pump-tank` on the same server. Choose **Create run** and **Start / continue**. Open **Level (m)** to plot the tank level. [Expected readings and parameter changes](hydraulics.md#fill-and-drain-a-tank)
+
 In **Blocks**, set **Section** to **Hydraulics**. Choose **Tank**, **Pump**, **Adjustable valve** or **Linear resistance** by symbol and default values. Each starter creates a new definition. To share one definition across placements, pick its entry under **Document definitions**. Both Full and Compact show the selected symbol. In Compact, generated IDs use short captions such as `Pump` and `Pump 2` until you set a tag.
 
 Select the placed block and open **Inspector** to adjust its physical parameters. For example, set a tank’s surface area and initial level. Editing a number keeps the unit captions. Editing the equation or its interface can remove those captions until the equation matches the starter again. Use **Edit definition** to inspect the source. The Tank has its own level state for every placement. Wire its level to Pump and Adjustable valve and send their flows back to the two Tank inputs to try a fill and drain loop. [Port units, operating limits and walkthrough](hydraulics.md)
