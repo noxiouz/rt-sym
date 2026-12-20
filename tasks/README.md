@@ -109,6 +109,10 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0097 · Separate measured pump stops from current interlocks](0097-pump-stop-evidence.md)
 - [0098 · Preview a standalone export against a planned run](0098-standalone-export-preview.md)
 - [0099 · Demonstrate pump drive acceleration and failed starts](0099-pump-drive-example.md)
+- [0100 · Give the diagram the full editor window](0100-diagram-workspace.md)
+- [0101 · Keep the diagram in view while running and replaying](0101-run-workspace.md)
+- [0102 · Fit the station Mimic and open its tools on demand](0102-mimic-workspace.md)
+- [0103 · Put the plot first in Scope and the connected observer](0103-scope-workspace.md)
 
 ## Writing a task
 
