@@ -406,6 +406,8 @@ Seek to a model time to enter **Playback**. Click the scrubber, enter the time i
 
 Diagram, Operator panel, Event journal and following Scope tabs use the same accepted frame. The inspector reads the selected block's recorded outputs, wired inputs and available state. A state binding displays its availability when capture was off or the block was inactive. The panel shows recorded measurements and the journal shows alarms and retained records through the chosen index. Use **Seek to event** to change the frame or **Jump to** to navigate to its model owner at the current position. Diagram **Back** preserves that position. Start, Pause run, Restart, Run until and setting edits are available in Live.
 
+For an active **Comparison**, Full, Compact and the inspector keep showing the operator fixed for the run. The inspector reads `a`, `b` and `y` from the selected frame. If the block or an enclosing subsystem was disabled, Playback shows the operator as unavailable because its setting could change during the run.
+
 ### Run until a time or condition
 
 While paused, choose **Run until** in the run toolbar. Set **Steps** to the maximum number of new accepted samples. Choose an absolute **Model time** or a **Signal condition**, then select **Advance to target**. The same toolbar works while viewing the Diagram or Operator panel. **Start / continue** uses the Steps budget without a stop target.

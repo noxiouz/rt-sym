@@ -101,6 +101,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0089 · Inspect equipment readings and history on the Mimic](0089-mimic-equipment-cards.md)
 - [0090 · Show pump rotation and valve travel on the Mimic](0090-mimic-equipment-motion.md)
 - [0091 · Explain pump permissives and interlocks](0091-mimic-pump-diagnostics.md)
+- [0092 · Keep the Comparison operator visible in Playback](0092-playback-comparison.md)
 
 ## Writing a task
 

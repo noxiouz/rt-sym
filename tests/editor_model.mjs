@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemParameters, commitSubsystemPorts, copyBlocks, documentLibrarySection,
+  comparisonReading, comparisonSymbol,
   draftDisabledMembership, draftParameterReading, effectiveParameters, emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
@@ -3115,6 +3116,52 @@ test("a selected import and clipboard paste check the current variable owners", 
   const plan = paste(destination.project_variables);
   assert.equal(parameterOwner(plan.blocks[0].instance, "gain"), "gain/β[1]");
   assert.deepEqual(graph.instances[id].parameter_refs, { gain:"gain/β[1]" });
+});
+
+test("Playback keeps the fixed Comparison default or override and distinguishes invalid from unavailable", () => {
+  const model = emptyDocument();
+  model.definitions.compare = starters.comparison;
+  const block = model.root.instances.test = instance("compare");
+  const run = { snapshot: {}, parameterReadings: new Map() };
+  const symbol = () => comparisonSymbol(comparisonReading(model, ["test"], run, true)?.value);
+  assert.equal(symbol(), "≥");
+  for (const [code, expected] of ["<", "≤", "=", "≠", "≥", ">"].entries()) {
+    block.parameters.relation = code;
+    assert.equal(symbol(), expected);
+  }
+  run.restartPending = true;
+  assert.equal(symbol(), "—");
+  run.restartPending = false;
+  run.snapshot.disabled_paths = [{ path: ["test"], mode: "zero" }];
+  assert.equal(symbol(), "—");
+  block.parameters.relation = 6;
+  assert.equal(comparisonSymbol(comparisonReading(model, ["test"], null, false).value), "?");
+});
+
+test("Playback resolves each shared Comparison by exact path and withholds an inactive owner's later setting", () => {
+  const model = emptyDocument();
+  model.definitions.compare = starters.comparison;
+  const shared = model.definitions.shared = subsystem({ check: instance("compare") }, {}, {});
+  shared.parameters.mode = 2;
+  shared.bindings.parameters = { mode: [{ instance: "check", member: "relation" }] };
+  model.project_variables = { operator: 3 };
+  model.root.instances.left = instance("shared");
+  model.root.instances.right = { ...instance("shared"), parameter_refs: { mode: "operator" } };
+  const run = { snapshot: {}, parameterReadings: new Map() };
+  const left = ["left", "check"], right = ["right", "check"];
+  const read = path => comparisonReading(model, path, run, true);
+  assert.deepEqual(read(left), { value: 2, owner: { kind: "subsystem_parameter", instance: ["left"], member: "mode" } });
+  assert.deepEqual(read(right), { value: 3, owner: { kind: "project_variable", name: "operator" } });
+  const confirmed = { ...read(right), value: 0, active: true };
+  run.parameterReadings.set(observationKey(right, "relation"), confirmed);
+  assert.equal(read(right), confirmed);
+  assert.equal(read(left).value, 2);
+  confirmed.active = false;
+  confirmed.value = 5;
+  assert.equal(read(right), null);
+  assert.equal(comparisonReading(model, right, run, false), confirmed);
+  run.snapshot.disabled_paths = [{ path: ["left"], mode: "zero" }];
+  assert.equal(read(left), null);
 });
 
 test("subsystem parameter editing keeps exact ownership and previews child fallback", () => {

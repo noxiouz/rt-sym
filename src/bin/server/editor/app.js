@@ -5,7 +5,7 @@ import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
-  comparisonRelation, comparisonRelations, isComparison,
+  comparisonReading, comparisonRelation, comparisonRelations, comparisonSymbol, isComparison,
   isSampledSignal, isTransferFunction, keyboardPlacementPoint, laneNames, numericText,
   layoutMargin, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, defaultPortEdge, portEdge, portEdges, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
   prepareDefinitionImport, readDocument, readImportSource, readLibrarySections, rectangleBetween, rectanglesOverlap,
@@ -3228,7 +3228,8 @@ function blockIcon(definition, compact = false, relation, starter) {
   return icon;
 }
 
-const comparisonExpression = (symbol) => symbol === "?" ? "Comparison · invalid relation" : `Comparison · a ${symbol} b`;
+const comparisonExpression = (symbol) => symbol === "—" ? "Comparison · relation unavailable"
+  : symbol === "?" ? "Comparison · invalid relation" : `Comparison · a ${symbol} b`;
 
 function blockType(definition, id, relation) {
   const width = routingWidth(definition);
@@ -3243,16 +3244,10 @@ function blockType(definition, id, relation) {
   return row;
 }
 
-function comparisonReading(path) {
-  if (isPlayback() || run?.restartPending) return null;
-  const confirmed = run?.parameterReadings.get(observationKey(path, "relation"));
-  return confirmed ?? draftParameterReading(draft, path, "relation");
-}
-
 function updateComparisonCards() {
   for (const block of byId("blocks").querySelectorAll("[data-comparison]")) {
-    const value = comparisonReading([...scope, block.dataset.instance])?.value;
-    const symbol = comparisonRelation(value)?.[0] ?? "?";
+    const reading = comparisonReading(draft, [...scope, block.dataset.instance], run, isPlayback());
+    const symbol = comparisonSymbol(reading?.value);
     if (block.dataset.comparison === symbol) continue;
     block.dataset.comparison = symbol;
     for (const glyph of block.querySelectorAll(".comparison-glyph")) glyph.textContent = symbol;
@@ -3446,8 +3441,8 @@ function blockElement(id, instance, position, preview) {
   block.dataset.instance = id;
   if (isComparison(definition)) {
     const value = preview ? (effectiveParameters(instance, draft.project_variables ?? {}).relation ?? definition.parameters.relation)
-      : comparisonReading([...scope, id])?.value;
-    block.dataset.comparison = comparisonRelation(value)?.[0] ?? "?";
+      : comparisonReading(draft, [...scope, id], run, isPlayback())?.value;
+    block.dataset.comparison = comparisonSymbol(value);
   }
   const disabled = !preview && blockDisabled([...scope, id]);
   if (disabled) block.dataset.disabled = disabledLabel(disabled);
@@ -4018,7 +4013,7 @@ function updateBoundParameters() {
   const comparison = byId("runtime-comparison-relation");
   if (comparison) {
     const path = [...scope, singleSelection()];
-    const text = comparisonCaption(comparisonReading(path)?.value);
+    const text = comparisonCaption(comparisonReading(draft, path, run, isPlayback())?.value);
     if (comparison.textContent !== text) comparison.textContent = text;
   }
   for (const field of inspector.querySelectorAll("[data-parameter-observation]")) {
@@ -4049,19 +4044,21 @@ function updateBoundParameters() {
 }
 
 function comparisonCaption(code) {
+  if (code === undefined) return "Unavailable";
   const relation = comparisonRelation(code);
   return relation ? `${relation[0]} · ${relation[1]}` : "Invalid relation";
 }
 
-function comparisonFields(path, instance, definition) {
-  const reading = comparisonReading(path);
+function comparisonFields(path, instance, definition, disabled) {
+  const reading = comparisonReading(draft, path, run, isPlayback());
   const defaults = definition.parameters;
   if (run) {
     const label = element("label", "Relation", "inspect-value");
     const output = element("output", comparisonCaption(reading?.value));
     output.id = "runtime-comparison-relation";
     label.append(output);
-    inspector.append(label, element("p", "The comparison relation is fixed for this run."));
+    inspector.append(label);
+    if (!disabled && reading?.value !== undefined) inspector.append(element("p", "The comparison relation is fixed for this run."));
     if (reading?.owner) labelBoundField(output, reading.owner);
     return;
   }
@@ -4693,14 +4690,14 @@ function renderInspector() {
     }
     inspector.append(live);
     updateSelectedReadings();
-    if (historical) return;
-  }
-  if (sampled) {
-    showSampledSignalSummary(path, instance, definition);
-    return;
   }
   if (isComparison(definition)) {
-    comparisonFields(path, instance, definition);
+    comparisonFields(path, instance, definition, disabled);
+    return;
+  }
+  if (isPlayback()) return;
+  if (sampled) {
+    showSampledSignalSummary(path, instance, definition);
     return;
   }
   const parameters = transfer

@@ -31,6 +31,18 @@ export function comparisonRelation(code) {
   return Number.isInteger(code) ? comparisonRelations[code] : undefined;
 }
 
+export function comparisonReading(document, path, run, historical) {
+  if (run?.restartPending) return null;
+  const confirmed = run?.parameterReadings.get(observationKey(path, "relation"));
+  // Only active comparisons fix their owners for the whole run.
+  if (historical && (confirmed?.active === false || disabledMembership(run.snapshot.disabled_paths ?? [], path))) return null;
+  return confirmed ?? draftParameterReading(document, path, "relation");
+}
+
+export function comparisonSymbol(code) {
+  return code === undefined ? "—" : comparisonRelation(code)?.[0] ?? "?";
+}
+
 function* savedGraphs(document) {
   yield [null, document.root];
   for (const [key, definition] of Object.entries(document.definitions ?? {})) {
