@@ -50,8 +50,83 @@ function* savedGraphs(document) {
   }
 }
 
-export const validVariableName = (value) =>
-  typeof value === "string" && value !== "" && !/[\uD800-\uDFFF]/u.test(value);
+export const occurrenceBudget = { instances: 20000, results: 512 };
+
+export function* walkOccurrences(document, start, root) {
+  const keys = new Map();
+  function frame(graph, owner) {
+    if (!keys.has(graph)) keys.set(graph, Object.keys(graph.instances).sort());
+    return { graph, owner, keys: keys.get(graph), index: 0 };
+  }
+  const { ancestors } = start;
+  const path = [...root];
+  const stack = [frame(start.graph, null)];
+  while (stack.length) {
+    const current = stack.at(-1);
+    const id = current.keys[current.index++];
+    if (id === undefined) {
+      stack.pop();
+      if (current.owner) {
+        ancestors.delete(current.owner);
+        path.pop();
+      }
+      continue;
+    }
+    const placed = current.graph.instances[id];
+    const definition = owns(document.definitions, placed.definition) ? document.definitions[placed.definition] : null;
+    yield { occurrence: [...path, id], placed, definition, parent: current.owner };
+    if (definition?.kind === "subsystem" && !ancestors.has(definition)) {
+      ancestors.add(definition);
+      path.push(id);
+      stack.push(frame(definition.graph, definition));
+    }
+  }
+}
+
+function reachableDefinitions(document) {
+  const reachable = new Set(Object.values(document.root.instances).map(instance => instance.definition));
+  for (const definitionId of reachable) {
+    const definition = owns(document.definitions, definitionId) ? document.definitions[definitionId] : null;
+    if (definition?.kind === "subsystem") {
+      for (const instance of Object.values(definition.graph.instances)) reachable.add(instance.definition);
+    }
+  }
+  return reachable;
+}
+
+// Expand placed paths only once for the whole import. Reachability is independent
+// of the path budget, so truncation cannot turn a placed graph into an unused one.
+function definitionUseIndex(document, ids) {
+  const result = new Map();
+  for (const id of ids) result.set(id, { uses: [], unplaced: [], truncated: false });
+  const reachable = reachableDefinitions(document);
+  const start = { graph: document.root, ancestors: new Set() };
+  let remaining = occurrenceBudget.instances;
+  for (const { occurrence, placed } of walkOccurrences(document, start, [])) {
+    if (remaining-- <= 0) {
+      for (const [id, item] of result) if (reachable.has(id)) item.truncated = true;
+      break;
+    }
+    const item = result.get(placed.definition);
+    if (!item) continue;
+    if (item.uses.length < occurrenceBudget.results) item.uses.push(occurrence);
+    else item.truncated = true;
+  }
+  for (const [owner, definition] of entries(document.definitions)) {
+    if (definition.kind !== "subsystem" || reachable.has(owner)) continue;
+    for (const [name, instance] of entries(definition.graph.instances)) {
+      result.get(instance.definition)?.unplaced.push([owner, name]);
+    }
+  }
+  return result;
+}
+
+export function definitionUses(document, id) {
+  return definitionUseIndex(document, [id]).get(id);
+}
+
+const exactString = value => typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value);
+export const validVariableName = value => exactString(value) && value !== "";
 
 function requiredFeatures(document) {
   const variables = owns(document, "project_variables") ? document.project_variables : {};
@@ -1256,17 +1331,17 @@ export function readImportSource(text) {
 }
 
 function importClosure(definitions, selected) {
-  const closure = {};
+  const closure = new Map();
   const visiting = new Set();
   const remaining = [{ id: selected, leave: false }];
   while (remaining.length) {
     const { id, parent, leave } = remaining.pop();
     if (leave) {
       visiting.delete(id);
-      setEntry(closure, id, structuredClone(definitions[id]));
+      closure.set(id, structuredClone(definitions[id]));
       continue;
     }
-    if (owns(closure, id)) continue;
+    if (closure.has(id)) continue;
     if (visiting.has(id)) throw new Error(`Recursive dependency ${identifierLabel(id)}.`);
     if (!owns(definitions, id)) throw new Error(parent === undefined
       ? `Definition ${identifierLabel(id)} is missing.`
@@ -1286,6 +1361,33 @@ function importClosure(definitions, selected) {
     }
   }
   return closure;
+}
+
+function mapImportTargets(closure, rename) {
+  if (!(rename instanceof Map)) throw new Error("Supply a map of definition IDs.");
+  for (const [source, target] of rename) {
+    if (typeof source !== "string") throw new Error("Source definition IDs must be strings.");
+    if (!closure.has(source)) throw new Error(`Unknown source definition ${identifierLabel(source)} in the selected dependencies.`);
+    if (!exactString(target) || !target.trim()) {
+      throw new Error(`Enter a nonblank Unicode destination ID for ${identifierLabel(source)}.`);
+    }
+  }
+  const targets = new Set();
+  // The closure is in dependency order. Apply each mapping once, even when a
+  // target ID is itself the source ID of another definition.
+  for (const [source, definition] of closure) {
+    checkImportData(source, definition);
+    const id = rename.get(source) ?? source;
+    if (targets.has(id)) throw new Error(`Duplicate destination ID ${identifierLabel(id)}.`);
+    targets.add(id);
+    if (rename.size && definition.kind === "subsystem") {
+      const instances = definition.graph.instances;
+      for (const [name, instance] of Object.entries(instances)) {
+        const mapped = rename.get(instance.definition);
+        if (mapped !== undefined) setEntry(instances, name, { ...instance, definition: mapped });
+      }
+    }
+  }
 }
 
 function checkImportConnections(definitions) {
@@ -1369,9 +1471,49 @@ function importPoints(graph, positions) {
   return found;
 }
 
-export function prepareDefinitionImport(source, selected, destination, destinationLayouts, builtins = [], destinationVariables = {}) {
+function importChanges(changes, id, path, before, after) {
+  if (before === after) return;
+  if (path.length === 1 && path[0] === "source" && typeof before === "string" && typeof after === "string") {
+    before = before.split("\n");
+    after = after.split("\n");
+  }
+  if (Array.isArray(before) && Array.isArray(after)) {
+    for (let index = 0; index < Math.max(before.length, after.length); index++) {
+      importChanges(changes, id, [...path, index], before[index], after[index]);
+    }
+  } else if (object(before) && object(after)) {
+    for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
+      importChanges(changes, id, [...path, key], owns(before, key) ? before[key] : undefined,
+        owns(after, key) ? after[key] : undefined);
+    }
+  } else {
+    const change = { id, path };
+    if (before !== undefined) change.old = structuredClone(before);
+    if (after !== undefined) change.new = structuredClone(after);
+    changes.push(change);
+  }
+}
+
+function compareImport(id, definition, positions, destination, layouts, changes) {
+  if (!owns(destination, id)) return "add";
+  const existing = destination[id];
+  const start = changes.length;
+  importChanges(changes, id, [], object(existing) ? comparableDefinition(existing) : existing, comparableDefinition(definition));
+  let status = changes.length > start ? "definition conflict" : "reuse";
+  for (const mode of ["full", "compact"]) {
+    const current = existing?.kind === "subsystem" ? importPoints(existing.graph, layouts[mode].get(existing.graph)) : [];
+    importChanges(changes, id, ["layout", mode], Object.fromEntries(current), Object.fromEntries(positions[mode] ?? []));
+    if (status === "reuse" && changes.length > start) status = `${mode} layout conflict`;
+  }
+  return status;
+}
+
+export function prepareDefinitionImport(source, selected, destination, destinationLayouts, builtins = [],
+  destinationVariables = {}, rename = new Map(), destinationRoot = emptyGraph()) {
   checkModelHeader(source);
-  const definitions = importClosure(source.definitions, selected);
+  if (typeof selected !== "string") throw new Error("Choose a definition ID.");
+  const closure = importClosure(source.definitions, selected);
+  const definitions = Object.fromEntries(closure);
   const variables = source.project_variables ?? {};
   const document = modelWithFeatures({ definitions, root: emptyGraph(), project_variables: variables });
   checkDocument(document, [], false);
@@ -1390,8 +1532,12 @@ export function prepareDefinitionImport(source, selected, destination, destinati
   }
   const layouts = restoreLayouts(document, source.layout);
   const sections = readLibrarySections(destination, builtins);
-  return entries(definitions).map(([id, definition]) => {
-    checkImportData(id, definition);
+  mapImportTargets(closure, rename);
+  const renamed = [...rename].some(([source, target]) => source !== target);
+  const references = definitionUseIndex({ root: destinationRoot, definitions: destination },
+    [...closure.keys(), ...rename.values()]);
+  return entries(definitions).map(([source_id, definition]) => {
+    const id = rename.get(source_id) ?? source_id;
     const section = librarySectionName(definition.library_section, sections);
     if (section) {
       definition.library_section = section;
@@ -1401,27 +1547,22 @@ export function prepareDefinitionImport(source, selected, destination, destinati
     for (const mode of ["full", "compact"]) {
       if (definition.kind === "subsystem") positions[mode] = importPoints(definition.graph, layouts[mode].get(definition.graph));
     }
-    let status = "add";
-    if (owns(destination, id)) {
-      const existing = destination[id];
-      if (!object(existing) || !equalJson(comparableDefinition(existing), comparableDefinition(definition))) status = "definition conflict";
-      else {
-        status = "reuse";
-        for (const [mode, points] of Object.entries(positions)) {
-          const current = importPoints(existing.graph, destinationLayouts[mode].get(existing.graph));
-          if (points.size !== current.size || [...points].some(([key, point]) => !equalJson(point, current.get(key)))) {
-            status = `${mode} layout conflict`;
-            break;
-          }
-        }
-      }
+    const changes = [];
+    if (source_id !== id) compareImport(source_id, definition, positions, destination, destinationLayouts, changes);
+    const status = compareImport(id, definition, positions, destination, destinationLayouts, changes);
+    const target = references.get(id);
+    if (renamed && status === "add" && (target.uses.length || target.unplaced.length || target.truncated)) {
+      throw new Error(`Destination ID ${identifierLabel(id)} is already referenced by an existing block.`);
     }
-    return { id, definition, positions, status };
+    const row = { source_id, id, definition, positions, status, changes, ...references.get(source_id) };
+    if (source_id !== id && status !== "add") row.target_uses = target;
+    return row;
   });
 }
 
 export function applyDefinitionImport(plan, destination, layouts) {
-  if (plan.some(({ status }) => status !== "add" && status !== "reuse")) {
+  if (plan.some(({ id, definition, positions, status }) =>
+    (status !== "add" && status !== "reuse") || compareImport(id, definition, positions, destination, layouts, []) !== status)) {
     throw new Error("Resolve the definition conflicts before importing.");
   }
   for (const { id, definition, positions, status } of plan) {
@@ -1531,13 +1672,7 @@ export function prepareSubsystemPorts(document, id, rows) {
   for (const child of affected) {
     for (const owner of parents.get(child) ?? []) if (owner !== null) affected.add(owner);
   }
-  const reachable = new Set(Object.values(document.root.instances).map(instance => instance.definition));
-  for (const definitionId of reachable) {
-    const definition = definitions[definitionId];
-    if (definition?.kind === "subsystem") {
-      for (const instance of Object.values(definition.graph.instances)) reachable.add(instance.definition);
-    }
-  }
+  const reachable = reachableDefinitions(document);
   const unused = [...affected].filter(name => name !== id && !reachable.has(name)).sort();
 
   const nextDefinitions = { ...definitions };
@@ -1670,7 +1805,6 @@ export function commitSubsystemPorts(document, plan) {
 
 const targetKey = ({ instance, member }) => JSON.stringify([instance, member]);
 const parameterTargetLabel = ({ instance, member }) => `${identifierLabel(instance)} / ${identifierLabel(member)}`;
-const exactString = value => typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value);
 
 function parameterBindings(definition) {
   if (Array.isArray(definition.bindings)) throw new Error("Subsystem parameter bindings require named fields.");

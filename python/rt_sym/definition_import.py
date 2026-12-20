@@ -5,10 +5,19 @@ from __future__ import annotations
 import copy
 import json
 import math
+from collections.abc import Mapping
+from itertools import zip_longest
 
-from .library import BlockLibrary, _DOCUMENT_SECTION, _section_name
-from .model_features import check_header, check_project_value, check_references, omit_empty_refs
+from .library import BlockLibrary, _DOCUMENT_SECTION, _TRIM, _section_name
+from .model_features import check_header, check_project_value, check_references, omit_empty_refs, saved_graphs
 from .subsystem_parameters import check_parameter_bindings
+
+_MISSING = object()
+_MODES = ("full", "compact")
+
+
+def _id_order(name):
+    return str(name).encode("utf-16-be", errors="surrogatepass")
 
 
 def _object(value):
@@ -171,14 +180,29 @@ def _subsystem_shapes(name, definition, definitions, shapes):
     return inputs, {port: endpoint(source, 1)[1] for port, source in outlets.items()}
 
 
-def _equal_json(left, right):
-    if isinstance(left, dict) and isinstance(right, dict):
-        return left.keys() == right.keys() and all(_equal_json(value, right[key]) for key, value in left.items())
-    if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(_equal_json(a, b) for a, b in zip(left, right))
-    if type(left) in (int, float) and type(right) in (int, float):
-        return _number(left) and _number(right) and float(left) == float(right)
-    return type(left) is type(right) and left == right
+def _changes(name, old, new, path=()):
+    """Compare at browser precision. Missing fields and JSON null stay distinct."""
+    if path == ("source",) and isinstance(old, str) and isinstance(new, str):
+        old, new = old.split("\n"), new.split("\n")
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in sorted(old.keys() | new.keys(), key=_id_order):
+            yield from _changes(name, old.get(key, _MISSING), new.get(key, _MISSING), (*path, key))
+        return
+    if isinstance(old, list) and isinstance(new, list):
+        for index, (a, b) in enumerate(zip_longest(old, new, fillvalue=_MISSING)):
+            yield from _changes(name, a, b, (*path, index))
+        return
+    if type(old) in (int, float) and type(new) in (int, float):
+        if _number(old) and _number(new) and float(old) == float(new):
+            return
+    elif type(old) is type(new) and old == new:
+        return
+    change = {"id": name, "path": path}
+    if old is not _MISSING:
+        change["old"] = old
+    if new is not _MISSING:
+        change["new"] = new
+    yield change
 
 
 def check_json_data(label, document):
@@ -198,10 +222,17 @@ def check_json_data(label, document):
             pending.extend(value)
 
 
-def _comparable(definition):
+def _comparable(definition, targets=None):
     result = dict(definition)
     if result.get("kind") == "subsystem" and isinstance(result.get("graph"), dict):
-        result["graph"] = copy.deepcopy(result["graph"])
+        graph = definition["graph"]
+        if targets is None:
+            result["graph"] = copy.deepcopy(graph)
+        else:
+            # Read each original reference once, even for A→B, B→C or aliased instances.
+            instances = {name: {**placed, "definition": targets[placed["definition"]]}
+                         for name, placed in graph["instances"].items()}
+            result["graph"] = {**graph, "instances": instances}
         omit_empty_refs(result["graph"])
         if isinstance(result.get("bindings"), dict) and not result["bindings"].get("parameters"):
             result["bindings"] = {key: value for key, value in result["bindings"].items() if key != "parameters"}
@@ -217,7 +248,7 @@ def _layout_points(document, name, graph, mode):
         layout = _object(layout.get("compact"))
     points = _object(_object(layout.get("subsystems")).get(name))
     result = {}
-    for instance_id in graph["instances"]:
+    for instance_id in _object(_object(graph).get("instances")):
         point = _object(points.get(instance_id))
         x, y = point.get("x"), point.get("y")
         if all(_number(value) and 0 <= value <= 1_000_000 for value in (x, y)):
@@ -225,25 +256,7 @@ def _layout_points(document, name, graph, mode):
     return result
 
 
-def _insert_layout(document, additions, source, mode):
-    positions = {name: _layout_points(source, name, definition["graph"], mode)
-                 for name, definition in additions.items() if definition["kind"] == "subsystem"}
-    if not positions:
-        return
-    layout = _object(document.get("layout"))
-    presentation = _object(layout.get("compact")) if mode == "compact" else layout
-    prior = _object(presentation.get("subsystems"))
-    if not any(points or name in prior for name, points in positions.items()):
-        return
-    merged = {name: points for name, points in prior.items() if name not in positions}
-    merged.update((name, points) for name, points in positions.items() if points)
-    presentation["subsystems"] = merged
-    if mode == "compact":
-        layout["compact"] = presentation
-    document["layout"] = layout
-
-
-def import_saved_definition(destination, source, selected):
+def _validated_closure(destination, source, selected):
     if not isinstance(selected, str):
         raise ValueError("definition identifier must be a string")
     if not isinstance(source, dict):
@@ -273,37 +286,172 @@ def import_saved_definition(destination, source, selected):
                 if float(destination_variables[variable]) != float(source_variables[variable]):
                     raise ValueError(f"project variable value conflicts for {variable!r}")
 
-    existing = destination["definitions"]
-    sections = BlockLibrary(existing)._named_sections()
-    additions = {}
-    # Custom section spellings are chosen in the same order as the editor.
-    ordered = sorted(closure, key=lambda entry: entry[0].encode("utf-16-be", errors="surrogatepass"))
-    for name, definition in ordered:
-        if name in existing:
-            if not isinstance(existing[name], dict) or not _equal_json(_comparable(existing[name]), _comparable(definition)):
-                raise ValueError(f"definition conflict for {name!r}")
-            if definition["kind"] == "subsystem":
-                for mode in ("full", "compact"):
-                    if not _equal_json(_layout_points(source, name, definition["graph"], mode),
-                                       _layout_points(destination, name, existing[name]["graph"], mode)):
-                        raise ValueError(f"{mode} layout conflict for {name!r}")
-        section = _section_name(definition.get("library_section"))
-        if section and section.lower() != _DOCUMENT_SECTION.lower():
-            section = sections.setdefault(section.lower(), section)
-        else:
-            section = None
-        if name not in existing:
-            copied = copy.deepcopy(definition)
-            if copied["kind"] == "subsystem":
-                omit_empty_refs(copied["graph"])
-                if not copied["bindings"].get("parameters"):
-                    copied["bindings"].pop("parameters", None)
-            if section:
-                copied["library_section"] = section
+    return closure
+
+
+def _references(graph):
+    for instance, placed in _object(_object(graph).get("instances")).items():
+        target = _object(placed).get("definition")
+        if isinstance(instance, str) and isinstance(target, str):
+            yield instance, target
+
+
+def _target_ids(destination, closure, rename):
+    targets = {name: name for name, _ in closure}
+    if rename is None:
+        return targets
+    if not isinstance(rename, Mapping):
+        raise ValueError("rename must map source IDs to destination IDs")
+    for name, target in rename.items():
+        if name not in targets:
+            raise ValueError(f"unknown rename source {name!r} in selected dependencies")
+        if not isinstance(target, str) or not target.strip(_TRIM):
+            raise ValueError(f"destination ID for {name!r} must be a nonblank string")
+        try:
+            target.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError(f"invalid Unicode destination ID for {name!r}") from error
+        targets[name] = target
+    seen = set()
+    for target in targets.values():
+        if target in seen:
+            raise ValueError(f"duplicate destination ID {target!r}")
+        seen.add(target)
+    # A side-by-side addition must not silently bind an unresolved placement.
+    if any(name != target for name, target in targets.items()):
+        additions = seen - destination["definitions"].keys()
+        for _, graph in saved_graphs(destination):
+            for instance, target in _references(graph):
+                if target in additions:
+                    raise ValueError(f"destination ID {target!r} already referenced by {instance!r}")
+    return targets
+
+
+def _compare(destination, name, definition, positions):
+    if name not in destination["definitions"]:
+        return "add", []
+    current = destination["definitions"][name]
+    old = _comparable(current) if isinstance(current, dict) else current
+    changes = list(_changes(name, old, definition))
+    status = "definition conflict" if changes else "reuse"
+    graph = _object(current).get("graph") if _object(current).get("kind") == "subsystem" else None
+    for mode in _MODES:
+        points = _layout_points(destination, name, graph, mode)
+        changes.extend(_changes(name, points, positions.get(mode, {}), ("layout", mode)))
+        if changes and status == "reuse":
+            status = f"{mode} layout conflict"
+    return status, changes
+
+
+def _import_plan(destination, source, selected, rename):
+    closure = _validated_closure(destination, source, selected)
+    targets = _target_ids(destination, closure, rename)
+    incoming = {name: _comparable(definition, targets) for name, definition in closure}
+    sections = BlockLibrary(destination["definitions"])._named_sections()
+    plan = []
+    # Preserve the editor's order for section spellings and returned IDs.
+    for name in sorted(incoming, key=_id_order):
+        target = targets[name]
+        definition = incoming[name]
+        positions = {}
+        if definition["kind"] == "subsystem":
+            positions = {mode: _layout_points(source, name, definition["graph"], mode) for mode in _MODES}
+        status, changes = _compare(destination, target, definition, positions)
+        if target != name and name in destination["definitions"]:
+            _, prior_changes = _compare(destination, name, definition, positions)
+            changes = prior_changes + changes
+        if "library_section" in definition:
+            section = _section_name(source["definitions"][name]["library_section"])
+            definition["library_section"] = sections.setdefault(definition["library_section"], section)
+        plan.append({"source_id": name, "id": target, "status": status, "changes": changes,
+                     "definition": definition, "positions": positions})
+    return plan
+
+
+def _existing_uses(document, names):
+    result = {name: {"uses": [], "unplaced": [], "truncated": False} for name in names}
+    graphs = {owner: sorted(_references(graph), key=lambda item: _id_order(item[0]))
+              for owner, graph in saved_graphs(document)}
+    # Determine unused graphs independently of the limits on expanded paths.
+    reachable = set()
+    pending = [None]
+    while pending:
+        owner = pending.pop()
+        if owner not in reachable:
+            reachable.add(owner)
+            pending.extend(target for _, target in graphs.get(owner, ()))
+    for owner in sorted(graphs.keys() - reachable, key=_id_order):
+        for instance, target in graphs[owner]:
+            if target in result:
+                result[target]["unplaced"].append((owner, instance))
+
+    # Match the editor's sorted, depth-first walk, without Python recursion.
+    active = set()
+    path = []
+    stack = [(None, iter(graphs[None]))]
+    visited = 0
+    while stack:
+        owner, children = stack[-1]
+        child = next(children, None)
+        if child is None:
+            stack.pop()
+            if owner is not None:
+                active.remove(owner)
+                path.pop()
+            continue
+        visited += 1
+        if visited > 20_000:
+            for name in result.keys() & reachable:
+                result[name]["truncated"] = True
+            break
+        instance, target = child
+        if target in result:
+            entry = result[target]
+            if len(entry["uses"]) == 512:
+                entry["truncated"] = True
             else:
-                copied.pop("library_section", None)
-            additions[name] = copied
-    for mode in ("full", "compact"):
-        _insert_layout(destination, additions, source, mode)
-    existing.update(additions)
+                entry["uses"].append((*path, instance))
+        if target in graphs and target not in active:
+            path.append(instance)
+            active.add(target)
+            stack.append((target, iter(graphs[target])))
+    return result
+
+
+def preview_saved_definition(destination, source, selected, rename):
+    plan = _import_plan(destination, source, selected, rename)
+    names = {row[key] for row in plan for key in ("source_id", "id")}
+    uses = _existing_uses(destination, names)
+    for row in plan:
+        del row["definition"], row["positions"]
+        row.update(uses[row["source_id"]])
+        if row["id"] != row["source_id"] and row["id"] in destination["definitions"]:
+            row["target_uses"] = uses[row["id"]]
+    return tuple(copy.deepcopy(row) for row in plan)
+
+
+def import_saved_definition(destination, source, selected, rename=None):
+    plan = _import_plan(destination, source, selected, rename)
+    for row in plan:
+        if row["status"] not in ("add", "reuse"):
+            raise ValueError(f"{row['status']} for {row['id']!r}")
+    additions = {row["id"]: copy.deepcopy(row["definition"]) for row in plan if row["status"] == "add"}
+    if not additions:
+        return ()
+    layout = dict(_object(destination.get("layout")))
+    for mode in _MODES:
+        positions = {row["id"]: row["positions"][mode] for row in plan
+                     if row["id"] in additions and mode in row["positions"]}
+        presentation = dict(_object(layout.get("compact"))) if mode == "compact" else layout
+        prior = _object(presentation.get("subsystems"))
+        if not any(points or name in prior for name, points in positions.items()):
+            continue
+        merged = {name: points for name, points in prior.items() if name not in positions}
+        merged.update((name, points) for name, points in positions.items() if points)
+        presentation["subsystems"] = merged
+        if mode == "compact":
+            layout["compact"] = presentation
+    if layout:
+        destination["layout"] = layout
+    destination["definitions"].update(additions)
     return tuple(additions)

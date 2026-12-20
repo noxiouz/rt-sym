@@ -1,4 +1,5 @@
-import { entries, identifierLabel, setEntry } from "./model.js";
+import { definitionUses, entries, identifierLabel, setEntry } from "./model.js";
+import { definitionUsesView } from "./definition-preview.js";
 
 const declarationLabels = {
   inputs: { name: "input" },
@@ -112,6 +113,10 @@ export function equationEditor({ canEdit, draftState, validate, apply, updateCon
     const original = id === null ? null : draft.model.definitions[id];
     title.textContent = original ? "Edit equation definition" : "New equation block";
     shared.hidden = !original;
+    if (original) {
+      shared.replaceChildren("Changes apply to all instances of this definition.",
+        definitionUsesView(id, definitionUses(draft.model, id)));
+    }
     definitionId.value = original ? identifierLabel(id) : "";
     definitionId.readOnly = Boolean(original);
     const originalSource = original?.source ?? "";

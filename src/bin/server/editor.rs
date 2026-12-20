@@ -33,6 +33,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/editor/block-library.json", get(block_catalog))
         .route("/editor/app.js", get(script))
+        .route(
+            "/editor/definition-preview.js",
+            get(definition_preview_script),
+        )
         .route("/editor/equation.js", get(equation_script))
         .route("/editor/transfer.js", get(transfer_script))
         .route("/editor/subsystem-ports.js", get(subsystem_ports_script))
@@ -200,6 +204,13 @@ async fn wiring_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/wiring.js"),
+    )
+}
+
+async fn definition_preview_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/definition-preview.js"),
     )
 }
 

@@ -1,6 +1,6 @@
 # 0096 · Preview and import a revised definition side by side
 
-**Status** Open
+**Status** Done
 
 **Dependencies** [0052](0052-import-saved-block.md), [0053](0053-independent-subsystem.md) and [0063](0063-subsystem-parameters.md).
 
@@ -22,9 +22,19 @@ Add nonmutating `Diagram.preview_definition_import(source, id, *, rename=None)` 
 
 ## Acceptance criteria
 
-- [ ] Import **Pump assembly**, place two copies, make one wrapper independent and change only the incoming **Pump** equation. Both nested **Pump curve** paths appear in the preview. Mapping only **Pump** leaves a visible parent conflict. Mapping both adds two definitions and reuses the three unchanged dependencies. Both original placements still use their original curve.
-- [ ] In Chrome and installed Python, save and reopen both revisions. Place the new assembly and verify its child reference and both layouts. Repeat the mapped import as a no-op. Test a layout-only difference, punctuation in IDs, unplaced references, stale confirmation, invalid mappings and Cancel. Undo and Redo affect the import in one step.
+- [x] Import **Pump assembly**, place two copies, make one wrapper independent and change only the incoming **Pump** equation. Both nested **Pump curve** paths appear in the preview. Mapping only **Pump** leaves a visible parent conflict. Mapping both adds two definitions and reuses the three unchanged dependencies. Both original placements still use their original curve.
+- [x] In Chrome and installed Python, save and reopen both revisions. Place the new assembly and verify its child reference and both layouts. Repeat the mapped import as a no-op. Test a layout-only difference, punctuation in IDs, unplaced references, stale confirmation, invalid mappings and Cancel. Undo and Redo affect the import in one step.
 
 ## Open question
 
 Whether to migrate selected existing placements requires a separate compatibility and wiring policy. Import alongside needs no migration decision.
+
+## Verification
+
+Chrome imported the station assembly into a blank draft, placed two pumps, made the second assembly independent and found both exact paths to the original curve. A change to the incoming curve required a new parent ID as well. The import added two definitions, reused three and left both original placements intact. One Undo removed the two definitions and one Redo restored them. The editor and installed Python reopened each other's saved models and repeated the mapped import without additions.
+
+Both clients matched on 853 comparisons across 30 example and fixture diagrams. These covered changes to both layouts, shared and unused graphs, simultaneous renames, punctuation, invalid mappings and project-variable conflicts. Chrome at 320, 390, 1,280 and 1,440 CSS pixels covered keyboard and pointer input, Cancel, late file reads and stale confirmation. A Python test covers an input whose definitions and root instances refer to the same empty dictionary.
+
+Adding the unused revision to the station model preserved the four selected station outputs across 258 accepted rows and five alarm edges through 4 s. A separate two-pump model with twice the flow resistance in the second definition produced half the original flow at every row in 257-sample Euler and RK4 runs. Scope and Playback agreed at indices 64 and 128.
+
+Independent review, locked builds, 282 Rust tests including native and Wasm hosts, 178 JavaScript tests, 112 Python tests, three benchmark validation tests and nine matched CPU and Metal comparisons passed.

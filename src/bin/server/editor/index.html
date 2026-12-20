@@ -444,17 +444,27 @@
   <dialog id="import-dialog" aria-labelledby="import-title">
     <form id="import-form" method="dialog">
       <h2 id="import-title">Import a saved definition</h2>
-      <label for="import-file">Source diagram (.json)</label>
-      <input id="import-file" type="file" accept=".json,application/json">
-      <label for="import-choice">Definition</label>
-      <select id="import-choice" disabled></select>
-      <p id="import-ports" hidden></p>
-      <p id="import-status" role="status"></p>
-      <ul id="import-preview" aria-label="Definition import preview" hidden></ul>
-      <div class="actions">
+      <div class="import-body">
+        <div class="import-source">
+          <label>Source diagram (.json)
+            <input id="import-file" type="file" accept=".json,application/json">
+          </label>
+          <label>Definition
+            <select id="import-choice" disabled></select>
+          </label>
+        </div>
+        <p id="import-ports" hidden></p>
+        <div id="import-mode" hidden>
+          <label><input type="checkbox" id="import-alongside"> Import alongside</label>
+          <p>Enter a new destination ID for each conflict, including any parent that now uses a renamed child. Leave other fields blank to keep their IDs.</p>
+        </div>
+        <ul id="import-preview" aria-label="Definition import preview" hidden></ul>
+      </div>
+      <footer class="actions">
+        <p id="import-status" role="status"></p>
         <button type="button" id="import-cancel">Cancel</button>
         <button type="submit" id="import-confirm" class="primary" disabled>Import</button>
-      </div>
+      </footer>
     </form>
   </dialog>
   <dialog id="fork-dialog" aria-labelledby="fork-title" aria-describedby="fork-occurrence fork-current">
@@ -665,7 +675,7 @@
     <form id="equation-form" method="dialog" novalidate>
       <header class="equation-header">
         <h2 id="equation-title">New equation block</h2>
-        <p id="equation-shared" hidden>Changes apply to all instances of this definition.</p>
+        <div id="equation-shared" hidden></div>
       </header>
       <div class="equation-scroll">
         <label class="equation-id" for="equation-id">

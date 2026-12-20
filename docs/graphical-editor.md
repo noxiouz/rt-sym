@@ -24,6 +24,17 @@ Choose **Import definition** in the Block library, pick a local saved diagram, a
 
 The import copies the selected subsystem and its dependencies, including their internal wiring, instance overrides, appearance, and saved positions. The resulting diagram is independent of the source file. Import takes one Undo step and preserves the current diagram view, retained Scope, and pinned signal. Cancelling, encountering a conflict, or selecting a set of definitions already present leaves draft history intact.
 
+### Keep two revisions of a subsystem
+
+Suppose you have placed **Pump assembly** twice from the [three-reservoir station](../examples/three_reservoir_station.json). You have another file where only the **Pump** equation changed. **Make independent** can give one assembly its own wiring, but both assemblies still refer to the same **Pump** through the child named **Pump curve**.
+
+1. Choose **Import definition**, open the revised file and select **Pump assembly**. Inspect the old and incoming equation and the two paths to **Pump curve**. References inside unused definitions appear separately. The same placement paths are available when editing the shared equation.
+2. Select **Import alongside** and enter `Pump v2` as the destination ID for **Pump**. The assembly now refers to a different child, so it also needs a new ID.
+3. Enter `Pump assembly v2` for **Pump assembly**. Leave the other fields blank. Check that the preview adds two definitions, reuses three and changes no existing placements. Confirm the import.
+4. Search the Block library for `Pump assembly v2` and place it. Both the Full and Compact layouts use the new assembly ID. The internal block is still named **Pump curve**. Its definition is now **Pump v2**.
+
+Repeating the same mapping reuses all five definitions. [Preview and import from Python](python-client.md#import-a-definition-from-another-diagram)
+
 ### Place several copies of a definition
 
 Choose **Repeat** beside a saved definition. Click blank space for each placement, or press Enter with the canvas focused to place the next block below the existing cards. The toolbar shows which definition is armed. You can scroll or hold Space and drag to pan between placements. Choose **Done** or press Escape when finished. During a pan, Escape first cancels the pan.

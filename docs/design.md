@@ -96,7 +96,9 @@ Repeat placement lets authors place several fresh instances of the same reusable
 
 Python and the editor use the same ordered starter catalog. Python can discover starters and reusable definitions in a loaded diagram and create fresh starter definitions offline. [Python block library](../tasks/0051-python-block-library.md)
 
-Definition import copies one reusable definition and its dependency graph from a saved model. Identical definitions and subsystem positions reuse their existing IDs. Conflicts block the import and identify the affected definitions. The copy takes one Undo step and is available for placement from the Block library. [Import saved definitions](../tasks/0052-import-saved-block.md)
+Definition import copies one reusable definition and its dependencies from a saved model. The editor and Python preview differences in declarations and saved layouts, list exact placement paths and identify references in unused graphs. Matching definitions and positions reuse existing IDs. Conflicting IDs block the import by default. [Import saved definitions](../tasks/0052-import-saved-block.md)
+
+An author can keep both revisions by mapping incoming definitions to distinct IDs. The importer checks each parent with the new child IDs, so a single change can require several new names. All additions form one edit. Existing placements keep their original references. Placing the new revision is a separate choice. [Import alongside](../tasks/0096-side-by-side-library-import.md)
 
 A project can declare finite scalar variables by exact name. An instance can bind a declared block or subsystem parameter with `parameter_refs`. An explicit reference takes the place of a literal override. Detach converts the saved variable value to a literal. Bindings inside a shared subsystem apply to every occurrence, and deletion checks all saved graphs. Definition import requires matching destination values for the referenced variables in the selected closure.
 

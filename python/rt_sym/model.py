@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Iterable, Mapping, Optional, Union
 
-from .definition_import import import_saved_definition
+from .definition_import import import_saved_definition, preview_saved_definition
 from .library import BlockLibrary, _starter_definition
 from .mimic import detached_mimic_controls, normalize_mimic, prepare_mimic_control
 from .mimic_svg import import_mimic_svg
@@ -79,6 +79,13 @@ def _unique_object(pairs: list) -> dict:
             raise ValueError(f"duplicate JSON field {key!r}")
         result[key] = value
     return result
+
+
+def _definition_source(source: Union[Diagram, str, Path]) -> dict:
+    if isinstance(source, Diagram):
+        return model_with_features(source._data)
+    return json.loads(Path(source).read_text(encoding="utf-8-sig"),
+                      parse_constant=_finite_decimal, object_pairs_hook=_unique_object)
 
 
 class Graph:
@@ -259,14 +266,17 @@ class Diagram:
         definition = _starter_definition(id, parameters, initial_state, counts)
         _insert(self._data["definitions"], name, definition)
 
-    def import_definition(self, source: Union[Diagram, str, Path], id: str) -> tuple[str, ...]:
-        """Copy an exact definition and its dependencies, returning the newly added IDs."""
-        if isinstance(source, Diagram):
-            data = model_with_features(source._data)
-        else:
-            data = json.loads(Path(source).read_text(encoding="utf-8-sig"),
-                              parse_constant=_finite_decimal, object_pairs_hook=_unique_object)
-        return import_saved_definition(self._data, data, id)
+    def preview_definition_import(
+        self, source: Union[Diagram, str, Path], id: str, *, rename: Optional[Mapping[str, str]] = None
+    ) -> tuple[dict, ...]:
+        """Compare incoming definitions and list current uses without changing either diagram."""
+        return preview_saved_definition(self._data, _definition_source(source), id, rename)
+
+    def import_definition(
+        self, source: Union[Diagram, str, Path], id: str, *, rename: Optional[Mapping[str, str]] = None
+    ) -> tuple[str, ...]:
+        """Import a definition and its dependencies under exact target IDs, returning the additions."""
+        return import_saved_definition(self._data, _definition_source(source), id, rename)
 
     def add_builtin(
         self,
@@ -542,7 +552,10 @@ class Diagram:
             _validate_routing_ports(name, definition)
         mimic = normalize_mimic(data["mimic"]) if "mimic" in data else None
         diagram = cls()
-        diagram._data = copy.deepcopy({key: value for key, value in data.items() if key != "mimic"})
+        document = {key: value for key, value in data.items() if key != "mimic"}
+        # A Python caller may have reused one empty dict for definitions and instances.
+        document["definitions"] = dict(data["definitions"])
+        diagram._data = copy.deepcopy(document)
         if mimic is not None:
             diagram._data["mimic"] = mimic
         for owner, graph in saved_graphs(diagram._data):

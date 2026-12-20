@@ -1,6 +1,7 @@
-import { enclosingParameter, equipmentTag, identifierLabel, parameterOwner, portNames, setEntry } from "./model.js";
+import { enclosingParameter, equipmentTag, identifierLabel, occurrenceBudget, parameterOwner, portNames,
+  setEntry, walkOccurrences } from "./model.js";
 
-const limits = { instances: 20000, ports: 64000, results: 120 };
+const limits = { instances: occurrenceBudget.instances, ports: 64000, results: 120 };
 const branches = ["inputs", "outputs"];
 const has = (object, key) => object != null && Object.hasOwn(object, key);
 
@@ -103,38 +104,7 @@ export function commitSubsystemFork(document, layouts, target, plan) {
   target.instance.definition = id;
 }
 
-function* walkOccurrences(document, start, root) {
-  const keys = new Map();
-  function frame(graph, owner) {
-    if (!keys.has(graph)) keys.set(graph, Object.keys(graph.instances).sort());
-    return { graph, owner, keys: keys.get(graph), index: 0 };
-  }
-  const { ancestors } = start;
-  const path = [...root];
-  const stack = [frame(start.graph, null)];
-  while (stack.length) {
-    const current = stack.at(-1);
-    const id = current.keys[current.index++];
-    if (id === undefined) {
-      stack.pop();
-      if (current.owner) {
-        ancestors.delete(current.owner);
-        path.pop();
-      }
-      continue;
-    }
-    const placed = current.graph.instances[id];
-    const definition = has(document.definitions, placed.definition) ? document.definitions[placed.definition] : null;
-    yield { occurrence: [...path, id], placed, definition, parent: current.owner };
-    if (definition?.kind === "subsystem" && !ancestors.has(definition)) {
-      ancestors.add(definition);
-      path.push(id);
-      stack.push(frame(definition.graph, definition));
-    }
-  }
-}
-
-export function sharedOccurrences(document, definitionId, budget = { instances: limits.instances, results: 512 }) {
+export function sharedOccurrences(document, definitionId, budget = occurrenceBudget) {
   const found = [];
   let remaining = budget.instances;
   const start = resolveTarget(document, { kind: "graph", path: [] });

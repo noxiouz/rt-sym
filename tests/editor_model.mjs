@@ -9,7 +9,7 @@ import test from "node:test";
 import {
   applyDefinitionImport, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, checkSampledSignalEdit, coefficientEntries, commitInputEdit, commitSubsystemParameters, commitSubsystemPorts, copyBlocks, documentLibrarySection,
   comparisonReading, comparisonSymbol,
-  draftDisabledMembership, draftParameterReading, effectiveParameters, emptyDocument, emptyGraph, endpoint,
+  definitionUses, draftDisabledMembership, draftParameterReading, effectiveParameters, emptyDocument, emptyGraph, endpoint,
   equipmentBinding, equipmentReading, equipmentSymbol, equipmentTag, equipmentTagValue, group, identifierLabel,
   indexObservation, inputDriver, observationKey,
   keyboardPlacementPoint, keyboardPlacementY, librarySectionName, matchLibrary, maxLayoutCoordinate, modelWithFeatures, numericText, parameterOwner, portEdge, portNames, portShapes, prepareBranchInsertion, prepareInputEdit, preparePaste,
@@ -1002,8 +1002,9 @@ function importFixture() {
   return model;
 }
 
-const importPlan = (source, destination, layouts, id = "Speed control") =>
-  prepareDefinitionImport(source, id, destination.definitions, layouts, catalog.sections);
+const importPlan = (source, destination, layouts, id = "Speed control", rename) =>
+  prepareDefinitionImport(source, id, destination.definitions, layouts, catalog.sections,
+    destination.project_variables, rename, destination.root);
 const decisions = (plan) => plan.map(({ id, status }) => [id, status]);
 
 test("selected definition import preflights just its closure and copies both position maps by exact ID", () => {
@@ -1054,6 +1055,173 @@ test("definition conflicts distinguish metadata types, order, dependency definit
   const before = captureDraft(destination, layouts);
   assert.throws(() => applyDefinitionImport(plan, destination.definitions, layouts), /conflicts/);
   assert.deepEqual(captureDraft(destination, layouts), before);
+});
+
+test("import alongside keeps both existing Pump curves and maps the new assembly and both layouts in one step", () => {
+  const source = readImportSource(readFileSync(new URL("../examples/three_reservoir_station.json", import.meta.url), "utf8"));
+  const document = emptyDocument();
+  const layouts = restoreLayouts(document);
+  const assembly = "Pump assembly";
+  const revision = " Pump / B[2].β ";
+  const rename = new Map();
+  const prepare = () => importPlan(source, document, layouts, assembly, rename);
+  applyDefinitionImport(prepare(), document.definitions, layouts);
+  document.root.instances = { "A / 1": instance(assembly), "B.2": instance(assembly) };
+  const second = subsystemForkTarget(document, ["B.2"]);
+  commitSubsystemFork(document, layouts, second, prepareSubsystemFork(document, layouts, second, "Independent"));
+  document.definitions["Spare / 1"] = structuredClone(document.definitions[assembly]);
+  const original = document.definitions.Pump.source;
+  source.definitions.Pump.source += " * 0.9";
+  const incoming = structuredClone(source);
+  const before = captureDraft(document, layouts);
+  const uses = [["A / 1", "Pump curve"], ["B.2", "Pump curve"]];
+  const unplaced = [["Spare / 1", "Pump curve"]];
+  const changes = [{ id: "Pump", path: ["source", 0], old: original, new: source.definitions.Pump.source }];
+  const strict = prepare();
+  const pump = strict.find(item => item.id === "Pump");
+  assert.equal(pump.status, "definition conflict");
+  assert.deepEqual(pump.changes, changes);
+  assert.deepEqual(pump.uses, uses);
+  assert.deepEqual(pump.unplaced, unplaced);
+  assert.deepEqual(definitionUses(document, "Pump"), { uses, unplaced, truncated: false });
+  assert.equal(strict.at(-1).status, "reuse");
+
+  rename.set("Pump", "__proto__");
+  const partial = prepare();
+  assert.equal(partial.at(-1).status, "definition conflict");
+  assert.deepEqual(partial.at(-1).changes, [{ id: assembly,
+    path: ["graph", "instances", "Pump curve", "definition"], old: "Pump", new: "__proto__" }]);
+  assert.throws(() => applyDefinitionImport(partial, document.definitions, layouts), /conflicts/);
+  rename.set(assembly, revision);
+  const plan = prepare();
+  assert.deepEqual(decisions(plan), [["Constant", "reuse"], ["Head difference", "reuse"],
+    ["Positive comparison", "reuse"], ["__proto__", "add"], [revision, "add"]]);
+  assert.deepEqual(plan.find(item => item.source_id === "Pump").changes, changes);
+  assert.deepEqual(captureDraft(document, layouts), before);
+  applyDefinitionImport(plan, document.definitions, layouts);
+  assert.deepEqual(source, incoming);
+  assert.deepEqual(document.root, before.draft.root);
+  for (const [id, definition] of Object.entries(before.draft.definitions)) assert.deepEqual(document.definitions[id], definition);
+  assert.equal(document.definitions.__proto__.source, source.definitions.Pump.source);
+  const revised = structuredClone(source.definitions[assembly]);
+  revised.graph.instances["Pump curve"].definition = "__proto__";
+  assert.deepEqual(document.definitions[revision], revised);
+  const after = captureDraft(document, layouts);
+  const history = new DraftHistory();
+  history.record({ state: before });
+  const undone = restoreDraft(history.step("undo", after).state);
+  assert.deepEqual(captureDraft(undone.draft, undone.layouts), before);
+  assert.equal(history.canUndo, false);
+  const redone = restoreDraft(history.step("redo", before).state);
+  assert.deepEqual(captureDraft(redone.draft, redone.layouts), after);
+
+  document.root.instances.new = instance(revision);
+  const saved = JSON.stringify({ ...modelWithFeatures(document), layout: saveLayout(document, layouts) });
+  const reopened = readDocument(saved);
+  const restored = restoreLayouts(reopened, reopened.layout);
+  assert.deepEqual(reopened.definitions[revision], revised);
+  assert.deepEqual(reopened.layout.subsystems[revision], source.layout.subsystems[assembly]);
+  assert.deepEqual(reopened.layout.compact.subsystems[revision], source.layout.compact.subsystems[assembly]);
+  assert.deepEqual(definitionUses(reopened, "Pump").uses, uses);
+  const repeat = importPlan(source, reopened, restored, assembly, rename);
+  assert(repeat.every(row => row.status === "reuse"));
+  assert.deepEqual(repeat.find(row => row.id === "__proto__").target_uses.uses, [["new", "Pump curve"]]);
+  const prior = captureDraft(reopened, restored);
+  applyDefinitionImport(repeat, reopened.definitions, restored);
+  assert.deepEqual(captureDraft(reopened, restored), prior);
+  reopened.definitions.__proto__.source = "q = 0";
+  const collision = importPlan(source, reopened, restored, assembly, rename).find(row => row.id === "__proto__");
+  assert.equal(collision.status, "definition conflict");
+  assert.deepEqual(collision.changes, [...changes, { id: "__proto__", path: ["source", 0],
+    old: "q = 0", new: source.definitions.Pump.source }]);
+});
+
+test("import reports both layout changes, ordered declarations, bindings, overrides and missing values", () => {
+  const source = importFixture();
+  const document = emptyDocument();
+  const layouts = restoreLayouts(document);
+  const prepare = () => importPlan(source, document, layouts);
+  applyDefinitionImport(prepare(), document.definitions, layouts);
+  const id = "Speed control";
+  source.layout.subsystems[id].Error.x = 0;
+  delete source.layout.compact.subsystems[id].Error;
+  const layoutChanges = [
+    { id, path: ["layout", "full", "Error", "x"], old: 13.25, new: 0 },
+    { id, path: ["layout", "compact", "Error"], old: { x: 5, y: 8 } },
+  ];
+  const layout = prepare().at(-1);
+  assert.equal(layout.status, "full layout conflict");
+  assert.deepEqual(layout.changes, layoutChanges);
+  const speed = source.definitions[id];
+  speed.inputs.push("extra");
+  speed.bindings.inputs.extra = [];
+  speed.graph.instances.PID.parameters.kp = 0;
+  setEntry(speed.appearance, "__proto__", null);
+  source.definitions.PID.parameters.kp = 2;
+  const plan = prepare();
+  assert.equal(plan.at(-1).status, "definition conflict");
+  assert.deepEqual(plan.at(-1).changes, [
+    { id, path: ["appearance", "__proto__"], new: null },
+    { id, path: ["bindings", "inputs", "extra"], new: [] },
+    { id, path: ["graph", "instances", "PID", "parameters", "kp"], old: 0.3, new: 0 },
+    { id, path: ["inputs", 2], new: "extra" },
+    ...layoutChanges,
+  ]);
+  assert.deepEqual(plan.find(row => row.id === "PID").changes,
+    [{ id: "PID", path: ["parameters", "kp"], old: 1, new: 2 }]);
+});
+
+test("import maps child references once and rejects unknown, duplicate, unusable and stale targets atomically", () => {
+  const source = forkFixture();
+  const instances = source.definitions.child.graph.instances;
+  setEntry(instances, "__proto__", instances["adjust / gain"]);
+  const document = emptyDocument();
+  const layouts = restoreLayouts(document);
+  const prepare = mappings => importPlan(source, document, layouts, "outer / drive", new Map(mappings));
+  for (const [mappings, error] of [
+    [[["constant", "other"]], /Unknown source/],
+    [[["gain", "child"]], /Duplicate destination/],
+    [[["child", "same"], ["gain", "same"]], /Duplicate destination/],
+    [[["child", "   "]], /nonblank/],
+    [[["gain", 1]], /nonblank/],
+    [[["gain", "\ud800"]], /Unicode/],
+  ]) assert.throws(() => prepare(mappings), error);
+  assert.deepEqual(document, emptyDocument());
+  const mappings = [["gain", "child"], ["child", "outer / drive"], ["outer / drive", "A"]];
+  document.root.instances.old = instance("A");
+  assert.throws(() => prepare(mappings), /already referenced/);
+  delete document.root.instances.old;
+  const plan = prepare(mappings);
+  document.definitions.A = starters.constant;
+  assert.throws(() => applyDefinitionImport(plan, document.definitions, layouts), /conflicts/);
+  assert.deepEqual(document.definitions, { A: starters.constant });
+  delete document.definitions.A;
+  applyDefinitionImport(prepare(mappings), document.definitions, layouts);
+  assert.equal(document.definitions.A.graph.instances["child.with.dot"].definition, "outer / drive");
+  assert.equal(document.definitions["outer / drive"].graph.instances["adjust / gain"].definition, "child");
+  assert.equal(document.definitions["outer / drive"].graph.instances.__proto__.definition, "child");
+  assert.deepEqual(document.definitions.child, starters.gain);
+  assert(prepare(mappings).every(row => row.status === "reuse"));
+});
+
+test("a bounded occurrence preview keeps late placed graphs separate from truly unplaced references", () => {
+  const document = forkFixture();
+  document.definitions.unused = structuredClone(document.definitions.child);
+  document.definitions.child.graph.instances.loop = instance("child");
+  assert.deepEqual(definitionUses(document, "gain").uses, [["Drive / A", "child.with.dot", "adjust / gain"]]);
+  // A shared binary tree exhausts the path budget before the drive is reached.
+  let prior = "constant";
+  for (let level = 0; level < 15; level++) {
+    const name = "bank" + level;
+    document.definitions[name] = { kind: "subsystem", graph: {
+      instances: { left: instance(prior), right: instance(prior) }, connections: [],
+    } };
+    prior = name;
+  }
+  document.root.instances.A = instance(prior);
+  assert.deepEqual(definitionUses(document, "gain"), { uses: [], truncated: true, unplaced: [["unused", "adjust / gain"]] });
+  assert.equal(definitionUses(document, "constant").uses.length, 512);
+  assert.deepEqual(definitionUses(document, "unused"), { uses: [], unplaced: [], truncated: false });
 });
 
 test("definition import rejects malformed references, overrides, driver duplicates and vector shapes", () => {
@@ -3108,6 +3276,8 @@ test("a selected import and clipboard paste check the current variable owners", 
   const prepare = values => prepareDefinitionImport(source, "Shared", destination.definitions, layouts, [], values);
   assert.throws(() => prepare({}), /no project variable/);
   assert.throws(() => prepare({ "gain/β[1]": 2.0000000000000004 }), /value conflicts/);
+  assert.throws(() => importPlan(source, { ...destination, project_variables: { "gain/β[1]": 3 } }, layouts,
+    "Shared", new Map([["K", "Gain 2"], ["Shared", "Shared 2"]])), /value conflicts/);
   assert.deepEqual(destination.definitions, {});
   destination.project_variables = { "gain/β[1]": 2 };
   applyDefinitionImport(prepare(destination.project_variables), destination.definitions, layouts);

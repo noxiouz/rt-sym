@@ -15,6 +15,7 @@ import {
   setParameterReference, setPortEdge, tankScale, updatePlacedPortSides, wouldRecurse,
 } from "./model.js";
 import { materializeStarter } from "./library.js";
+import { definitionImportPreview } from "./definition-preview.js";
 import { equationEditor } from "./equation.js";
 import { transferEditor } from "./transfer.js";
 import { sampledSignalEditor } from "./sampled-signal.js";
@@ -75,8 +76,9 @@ const sectionField = byId("library-section-name");
 const importDialog = byId("import-dialog");
 const importFile = byId("import-file");
 const importChoice = byId("import-choice");
-const importPreview = byId("import-preview");
+const importPreview = definitionImportPreview();
 const importStatus = byId("import-status");
+const importConfirm = byId("import-confirm");
 const svgNamespace = "http://www.w3.org/2000/svg";
 const history = new DraftHistory();
 const backStack = [];
@@ -883,48 +885,46 @@ byId("library-section-form").addEventListener("submit", (event) => {
   message(`Moved ${identifierLabel(id)} to ${name || documentLibrarySection}.`);
 });
 
-function showImportPlan(plan, refreshed = false) {
-  const imports = plan ?? [];
-  const counts = { add: 0, reuse: 0, conflicts: 0 };
-  const labels = { add: "Add", reuse: "Reuse", "definition conflict": "Definition conflict",
-    "full layout conflict": "Full layout conflict", "compact layout conflict": "Compact layout conflict" };
-  const rows = document.createDocumentFragment();
-  for (const { id, status } of imports) {
-    counts[Object.hasOwn(counts, status) ? status : "conflicts"] += 1;
-    rows.append(element("li", `${labels[status]} · ${identifierLabel(id)}`));
-  }
-  importPreview.replaceChildren(rows);
-  importPreview.hidden = !imports.length;
-  byId("import-confirm").disabled = !counts.add || counts.conflicts > 0;
-  if (!plan) return;
-  const summary = counts.conflicts ? "Resolve the listed conflicts before importing."
-    : counts.add ? "Import adds these definitions to the library. Place them separately."
-      : "All of these definitions are already in this diagram.";
-  importStatus.textContent = refreshed ? `The destination changed. Review the refreshed preview. ${summary}` : summary;
-}
-
-function showImportChoice(refreshed = false) {
+function showImportChoice(confirm = false) {
   const state = importSession;
-  state.plan = null;
-  state.id = state.ids[importChoice.selectedIndex - 1];
+  const shown = state.signature;
+  state.signature = null;
+  const id = state.ids[importChoice.selectedIndex - 1];
+  if (state.id !== id) importPreview.clear();
+  state.id = id;
+  importConfirm.disabled = true;
+  importStatus.removeAttribute("data-error");
   const ports = byId("import-ports");
   ports.hidden = true;
-  showImportPlan(null);
-  if (state.id === undefined) {
+  if (id === undefined) {
     importStatus.textContent = state.ids.length ? "Choose a definition to preview." : "This file has no definitions.";
     return;
   }
-  const definition = state.source.definitions[state.id];
+  const definition = state.source.definitions[id];
   if (Array.isArray(definition?.inputs) && Array.isArray(definition?.outputs)) {
     const list = (names) => names.filter(name => typeof name === "string").map(identifierLabel).join(", ") || "None";
     ports.textContent = `Inputs · ${list(definition.inputs)}. Outputs · ${list(definition.outputs)}.`;
     ports.hidden = false;
   }
   try {
-    state.plan = prepareDefinitionImport(state.source, state.id, draft.definitions, layouts, starterCatalog.sections,
-      draft.project_variables ?? {});
-    showImportPlan(state.plan, refreshed);
+    const plan = prepareDefinitionImport(state.source, id, draft.definitions, layouts, starterCatalog.sections,
+      draft.project_variables ?? {}, importPreview.rename(), draft.root);
+    state.signature = JSON.stringify([id, draftRevision, plan],
+      (_, value) => value instanceof Map ? [...value] : value);
+    const add = plan.filter(item => item.status === "add").length;
+    const conflicts = plan.filter(item => item.status !== "add" && item.status !== "reuse");
+    const reuse = plan.length - add - conflicts.length;
+    importConfirm.disabled = !add || conflicts.length > 0;
+    if (confirm && shown === state.signature && !importConfirm.disabled) return plan;
+    importPreview.show(plan, id);
+    const summary = conflicts.length ? `Resolve conflicts in ${conflicts.map(item => identifierLabel(item.id)).join(", ")}.`
+      : add ? `Add ${add} · Reuse ${reuse} · 0 existing placements will change. Place the new definitions separately.`
+        : "All of these definitions are already in this diagram.";
+    importStatus.toggleAttribute("data-error", conflicts.length > 0);
+    importStatus.textContent = confirm ? `The preview changed. Review it before importing. ${summary}` : summary;
   } catch (error) {
+    importPreview.show(null);
+    importStatus.setAttribute("data-error", "");
     importStatus.textContent = error.message;
   }
 }
@@ -933,7 +933,9 @@ function resetImportChoice() {
   importChoice.replaceChildren(element("option", "Choose a definition"));
   importChoice.disabled = true;
   byId("import-ports").hidden = true;
-  showImportPlan(null);
+  importStatus.removeAttribute("data-error");
+  importConfirm.disabled = true;
+  importPreview.clear();
 }
 
 function closeImport() {
@@ -949,7 +951,7 @@ byId("import-definition").addEventListener("click", () => {
   pendingWire = null;
   placement = null;
   cancelInsertion();
-  importSession = { document: draft, request: 0, source: null, ids: [], plan: null };
+  importSession = { document: draft, request: 0, source: null, ids: [], signature: null };
   importFile.value = "";
   importStatus.textContent = "Choose a diagram file to preview its definitions.";
   resetImportChoice();
@@ -975,7 +977,7 @@ importFile.addEventListener("change", async () => {
   const revision = draftRevision;
   const current = () => importSession === state && state.request === request && state.document === draft
     && draftRevision === revision && importDialog.open && canEdit();
-  state.plan = null;
+  state.signature = null;
   state.ids = [];
   state.source = null;
   resetImportChoice();
@@ -1001,27 +1003,24 @@ importFile.addEventListener("change", async () => {
   }
 });
 importChoice.addEventListener("change", () => showImportChoice());
+byId("import-alongside").addEventListener("change", () => showImportChoice());
+byId("import-preview").addEventListener("input", () => showImportChoice());
+byId("import-preview").addEventListener("keydown", (event) => {
+  if (!event.isComposing && event.key === "Enter" && event.target.matches("input")) event.preventDefault();
+});
 byId("import-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const state = importSession;
-  const shown = state?.plan;
-  if (state?.document !== draft || !canEdit() || !shown?.some(item => item.status === "add")
-      || byId("import-confirm").disabled) return;
-  showImportChoice();
-  const current = state.plan;
+  if (state?.document !== draft || !canEdit() || !state.signature || importConfirm.disabled) return;
+  const current = showImportChoice(true);
   if (!current) return;
-  if (current.length !== shown.length || current.some(({ id, status, definition }, index) =>
-    id !== shown[index].id || status !== shown[index].status ||
-    (status === "add" && definition.library_section !== shown[index].definition.library_section))) {
-    showImportPlan(current, true);
-    return;
-  }
   const before = beforeDraftEdit();
   applyDefinitionImport(current, draft.definitions, layouts);
   recordDraftEdit(before, "import definitions", { modelChanged: false, topologyChanged: false });
   showLibrary(currentGraph().definitionId);
   closeImport();
-  message(`Imported ${identifierLabel(state.id) || '""'} into the library.`);
+  const imported = current.find(item => item.source_id === state.id);
+  message(`Imported ${identifierLabel(imported.id)} into the library.`);
 });
 
 function editDefinitionButton(id, definition) {

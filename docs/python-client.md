@@ -197,6 +197,37 @@ diagram.save("speed-controller.json")
 
 Open `speed-controller.json` in the editor or run it with `Client.create_run`. With a 1/1024 s step, the controller's `amps ref` is 0.45 A at index 0 and 1.575 A at index 256 with either Euler or RK4.
 
+#### Preview changes and keep both revisions
+
+Use `preview_definition_import` to compare a saved file or a loaded diagram without changing either model. In the [station](../examples/three_reservoir_station.json), both pumps use the same curve. Giving the revised curve a new ID changes the child reference in its assembly, so the assembly also needs a new ID.
+
+```python
+from rt_sym import Diagram
+
+station = Diagram.load("examples/three_reservoir_station.json")
+data = station.to_dict()
+data["definitions"]["Pump"]["source"] += " / 2"
+revision = Diagram.from_dict(data)
+assembly = "Pump assembly"
+for row in station.preview_definition_import(revision, assembly):
+    if row["changes"]:
+        print(row["source_id"], row["changes"], row["uses"])
+
+rename = {"Pump": "Pump v2", assembly: "Pump assembly v2"}
+for row in station.preview_definition_import(revision, assembly, rename=rename):
+    print(row["source_id"], row["id"], row["status"])
+added = station.import_definition(revision, assembly, rename=rename)
+assert added == ("Pump v2", "Pump assembly v2")
+assert station.import_definition(revision, assembly, rename=rename) == ()
+```
+
+The preview returns a tuple of detached dictionaries in source ID order. Each row has a `source_id`, destination `id` and target `status` of `add`, `reuse`, `definition conflict`, `full layout conflict` or `compact layout conflict`.
+
+- `changes` compares the incoming copy with the current definition under its source ID and, if different and present, its destination ID. Each change gives the compared `id`, a tuple `path` and the `old` and `new` values. An absent key means the field was missing on that side. List indices and equation lines start at zero. For example, `("source", 0)` identifies the first line and `("layout", "compact", "Pump curve", "x")` identifies a position.
+- `uses` lists exact instance paths such as `("Primary pump", "Pump curve")` for the current source ID. The walk visits at most 20,000 placements and reports up to 512 paths per ID. Check `truncated` for incomplete results. `unplaced` lists direct references in unused graphs as `(definition_id, instance_id)` pairs. An existing, differently named target has its own `target_uses` with the same three fields.
+
+Both calls accept the same optional `rename` mapping. Use exact source IDs from the selected dependencies and distinct, nonblank Unicode destination IDs. Omitted IDs keep their names. Renames apply simultaneously to incoming definitions, child references and subsystem layout keys. A side-by-side import rejects additions that would bind an unresolved placement. Import checks the current source, destination and referenced project variable values again, and raises `ValueError` for an invalid mapping or remaining conflict. Existing placements keep their definitions. [Place the new assembly in the editor](graphical-editor.md#keep-two-revisions-of-a-subsystem).
+
 ## Share parameters with a project variable
 
 Continue with the `diagram` from [Author a model](#author-a-model). Both placed axes use the same saved subsystem graph, so binding its `scale` reaches both integrators.
