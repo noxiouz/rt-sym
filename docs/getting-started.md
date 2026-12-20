@@ -22,12 +22,12 @@ The trace shows the 2 m² tank. It reaches 1.77687 m in 2 s. The wider tank take
 These pages show recorded results. Running the model requires an rt-sym server.
 
 - **Server already running?** [Open the example on this computer](http://127.0.0.1:8080/editor?example=pump-tank) at the default address, or add `/editor?example=pump-tank` to your server's address. Then [watch the tank fill](#watch-the-tank-fill).
-- **Have the source code?** [Start the local server](#start-the-simulation-server) with Cargo. The repository is private. You need access to clone it.
+- **First time using rt-sym?** [Start a local server](#start-the-simulation-server) from the public source code with Cargo.
 - **Using Python?** With a running server and the Python client, [compare both tanks from a script](#check-the-same-model-from-python).
 
 ## Start the simulation server
 
-If you have a checkout, run the last command from its root. Otherwise, with repository access, Git and a Rust toolchain installed, run all three commands.
+Install Git and a Rust toolchain with Cargo. Clone [rt-sym on GitHub](https://github.com/noxiouz/rt-sym) and start the server. If you already have a checkout, run just the last command from its root.
 
 ```sh
 git clone https://github.com/noxiouz/rt-sym.git

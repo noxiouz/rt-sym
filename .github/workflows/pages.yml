@@ -1,6 +1,18 @@
 name: Deploy documentation
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "examples/*.json"
+      - mkdocs.yml
+      - requirements-docs.txt
+      - tools/docs.py
+      - tools/check_docs.py
+      - "tools/theme/**"
+      - .github/workflows/pages.yml
 
 permissions:
   contents: read

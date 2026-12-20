@@ -1,10 +1,16 @@
 # rt-sym
 
-rt-sym is a simulator for control systems described by differential equations. Clients connect to the address of the server that runs the model. A Python script can build a diagram and run it headlessly, and a browser can connect to observe its signals live or play back accepted model time.
+rt-sym simulates control systems described by differential equations. Connect blocks in the browser or build the same diagram in Python. A simulation server runs the model, so you can watch a Python experiment in the browser and replay its recorded signals.
 
-[Read the documentation](https://noxiouz.github.io/rt-sym-docs/) or start with [a pump and tank in the editor and Python](docs/getting-started.md). [Browse the block library](docs/blocks.md) or [choose another guide](docs/index.md).
+[Read the documentation](https://noxiouz.github.io/rt-sym/) · [Run your first model](docs/getting-started.md) · [Browse the block library](docs/blocks.md)
 
-[Build or publish the documentation site](docs/documentation.md) to get local search and downloadable models from the same Markdown files.
+With Rust and Cargo installed, start the server from the repository root.
+
+```sh
+cargo run --locked --bin rt-sym-server
+```
+
+Open the [pump and tank example](http://127.0.0.1:8080/editor?example=pump-tank). Choose **Create run**, then **Start / continue**. After four seconds of model time, the water level should read **1.95021 m**. If the server prints a different address, append `/editor?example=pump-tank` to it.
 
 ## Build and run a model
 
@@ -36,6 +42,7 @@ rt-sym is a simulator for control systems described by differential equations. C
 
 ## Project
 
+- [Documentation](docs/index.md) lists the guides. See [how to preview and publish the site](docs/documentation.md) when editing them.
 - [CPU and GPU measurements](docs/large-model-performance.md) compare implementations on a coupled system of 256 axes.
 - [Task tracker](tasks/README.md) lists the pilot work in dependency order and links to each ticket.
 - [Agent instructions](AGENTS.md) describe how to work in this repository.

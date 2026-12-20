@@ -122,6 +122,7 @@ Each task has a Markdown record with its scope, status and acceptance checks.
 - [0110 · Open the pump and tank example directly in the editor](0110-pump-tank-example.md)
 - [0111 · Build a searchable documentation site for GitHub Pages](0111-documentation-site.md)
 - [0112 · Make the documentation useful to public readers](0112-public-documentation.md)
+- [0113 · Publish the guides from the public rt-sym repository](0113-project-pages.md)
 
 ## Writing a task
 

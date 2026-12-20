@@ -34,12 +34,10 @@ class RepositoryLinks(Extension, Treeprocessor):
                 if not self.files.get_file_from_path(path):
                     self.files.append(File.generated(self.site, path, abs_src_path=str(target)))
                 destination = quote(relpath(path, source.parent))
-                link.set("href", url._replace(path=destination).geturl())
                 link.set("download", target.name)
             else:
-                # Keep the formatted label without linking to private source files.
-                link.tag = "span"
-                link.attrib.clear()
+                destination = f"{self.site.repo_url}/blob/main/{quote(path)}"
+            link.set("href", url._replace(path=destination).geturl())
 
 
 links = RepositoryLinks()

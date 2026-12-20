@@ -13,6 +13,7 @@ from mkdocs.config import load_config
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = load_config(config_file=str(ROOT / "mkdocs.yml"))
 BASE = urlsplit(CONFIG["site_url"])
+REPO_FILES = urlsplit(f"{CONFIG['repo_url']}/blob/main/")
 CYRILLIC = re.compile(
     r"[\u0400-\u052f\u1c80-\u1c8f\u2de0-\u2dff\ua640-\ua69f\ufe2e-\ufe2f\U0001e030-\U0001e08f]"
 )
@@ -49,12 +50,12 @@ def check(site):
         url = urlsplit(urljoin(BASE.geturl() + source, href))
         path = unquote(url.path)
         if url.netloc != BASE.netloc:
-            if url.hostname in {"github.com", "raw.githubusercontent.com"} and re.match(
-                r"^/noxiouz/rt-sym(?:\.git)?(?:/|$)", path, re.IGNORECASE
-            ):
-                raise SystemExit(f"{source}: private repository link {href}")
             if tag != "a":
                 raise SystemExit(f"{source}: external asset {href}")
+            if url.netloc == REPO_FILES.netloc and path.startswith(REPO_FILES.path):
+                target = (ROOT / path.removeprefix(REPO_FILES.path)).resolve()
+                if not target.is_relative_to(ROOT) or not target.is_file():
+                    raise SystemExit(f"{source}: missing repository target {href}")
             return None
         if not path.startswith(BASE.path):
             raise SystemExit(f"{source}: outside {BASE.path}: {href}")
