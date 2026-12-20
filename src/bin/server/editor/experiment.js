@@ -94,7 +94,7 @@ export function experimentOwnerSignature(document) {
   return JSON.stringify([Object.keys(document.project_variables ?? {}).sort(), placements(document.root), definitions]);
 }
 
-const alarmLabel = signal => `${occurrenceLabel(signal.instance)} / ${identifierLabel(signal.member)}`;
+export const alarmLabel = signal => `${occurrenceLabel(signal.instance)} / ${identifierLabel(signal.member)}`;
 
 export function alarmDraftSource(document, signal, shapes = portShapes(document.definitions)) {
   const placed = resolveTarget(document, { path: signal.instance });
@@ -144,7 +144,7 @@ export function experimentAttachmentSignature(document, plan) {
   })]);
 }
 
-function ownerIssue(document, target) {
+export function ownerIssue(document, target) {
   if (!controlTarget(document, target)) return "Choose the existing writable owner rather than a bound member.";
   if (target.kind === "project_variable") return "";
   const placed = resolveTarget(document, target);
@@ -153,7 +153,7 @@ function ownerIssue(document, target) {
   return "";
 }
 
-function alarmSourceAvailable(document, signal, shapes) {
+export function alarmSourceAvailable(document, signal, shapes) {
   const inactive = draftDisabledMembership(document, signal.instance);
   return Boolean(alarmDraftSource(document, signal, shapes) && (!inactive || inactive.direct));
 }
@@ -227,6 +227,74 @@ export function reflectScheduledParameters(run, snapshot) {
   return confirmed.size ? confirmed : null;
 }
 
+// Alarms and scenario checks both name an exact placed output, including its lane.
+export function createPlanPicker(context, query, picker, alarmLane, owner, searchHint) {
+  let alarm;
+  let selected = null;
+  let candidates = [];
+  let alarmPort = null;
+  let shapes = null;
+
+  function choose(target) {
+    selected = target;
+    owner.textContent = target ? (alarm ? alarmLabel(target) : controlLabel(target))
+      : alarm ? "No output selected." : "No owner selected.";
+  }
+
+  function chooseAlarmPort(source, lane = 1) {
+    alarmPort = source;
+    const placed = resolveTarget(context().draft, { path: source.path });
+    const shape = shapes(placed.instance.definition, "outputs", source.port);
+    const vector = typeof shape === "number";
+    alarmLane.closest("label").hidden = !vector;
+    alarmLane.disabled = !vector;
+    alarmLane.max = vector ? String(shape) : "";
+    alarmLane.value = lane;
+    choose(outputSource(context().draft, vector ? { ...source, lane } : source, shapes));
+  }
+
+  function search() {
+    const draft = context().draft;
+    const { found, truncated } = (alarm ? findOutputs : findParameterOwners)(draft, query.value, undefined, true);
+    candidates = found;
+    picker.replaceChildren(new Option(alarm ? "Choose an output" : "Choose a parameter owner", ""));
+    for (const [index, item] of found.entries()) {
+      const issue = alarm ? "" : ownerIssue(draft, item.source);
+      const option = new Option(item.label, String(index));
+      option.disabled = Boolean(issue);
+      if (issue) option.textContent += ` · ${issue}`;
+      picker.add(option);
+    }
+    searchHint.textContent = truncated ? "Refine the search to see more matches." : found.length ? "" : alarm ? "No matching outputs." : "No matching owners.";
+  }
+
+  query.addEventListener("input", search);
+  picker.addEventListener("change", () => {
+    if (picker.value === "") return;
+    const source = candidates[Number(picker.value)].source;
+    if (alarm) chooseAlarmPort(source);
+    else choose(source);
+  });
+  alarmLane.addEventListener("input", () => {
+    if (alarmPort) choose(outputSource(context().draft, { ...alarmPort, lane: alarmLane.valueAsNumber }, shapes));
+  });
+
+  function reset(target, output = true) {
+    alarm = output;
+    query.value = "";
+    alarmLane.closest("label").hidden = true;
+    alarmLane.disabled = true;
+    shapes = alarm ? portShapes(context().draft.definitions) : null;
+    alarmPort = null;
+    const source = alarm && target && alarmDraftSource(context().draft, target, shapes);
+    if (source) chooseAlarmPort(source, source.lane);
+    else choose(target);
+    search();
+  }
+
+  return { reset, selection: () => selected };
+}
+
 export function createExperimentEditor({ context, protectKeys, refresh }) {
   const byId = id => document.getElementById(id);
   const dialog = byId("experiment-dialog");
@@ -252,6 +320,9 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   const picker = byId("experiment-owner");
   const owner = byId("experiment-selected-owner");
   const searchHint = byId("experiment-search-hint");
+  const sourcePicker = createPlanPicker(context, query, picker, alarmLane, owner, searchHint);
+  const caseName = byId("scenario-case-name");
+  const saveCase = byId("save-scenario-case");
   const status = byId("experiment-dialog-status");
   const review = byId("experiment-review");
   const preview = byId("experiment-preview");
@@ -259,14 +330,11 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   const attachButton = byId("attach-experiment");
   const detachButton = byId("detach-experiment");
   let plan = null;
+  let caseEdit = null;
   let attached = null;
   let needsReview = false;
   let confirmedPreview = null;
   let editIndex = null;
-  let selected = null;
-  let candidates = [];
-  let alarmPort = null;
-  let shapes = null;
   let readId = 0;
 
   function report(text = "", error = false) {
@@ -293,6 +361,7 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     detachButton.disabled = editing || (!attached && !needsReview);
     file.disabled = editing;
     save.disabled = !plan;
+    saveCase.disabled = editing;
     for (const section of [list, alarmList]) {
       for (const button of section.querySelectorAll("button")) button.disabled = editing;
     }
@@ -333,47 +402,12 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
   }
 
   function replaced() {
-    readId += 1;
+    endSession();
     invalidate();
     if (dialog.open) dialog.close();
   }
 
   const hasEntries = candidate => candidate?.writes.length || candidate?.alarms?.length;
-
-  function choose(target) {
-    selected = target;
-    const alarm = editIndex?.kind === "alarm";
-    owner.textContent = target ? (alarm ? alarmLabel(target) : controlLabel(target))
-      : alarm ? "No output selected." : "No owner selected.";
-  }
-
-  function chooseAlarmPort(source, lane = 1) {
-    alarmPort = source;
-    const placed = resolveTarget(context().draft, { path: source.path });
-    const shape = shapes(placed.instance.definition, "outputs", source.port);
-    const vector = typeof shape === "number";
-    alarmLane.closest("label").hidden = !vector;
-    alarmLane.disabled = !vector;
-    alarmLane.max = vector ? String(shape) : "";
-    alarmLane.value = lane;
-    choose(outputSource(context().draft, vector ? { ...source, lane } : source, shapes));
-  }
-
-  function search() {
-    const draft = context().draft;
-    const alarm = editIndex?.kind === "alarm";
-    const { found, truncated } = (alarm ? findOutputs : findParameterOwners)(draft, query.value, undefined, true);
-    candidates = found;
-    picker.replaceChildren(new Option(alarm ? "Choose an output" : "Choose a parameter owner", ""));
-    for (const [index, item] of found.entries()) {
-      const issue = alarm ? "" : ownerIssue(draft, item.source);
-      const option = new Option(item.label, String(index));
-      option.disabled = Boolean(issue);
-      if (issue) option.textContent += ` · ${issue}`;
-      picker.add(option);
-    }
-    searchHint.textContent = truncated ? "Refine the search to see more matches." : found.length ? "" : alarm ? "No matching outputs." : "No matching owners.";
-  }
 
   function openRow(kind, index, origin) {
     if (editIndex) return;
@@ -384,8 +418,6 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     const row = (alarm ? plan?.alarms : plan?.writes)?.[index];
     byId("experiment-write-fields").hidden = alarm;
     alarmName.closest("label").hidden = !alarm;
-    alarmLane.closest("label").hidden = true;
-    alarmLane.disabled = true;
     byId("experiment-query-caption").textContent = alarm ? "Find an output" : "Find a parameter owner";
     byId("experiment-owner-caption").textContent = alarm ? "Output source" : "Parameter owner";
     rowForm.setAttribute("aria-label", alarm ? "Alarm declaration" : "Scheduled write");
@@ -396,16 +428,8 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     label.value = row?.label ?? "";
     alarmName.value = row?.name ?? "";
     editIndex.loadedName = alarmName.value;
-    query.value = "";
-    shapes = alarm ? portShapes(context().draft.definitions) : null;
-    alarmPort = null;
-    if (alarm && row) {
-      const source = alarmDraftSource(context().draft, row.signal, shapes);
-      if (source) chooseAlarmPort(source, source.lane);
-      else choose(row.signal);
-    } else choose(row?.target ?? null);
+    sourcePicker.reset(alarm ? row?.signal : row?.target, alarm);
     renderAttachment();
-    search();
     rowForm.hidden = false;
     (alarm ? alarmName : time).focus();
   }
@@ -458,20 +482,49 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     if (alarms !== undefined) candidate.alarms = alarms;
     plan = experimentPlan(candidate);
     readId += 1;
-    invalidate();
-    needsReview = Boolean(hasEntries(plan));
+    if (!caseEdit) {
+      invalidate();
+      needsReview = Boolean(hasEntries(plan));
+    }
     renderList();
   }
 
   function open() {
     if (dialog.open) return;
+    readId += 1;
     report();
     resetPreview();
     rowForm.hidden = true;
     editIndex = null;
+    byId("experiment-title").textContent = caseEdit ? "Scenario case" : "Experiment plan";
+    byId("experiment-help").hidden = Boolean(caseEdit);
+    byId("scenario-case-fields").hidden = !caseEdit;
+    byId("experiment-actions").hidden = Boolean(caseEdit);
+    byId("scenario-case-actions").hidden = !caseEdit;
     renderList();
     dialog.showModal();
-    add.focus();
+    (caseEdit ? caseName : add).focus();
+  }
+
+  function openCase(item, commit) {
+    if (dialog.open) return;
+    caseName.value = item.name;
+    caseEdit = { original: plan, name: item.name, loadedName: caseName.value, commit };
+    plan = experimentPlan(item.experiment);
+    open();
+  }
+
+  // A second dialog can open before the browser delivers the close event.
+  function endSession() {
+    readId += 1;
+    if (!caseEdit) return;
+    plan = caseEdit.original;
+    caseEdit = null;
+  }
+
+  function close() {
+    endSession();
+    dialog.close();
   }
 
   function setAttachment(prepared) {
@@ -493,26 +546,29 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     return attached?.plan ?? null;
   }
 
-  query.addEventListener("input", search);
-  picker.addEventListener("change", () => {
-    if (picker.value === "") return;
-    const source = candidates[Number(picker.value)].source;
-    if (editIndex.kind === "alarm") chooseAlarmPort(source);
-    else choose(source);
-  });
-  alarmLane.addEventListener("input", () => {
-    if (alarmPort) choose(outputSource(context().draft, { ...alarmPort, lane: alarmLane.valueAsNumber }, shapes));
-  });
   dialog.addEventListener("keydown", event => {
     protectKeys(event);
     if (event.target === query && event.key === "Enter") event.preventDefault();
   });
+  dialog.addEventListener("cancel", endSession);
   dialog.addEventListener("close", () => {
-    readId += 1;
+    if (dialog.open || byId("scenarios-dialog").open) return;
     refresh();
     launcher.focus({ preventScroll: true });
   });
-  byId("close-experiment").addEventListener("click", () => dialog.close());
+  byId("cancel-scenario-case").addEventListener("click", close);
+  saveCase.addEventListener("click", () => {
+    if (!caseEdit || editIndex) return;
+    try {
+      const name = caseEdit.loadedName === caseName.value ? caseEdit.name : caseName.value;
+      const focus = caseEdit.commit({ name, experiment: plan });
+      close();
+      focus.focus();
+    } catch (error) {
+      report(error.message, true);
+    }
+  });
+  byId("close-experiment").addEventListener("click", close);
   add.addEventListener("click", () => openRow("write", undefined, add));
   addAlarm.addEventListener("click", () => openRow("alarm", undefined, addAlarm));
   cancelRowButton.addEventListener("click", closeRow);
@@ -521,6 +577,7 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     if (!editIndex) return;
     const { kind, index } = editIndex;
     const alarm = kind === "alarm";
+    const selected = sourcePicker.selection();
     if (!selected) {
       report(alarm ? "Choose a scalar output or a vector lane for the alarm." : "Choose a parameter owner for the write.", true);
       return;
@@ -616,7 +673,7 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
       return;
     }
     setAttachment(confirmedPreview);
-    dialog.close();
+    close();
   });
   detachButton.addEventListener("click", () => {
     readId += 1;
@@ -629,5 +686,5 @@ export function createExperimentEditor({ context, protectKeys, refresh }) {
     reviewButton.focus();
   });
 
-  return { open, update, draftChanged, replaced, runPlan, attachPreset, attached: () => Boolean(attached) };
+  return { open, openCase, update, draftChanged, replaced, runPlan, attachPreset, attached: () => Boolean(attached) };
 }

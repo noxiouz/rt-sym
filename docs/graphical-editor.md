@@ -407,6 +407,10 @@ If opening a branch is unconfirmed, choose **Retry restore** to recover the same
 
 Use **Experiment plan** to add timed writes or open a separate plan file. Choose **Review attachment**, check the exact owners, then choose **Attach to draft**. Attachment selects **Locate events**. New or Open diagram detaches the plan. Ownership changes require another review, including after Undo or Redo. Numeric values and layout edits keep the attachment. [Experiment walkthrough](experiments.md)
 
+### Check several cases
+
+Open **Scenarios** in the draft to compare several experiment plans against the same checks. **Run all cases** evaluates the saved inputs at Max. **Inspect case** replays one case and keeps a paused run. An evidence button opens the exact output and accepted index in Playback. Save the scenario JSON separately from its text report for a repeatable test. [Author cases, inspect a violation and replay the file from Python](experiments.md#compare-cases-in-the-editor)
+
 ### Play back accepted frames
 
 Seek to a model time to enter **Playback**. Click the scrubber, enter the time in seconds and choose **Seek**, or focus the scrubber and step with the arrow keys. **Beginning**, **End**, Home and End select the exact first or last frame. The transport shows the accepted index and exact time, the recorded extent, and the actual server mode and time.

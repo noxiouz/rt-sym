@@ -4,6 +4,8 @@ A scenario file contains a diagram, its solver settings, one or more named [expe
 
 Use up to 16 cases and 32 checks. The file and request each have a 2 MiB limit. The checks array has a 64 KiB limit after removing whitespace between JSON tokens. Each client measures the bytes it sends. Leave some room when exchanging a large file. For example, one encoder may write `1e-7` and another `1e-07`. The [HTTP example](http-api.md#run-a-saved-scenario) sends the original bytes unchanged.
 
+Use [Scenarios in the editor](experiments.md#compare-cases-in-the-editor) to author this test with the mouse, or follow the Python steps below. Both clients use the same server checks.
+
 ## Find a brief standby command
 
 In the [three-reservoir station](three-reservoir-station.md), the primary pump fails at 0.5 s. The standby timer expires at 1 s. Compare three recovery times around that boundary and require the standby command to stay high for at least 0.1 s whenever it rises.

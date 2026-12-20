@@ -50,6 +50,12 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/editor/simulation-speed.js", get(simulation_speed_script))
         .route("/editor/checkpoints.js", get(checkpoint_script))
         .route("/editor/experiment.js", get(experiment_script))
+        .route("/editor/scenarios.js", get(scenarios_script))
+        .route("/editor/scenario-model.js", get(scenario_model_script))
+        .route(
+            "/editor/scenario-inspection.js",
+            get(scenario_inspection_script),
+        )
         .route("/editor/model.js", get(model_script))
         .route("/editor/library.js", get(library_script))
         .route("/editor/layout.js", get(layout_script))
@@ -271,6 +277,27 @@ async fn experiment_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("editor/experiment.js"),
+    )
+}
+
+async fn scenarios_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/scenarios.js"),
+    )
+}
+
+async fn scenario_model_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/scenario-model.js"),
+    )
+}
+
+async fn scenario_inspection_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("editor/scenario-inspection.js"),
     )
 }
 

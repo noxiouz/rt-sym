@@ -28,7 +28,7 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
 import { projectVariablesEditor } from "./project-variables.js";
 import { subsystemParameterEditor } from "./subsystem-parameter-editor.js";
-import { gaugeFraction, isControl, movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
+import { exactControlNumber, gaugeFraction, isControl, movePanelSources, panelCards, panelPlan, prunePanelSources, renamePanelOutputs, sameInstrument } from "../panel/model.js";
 import { createPanelReadback, showRecordedPanel } from "../panel/readback.js";
 import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
@@ -36,6 +36,9 @@ import { createControlClient } from "../panel/control-client.js";
 import { createRunUntil } from "./run-until.js";
 import { createSimulationSpeed } from "./simulation-speed.js";
 import { createExperimentEditor, preparePumpingStationExperiment, prepareThreeReservoirExperiment, reflectScheduledParameters } from "./experiment.js";
+import { createScenarios } from "./scenarios.js";
+import { solverSettings } from "./scenario-model.js";
+import { createScenarioInspection } from "./scenario-inspection.js";
 import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
 import { createMimicEditor } from "../mimic/editor.js";
 import { groupedMimic, mimicSource, pruneMimicSources, renamedMimic } from "../mimic/bindings.js";
@@ -105,10 +108,11 @@ const projectVariablesDialog = byId("project-variables-dialog");
 const subsystemParameterDialog = byId("subsystem-parameter-dialog");
 const instrumentDialog = byId("instrument-dialog");
 const experimentDialog = byId("experiment-dialog");
+const scenariosDialog = byId("scenarios-dialog");
 const definitionDialogOpen = () => equationDialog.open || transferDialog.open || sampledDialog.open;
 const editorDialogOpen = () => definitionDialogOpen() || sectionDialog.open || importDialog.open || findDialog.open
   || branchDialog.open || insertDialog.open || forkDialog.open || subsystemPortsDialog.open || projectVariablesDialog.open
-  || subsystemParameterDialog.open || instrumentDialog.open || experimentDialog.open;
+  || subsystemParameterDialog.open || instrumentDialog.open || experimentDialog.open || scenariosDialog.open;
 
 let draft = emptyDocument();
 let panelVisible = false;
@@ -259,6 +263,26 @@ const experiment = createExperimentEditor({
 byId("draft-experiment").addEventListener("keydown", protectDialogKeys);
 byId("draft-experiment").addEventListener("click", () => {
   if (draftControlsAvailable() && !canvasGestureActive() && !insertion) experiment.open();
+});
+const inspection = createScenarioInspection(byId("scenario-evidence"), {
+  playback, message,
+  navigate: target => viewControlsAvailable() && switchWorkspace("diagram") && jumpTo(target),
+});
+const scenarios = createScenarios({
+  context: () => ({ draft, canEdit: canEdit(), revision: draftRevision, sections: starterCatalog.sections }),
+  settings: () => ({ ...solverFields(), record_states: byId("record-states").checked, events: true }),
+  saveModel, experiment, protectKeys: protectDialogKeys, refresh: updateRunControls,
+  replace: ({ model, settings }) => setDocument(model, "diagram.json", settings),
+  request: (body, index, inspect, signal) =>
+    request(`/v1/scenarios/run?case=${index}${inspect ? "&inspect=true" : ""}`, "POST", body, undefined, signal, 60000),
+  inspect: inspectCase,
+});
+scenariosDialog.addEventListener("close", updateViewControls);
+byId("draft-scenarios").addEventListener("keydown", protectDialogKeys);
+byId("draft-scenarios").addEventListener("click", () => {
+  if (!canvasActionsAvailable() || insertion) return;
+  openRequest += 1;
+  scenarios.open();
 });
 const runUntil = createRunUntil({
   start: (settings, acknowledged) => command("start", settings, acknowledged),
@@ -437,11 +461,13 @@ function setScope(path, view) {
   else viewport.scrollTo(...scroll);
 }
 
-function setDocument({ layout, ...document }, name) {
+function setDocument({ layout, ...document }, name, settings = null) {
   experiment.replaced();
+  if (settings) restoreScenarioSettings(settings);
+  else scenarios.replaced();
   cancelBlockDrag();
   cancelMarquee();
-  draftChanged(true, true);
+  draftChanged(true, true, { replacing: true });
   history.clear();
   backStack.length = 0;
   findQuery.value = "";
@@ -638,10 +664,14 @@ byId("open-file").addEventListener("change", async (event) => {
   }
 });
 
+function saveModel() {
+  return { ...modelWithFeatures(draft), layout: saveLayout(draft, layouts) };
+}
+
 byId("save-document").addEventListener("click", () => {
   if (!canEdit()) return;
   cancelBlockDrag();
-  const saved = { ...modelWithFeatures(draft), layout: saveLayout(draft, layouts) };
+  const saved = saveModel();
   const file = new Blob([JSON.stringify(saved, null, 2) + "\n"], { type: "application/json" });
   const url = URL.createObjectURL(file);
   const link = element("a");
@@ -1454,7 +1484,8 @@ function sameTarget(a, b) {
 
 function navigationStatus(target) {
   const label = target.path.length ? namePath(target.path) : "Root diagram";
-  message(target.side ? `${label} · ${target.side.slice(0, -1)} ${identifierLabel(target.port)}` : label);
+  const lane = target.lane ? ` · lane ${target.lane}` : "";
+  message(target.side ? `${label} · ${target.side.slice(0, -1)} ${identifierLabel(target.port)}${lane}` : label);
 }
 
 function portRevealTarget(control) {
@@ -4189,8 +4220,9 @@ function editorPlaybackCursor() {
     ? { generation, frame, mode } : null;
 }
 
-function draftChanged(modelChanged, topologyChanged) {
+function draftChanged(modelChanged, topologyChanged, { replacing = false } = {}) {
   draftRevision += 1;
+  if (!replacing) scenarios.draftChanged(modelChanged);
   if (modelChanged) experiment.draftChanged();
   clearDiagramCheck();
   if (topologyChanged) clearPin();
@@ -4305,7 +4337,7 @@ function updateSelectedReadings() {
       : reading?.unavailable === "state_not_recorded" ? "State not recorded"
       : reading?.unavailable ? "Unavailable" : numericText(value);
     const detail = element("dd", text);
-    if (Number.isFinite(value)) detail.title = String(value);
+    if (Number.isFinite(value)) detail.title = exactControlNumber(value);
     values.append(element("dt", title), detail);
   }
 }
@@ -4792,14 +4824,14 @@ class RequestRejected extends Error {
   }
 }
 
-async function request(path, method = "GET", data, credential, signal) {
+async function request(path, method = "GET", data, credential, signal, timeoutMs = 5000) {
   const headers = { Accept: "application/json" };
   if (data !== undefined) headers["Content-Type"] = "application/json";
   if (credential) headers.Authorization = `Bearer ${credential}`;
-  const timeout = AbortSignal.timeout(5000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(path, {
     method, headers, credentials: "omit", cache: "no-store", redirect: "error",
-    body: data === undefined ? undefined : JSON.stringify(data),
+    body: typeof data === "string" ? data : JSON.stringify(data),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (response.status >= 400 && response.status < 500) {
@@ -4946,6 +4978,7 @@ const controlClient = createControlClient(state => {
 });
 
 async function writePanelControl(session, body, signal) {
+  if (session === run) inspection.clear();
   const response = await fetch(`/v1/runs/${session.id}/panel/controls`, {
     method: "POST", body: JSON.stringify(body), signal,
     headers: { Authorization: `Bearer ${session.controller}`, "Content-Type": "application/json" },
@@ -5187,6 +5220,8 @@ function updateRunControls() {
   byId("create-run").querySelector("button").disabled = busy;
   byId("locate-events").disabled = busy || experiment.attached();
   experiment.update(run, busy);
+  scenarios.update(run, busy);
+  inspection.update(run, busy);
   checkDiagramButton.disabled = !canEdit();
   // Native modals already make the toolbar inert and restore focus on close.
   byId("draft-project-variables").disabled = !canEdit();
@@ -5344,29 +5379,50 @@ function syncSolverFields() {
 }
 
 byId("solver").addEventListener("change", syncSolverFields);
-for (const control of [byId("adaptive-settings"), byId("step-size")]) {
-  control.addEventListener("input", () => { byId("adaptive-settings-status").hidden = true; });
+for (const event of ["input", "change"]) {
+  byId("create-run").addEventListener(event, ({ target }) => {
+    if (target === byId("locate-events")) return; // Scenarios always locate events.
+    byId("adaptive-settings-status").hidden = true;
+    scenarios.draftChanged();
+  });
 }
 
-function configuredAdaptive(initial) {
-  const adaptive = {
-    min_step: byId("adaptive-min-step").valueAsNumber,
-    max_step: byId("adaptive-max-step").valueAsNumber,
-    abs_tol: byId("adaptive-abs-tol").valueAsNumber,
-    rel_tol: byId("adaptive-rel-tol").valueAsNumber,
-  };
-  const { min_step, max_step, abs_tol, rel_tol } = adaptive;
-  let error = "";
-  if (!(min_step > 0 && min_step <= initial && initial <= max_step)) {
-    error = "Set a positive minimum step at or below the initial step, and a maximum step at or above it.";
-  } else if (!(abs_tol > 0 && rel_tol >= 0)) {
-    error = "Enter a positive absolute tolerance and a nonnegative relative tolerance.";
+const adaptiveFields = ["min_step", "max_step", "abs_tol", "rel_tol"].map(key =>
+  [key, byId(`adaptive-${key.replace("_", "-")}`)]);
+
+function solverFields() {
+  const solver = byId("solver").value;
+  const fields = { solver, step_size: byId("step-size").valueAsNumber };
+  if (solver === "dopri5") {
+    // valueAsNumber can clear the sign of a saved -0 relative tolerance.
+    fields.adaptive = Object.fromEntries(adaptiveFields.map(([key, field]) =>
+      [key, field.value === "" ? NaN : Number(field.value)]));
   }
-  const status = byId("adaptive-settings-status");
-  status.textContent = error;
-  status.hidden = !error;
-  if (error) status.scrollIntoView({ block: "nearest" });
-  return error ? null : adaptive;
+  return fields;
+}
+
+function restoreScenarioSettings(settings) {
+  byId("solver").value = settings.solver;
+  byId("step-size").value = settings.step_size;
+  byId("record-states").checked = settings.record_states;
+  byId("locate-events").checked = settings.events;
+  if (settings.adaptive) {
+    for (const [key, field] of adaptiveFields) field.value = exactControlNumber(settings.adaptive[key]);
+  }
+  syncSolverFields();
+}
+
+function configuredSolver() {
+  try {
+    return solverSettings(solverFields());
+  } catch (error) {
+    if (byId("adaptive-settings").hidden) throw error;
+    const status = byId("adaptive-settings-status");
+    status.textContent = error.message;
+    status.hidden = false;
+    status.scrollIntoView({ block: "nearest" });
+    return null;
+  }
 }
 
 function editorRun(credentials, plan, capabilities) {
@@ -5417,9 +5473,7 @@ async function activateCheckpointRun(source, choice) {
   pollRun(target);
 }
 
-byId("create-run").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!canEdit() || editorDialogOpen()) return;
+function prepareRun() {
   clearDiagramCheck();
   cancelInsertion();
   cancelBlockDrag();
@@ -5428,34 +5482,55 @@ byId("create-run").addEventListener("submit", async (event) => {
   wireDrag = null;
   pendingWire = null;
   placement = null;
+}
+
+function showRun(current) {
+  retainedObserver = null;
+  runFamily.set(current.id, current);
+  run = current;
+  setScope([]);
+  byId("run-title").textContent = `Editor run ${run.id}`;
+  updateSnapshot(run.snapshot);
+  monitorSession();
+  sendScopeWindows();
+  pollRun(current);
+}
+
+async function inspectCase({ created, report }, scenario, signal) {
+  const original = draft;
+  const revision = draftRevision;
+  const plan = scenario.cases[report.case_index].experiment;
+  const current = editorRun(created, plan, structuredClone(mimicCapabilities(scenario.model)));
+  current.snapshot = await runRequest(current, "snapshot", "GET", undefined, signal);
+  signal.throwIfAborted();
+  if (!canEdit() || !scenariosDialog.open || draft !== original || draftRevision !== revision) {
+    throw new Error("The draft changed before the inspected run could open.");
+  }
+  inspection.attach(current, scenario.model, report);
+  prepareRun();
+  showRun(current);
+  if (!current.snapshot.failure) message(`Inspecting ${identifierLabel(report.name)}.`);
+}
+
+byId("create-run").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canEdit() || editorDialogOpen()) return;
+  prepareRun();
   busy = true;
   updateRunControls();
-  const stepSize = byId("step-size").valueAsNumber;
   try {
-    if (!Number.isFinite(stepSize) || stepSize <= 0) throw new Error("The step must be a finite positive number.");
-    const solver = byId("solver").value;
+    const settings = configuredSolver();
+    if (!settings) return;
     const configuration = {
-      model: modelWithFeatures(draft), step_size: stepSize, solver, record_states: byId("record-states").checked,
+      model: modelWithFeatures(draft), ...settings, record_states: byId("record-states").checked,
     };
     const plan = experiment.runPlan();
     if (byId("locate-events").checked || plan) configuration.events = true;
     if (plan) configuration.experiment = plan;
-    if (solver === "dopri5") {
-      configuration.adaptive = configuredAdaptive(stepSize);
-      if (!configuration.adaptive) return;
-    }
     const credentials = await request("/v1/runs", "POST", configuration);
     const current = editorRun(credentials, plan, structuredClone(mimicCapabilities(configuration.model)));
     current.snapshot = await runRequest(current, "snapshot");
-    retainedObserver = null;
-    runFamily.set(current.id, current);
-    run = current;
-    setScope([]);
-    byId("run-title").textContent = `Editor run ${run.id}`;
-    updateSnapshot(run.snapshot);
-    monitorSession();
-    sendScopeWindows();
-    pollRun(current);
+    showRun(current);
     message("Run created from the draft.");
   } catch (error) {
     message(error.message, true);
@@ -5467,6 +5542,7 @@ byId("create-run").addEventListener("submit", async (event) => {
 
 async function command(action, data, success, failure) {
   if (!run || busy || isPlayback() || run.restartPending) return false;
+  if (action !== "pause" && action !== "speed") inspection.clear();
   const current = run;
   current.revision += 1;
   busy = true;
@@ -5554,6 +5630,7 @@ async function loadStartupExample() {
   }, { capture: true, signal });
   byId("new-document").addEventListener("click", abandon, { signal });
   byId("open-file").addEventListener("click", abandon, { signal });
+  byId("draft-scenarios").addEventListener("click", abandon, { signal });
   byId("create-run").addEventListener("submit", abandon, { signal });
   if (prepareExperiment) {
     byId("draft-experiment").addEventListener("click", abandon, { signal });

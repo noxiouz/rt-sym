@@ -383,6 +383,7 @@ export function keyboardPlacementPoint(origin, cards) {
 
 export function numericText(value) {
   if (value === undefined) return "—";
+  if (Object.is(value, -0)) return "-0";
   const rounded = Number(value.toPrecision(11));
   return String(Number.isFinite(rounded) ? rounded : value);
 }
@@ -1324,13 +1325,13 @@ function checkImportConnections(definitions) {
   }
 }
 
-function equalJson(a, b) {
-  if (a === b) return true;
+export function equalJson(a, b, same = (left, right) => left === right) {
+  if (same(a, b)) return true;
   if (Array.isArray(a)) {
-    return Array.isArray(b) && a.length === b.length && a.every((item, index) => equalJson(item, b[index]));
+    return Array.isArray(b) && a.length === b.length && a.every((item, index) => equalJson(item, b[index], same));
   }
   return object(a) && object(b) && Object.keys(a).length === Object.keys(b).length
-    && Object.keys(a).every(key => owns(b, key) && equalJson(a[key], b[key]));
+    && Object.keys(a).every(key => owns(b, key) && equalJson(a[key], b[key], same));
 }
 
 function comparableDefinition(definition) {

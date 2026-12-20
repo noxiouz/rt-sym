@@ -2,6 +2,8 @@ import { findOutputs as findPlanOutputs, findParameterOwners as findPlanOwners }
 import assert from "node:assert/strict";
 import { alarmDraftSource, experimentAttachmentSignature, experimentPlan, experimentOwnerSignature,
   preparePumpingStationExperiment, prepareThreeReservoirExperiment } from "../src/bin/server/editor/experiment.js";
+import { readScenario, scenarioBindings, scenarioCases, scenarioChecks, scenarioDocument, scenarioJson, scenarioReport,
+  scenarioSettings, solverSettings } from "../src/bin/server/editor/scenario-model.js";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -1883,6 +1885,8 @@ test("Shared Sampled Signal edits preserve nested point and mode overrides or fa
 
 test("editor live numbers stay compact and preserve their finite extremes", () => {
   assert.equal(numericText(1 / 3), "0.33333333333");
+  assert.equal(numericText(-0), "-0");
+  assert.equal(numericText(0), "0");
   assert.equal(numericText(undefined), "—");
   assert.equal(numericText(Number.MAX_VALUE), String(Number.MAX_VALUE));
   assert.equal(numericText(-Number.MAX_VALUE), String(-Number.MAX_VALUE));
@@ -3333,6 +3337,291 @@ test("the three-reservoir preset requires the baseline, usable alarms, and a non
   const damaged = JSON.parse(file(""));
   damaged.mimic.symbols[0].shapes[0].fill = "url(#unsupported)";
   assert.throws(() => parseDocument(JSON.stringify(damaged), catalog.sections), /Symbol.*fill/);
+});
+
+function stationScenario() {
+  const file = suffix => JSON.parse(readFileSync(new URL(`../examples/three_reservoir_station${suffix}.json`, import.meta.url), "utf8"));
+  const experiment = file("_experiment");
+  return {
+    kind: "rt-sym-scenario", version: 1, model: file(""),
+    settings: { solver: "rk4", step_size: 1 / 64, events: true, record_states: true, end_time: 4, max_steps: 512 },
+    cases: [{ name: "Baseline", experiment }],
+    checks: [{ kind: "min_high", name: "Pulse", signal: { instance: ["Station control"], member: "standby_run" }, seconds: 0.1 }],
+  };
+}
+
+test("scenario snapshots detach settings, both layouts, checks and each copy of the attached plan", () => {
+  const data = stationScenario();
+  const adaptive = { min_step: 1e-6, max_step: 0.125, abs_tol: 1e-9, rel_tol: 0 };
+  Object.assign(data.settings, { solver: "dopri5", step_size: 0.125, adaptive });
+  data.cases.push({ ...data.cases[0], name: "💧".repeat(40) });
+  const snapshot = scenarioDocument({ ...data, results: [], controller: "private" }, catalog.sections);
+  assert.deepEqual(snapshot, data);
+  adaptive.min_step = 1;
+  data.model.layout.root["Station control"].x = 0;
+  data.model.layout.compact.root["Station control"].x = 0;
+  data.model.mimic.items.length = 0;
+  data.checks[0].signal.instance.length = 0;
+  data.cases[0].experiment.alarms.pop();
+  snapshot.cases[1].experiment.writes[1].time = 1.001;
+  snapshot.cases[1].experiment.alarms.pop();
+  assert.equal(snapshot.cases[0].experiment.writes[1].time, 2.5);
+  assert.equal(snapshot.cases[0].experiment.alarms.length, 3);
+  assert.notEqual(snapshot.model.layout.root["Station control"].x, 0);
+  assert.notEqual(snapshot.model.layout.compact.root["Station control"].x, 0);
+  assert(snapshot.model.mimic.items.length);
+  assert.equal(snapshot.settings.adaptive.min_step, 1e-6);
+  assert.deepEqual(snapshot.checks[0].signal.instance, ["Station control"]);
+  assert.deepEqual(readScenario("\uFEFF" + JSON.stringify(snapshot), catalog.sections), snapshot);
+});
+
+test("scenario saves preserve the Step event from negative zero to positive zero", () => {
+  const model = emptyDocument();
+  model.definitions.step = starters.step;
+  model.root.instances.s = { ...instance("step"), parameters: { before: -0, after: 0, time: 0.5 } };
+  model.metadata = { label: "-0.0", readings: [-0, 0] };
+  const scenario = scenarioDocument({
+    model, settings: { solver: "rk4", step_size: 1, events: true, record_states: true, end_time: 1, max_steps: 1 },
+    cases: [{ name: "Step", experiment: { kind: "rt-sym-experiment", version: 1, writes: [] } }],
+    checks: [{ name: "Level", kind: "range", signal: { instance: ["s"], member: "y" }, min: -0 }],
+  });
+  assert.deepEqual(scenario.model, model);
+  const saved = scenarioJson(scenario);
+  // A decimal preserves the sign in Python too. Integer -0 would read back as 0.
+  assert.match(saved, /"before":-0\.0,/);
+  assert.match(saved, /"min":-0\.0}/);
+  assert.deepEqual(readScenario(saved), scenario);
+  assert.equal(scenarioJson(scenarioDocument(readScenario(saved))), saved);
+});
+
+test("scenario settings share solver validation and require all adaptive options only for Dopri5", () => {
+  const { settings } = stationScenario();
+  const adaptive = { min_step: 0.01, max_step: 0.1, abs_tol: 1e-9, rel_tol: 0 };
+  assert.deepEqual(solverSettings({ solver: "euler", step_size: 1 }), { solver: "euler", step_size: 1 });
+  for (const patch of [{ events: false }, { record_states: 0 }, { max_steps: 0 }, { max_steps: 1.5 },
+    { max_steps: 10001 }, { end_time: -1 }, { end_time: Infinity }, { step_size: NaN }, { step_size: "0.01" },
+    { solver: "unknown" }, { solver: "dopri5" }, { adaptive }, { speed: 10 }]) {
+    assert.throws(() => scenarioSettings({ ...settings, ...patch }));
+  }
+  for (const patch of [{ min_step: 0 }, { min_step: 1 }, { max_step: 0.01 }, { max_step: Infinity },
+    { abs_tol: 0 }, { rel_tol: -1 }, { rel_tol: null }, { rel_tol: "0" }, { extra: true }]) {
+    assert.throws(() => scenarioSettings({ ...settings, solver: "dopri5", adaptive: { ...adaptive, ...patch } }));
+  }
+  delete adaptive.rel_tol;
+  assert.throws(() => scenarioSettings({ ...settings, solver: "dopri5", adaptive }));
+});
+
+test("scenario import validates the full envelope and every nested case before replacement", () => {
+  const { cases, checks, ...rest } = stationScenario();
+  const base = { ...rest, model: emptyDocument(), cases, checks };
+  const source = JSON.stringify(base);
+  const badPlan = { ...cases[0].experiment, writes: [{ time: 0 }] };
+  for (const patch of [{ kind: "rt-sym-experiment" }, { version: true }, { report: {} }, { run_id: 2 },
+    { model: { ...base.model, root: null } }, { cases: [] }, { checks: [] }, { cases: [...cases, ...cases] },
+    { checks: [...checks, ...checks] }, { cases: [...cases, { name: "Invalid", experiment: badPlan }] },
+    { cases: [{ ...cases[0], extra: true }] }, { cases: [{ ...cases[0], name: " \u0085" }] },
+    { cases: Array.from({ length: 17 }, (_, n) => ({ ...cases[0], name: String(n) })) },
+    { checks: Array.from({ length: 33 }, (_, n) => ({ ...checks[0], name: String(n) })) }]) {
+    assert.throws(() => readScenario(JSON.stringify({ ...base, ...patch })));
+  }
+  assert.throws(() => readScenario("Case 0 \"Baseline\"\n"));
+  assert.throws(() => readScenario(source.replace('"kind":', '"k\\u0069nd":"old","kind":')), /Duplicate/);
+  assert.throws(() => readScenario(source.replace('"writes":', '"writes":[],"writes":')), /Duplicate/);
+  assert.throws(() => readScenario(source.replace('"version":1', '"version":1.0')), /integer/);
+  assert.throws(() => readScenario(source.replace('"max_steps":512', '"max_steps":5.12e2')), /integer/);
+  assert.throws(() => readScenario(source.replace('"version":1,"writes"', '"version":1.0,"writes"')), /integer/);
+  assert.throws(() => readScenario(source.replace('"root":', '"extra":1e400,"root":')), /finite/);
+  assert.throws(() => readScenario(source.replace('"root":', '"extra":"\\ud800","root":')), /Unicode/);
+  assert.throws(() => readScenario(source.padEnd(2 * 1024 * 1024 + 1)), /2 MiB/);
+  assert.throws(() => scenarioDocument({ ...base, model: { ...base.model, extra: "💧".repeat(524288) } }), /2 MiB/);
+  assert.deepEqual(scenarioCases([{ name: "Empty", experiment: { ...badPlan, writes: [] } }])[0].experiment.writes, []);
+});
+
+test("scenario checks distinguish omitted bounds and zero, exact UTF-8 names, time limits and selector paths", () => {
+  const { checks, ...data } = stationScenario();
+  const pulse = checks[0];
+  const range = { name: "Range", kind: "range", signal: pulse.signal };
+  const response = { ...pulse, name: "Deadline", kind: "response", trigger: data.cases[0].experiment.alarms[0].signal, seconds: 0 };
+  for (const bounds of [{ min: 0 }, { max: 0 }, { min: 0, max: 0 }]) {
+    const valid = [pulse, { ...range, ...bounds }, response];
+    assert.deepEqual(scenarioChecks(valid), valid);
+  }
+  for (const bounds of [{}, { min: null }, { max: false }, { min: Infinity }, { min: 1, max: 0 }]) {
+    assert.throws(() => scenarioChecks([{ ...range, ...bounds }]));
+  }
+  for (const patch of [{ name: "💧".repeat(41) }, { name: "\ud800" }, { seconds: 0 }, { seconds: Infinity },
+    { kind: "unknown" }, { signal: { ...pulse.signal, instance: [] } }, { signal: { ...pulse.signal, lane: 2 } },
+    { kind: "response" }, { ...response, seconds: -1 }, { ...response, trigger: [[], "h"] }]) {
+    assert.throws(() => scenarioChecks([{ ...pulse, ...patch }]));
+  }
+  const signal = { ...pulse.signal, member: "" };
+  const boundary = [{ ...range, signal, min: 0 }];
+  signal.member = "x".repeat(65536 - Buffer.byteLength(JSON.stringify(boundary)));
+  const text = JSON.stringify({ ...data, checks: boundary }, null, 2);
+  assert.deepEqual(readScenario(text).checks, boundary);
+  assert.throws(() => readScenario(text.replace('"min": 0', '"min": 0.0')), /64 KiB/);
+  assert.throws(() => scenarioChecks([{ ...boundary[0], min: -0 }]), /64 KiB/);
+  signal.member += "x";
+  assert.throws(() => scenarioChecks(boundary), /64 KiB/);
+});
+
+test("scenario bindings require review after owner, hierarchy, alias, lane or disabled-source changes", () => {
+  const { model, cases, checks } = stationScenario();
+  const trigger = cases[0].experiment.alarms[0].signal;
+  checks.push({ ...checks[0], name: "Delay", kind: "response", trigger });
+  const current = () => scenarioBindings(model, cases, checks);
+  const before = current();
+  for (const entry of [...before.cases, ...before.checks]) assert.equal(entry.issue, "");
+  const control = model.definitions["Control assembly"];
+  control.parameters.primary_available = 0;
+  assert.deepEqual(current(), before);
+  control.bindings.outputs.primary_fault.instance = "Primary gate";
+  assert.notEqual(current().cases[0].signature, before.cases[0].signature);
+  assert.equal(current().checks[0].signature, before.checks[0].signature);
+  assert.notEqual(current().checks[1].signature, before.checks[1].signature);
+  const old = current();
+  model.definitions.copy = structuredClone(control);
+  model.root.instances["Station control"].definition = "copy";
+  assert.notEqual(current().checks[0].signature, old.checks[0].signature);
+  delete model.definitions.copy.parameters.primary_available;
+  assert.match(current().cases[0].issue, /primary_available/);
+  delete model.root.instances["Station control"];
+  assert.match(current().checks[0].issue, /standby_run/);
+  delete model.root.instances["Standby pump"];
+  assert.match(scenarioBindings(model, [{ experiment: {
+    writes: [], alarms: [cases[0].experiment.alarms[1]],
+  } }], []).cases[0].issue, /Standby pump/);
+
+  const mux = { kind: "built_in", operation: "mux", inputs: ["u1", "u2"], outputs: ["y"], parameters: {}, initial_state: {} };
+  const path = ["Nest", "pump / [2]"];
+  model.definitions.mux = mux;
+  control.graph.instances[path[1]] = instance("mux");
+  model.root.instances.Nest = instance("Control assembly");
+  const lane = { name: "Lane", kind: "range", min: 0, signal: { instance: path, member: "y[2]" } };
+  const binding = () => scenarioBindings(model, [], [lane]).checks[0];
+  assert.equal(binding().issue, "");
+  const signature = binding().signature;
+  mux.inputs.push("u3");
+  assert.notEqual(binding().signature, signature);
+  model.root.instances.Nest.disabled = "zero";
+  assert.match(binding().issue, /unavailable/);
+  delete model.root.instances.Nest.disabled;
+  control.graph.instances[path[1]].disabled = "zero";
+  assert.equal(binding().issue, "");
+  mux.inputs = ["u1"];
+  assert.match(binding().issue, /unavailable/);
+});
+
+function scenarioFailure(scenario) {
+  const { settings, cases: [{ name }], checks: [check] } = scenario;
+  const row = (index, time, value, signal) => ({ case: name, check: check.name, index, time, value, signal });
+  const first_violation = check.kind === "response"
+    ? { origin: row(32, 0.5, 1, check.trigger), failure: row(48, 0.75, 0, check.signal), deadline: 0.75 }
+    : { origin: row(64, 1, 1, check.signal), failure: row(65, 1.001, 0, check.signal), duration: 1.001 - 1 };
+  return structuredClone({
+    case_index: 0, name, settings, sample_count: 258, end_time: 4, complete: true, stop_reason: "time_reached",
+    checks: [{ check, status: "fail", activations: 1, violations: 1, first_violation }], text: "Case 0\n",
+  });
+}
+
+test("scenario reports reject superseded inputs, contradictory outcomes and mismatched inspection evidence", () => {
+  const scenario = stationScenario();
+  scenario.cases[0].experiment.writes[1].time = 1.001;
+  const report = scenarioFailure(scenario);
+  const created = { run_id: 1, observer: "observe", controller: "control" };
+  assert.deepEqual(scenarioReport({ report }, scenario, 0), report);
+  assert.throws(() => scenarioReport({ report, created }, scenario, 0));
+  assert.throws(() => scenarioReport({ report }, scenario, 0, report));
+  assert.throws(() => scenarioReport({ report, created: {} }, scenario, 0, report));
+  const replay = structuredClone(report);
+  replay.settings = Object.fromEntries(Object.entries(replay.settings).reverse());
+  const inspect = () => scenarioReport({ report: replay, created }, scenario, 0, report);
+  assert.deepEqual(inspect(), report);
+  replay.checks[0].first_violation.failure.value = 1;
+  assert.throws(inspect, /differs/);
+  for (const patch of [{ name: "other" }, { case_index: 1 }, { sample_count: 514 }, { sample_count: 65 },
+    { complete: false }, { end_time: 3 }, { text: "partial" }, { checks: [] }, { controller: "unexpected" }]) {
+    assert.throws(() => scenarioReport({ report: { ...report, ...patch } }, scenario, 0));
+  }
+  const [result] = report.checks;
+  for (const patch of [{ status: "pass" }, { activations: 0 }, { activations: 3.5 }, { violations: 0 },
+    { violations: 2 }, { reason: "" }, { first_violation: null }, { first_violation: { ...result.first_violation, duration: NaN } }]) {
+    assert.throws(() => scenarioReport({ report: { ...report, checks: [{ ...result, ...patch }] } }, scenario, 0));
+  }
+  scenario.settings.end_time = 5;
+  assert.throws(() => scenarioReport({ report }, scenario, 0), /different case or settings/);
+  scenario.settings.end_time = 4;
+  scenario.checks[0].seconds = 0.25;
+  assert.throws(() => scenarioReport({ report }, scenario, 0), /Unexpected check/);
+});
+
+test("scenario reports compare zero signs in settings, limits and replay evidence", () => {
+  const scenario = stationScenario();
+  Object.assign(scenario.settings, { solver: "dopri5", adaptive: { min_step: 1e-6, max_step: 1, abs_tol: 1e-9, rel_tol: -0 } });
+  const report = scenarioFailure(scenario);
+  report.checks[0].first_violation.failure.value = -0;
+  const replay = JSON.parse(scenarioJson(report));
+  const created = { run_id: 1, controller: "control", observer: "observe" };
+  const inspect = () => scenarioReport({ report: replay, created }, scenario, 0, report);
+  assert.deepEqual(inspect(), report);
+  replay.settings.adaptive.rel_tol = 0;
+  assert.throws(inspect, /different case or settings/);
+  replay.settings.adaptive.rel_tol = -0;
+  replay.checks[0].first_violation.failure.value = 0;
+  assert.throws(inspect, /differs/);
+  const check = { kind: "range", name: "Level", signal: scenario.checks[0].signal, min: -0 };
+  scenario.checks = [check];
+  report.checks = [{ check: { ...check, min: 0 }, status: "pass", activations: report.sample_count, violations: 0 }];
+  assert.throws(() => scenarioReport({ report }, scenario, 0), /Unexpected check/);
+});
+
+test("scenario reports allow an excursion at row zero and require the previous row for a later range failure", () => {
+  const scenario = stationScenario();
+  const report = scenarioFailure(scenario);
+  const check = { name: "Level", signal: { instance: ["Source reservoir"], member: "h" }, kind: "range", min: 0 };
+  scenario.checks = [check];
+  const row = { case: report.name, check: check.name, signal: check.signal, index: 0, time: 0, value: -1 };
+  const first_violation = { failure: row };
+  const result = { check, status: "fail", activations: report.sample_count, violations: 1, first_violation };
+  report.checks = [result];
+  const verify = () => scenarioReport({ report }, scenario, 0);
+  assert.deepEqual(verify(), report);
+  first_violation.failure = { ...row, index: 1, time: 1 / 64 };
+  assert.throws(verify, /order/);
+  first_violation.origin = { ...row, value: 1 };
+  assert.deepEqual(verify(), report);
+  result.activations = 2;
+  assert.throws(verify, /coverage/);
+  result.reason = "signal unavailable at row 2";
+  assert.deepEqual(verify(), report);
+});
+
+test("scenario inspection preserves unfinished cases and verifies trigger and response selectors separately", () => {
+  const scenario = stationScenario();
+  const [check] = scenario.checks;
+  Object.assign(check, { kind: "response", trigger: scenario.cases[0].experiment.alarms[0].signal, seconds: 0.25 });
+  scenario.settings.max_steps = 48;
+  const report = { ...scenarioFailure(scenario), stop_reason: "step_limit", complete: false, reason: "budget",
+    sample_count: 49, end_time: 0.75 };
+  const [result] = report.checks;
+  assert.throws(() => scenarioReport({ report }, scenario, 0));
+  result.reason = "step_limit";
+  const expected = scenarioReport({ report }, scenario, 0);
+  const payload = { report: structuredClone(report), created: { run_id: 2, controller: "control", observer: "observe" } };
+  assert.deepEqual(scenarioReport(payload, scenario, 0, expected), expected);
+  const { origin, failure } = payload.report.checks[0].first_violation;
+  origin.signal = failure.signal;
+  assert.throws(() => scenarioReport(payload, scenario, 0, expected), /Evidence/);
+  origin.signal = check.trigger;
+  failure.signal = check.trigger;
+  assert.throws(() => scenarioReport(payload, scenario, 0, expected), /Evidence/);
+  report.sample_count--;
+  assert.throws(() => scenarioReport({ report }, scenario, 0));
+  Object.assign(report, { stop_reason: "failed", reason: "solver failure", sample_count: 1, end_time: 0 });
+  report.checks = [{ check, status: "inconclusive", activations: 0, violations: 0, reason: "failed" }];
+  assert.deepEqual(scenarioReport({ report }, scenario, 0), report);
+  report.checks[0].status = "not_exercised";
+  assert.throws(() => scenarioReport({ report }, scenario, 0));
 });
 
 function recordedRows(times, generation = 0) {

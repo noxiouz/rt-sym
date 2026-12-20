@@ -1,6 +1,6 @@
 # 0095 · Author scenarios and inspect violations in Playback
 
-**Status** Open
+**Status** Done
 
 **Dependencies** [0074](0074-experiment-schedule.md), [0078](0078-model-time-playback.md), [0087](0087-three-reservoir-operator-demo.md) and [0094](0094-scenario-checks.md).
 
@@ -36,8 +36,18 @@ Scope links to that run and generation. Follow normal Playback read-only rules. 
 
 ## Acceptance criteria
 
-- [ ] In real Chrome, open the [station preset](../docs/three-reservoir-station.md#operate-and-compare-two-runs). Using only the editor, copy the baseline and author the three recovery times and minimum-high check from [0094](0094-scenario-checks.md#acceptance-criteria). Verify independent writes and retained alarms. Run all cases, read the two unexercised results and the one short pulse, and download the scenario and a separate readable report.
-- [ ] Inspect the failed case. Jump between rows 64 and 65 for RK4, see `Station control / standby_run` change from 1 to 0, and compare times with the standby alarm edges. Repeat with Dopri5 at rows 8 and 9. Seeking, switching views and saving results issue no control requests or further run creations. Restart or switching to a branch cannot reuse an old jump.
-- [ ] Author the one-sided level bound and response deadline from 0094 on the original plan. Open the negative reading at row 6045, step back to the positive row and navigate to both the fault trigger and missed response. Verify the recorded times and selectors even before chart history loads.
-- [ ] Save three scenario and text report pairs for RK4 at 4 s, Dopri5 at 4 s and RK4 at 120 s. For each pair, start a fresh server and run installed Python outside the checkout with only that scenario and the new address. Compare the ordered reports, outcomes, counts and values. Use `Client.inspect_case` to verify each check's exact selector, index, time and value in fresh frames. Verify trigger and response separately. Compare the pulse indices and times with the standby alarm edges. Open each Python round trip in a new editor and repeat the jumps. Check both layouts, Mimic, alarms and adaptive options. Document the handoff in the experiment guide.
-- [ ] Exercise cancelled and invalid imports, duplicate names, a changed alias or missing lane, step exhaustion, a late reply after an edit, inspection mismatch and connection loss. No stale success or jump survives. Test a normal manual run after a scenario and confirm operator edits do not enter a subsequent replay. Run `node --test tests/editor_model.mjs` and verify authoring, keyboard access, results and navigation in Chrome at desktop and 320 CSS px.
+- [x] In real Chrome, open the [station preset](../docs/three-reservoir-station.md#operate-and-compare-two-runs). Using only the editor, copy the baseline and author the three recovery times and minimum-high check from [0094](0094-scenario-checks.md#acceptance-criteria). Verify independent writes and retained alarms. Run all cases, read the two unexercised results and the one short pulse, and download the scenario and a separate readable report.
+- [x] Inspect the failed case. Jump between rows 64 and 65 for RK4, see `Station control / standby_run` change from 1 to 0, and compare times with the standby alarm edges. Repeat with Dopri5 at rows 8 and 9. Seeking, switching views and saving results issue no control requests or further run creations. Restart or switching to a branch cannot reuse an old jump.
+- [x] Author the one-sided level bound and response deadline from 0094 on the original plan. Open the negative reading at row 6045, step back to the positive row and navigate to both the fault trigger and missed response. Verify the recorded times and selectors even before chart history loads.
+- [x] Save three scenario and text report pairs for RK4 at 4 s, Dopri5 at 4 s and RK4 at 120 s. For each pair, start a fresh server and run installed Python outside the checkout with only that scenario and the new address. Compare the ordered reports, outcomes, counts and values. Use `Client.inspect_case` to verify each check's exact selector, index, time and value in fresh frames. Verify trigger and response separately. Compare the pulse indices and times with the standby alarm edges. Open each Python round trip in a new editor and repeat the jumps. Check both layouts, Mimic, alarms and adaptive options. Document the handoff in the experiment guide.
+- [x] Exercise cancelled and invalid imports, duplicate names, a changed alias or missing lane, step exhaustion, a late reply after an edit, inspection mismatch and connection loss. No stale success or jump survives. Test a normal manual run after a scenario and confirm operator edits do not enter a subsequent replay. Run `node --test tests/editor_model.mjs` and verify authoring, keyboard access, results and navigation in Chrome at desktop and 320 CSS px.
+
+## Verification
+
+Independent Chrome checks exercised authoring, editing, copying and cancelling cases, output selection, keyboard navigation, touch input and vector lanes at widths down to 320 CSS px. The original station attachment, both layouts and Mimic survived editing. A replay of the late recovery at 500 ms per step showed P-102 running at 1 s and stopped at 1.001 s.
+
+Three files downloaded from the editor reproduced byte-identical text reports with installed Python after server restarts on both TCP and Unix sockets. The inspected histories matched 8,566 station samples and 32 alarm edges. Reopened Python saves led back to all eight exact evidence readings, including trigger and response on different ports. Moving between evidence, journal and Mimic issued no control writes.
+
+Independent review found two issues. A delayed plan read could overwrite a subsequent case and model serialization could turn negative zero into zero. Chrome regressions exercise back-to-back opens, cancelled file reads and signed zero in Step events, bounds, adaptive settings, evidence and Diagram readings. Malformed imports, incomplete coverage, lost replies, mismatched replays, Undo, Redo, Restart and branch selection retained no stale result or link.
+
+Locked builds, 282 Rust tests including native and Wasm hosts, 174 JavaScript tests, 105 Python tests, three benchmark validation tests and nine matched CPU and Metal comparisons passed.
