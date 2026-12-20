@@ -1,16 +1,18 @@
 # Check a saved scenario
 
-A scenario file contains a diagram, its solver settings, one or more named [experiment plans](experiments.md) and a list of checks. Another engineer can run the same test on a fresh server with just the file. The separate text report records the outcome and the first violation of each check in each case.
+A scenario lets another engineer repeat your test on a fresh server using a single file. It includes the diagram, solver settings, one or more named [experiment plans](experiments.md) and a list of checks. The separate text report gives the result for each check in each case, including the first violation.
 
-Use up to 16 cases and 32 checks. The file and request each have a 2 MiB limit. The checks array has a 64 KiB limit after removing whitespace between JSON tokens. Each client measures the bytes it sends. Leave some room when exchanging a large file. For example, one encoder may write `1e-7` and another `1e-07`. The [HTTP example](http-api.md#run-a-saved-scenario) sends the original bytes unchanged.
+Use up to 16 cases and 32 checks. The file and request each have a 2 MiB limit. The checks array has a 64 KiB limit after removing whitespace between JSON tokens.
 
-Use [Scenarios in the editor](experiments.md#compare-cases-in-the-editor) to author this test with the mouse, or follow the Python steps below. Both clients use the same server checks.
+Leave some room when exchanging a large file. Each client counts the bytes it sends, and one encoder may write `1e-7` where another writes `1e-07`. The [HTTP example](http-api.md#run-a-saved-scenario) sends the original bytes unchanged.
+
+You can [set up the test in the editor](experiments.md#compare-cases-in-the-editor) or follow the Python steps below. Both clients use the same server checks.
 
 ## Find a brief standby command
 
 In the [three-reservoir station](three-reservoir-station.md), the primary pump fails at 0.5 s. The standby timer expires at 1 s. Compare three recovery times around that boundary and require the standby command to stay high for at least 0.1 s whenever it rises.
 
-Install the [Python client](python-client.md). Run this example from the repository root. Creating the file works offline.
+Install the [Python client](python-client.md). The example loads the station diagram and its experiment plan from the `examples/` directory. Run it from the root of a source checkout, or put the two files from the station guide in an `examples/` subdirectory. You can create the scenario offline.
 
 ```python
 from rt_sym import Diagram, ExperimentPlan, Scenario
@@ -57,7 +59,9 @@ For a local Unix listener, replace `--base-url http://127.0.0.1:8080` with `--so
 
 ## Inspect the recorded rows
 
-Normal evaluation runs each case privately, in order. An explicit inspection reruns the chosen case once and keeps that run paused on the server. Case and sample indices start at zero. The following example uses a new connection. It also works after a server restart.
+By default, the server evaluates each case in order without retaining the runs. To inspect a result, rerun that case once and keep the run paused on the server. Case and sample indices start at zero.
+
+The following example opens a new connection. It also works after a server restart.
 
 ```python
 from rt_sym import Client, Scenario
@@ -110,7 +114,13 @@ The adaptive solver records the same short pulse at indices 8 and 9. The longer 
 
 ## Interpret a report
 
-Checks evaluate accepted samples from index zero through the last recorded row. They cannot establish what happened between samples. A range includes its bounds. A contiguous excursion counts once. Each valid sample counts as an activation. For temporal checks, a rise from 0 to 1 starts an activation and an initial 1 counts as a rise. A minimum high ends at the first low. A response is on time when the response output is 1 at the trigger or at an accepted row through the inclusive deadline. Each trigger has its own deadline.
+Checks evaluate accepted samples from index zero through the last recorded row. They cannot establish what happened between samples.
+
+- **Range** includes both bounds. Every valid sample counts as an activation. A continuous stretch outside the range counts as one excursion.
+- **Minimum high** starts when the signal rises from 0 to 1 and ends at the first low sample.
+- **Response deadline** starts at each rise of the trigger. The response is on time if it reads 1 at the trigger or at an accepted sample through the deadline, inclusive. Each trigger has its own deadline.
+
+For both temporal checks, each rise starts an activation. An initial value of 1 counts as a rise.
 
 The server compares stored times against the sum of the origin time and the requested seconds, using binary64 arithmetic. Display rounding has no effect. A missing reading, a non-Boolean temporal signal or an unfinished interval can leave a check inconclusive. Proven violations remain visible even with partial coverage. The report counts later violations and gives exact rows for the first one.
 

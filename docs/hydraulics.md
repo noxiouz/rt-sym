@@ -1,6 +1,8 @@
 # Hydraulic starter blocks
 
-Open **Blocks** and choose **Hydraulics** under **Section**. Compare the starter symbols, units and default values. Choose a card, then click the drawing or press Enter. To change just this placement, select the block and open **Inspector**. Clear an override to use the definition default again. Use **Edit definition** to change the shared equation. [Graphical editor](graphical-editor.md#use-hydraulic-blocks)
+Start with the [pump and tank example](#fill-and-drain-a-tank) or build a new circuit with the four hydraulic blocks below. Each block uses scalar signals, so you choose which head or flow drives each input.
+
+In the [editor](graphical-editor.md#use-hydraulic-blocks), open **Blocks** and set **Section** to **Hydraulics**. Select a card, then click the canvas or press Enter. Use **Inspector** to change one instance. Clear an override to restore the default. Use **Edit definition** to change the shared equation.
 
 | Starter ID | Inputs | Output | Defaults |
 | --- | --- | --- | --- |
@@ -9,13 +11,17 @@ Open **Blocks** and choose **Hydraulics** under **Section**. Compare the starter
 | `hydraulic_valve` | Dimensionless `opening` and `head_drop` in m | Forward flow `q` in m³/s | Linear resistance `r` of 2 s/m² |
 | `hydraulic_resistance` | Signed `head_drop` in m | Signed flow `q` in m³/s | Linear resistance `r` of 2 s/m² |
 
-Tank integrates the difference between inlet and outlet flow divided by the surface area. Use a positive area and a physically meaningful initial level. Keep the level within the tank's operating range. The ideal storage equation has no empty-tank or overflow clamp.
+The tank integrates net inflow divided by surface area. Use a positive area and a physically meaningful initial level. The ideal tank has no empty or overflow limit. Monitor the level to keep it within the operating range.
 
 New starters keep their symbols in Full and Compact. For a pump or valve, `q` is a flow rate. It does not measure shaft motion or valve travel. Both symbols start neutral. To show a measured state on a custom definition, choose a [state source](graphical-editor.md#live-equipment-states). Linear resistance uses a static zigzag.
 
 New Tank starters bind the water surface to `h` with a display range of 0 to 3 m. The fill and drain example starts one third full and approaches two thirds full. Change the range in the draft inspector to suit another operating range. Saved diagrams keep the range when opened from Python. [Tank display settings](graphical-editor.md#live-equipment-states)
 
-Pump scales its linear flow curve by `command` clamped to 0–1. It treats negative head rise as zero and delivers zero flow at or above shutoff head. Use positive resistance and nonnegative shutoff head. The adjustable valve clamps its opening to 0–1 and closes against reverse head. Linear resistance allows reverse flow. Both use positive resistance. Connect scalar heads and flows explicitly. The library does not solve a pressure or flow network. A direct instantaneous loop of flow blocks fails **Check diagram**. A tank breaks this feedback through its stored level. A zero area or resistance causes the ordinary qualified equation error.
+The pump scales its linear flow curve by `command`, clamped to 0–1. It treats negative head rise as zero and delivers zero flow at or above the shutoff head. Use positive resistance and a nonnegative shutoff head.
+
+The adjustable valve limits its opening to 0–1 and closes against reverse head. Linear resistance allows reverse flow. Both require positive resistance.
+
+Connect scalar heads and flows explicitly. The library does not solve a pressure or flow network. **Check diagram** flags loops made only of instantaneous flow blocks. A tank breaks the loop through its stored level. If area or resistance is zero, the equation error identifies the block.
 
 ## Fill and drain a tank
 

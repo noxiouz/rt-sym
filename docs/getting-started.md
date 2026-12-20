@@ -1,10 +1,33 @@
 # Run your first model
 
-A pump fills a tank while an open valve drains it. As the water rises, the pump delivers less water and the drain carries more away. Run this loop, change the tank area, then check the result from Python.
+What happens if you double the surface area of a tank? The water rises more slowly, but it reaches the same final level. You can follow the results here or [download the model](../examples/pump_tank.json) to try it in rt-sym.
+
+## Compare the two tanks
+
+Both tanks start at 1 m. Pump P-101 fills the tank while valve XV-101 drains it. As the level rises, the pump delivers less water and the valve lets more out. At 2 m the two flows balance. The wider tank needs twice as much water for the same rise in level.
+
+| Time | 2 m² tank | 4 m² tank |
+| ---: | ---: | ---: |
+| 0 s | 1 m | 1 m |
+| 1 s | 1.52763 m | 1.31271 m |
+| 2 s | 1.77687 m | 1.52763 m |
+| 4 s | **1.95021 m** | **1.77687 m** |
+
+[![The Scope trace starts at 1 m and approaches 2 m, reaching 1.95021 m at 4 s.](assets/tank-level.jpg)](assets/tank-level.jpg)
+
+The trace shows the 2 m² tank. It reaches 1.77687 m in 2 s. The wider tank takes 4 s to reach the same level. See [the flow equations](hydraulics.md#rebuild-the-original-loop) to check the numbers.
+
+## Try the model
+
+These pages show recorded results. Running the model requires an rt-sym server.
+
+- **Server already running?** [Open the example on this computer](http://127.0.0.1:8080/editor?example=pump-tank) at the default address, or add `/editor?example=pump-tank` to your server's address. Then [watch the tank fill](#watch-the-tank-fill).
+- **Have the source code?** [Start the local server](#start-the-simulation-server) with Cargo. The repository is private. You need access to clone it.
+- **Using Python?** With a running server and the Python client, [compare both tanks from a script](#check-the-same-model-from-python).
 
 ## Start the simulation server
 
-The documentation is static. The editor and simulation run on a separate server. To build it from source, use Git and a Rust toolchain with Cargo. Run these commands in a terminal. If you already have a checkout, start with the last command from its root.
+If you have a checkout, run the last command from its root. Otherwise, with repository access, Git and a Rust toolchain installed, run all three commands.
 
 ```sh
 git clone https://github.com/noxiouz/rt-sym.git
@@ -12,33 +35,27 @@ cd rt-sym
 cargo run --locked --bin rt-sym-server
 ```
 
-Leave this terminal open. The server prints its address. The default is `http://127.0.0.1:8080`. If you use a different address, keep it in both the browser URL and the Python example below.
+Leave this terminal open. The server prints its address. If it differs from `http://127.0.0.1:8080`, use the printed address in the browser and the Python script.
 
 ## Watch the tank fill
 
-1. Open the [pump and tank example](http://127.0.0.1:8080/editor?example=pump-tank) or append `/editor?example=pump-tank` to the server address. The editor opens a draft. Select **Tank** (T-101), the tank icon above the valve. Open **Inspector** if it is closed. Check that **Surface area** is 2 m² and **Initial level** is 1 m.
-2. Choose **Create run**. The model pauses at zero seconds. For a fast run, leave the speed at **Max**. To follow the water level in real time, click **Max**, set **Pace** to **×1 (real time)** and close the speed panel.
-3. Choose **Start / continue**. After 1,024 steps the simulation pauses at 4 s. T-101 should read about **1.95021 m**. The icon is 65% full on a 0–3 m scale.
-4. Click **Level (m)**, the Scope at the far right. The Scope tab plots the tank output `h` against model time. The trace includes 1,025 samples because the server records the initial state.
+1. Open [the local example](http://127.0.0.1:8080/editor?example=pump-tank). In the draft, select **Tank** (T-101), the icon above the valve.
+2. Open **Inspector** if it is closed. Check that **Surface area** is 2 m² and **Initial level** is 1 m.
+3. Choose **Create run**. The model pauses at zero seconds. Leave the speed at **Max** for a fast run. For real time, click **Max**, set **Pace** to **×1 (real time)** and close the speed panel.
+4. Choose **Start / continue**. After 1,024 steps the model pauses at 4 s. T-101 reads **1.95021 m** and the tank icon is 65% full on its 0–3 m scale.
+5. Click **Level (m)**, the Scope at the far right. The plot includes the initial state, so you see 1,025 samples.
 
-[![The Scope trace starts at 1 m and approaches 2 m, reaching 1.95021 m at 4 s.](assets/tank-level.jpg)](assets/tank-level.jpg)
-
-The example chooses Runge–Kutta 4 with a step of 1/256 s. **Pace** changes how quickly you see the results. **Step (s)** changes how far the numerical method advances each time.
+The solver uses fourth-order Runge–Kutta with a step of 1/256 s. **Pace** controls how fast the run appears on screen. **Step (s)** changes the time interval used in the calculation.
 
 ## Double the surface area
 
-In the editor, open **Run details → Return to draft**. Select T-101. In **Inspector**, change **Surface area** to `4` and press Tab. Leave **Initial level** at `1`. Create a new run and continue for the same 1,024 steps.
+Choose **Run details → Return to draft**. Select T-101 and change **Surface area** to `4` in **Inspector**. Press Tab to apply the value. Leave **Initial level** at `1`.
 
-| Surface area | Level at 0 s | Level at 4 s | Steady level |
-| --- | --- | --- | --- |
-| 2 m² | 1 m | 1.95021 m | 2 m |
-| 4 m² | 1 m | 1.77687 m | 2 m |
-
-The wider tank needs twice as much water for the same rise in level. At 2 m the two flows balance in either tank. [Rebuild the loop](hydraulics.md#rebuild-the-original-loop).
+Create another run and advance the same 1,024 steps. The level at 4 s should now be **1.77687 m**.
 
 ## Check the same model from Python
 
-Use Python 3.9 or later in a second terminal at the repository root. This example loads the original [pump_tank.json](../examples/pump_tank.json) and creates a separate run. It works with the editor closed.
+Use Python 3.9 or later in a second terminal at the repository root. The script loads the original model and starts a separate run for each area. You can close the editor.
 
 ```sh
 PYTHONPATH=python python3 - <<'PY'

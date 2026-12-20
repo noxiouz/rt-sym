@@ -1,23 +1,20 @@
 # Standalone WebAssembly export
 
-The exporter builds a version-1 WebAssembly module and a small ES module
-for Node.js or a browser. The generated module contains the compiled model,
-parameters, initial state, and names. It runs without the source model,
-the simulation server, or a Rust toolchain. Export resolves project variables and exposed subsystem parameters from the saved document and keeps the same JavaScript ABI.
+Run an exported model in a browser or Node.js. The bundle contains a version-1 WebAssembly module and a small JavaScript ES module. Once you have those files, you can run the model without the source diagram, simulation server or Rust toolchain.
+
+The exporter embeds the compiled model, parameters, initial state and names. It resolves project variables and exposed subsystem parameters from the saved document and preserves the JavaScript ABI.
 
 To [preview a host loop](standalone-export.md#preview-a-host-loop), use `--target wasm --preview` with a solver, interval, step count and optional experiment. The preview runs locally through the Rust engine. Building the portable bundle below is a separate step.
 
 ## Build a portable bundle
 
-Export needs the rt-sym build and a `rustc` with the
-`wasm32-unknown-unknown` target. For a rustup-managed toolchain, install the
-target once.
+To build the bundle from source, you need the rt-sym checkout and a `rustc` compiler with the `wasm32-unknown-unknown` target. If you use rustup, install the target once.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 ```
 
-Run the following commands from the repository root.
+From the repository root, export the DC motor, move the bundle to a new directory and copy the sample host into it.
 
 ```sh
 work_dir=$(mktemp -d /tmp/rt-sym-wasm.XXXXXX)
@@ -27,17 +24,13 @@ mv "$work_dir/export" "$work_dir/motor"
 cp examples/wasm/motor_host.mjs "$work_dir/motor/"
 ```
 
-The exporter prints the path to `rt_sym_model.wasm`. The destination must
-be new, under an existing directory. Export stages `rt_sym_model.wasm`
-and `rt_sym_model.mjs` together in the same parent before publishing them.
-The directory name is checked before compilation and again before publishing.
-Export does not reserve the name against another process creating it during
-the final rename. Set `RUSTC` to select a particular compiler. The default
-export target is still [native](standalone-export.md).
+The exporter prints the path to `rt_sym_model.wasm`. Keep `rt_sym_model.wasm` and `rt_sym_model.mjs` together when moving the bundle. Specify `--target wasm` because the default target is [native](standalone-export.md). Set `RUSTC` to choose a particular compiler.
+
+Choose a new directory under an existing parent. The exporter stages both files in the same parent, then renames the directory. It checks the destination before compilation and again before the final rename. Another process can still create the destination during that rename.
 
 ## Run the moved motor example
 
-Use Node.js to run the moved example.
+In the same shell, run the example with Node.js from its new location.
 
 ```sh
 (

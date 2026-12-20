@@ -1,14 +1,16 @@
 # Pumping station demonstration
 
-A primary pump fills a reservoir, a standby pump takes over during an outage, and a valve drains the reservoir. The same saved diagram supports the browser walkthrough and the headless check. The fault schedule is a separate file.
+When the primary pump fails, how long does the standby pump take to start? In this example the outage begins at 0.5 s. The standby pump starts at 1 s. A valve drains the reservoir throughout the changeover.
+
+The [station diagram](../examples/pumping_station.json) and [fault plan](../examples/pumping_station_experiment.json) are separate files. Use the same pair in the editor or Python.
 
 ## Run the browser demonstration
 
-Start the [simulation server](http-api.md) and open `http://127.0.0.1:8080/editor?example=pumping-station`. This shortcut opens the [diagram](../examples/pumping_station.json) and attaches the [fault plan](../examples/pumping_station_experiment.json) together. The editor displays **Experiment attached · 2 writes · 2 alarms**, with **Locate events**, **Runge–Kutta 4**, and a nominal step of 0.015625 s selected. The default budget is 512 accepted steps. The preset only prepares the draft.
+Start the [simulation server](http-api.md) and open the [local station example](http://127.0.0.1:8080/editor?example=pumping-station). In **Tools**, look for **Experiment attached · 2 writes · 2 alarms**. Open **Run settings** to check that **Locate events** and **Runge–Kutta 4** are selected and **Step (s)** is `0.015625`.
 
-To open the files manually, use **Open JSON** for the diagram. In **Experiment plan**, choose **Open plan**, select the experiment file, then choose **Review attachment** and **Attach to draft**. Set the solver, nominal step, and step budget as above. Opening only the diagram leaves the fault plan unattached. Use **Save JSON** and **Save plan** for separate downloads.
+To load the files yourself, choose **File → Open JSON** for the diagram. Open **Tools → Experiment plan**, choose **Open plan**, select the experiment file and choose **Review attachment → Attach to draft**. Set the same solver, event option and step in **Run settings**. The diagram and plan are separate downloads. Use **Save JSON** and **Save plan** to keep both.
 
-1. Choose **Create run**. The run is paused at 0 s. Below the run controls, choose **Run until**, enter `1` under **Model time (s)**, and choose **Advance to target**.
+1. Choose **Create run**. The model pauses at 0 s. Open **Steps and Run until** and set **Steps** to `512` if necessary. Enter `1` under **Model time (s)** and choose **Advance to target**.
 2. Open **Operator panel**. The reservoir level is about 1.0057824 m. P-101 is off, P-102 is on, delivery flow is about 1.9942176 m³/s, and outlet flow is about 0.5028912 m³/s. These instruments show the accepted sample. The XV-101 knob reports the confirmed opening separately. **On** for the **Primary unavailable** lamp means the fault is true. The journal shows the active alarm.
 3. In **Diagram**, open **Level Scope (m)** or **Flow Scope (m³ per s)** to inspect the latest values. **Control Scope** shows demand, both commands, and the primary-loss signal as 0/1 readings. Use **Fit diagram** for an overview. **Compact** with **Names** shows the equipment tags. The two pump cards share a definition and retain separate live states.
 4. Open **Event journal**. At 0.5 s the schedule changes the primary setting, the standby timer arms, and the primary-loss alarm raises. At 1 s the timer turns on and the standby-running alarm raises. **Jump to Station control** on the schedule record selects the parameter owner. The alarm's link locates its output. Diagram **Back** returns to the journal row.
@@ -16,7 +18,11 @@ To open the files manually, use **Open JSON** for the diagram. In **Experiment p
 
 ## Adjust the outlet valve
 
-Create a fresh run from the same draft and advance to 1 s. In **Operator panel**, focus the **XV-101 · Valve opening** knob, press Left four times, then Enter. Each increment is 0.125. The knob confirms an opening of 0.5, while the already accepted outlet reading stays at about 0.5028912 m³/s. In **Diagram**, select the outlet valve. Its live flow is about 0.2514456 m³/s. The next accepted level at 1.015625 s is about 1.032749 m. Restart retains the adjusted opening. Create a fresh run from the unchanged draft for the original replay.
+Create a fresh run from the same draft and advance to 1 s. In **Operator panel**, focus the **XV-101 · Valve opening** knob, press Left four times, then Enter. Each increment is 0.125.
+
+Compare the readings before you advance again. The knob confirms an opening of 0.5. The panel still shows the last recorded outlet flow of about 0.5028912 m³/s. In **Diagram**, select the outlet valve. Its live flow has dropped to about 0.2514456 m³/s.
+
+At the next step, 1.015625 s, the level should be about 1.032749 m. **Restart** retains the adjusted opening. To replay the original settings, create a fresh run from the unchanged draft.
 
 ## Verify from Python
 

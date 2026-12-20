@@ -1,22 +1,31 @@
 # Schedule an experiment
 
-An experiment plan is a separate JSON file. It sets exact parameter owners at model times. For example, set a pump availability variable to zero to model a failure, and set it back to one to restore availability.
+Use an experiment plan to change settings at specific times in a simulation. To simulate a pump failure, set its availability variable to zero, then restore it to one when the pump recovers. A separate JSON file stores the schedule and identifies the exact parameter owner for each change.
 
 To share the diagram, solver settings, one or more plans and checks together, save a [scenario](scenarios.md). Each plan becomes a named case. The scenario can be replayed on another server.
 
 ## Attach a plan in the editor
 
-Open the diagram and choose **Experiment plan**. Use **Add write** to enter a time in seconds, an exact parameter owner, a value and an optional label. Use **Add alarm** to name a Boolean output. Search by its full path and choose a lane for a vector output. You can also open an existing plan. **Save plan** downloads its JSON separately from **Save JSON** for the diagram.
+Open your diagram in the editor on a running rt-sym server. Choose **Tools → Experiment plan**. Load a saved schedule with **Open plan** or build one in the dialog.
 
-Choose **Review attachment**, inspect the owners and alarm sources, and choose **Attach to draft**. The toolbar shows the attachment and automatically selects **Locate events**. Choose **Create run**. The run reports the number of applied writes and the next scheduled time. Use Scope or **Run until** to inspect the accepted rows.
+- **Add write** schedules a change. Enter **Time (s)** and **Value**, add an optional label and select the **Parameter owner**. Choose **Save write**.
+- **Add alarm** names a Boolean output to monitor. Search by the full output path. For a vector, choose a lane. Choose **Save alarm**.
 
-A numeric edit or a layout change keeps the attachment. Deleting a selected placement, changing parameter ownership, or changing an alarm’s output shape or alias binding requires review and attachment again. Undo and Redo preserve that review requirement. New or Open diagram detaches the plan. To replay saved work, open the model and deliberately attach its separate plan.
+**Save plan** downloads the plan as JSON. Use **File → Save JSON** to save the diagram separately.
+
+Choose **Review attachment**, check the parameter owners and alarm sources, then choose **Attach to draft**. The **Tools** menu shows the attachment. The editor selects **Locate events** in **Run settings**.
+
+Choose **Create run**. The run reports how many writes it has applied and when the next one is due. Use Scope or **Run until** to inspect the recorded samples.
+
+Changing a number or moving a block keeps the plan attached. Review and reattach the plan if you delete a selected block, change who owns a parameter, or change the shape or alias binding of an alarm output. **Undo** and **Redo** preserve that review requirement.
+
+Starting a new diagram or opening another one detaches the plan. To replay a saved experiment, open the diagram and attach its plan again.
 
 ## Compare cases in the editor
 
 Open the [station preset](http://127.0.0.1:8080/editor?example=three-reservoir-station) on the local server. The draft has a primary pump outage at 0.5 s and a recovery at 2.5 s. Use **Runge–Kutta 4** with step `0.015625` s and continuous state recording.
 
-1. Open **Scenarios**. Check the solver, set **End time (s)** to `4` and **Max steps** to `512`. Each case runs from the same saved initial conditions with event location enabled.
+1. Open **Tools → Scenarios**. Check the solver, set **End time (s)** to `4` and **Max steps** to `512`. Each case runs from the same saved initial conditions with event location enabled.
 2. Edit the first case. Give it the name `Recovery at 0.999 s`. Edit the second write, enter `0.999` for the time and choose **Save write**, then **Save case**. Keep the three alarms.
 3. Choose **Copy**. Name the next case `Recovery at 1 s` and set the second write to `1`. Copy again for `Recovery at 1.001 s` with the second write at `1.001`. Saving a case only changes that case. Cancelling its edit discards the pending changes.
 4. Choose **Add check**, enter a name and select **Minimum high**. Search for `standby_run` and select the output on `Station control`. Enter `0.1` s and save the check. For a vector output, the lane numbering starts at one.
@@ -31,9 +40,11 @@ Scenario files preserve the sign of zero in model settings. This can affect whic
 
 Choose **Inspect case** on the third result. Confirm that the server should replay this case and keep a paused run for inspection. The editor checks the new report against the selected result. Each confirmed inspection retains a separate run until the server exits. If the connection drops after the request, the server may already have retained it.
 
-Use the evidence buttons to open rows 64 and 65. Diagram focuses the `standby_run` output. In Playback the recorded value changes from 1 at 1 s to 0 at 1.001 s. Switch to **Event journal** to compare the measured **Standby pump running** alarm, or to **Mimic** to see the equipment at the selected time. A jump uses the accepted index even when the journal has already dropped the corresponding event.
+Use the evidence buttons to open rows 64 and 65. The diagram focuses on the `standby_run` output. In Playback its recorded value changes from 1 at 1 s to 0 at 1.001 s.
 
-Use **Go Live**, then **Return to draft** to recover the unchanged test. Changing an operator setting in Live leaves the saved inputs alone. After Restart or a branch change, repeat the inspection to obtain links for that run.
+Switch to **Event journal** to compare the measured **Standby pump running** alarm, or to **Mimic** to see the equipment at the selected time. Jumps use the accepted sample index, so they still work after the journal drops the corresponding event.
+
+Choose **Go Live**, then **Run details → Return to draft** to recover the unchanged test. Changing an operator setting in Live leaves the saved inputs intact. After a restart or a switch to another branch, inspect the case again to obtain links for that run.
 
 ### Watch the pulse in slow steps
 
@@ -43,7 +54,7 @@ The first step shows P-102 running at 1 s. The second shows it stopped at 1.001 
 
 ## Hand off a test
 
-Open **Scenarios** and choose **Open scenario** to load saved inputs. Review the replacement before confirming. Opening a file detaches the ordinary plan and starts no run. Use **Open JSON** for a diagram alone and **Open plan** for a schedule alone.
+Choose **Tools → Scenarios → Open scenario** to load saved inputs. Review the replacement before confirming. Opening a scenario detaches the ordinary experiment plan and leaves the diagram in draft mode. To load a diagram alone, choose **File → Open JSON**. To load a schedule alone, choose **Open plan** in **Experiment plan**.
 
 Send the scenario and report to another engineer. Start a fresh server, then use the [installed Python client](python-client.md#replay-a-saved-scenario) from the directory containing the downloaded files.
 

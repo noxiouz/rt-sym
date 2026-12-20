@@ -1,6 +1,8 @@
 # Cascaded DC motor demo
 
-Start the server from the repository root.
+Three nested feedback loops control the position of a motor shaft. Compare the requested and measured position, speed and current as the motor accelerates and a load comes on.
+
+If you have the source code, start the server from the repository root.
 
 ```sh
 cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
@@ -8,7 +10,9 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 Open the [DC motor demo](http://127.0.0.1:8080/editor?example=dc-motor). The editor loads the editable diagram and fills in **Runge–Kutta 4**, a step of **0.0009765625 s**, and **3072** steps. Choose **Create run**, then **Start / continue**. To open the same model manually, use **Open JSON** with [examples/dc_motor.json](../examples/dc_motor.json). Select that solver and step before creating the run, and enter **3072** in **Steps** before starting.
 
-The **Command** ramps from 0 to 1 rad between 0.125 and 0.375 s. The **Position Loop** commands speed, the **Speed Loop** commands winding current, and the **Current Loop** commands voltage. Select a loop and choose **Open subsystem** to see its error calculation and PID. The motor model uses illustrative constants and ideal, unsaturated voltage actuation. It includes winding resistance and inductance, back EMF, torque, and viscous friction. At 1.5 s, **Load Step** adds an opposing shaft torque of 0.05 N·m. [Independent reference calculation](../tasks/0037-cascaded-dc-motor-demo.md#independent-reference)
+The **Command** ramps from 0 to 1 rad between 0.125 and 0.375 s. The **Position Loop** commands speed, the **Speed Loop** commands winding current, and the **Current Loop** commands voltage. Select a loop and choose **Open subsystem** to see its error calculation and PID.
+
+The motor model uses illustrative constants and assumes no voltage saturation. It includes winding resistance and inductance, back EMF, torque and viscous friction. At 1.5 s, **Load Step** adds an opposing shaft torque of 0.05 N·m. The [independent reference calculation](../tasks/0037-cascaded-dc-motor-demo.md#independent-reference) uses the same inputs.
 
 Open **Position Scope (rad)**, **Speed Scope (rad per s)**, and **Current Scope (A)** from their diagram cards. Each tab plots **Setpoint** and **Measured** in the indicated unit. A completed run has 3,073 accepted samples through exactly 3 s.
 

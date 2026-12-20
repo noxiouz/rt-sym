@@ -1,20 +1,36 @@
 # Browser observer
 
-Start the simulation server with a TCP listener and open `/observer` at the printed HTTP address. For example, enter `http://127.0.0.1:8080/observer` after starting the server with its default options. The browser uses this same origin for the page, its local assets, and the simulation API.
+Use the browser observer to follow a simulation, plot signals and replay recorded samples. The editor or Python script that started the run keeps control. Each observer can explore the history independently.
 
-Start a run from Python. Obtain the existing run's observer handle with `run.observer()` and enter its `run_id` and `credential` into the browser form. Use the observer credential for this handoff. The page sends it only in the Authorization header and clears the input after connecting. A page reload requires connecting again.
+Connect to a running simulation server over TCP. Open `/observer` at the HTTP address the server prints. The default local URL is `http://127.0.0.1:8080/observer`. The page, its assets and the simulation API share that origin.
 
-For an editor-owned run, open **Tools** in the editor and choose **Open read-only observer**. A new tab connects once to the active run and keeps its own Playback cursor. The tab remains on that run when the editor opens a branch. The editor passes only the read-only credential through the same-origin connection.
+**From Python.** Start a run and call `run.observer()`. In the browser, enter the handle’s `run_id` in **Run ID** and its `credential` in **Observer credential**, then choose **Connect**. Use the read-only credential for this handoff. The page sends it only in the Authorization header and clears the input after connecting. Reconnect after a page reload.
+
+**From the editor.** For a run you started in the editor, choose **Tools → Open read-only observer**. The editor passes only the read-only credential through the same-origin connection. A new tab connects once to the active run and keeps its own Playback cursor. If you open a branch in the editor, the tab stays on the original run.
 
 If the editor handoff fails, use the connection form to attach manually. After connecting, the form closes. Use **Connected** to replace the run. On phones, look for the plug icon. On narrow screens, the active view name opens the menu for switching workspaces.
 
-Select the run number to open **Run details**. It shows the current model time, server pace, trace generation and solver. Use `solver="rk4"` in the Python create call to follow Runge–Kutta 4, or `solver="dopri5"` for adaptive Dormand–Prince 5(4). Adaptive runs also show the last accepted width and rejected-step count. Their plotted points use the actual recorded times.
+Select the run number to open **Run details**. Check the current model time, server pace, trace generation and solver. For adaptive runs, you can also see the last accepted step size and the number of rejected steps. The plot uses the recorded time of each point.
 
-Check **Server pace** in **Run details** to see the confirmed setting. **Max** runs without pacing. **×2.5 target** means 2.5 model seconds per wall second. **500 ms/step · 2 steps/s target** means one interval per accepted step, even when model steps differ in width. Solver cost and scheduling can slow execution. During **Final pacing wait**, the last accepted row is readable and the server still reports the batch as running. Only the controller can change the [live simulation speed](graphical-editor.md#set-the-live-simulation-speed). In **History**, **Playback speed** changes the observer's local cursor. [Live speed API](http-api.md#pace-live-simulation)
+To choose a solver when creating a run in Python, pass `solver="rk4"` for Runge–Kutta 4 or `solver="dopri5"` for adaptive Dormand–Prince 5(4).
 
-In **Trace**, open **Signals** and filter by name. For the pilot, select `reference / y` and `plant / q`. Press Escape to close the tool and see both curves. Open **Values** to inspect the sample. In **Live**, the table shows current values and the latest loaded accepted values separately. A paused edit can change the live observation while the accepted sample stays fixed. The continuous state table lists states by exact block path and name, including states without output signals.
+**Server pace** in **Run details** shows the confirmed setting. Only the controller can change the [live simulation speed](graphical-editor.md#set-the-live-simulation-speed). In **History**, **Playback speed** changes only your local cursor.
 
-Open **History** to inspect a recorded position across Trace, Mimic, Operator panel and Event journal. Enter model seconds and choose **Seek**, or scrub model time. The scrubber's arrow keys move one accepted index at a time. Home and End seek to the recorded endpoints. The exact time and zero-based index identify the selected frame. The server mode and time remain visible separately. **Play** advances recorded model time at ×0.1, ×1 or ×10 and pauses at the end available when playback began. **Go Live** resumes following the server. A successful Restart clears playback and returns to Live.
+- **Max** runs as fast as the server can compute.
+- **×2.5 target** aims to advance 2.5 model seconds per second of wall time.
+- **500 ms/step · 2 steps/s target** sets one interval per accepted step, even when steps cover different amounts of model time.
+
+Solver cost and scheduling can slow execution. During **Final pacing wait**, you can read the last accepted sample while the server still reports the batch as running. See the [live speed API](http-api.md#pace-live-simulation).
+
+In **Trace**, open **Signals** and filter by name. For the pilot, select `reference / y` and `plant / q`. Press Escape to close the tool and see both curves.
+
+Open **Values** to inspect a sample. In **Live**, the table separates current values from the last accepted sample loaded by the observer. Editing a parameter while paused can change the live reading and leave that sample intact. The continuous state table lists states by exact block path and name, including states without output signals.
+
+Open **History** to inspect the same recorded moment in Trace, Mimic, Operator panel and Event journal. The exact time and zero-based index identify the selected frame. The current server mode and time remain visible separately.
+
+- Enter model seconds and choose **Seek**, or drag the scrubber. With the scrubber focused, use the arrow keys to move one accepted sample at a time. Home and End jump to the recorded endpoints.
+- **Play** advances through recorded model time at ×0.1, ×1 or ×10. It pauses at the end that was available when playback began.
+- **Go Live** follows the server again. A successful Restart clears playback and returns to Live.
 
 The selected frame can appear before the chart retrieves its earlier pages. Changing the plotted signals keeps the selected position. Clear all signals to inspect just the timeline. In Playback, the state table uses recorded states when the run was created with `record_states=True` and identifies states that were unavailable at the selected frame. Each observer has its own cursor.
 
@@ -22,7 +38,9 @@ To observe a checkpoint branch, connect with the new branch's run ID and observe
 
 Pause and continue from Python to stop and extend the trace. A restart begins a new generation at time zero. The browser replaces the previous plot and keeps the same signal selection. The observer page uses read requests throughout. If a response times out, the page keeps the last displayed values and retries from its accepted sample cursor.
 
-When the controller freezes a block in a server run, open **Run details** and expand **Frozen blocks** to see the exact held placements. Observation continues and the plot still shows accepted samples. Control remains with the editor or Python controller. Expand **Disabled placements** to see draft-configured zero and bypass modes. The observer labels internal signals and continuous states inactive and displays effective boundary outputs. The plot flags selected inactive signals, forced zeros and bypass outputs even when **Values** is closed. A Scope inside a disabled subsystem labels its connected channels inactive.
+In **Run details**, expand **Frozen blocks** to see which block instances the controller has put on hold. The plot keeps showing accepted samples. The editor or Python script still controls the run.
+
+Expand **Disabled placements** to see which blocks the draft sets to zero or bypasses. The observer marks their internal signals and continuous states as inactive and displays the effective boundary outputs. The plot flags selected inactive signals, forced zeros and bypass outputs even when **Values** is closed. A Scope inside a disabled subsystem marks its connected channels as inactive.
 
 In **Run details**, expand **Project variables** to read the run's confirmed values and any qualified frozen or compile-fixed recipient. A paused controller edit can change live readings while the accepted sample remains unchanged.
 
@@ -62,7 +80,7 @@ Enter the separate control credential and choose **Take control** to request the
 
 ## Verify in a browser
 
-1. Build and start the server with `cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:0`.
+1. To verify a build from source, run `cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:0` from the repository root. Open `/observer` at the address the server prints.
 2. Use the [Python client](python-client.md) to create a run and start a batch. Connect from the browser after model time advances.
 3. Tab through Run ID, Observer credential, and Connect. After connecting, open **Signals** and select two signals using Tab and Space. Press Escape and open **History**. Seek with the scrubber's arrow keys and compare the readings in **Values** with Python's `frame` at that index.
 4. Pause and continue from Python while inspecting a recorded position. Restart and check that the observer returns to Live in the new generation. Confirm a controller command sent using the observer credential receives HTTP 403.

@@ -2,7 +2,7 @@
 
 rt-sym is a simulator for control systems described by differential equations. Clients connect to the address of the server that runs the model. A Python script can build a diagram and run it headlessly, and a browser can connect to observe its signals live or play back accepted model time.
 
-Start with [a pump and tank in the editor and Python](docs/getting-started.md). [Browse the block library](docs/blocks.md) or [choose another guide](docs/index.md).
+[Read the documentation](https://noxiouz.github.io/rt-sym-docs/) or start with [a pump and tank in the editor and Python](docs/getting-started.md). [Browse the block library](docs/blocks.md) or [choose another guide](docs/index.md).
 
 [Build or publish the documentation site](docs/documentation.md) to get local search and downloadable models from the same Markdown files.
 

@@ -1,6 +1,8 @@
 # Large coupled model performance
 
-The editor and Python client run diagrams on the server's CPU. The server has no GPU setting. The Metal implementation below runs one specific coupled model on an Apple GPU. It lets you compare the same workload with scalar and SIMD implementations on the CPU. It cannot run an arbitrary diagram.
+The editor and Python client run diagrams on the server's CPU. There is no GPU setting. For one benchmark, we implemented the same chain of 256 coupled masses on the CPU and on an Apple GPU using Metal.
+
+In the [Apple M6 comparison](#matched-compact-cpu-and-metal), the SIMD CPU completed 1,000 steps in 0.06058 ms and Metal took 0.75065 ms. These are warm medians for that chain. The Metal prototype cannot run arbitrary diagrams.
 
 ## Workload and accuracy
 

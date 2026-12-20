@@ -1,14 +1,20 @@
 # Standalone native export
 
-The exporter turns a checked diagram into a native shared library with a C ABI. It embeds the resolved schedule, effective parameters, initial state, and qualified names. A host can load and step the library using the platform loader. The host needs the artifact and the platform's usual shared-library dependencies. The server, editor, source diagram, and Python package can all be absent while the host runs.
+Export a checked diagram as a native shared library with a C ABI. Your host application can load it with the platform loader, advance the simulation one step at a time and read model values. At runtime the host needs only the exported library and its usual platform dependencies. It can run without the simulation server, editor, source diagram or Python package.
 
-You can export a file saved by the browser editor. Native export uses the executable model, including its equations and connections, from files with or without saved layout. Version 2 files with `block_disable`, `project_variables`, or `subsystem_parameters` use the same C ABI. Export resolves project variables and exposed subsystem parameters from the saved document. Disabled subsystem boundary outputs follow the configured mode. Internal signal and state names remain readable. [Saved layout](graphical-editor.md#saved-layout)
+The library includes the resolved schedule, effective parameters, initial state and qualified names.
+
+You can export a diagram saved by the browser editor. The exporter uses the equations and connections whether or not the file includes a [saved layout](graphical-editor.md#saved-layout).
+
+Version 2 files with `block_disable`, `project_variables` or `subsystem_parameters` use the same C ABI. Export resolves project variables and exposed subsystem parameters from the saved document. Disabled subsystem boundary outputs follow the configured mode. Internal signal and state names remain readable.
 
 For a browser or Node.js host, see [Standalone WebAssembly export](wasm-export.md).
 
 ## Preview a host loop
 
-Use `--preview` before exporting to check whether a proposed host loop reproduces an experiment. Build the exporter once. The preview itself needs no server, target toolchain or output directory. The CLI reserves `--preview` as an option in either mode. Use `./--preview` for a path with that name.
+Before exporting, use `--preview` to check how closely a proposed host loop reproduces an experiment. The commands below build the exporter from a source checkout and preview the three-reservoir station. Run them from the repository root. The preview itself needs no server, target toolchain or output directory.
+
+The CLI reserves `--preview` as an option in either mode. Use `./--preview` for a path with that name.
 
 ```sh
 cargo build --locked --bin rt-sym-export
@@ -26,7 +32,9 @@ The preview starts fresh from the saved diagram for each comparison.
 2. The event-aware run also locates supported events and advances to the host loop's final time.
 3. With `--experiment`, a third run executes the plan's scheduled writes at their model times. The report identifies the writes omitted by the host. Omit this option for a two-run comparison.
 
-The report compares outputs at equal accepted times and identifies extra sample boundaries separately. For each alarm it probes the named signal across all runs. An initially high output differs from a recorded rise from 0 to 1. Missing or non-Boolean readings leave gaps in the evidence. A disabled subsystem keeps its effective boundary outputs, while internal signals are unavailable. The export includes the diagram's logic. The plan, alarm monitor, event locator and adaptive solver stay outside the bundle.
+The report compares outputs at matching sample times. It lists additional sample times separately. For each alarm, it checks the named signal across all runs. An initially high output differs from a recorded rise from 0 to 1. Missing or non-Boolean readings leave gaps in the evidence.
+
+A disabled subsystem keeps its effective boundary outputs, while internal signals are unavailable. The exported library contains the diagram’s logic. The experiment plan, alarm monitor, event locator and adaptive solver stay outside the bundle.
 
 For the [station](three-reservoir-station.md#expected-handovers-and-levels), the command above reaches 4 s. The initial sample counts as one row.
 
@@ -44,7 +52,9 @@ A completed comparison can contain differences. The preview runs the Rust engine
 
 ## Export and run the pilot
 
-Run these commands from the repository root. The export machine needs Cargo to build the exporter and a host Rust toolchain with its standard library and platform linker. The exporter invokes `rustc` from `PATH` or the executable supplied in `RUSTC`. It invokes the compiler directly with no network access or dependency resolution. The example host needs a C11 compiler.
+Run the commands from the repository root. This example uses Python to save the pilot diagram and a C11 compiler to build the sample host.
+
+The export machine needs Cargo to build the exporter and a host Rust toolchain with its standard library and platform linker. The exporter invokes `rustc` directly, without network access or dependency resolution. It uses `rustc` from `PATH` unless you set `RUSTC` to a specific executable.
 
 ```sh
 work_dir=$(mktemp -d)
@@ -144,7 +154,14 @@ Build the exporter and C host as in the [native observation example](#observe-a-
   --observe-with "$PWD/target/debug/rt-sym-observe-native" --allow-control
 ```
 
-The demo waits at host boundary 384 in local mode so you can pause at a reproducible checkpoint. Connect using the printed observer URL, session ID, and view credential. In **Host control**, enter the separate **Control credential** and choose **Take control**. Choose **Pause**. Capture index 0 remains at 0.375 s. Choose **Step once**. The host accepts only its next 1/1024 s step and stays paused at capture index 1 and time 0.3759765625 s. The latest confirmed readings can update even while plot delivery is held.
+The demo waits at host boundary 384 in local mode so you can pause at a reproducible checkpoint.
+
+1. Connect using the printed observer URL, session ID and view credential.
+2. In **Host control**, enter the separate **Control credential** and choose **Take control**.
+3. Choose **Pause**. Capture index 0 remains at 0.375 s.
+4. Choose **Step once**. The host advances one 1/1024 s step and stays paused at capture index 1 and time 0.3759765625 s.
+
+The latest confirmed readings can update even while plot delivery is on hold.
 
 In the host terminal, type `revoke` and press Enter. The browser loses control and the model remains paused. Type `grant` to issue a fresh control credential and take control again. Type `run` to resume locally and end any current grant and lease. Type `quit` to stop the host. The companion can still show the ended feed. Press Ctrl-C in the terminal to close it. With `--observe-with` alone, the launch offers read-only plotting and local `run` and `quit`.
 

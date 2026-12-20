@@ -1,9 +1,7 @@
 site_name: rt-sym
 site_description: Build and simulate control systems in the browser and Python.
-site_url: https://noxiouz.github.io/rt-sym/
+site_url: !ENV [RT_SYM_DOCS_URL, "https://noxiouz.github.io/rt-sym/"]
 site_dir: target/site/rt-sym
-repo_url: https://github.com/noxiouz/rt-sym
-edit_uri: ""
 
 nav:
   - Overview: index.md
@@ -34,7 +32,6 @@ nav:
 
 theme:
   name: material
-  custom_dir: tools/theme
   logo: assets/rt-sym.svg
   favicon: assets/rt-sym.svg
   font: false
@@ -53,7 +50,8 @@ extra_css:
   - assets/site.css
 
 plugins:
-  - search
+  - search:
+      lang: en
 markdown_extensions:
   - toc:
       permalink: true

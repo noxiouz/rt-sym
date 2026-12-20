@@ -1,51 +1,38 @@
 # Simulation HTTP API
 
-Start the server on the address clients will use.
+Use the HTTP API to create a simulation, control it and read samples. If you already have a running server, use its address in the requests below. To start a local server from source, run this command from the repository root.
 
 ```sh
 cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 ```
 
-With neither listener option, the default address is `127.0.0.1:8080`. Pass `--listen 127.0.0.1:0` to let the OS choose a loopback port. The TCP readiness line is `http://ADDRESS:PORT`.
+The server prints `http://ADDRESS:PORT` when the TCP listener is ready. With neither listener option, it listens on `127.0.0.1:8080`. Pass `--listen 127.0.0.1:0` to let the operating system choose a local port.
 
-On Unix, start a socket-only server by supplying a path in a private directory that you own.
+**Unix socket.** For a socket-only server, choose an unused path in a private directory that you own.
 
 ```sh
 socket_dir=$(mktemp -d /tmp/rt-sym.XXXXXX)
 cargo run --locked --bin rt-sym-server -- --unix-socket "$socket_dir/server.sock"
 ```
 
-The Unix readiness line is `unix:PATH`. To expose both transports, supply both options explicitly, for example `--unix-socket "$socket_dir/server.sock" --listen 127.0.0.1:0`. The process binds all requested listeners before printing the readiness lines or serving requests. In dual mode it prints the TCP line first. Both listeners share the same API, runs, and credentials. Open the [browser observer](browser-observer.md) at the TCP URL followed by `/observer`.
+The server prints `unix:PATH` when the Unix listener is ready. To use both transports, specify both options explicitly, for example `--unix-socket "$socket_dir/server.sock" --listen 127.0.0.1:0`. The server binds all requested listeners before printing either address or serving requests. It prints the TCP address first.
+
+Both listeners share the same API, runs and credentials. To open the [browser observer](browser-observer.md), append `/observer` to the TCP URL.
 
 The socket path must be unoccupied. Startup preserves existing files, symlinks, and active or stale sockets. On Unix, SIGINT and SIGTERM request bounded graceful shutdown. The server removes its own socket entry on shutdown or a later startup failure when the entry still matches the type, device, and inode recorded at bind. A forced exit can leave the path occupied.
 
-This pilot service uses HTTP/1 and JSON. Hosted runs, uploaded models and samples live in memory for the life of the process. Every hosted run has two independent bearer credentials, scoped to its run ID. The controller can read and change the run. The observer can read it. Send the credential in `Authorization: Bearer TOKEN`.
+**Run access.** The server uses HTTP/1 and JSON. It keeps hosted runs, uploaded models and samples in memory for the life of the process. Each run has two independent bearer credentials, both scoped to that run ID.
+
+- The controller can read and change the run.
+- The observer can read the run.
+
+Send the credential in `Authorization: Bearer TOKEN`.
 
 ## Create a run
 
 Send `POST /v1/runs` with `Content-Type: application/json`. The body has a complete `model` object and a positive finite `step_size` in simulation seconds. The server checks the model, compiles it, and accepts the configured initial state at time zero. The run starts paused with one recorded sample and trace generation zero.
 
-A supplied model may include the optional [editor layout](graphical-editor.md#saved-layout). The server executes the model graph and returns the uploaded metadata from `GET /v1/runs/{run_id}/model`. The browser submits the executable draft when creating a run or checking an equation.
-
-The optional `solver` string selects `euler` for forward Euler, `rk4` for classical fixed-step Runge–Kutta 4, or `dopri5` for adaptive Dormand–Prince 5(4). Omitting the field selects Euler. An explicit null, another JSON type, or an unknown name returns HTTP 422. The solver stays with the run through batches, paused edits, and restarts.
-
-With a fixed solver, `step_size` must be at most the shortest effective Transport Delay in the expanded diagram. With `dopri5`, `step_size` is the requested initial step. Supply optional `adaptive` settings in a named object. The defaults are `min_step: 1e-6`, `max_step: 0.1`, `abs_tol: 1e-6`, and `rel_tol: 1e-3`. All settings must be finite. They must satisfy `0 < min_step ≤ step_size ≤ max_step`, `abs_tol > 0`, and `rel_tol ≥ 0`. HTTP 422 rejects malformed settings, unknown fields, settings supplied with a fixed solver, or a minimum step above an enabled Transport Delay. During adaptive integration each proposal must also fit active, unheld Transport Delays. Thaw restores the applicable cap.
-
-Set the optional Boolean `events` to `true` in the named creation object to split at known jumps and timer deadlines or localize bracketed relay crossings. An explicit null, another JSON type or a positional event option returns HTTP 422. Omit it or pass `false` for the default behavior and unchanged response shape. Event-aware snapshots and successful batch endpoints contain `"events": true`. Each positive accepted boundary consumes one batch step. Samples use the existing schema and carry their actual times. Restart keeps the option and starts a fresh generation. [Event-aware integration](design.md#event-aware-server-runs)
-
-Set the optional Boolean `record_states` to `true` in the named creation object to store each accepted continuous-state row, starting at index zero. The default is false. An explicit null, another JSON type or a positional option returns HTTP 422. Observations and completed batch endpoints include `"record_states": true` when enabled. The server allows up to 64 MiB of state payload per run. If a new row would exceed that limit or its storage cannot be reserved, the batch fails at the previous accepted boundary. A successful Restart retains the setting and begins a fresh generation with its initialized states. [Read a recorded frame](#read-a-recorded-frame)
-
-Transport Delay's `delay` and `initial` parameters are fixed for the run. A paused controller request to change either through `POST /v1/runs/{run_id}/parameter` returns HTTP 422. Upstream edits enter delay history at the next accepted step. Restart replaces that history with a fresh time-zero sample.
-
-The `unit_delay` block returns the preceding accepted input and supports any valid step size. Its `initial` parameter is fixed for the run. A paused controller request to change it through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
-
-The `transfer_function` block's `aN` and `bN` coefficients are fixed for the run. A paused controller request to change one through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
-
-A `sampled_signal` definition has no inputs or state and one scalar output `y`. Declare at least one pair using contiguous zero-based `tN` and `vN` parameters and `interpolation` equal to 0 for Linear or 1 for Hold. For example, `{"interpolation":0,"t0":0,"v0":2,"t1":1,"v1":6}` gives a ramp from 2 to 6 over one second. Both modes use stored values at exact knots and extend the first and last values outside the table. Run creation checks finite values and strictly increasing times on the defaults and after applying instance overrides. A paused controller request to edit any table parameter through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with its qualified instance and member.
-
-A Mux or Demux derives its width from its numbered port declarations. A connection between concrete vector ports requires matching widths, and a width-one vector still has vector shape. Creating a run rejects incompatible ports, conflicting bindings and output lane name collisions. Vector output lanes use the existing scalar records and selectors, with members such as `y[2]` or an exposed `bus[2]` on the qualified instance path.
-
-The following example creates the constant-driven integrator used in the pilot check. It uses a saved model file so the same upload shape works for diagrams with connections, equations, and subsystems.
+**Example.** Connect a constant to an integrator as in the pilot check. In a second terminal, use `jq` and `curl` to upload the saved model. This example uses the default local address. The same request format works for diagrams with connections, equations and subsystems.
 
 ```sh
 cat > /tmp/rt-sym-integrator.json <<'JSON'
@@ -84,9 +71,9 @@ jq -n --slurpfile model /tmp/rt-sym-integrator.json \
   curl -fsS "$base/v1/runs" -H 'Content-Type: application/json' -d @-
 ```
 
-The response is HTTP 201 with `run_id`, `controller`, and `observer`. Put the returned ID in `run_id` and the returned tokens in `controller` and `observer` before making the remaining requests.
+On success the server returns HTTP 201 with `run_id`, `controller` and `observer`. Before making the remaining requests, set the shell variables `run_id`, `controller` and `observer` to the corresponding values in the response.
 
-The Unix socket accepts the same HTTP requests. For example, use the same saved model to create a run through the socket.
+**Unix socket example.** If you started a socket listener, use the same saved file to create a run through that socket.
 
 ```sh
 jq -n --slurpfile model /tmp/rt-sym-integrator.json \
@@ -95,11 +82,43 @@ jq -n --slurpfile model /tmp/rt-sym-integrator.json \
   -H 'Content-Type: application/json' -d @-
 ```
 
+**Model metadata.** A supplied model may include the optional [editor layout](graphical-editor.md#saved-layout). The server executes the model graph and returns the uploaded metadata from `GET /v1/runs/{run_id}/model`. The browser submits the executable draft when creating a run or checking an equation.
+
 The uploaded model may include optional Mimic artwork. The server retains it with the uploaded model for authorized model reads. Mimic has its own format version and does not change the model's executable version or required features. [Mimic format](python-client.md#add-a-mimic-artboard)
+
+**Solver.** The optional `solver` string selects `euler` for forward Euler, `rk4` for classical fixed-step Runge–Kutta 4, or `dopri5` for adaptive Dormand–Prince 5(4). Omitting the field selects Euler. An explicit null, another JSON type, or an unknown name returns HTTP 422. The solver stays with the run through batches, paused edits, and restarts.
+
+With a fixed solver, `step_size` must be at most the shortest effective Transport Delay in the expanded diagram. With `dopri5`, `step_size` is the requested initial step. To configure adaptive integration, supply an `adaptive` object. The defaults are `min_step: 1e-6`, `max_step: 0.1`, `abs_tol: 1e-6` and `rel_tol: 1e-3`.
+
+All settings must be finite and satisfy `0 < min_step ≤ step_size ≤ max_step`, `abs_tol > 0` and `rel_tol ≥ 0`. The server returns HTTP 422 for malformed settings, unknown fields, adaptive settings supplied with a fixed solver or a minimum step above an enabled Transport Delay. During adaptive integration, each proposed step must fit all active, unheld Transport Delays. Thaw restores the applicable cap.
+
+**Events.** Set the optional Boolean `events` to `true` in the named creation object to split at known jumps and timer deadlines or localize bracketed relay crossings. An explicit null, another JSON type or a positional event option returns HTTP 422. Omit it or pass `false` for the default behavior and unchanged response shape. Event-aware snapshots and successful batch endpoints contain `"events": true`. Each positive accepted boundary consumes one batch step. Samples use the existing schema and carry their actual times. Restart keeps the option and starts a fresh generation. [Event-aware integration](design.md#event-aware-server-runs)
+
+**State recording.** Set the optional Boolean `record_states` to `true` in the named creation object to store each accepted continuous-state row, starting at index zero. The default is false. An explicit null, another JSON type or a positional option returns HTTP 422. Observations and completed batch endpoints include `"record_states": true` when enabled.
+
+The server allows up to 64 MiB of state payload per run. If a new row would exceed that limit or its storage cannot be reserved, the batch fails at the previous accepted boundary. A successful Restart retains the setting and begins a fresh generation with its initialized states. [Read a recorded frame](#read-a-recorded-frame)
+
+**Block settings.** Transport Delay's `delay` and `initial` parameters are fixed for the run. A paused controller request to change either through `POST /v1/runs/{run_id}/parameter` returns HTTP 422. Upstream edits enter delay history at the next accepted step. Restart replaces that history with a fresh time-zero sample.
+
+The `unit_delay` block returns the preceding accepted input and supports any valid step size. Its `initial` parameter is fixed for the run. A paused controller request to change it through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
+
+The `transfer_function` block's `aN` and `bN` coefficients are fixed for the run. A paused controller request to change one through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with the qualified instance.
+
+A `sampled_signal` definition has no inputs or state and one scalar output `y`. Declare at least one pair using contiguous zero-based `tN` and `vN` parameters and `interpolation` equal to 0 for Linear or 1 for Hold. For example, `{"interpolation":0,"t0":0,"v0":2,"t1":1,"v1":6}` gives a ramp from 2 to 6 over one second. Both modes use stored values at exact knots and extend the first and last values outside the table.
+
+Run creation checks finite values and strictly increasing times on the defaults and after applying instance overrides. A paused controller request to edit any table parameter through `POST /v1/runs/{run_id}/parameter` returns HTTP 422 with its qualified instance and member.
+
+A Mux or Demux derives its width from its numbered port declarations. A connection between concrete vector ports requires matching widths, and a width-one vector still has vector shape. Creating a run rejects incompatible ports, conflicting bindings and output lane name collisions. Vector output lanes use the existing scalar records and selectors, with members such as `y[2]` or an exposed `bus[2]` on the qualified instance path.
 
 ### Attach an experiment plan
 
-A named run creation request can include `experiment` together with explicit `"events": true`. Its object contains `kind: "rt-sym-experiment"`, `version: 1` and `writes`. Each row contains finite nonnegative `time`, finite `value`, an exact `target` and an optional `label` of at most 160 UTF-8 bytes. Targets use `{"kind":"project_variable","name":"primary available"}` or `{"kind":"parameter","path":["station","primary"],"member":"available"}`. Use the underlying owner for a bound member. The plan is limited to 1,024 writes and 256 KiB of encoded UTF-8 JSON. The clients use compact UTF-8 JSON for upload. Either signed zero is stored as positive zero for scheduled times and values. Application stamps preserve the sign of previous readings. Time order is stable for ties, and repeated writes to the same owner at the same time are invalid.
+A named run creation request can include `experiment` together with explicit `"events": true`. The experiment object contains `kind: "rt-sym-experiment"`, `version: 1` and `writes`.
+
+- Each write has a finite nonnegative `time`, a finite `value`, an exact `target` and an optional `label` of at most 160 UTF-8 bytes.
+- A target can name a project variable, as in `{"kind":"project_variable","name":"primary available"}`, or a parameter, as in `{"kind":"parameter","path":["station","primary"],"member":"available"}`. For a bound member, name its underlying owner.
+- The plan can contain up to 1,024 writes and 256 KiB of encoded UTF-8 JSON. Clients send compact UTF-8 JSON.
+
+Scheduled times and values use positive zero for either signed zero. Application stamps preserve the sign of previous readings. Writes at the same time keep their original order. Repeated writes to the same owner at the same time are invalid.
 
 The server resolves the writable owners before run creation. At each scheduled time it stages the whole group and commits one right-side sample with the new settings. A failed group leaves the previous accepted row and the group pending for retry. Restart restores uploaded values for scheduled owners, applies time-zero writes, and keeps confirmed settings for unscheduled owners. The uploaded model returned from `GET /model` remains the diagram.
 

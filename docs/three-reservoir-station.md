@@ -1,6 +1,10 @@
 # Three-reservoir station
 
-The [station diagram](../examples/three_reservoir_station.json) connects a source reservoir, parallel transfer pumps, a receiving reservoir, a service reservoir, and a fixed-head sink. At your server address, open `/editor?example=three-reservoir-station`. The preset opens the Mimic and attaches the [baseline fault plan](../examples/three_reservoir_station_experiment.json). You can also open the diagram and plan as separate files. The [short-outage plan](../examples/three_reservoir_station_short_outage.json) restores the primary pump before standby can start. [Experiment attachment workflow](experiments.md#attach-a-plan-in-the-editor)
+Compare two responses to a pump outage. Save a checkpoint when the standby pump starts. Continue with the outlet valve fully open, then restore the checkpoint and close the valve halfway. See how that changes the time of the high-level trip.
+
+The [station diagram](../examples/three_reservoir_station.json) connects a source reservoir, parallel transfer pumps, a receiving reservoir, a service reservoir and a fixed-head sink. Append `/editor?example=three-reservoir-station` to your server address to open the Mimic with the [baseline fault plan](../examples/three_reservoir_station_experiment.json).
+
+You can also [attach a plan manually](experiments.md#attach-a-plan-in-the-editor). The [short-outage plan](../examples/three_reservoir_station_short_outage.json) restores the primary pump before standby can start.
 
 To compare several recovery times or check the source level, use the [scenario workflow](experiments.md#compare-cases-in-the-editor). A single file can reproduce the model, settings and checks on a fresh server.
 
@@ -10,12 +14,28 @@ Before running the station in a native or WebAssembly host, [preview the host lo
 
 ## Operate and compare two runs
 
-1. Open **Tools** and check for **Experiment attached · 2 writes · 3 alarms**. The preset suggests **Runge–Kutta 4**, **Locate events**, a step of `0.015625` s and a 512-step budget. Choose **Create run**, set **Simulation speed** to ×1, and use **Run until** to advance to `1` s. The standby pump delivers flow at index 64. The whole drawing opens centered with the three command cards below the tanks. Zoom or pan for a closer look. On narrow screens, open **View** for **Fit** and **Pan**. To operate a command, turn off **Pan**, choose its placement under **Control** and select **Zoom to control**.
-2. At the paused 1 s boundary, stay in **Live**, open **Checkpoints**, and save **Standby delivering**. Choose **Open read-only observer** under **Tools** to open a separate tab for this run. In that tab select **Mimic**, open **History** and seek to `1` s. Its cursor stays there as the owner continues. In the owner's **Diagram**, open **Pump flows (m³/s)** to compare both channels in Scope, then return to **Mimic**. Leave **Follow editor** enabled in Scope.
-3. In the owner, use **Run until** to reach `4` s. The receiver banner remains tripped even though B has fallen below 1.70 m. Open **History** and compare `0.49` and `0.5` s, `0.99` and `1` s, then `2.49` and `2.5` s. Scope, Mimic and Diagram follow the same accepted index and time. The flow pulse holds when the frame is paused. **Playback speed** changes local replay. **Simulation speed** stays at ×1.
-4. Choose **Go Live** before opening **Event journal** so the journal includes the high trip. Find **Receiving reservoir high** raised near 3.5001005034 s and choose **Seek to event**. That record identifies the actual accepted trip index. Compare with the previous accepted frame, then return to **Mimic** to see the change in pump state and the receiver banner.
-5. Choose **Go Live** and open **Checkpoints**. Select **Restore branch** for **Standby delivering**. The new run starts paused at 1 s and local accepted index zero. Set XV-201 to **Half open** in the Mimic and read its acknowledgement. The symbol turns amber and its measured position says **Half open**. Transfer flow is about 0.2524493144 m³/s in Live. Use **Beginning** to see the recorded full-open flow of 0.5048986288 m³/s at that same time.
-6. Choose **Go Live** again. Open **Run until**, set **Steps** to `1`, close the tool and use **Start / continue**. The next accepted row is at 1.015625 s with transfer flow about 0.2530894677 m³/s. Set **Steps** back to `512` and **Run until** `4` s. Less flow leaves B through XV-201, so this branch trips earlier, near 2.6641669049 s. Its final B level is about 1.6023246519 m. Use **Run family** to return to the original with XV-201 fully open and B near 1.6303464002 m. The separate observer still shows the original 1 s frame.
+### Save the checkpoint
+
+1. In **Tools**, check for **Experiment attached · 2 writes · 3 alarms**. In **Run settings**, confirm **Runge–Kutta 4**, **Locate events** and a step of `0.015625` s.
+2. Choose **Create run** and set **Simulation speed** to ×1. Open **Steps and Run until**, check that **Steps** is `512` and advance to `1` s. The standby pump delivers flow at index 64.
+3. Find the three command cards below the tanks. On narrow screens, open **View** for **Fit** and **Pan**. To operate a command, turn off **Pan**, choose it under **Control** and select **Zoom to control**.
+4. At 1 s, stay in **Live**, open **Checkpoints** and save **Standby delivering**.
+
+### Follow the original run
+
+1. Choose **Tools → Open read-only observer**. In the new tab, select **Mimic**, open **History** and seek to `1` s. The observer's cursor will stay there as you continue in the editor.
+2. In the editor's **Diagram**, open **Pump flows (m³/s)** to compare both channels in Scope. Leave **Follow editor** enabled and return to **Mimic**.
+3. Use **Run until** to reach `4` s. The receiver banner still shows the trip even though the level in B has fallen below 1.70 m.
+4. Open **History** and compare `0.49` and `0.5` s, `0.99` and `1` s, then `2.49` and `2.5` s. Scope, Mimic and Diagram show the same index and time. The flow pulse holds while paused. **Playback speed** controls the replay. **Simulation speed** stays at ×1.
+5. Choose **Go Live** so the **Event journal** includes the high-level trip. Find **Receiving reservoir high** near 3.5001005034 s. Choose **Seek to event** to find the exact sample. Compare it with the previous sample, then return to **Mimic** to see the pumps and receiver banner change.
+
+### Compare a half-open valve
+
+1. Choose **Go Live** and open **Checkpoints**. Select **Restore branch** for **Standby delivering**. The new run starts paused at 1 s, with its own index starting at zero.
+2. Set XV-201 to **Half open** in the Mimic. The symbol turns amber and the measured position reads **Half open**. In Live, transfer flow is about 0.2524493144 m³/s. Choose **Beginning** to see the recorded full-open flow of 0.5048986288 m³/s at the same time.
+3. Choose **Go Live** again. Open **Run until**, set **Steps** to `1`, close the tool and select **Start / continue**. At 1.015625 s the transfer flow is about 0.2530894677 m³/s.
+4. Set **Steps** back to `512` and use **Run until** to reach `4` s. Less flow leaves B through XV-201, so this branch trips earlier, near 2.6641669049 s. The final level in B is about 1.6023246519 m.
+5. Use **Run family** to return to the original run. XV-201 is fully open and B is near 1.6303464002 m. The separate observer still shows the original 1 s frame.
 
 [Playback](graphical-editor.md#play-back-accepted-frames) · [Checkpoint branches](graphical-editor.md#save-and-branch-from-an-accepted-boundary) · [Read-only observer](browser-observer.md)
 

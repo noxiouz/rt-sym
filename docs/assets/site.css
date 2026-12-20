@@ -1,4 +1,4 @@
-:root {
+:root, [data-md-color-scheme="default"] {
   --md-text-font: system-ui;
   --md-code-font: ui-monospace;
   --md-primary-fg-color: #076b61;
@@ -10,6 +10,12 @@
   --md-default-fg-color--light: #526476;
   --md-code-bg-color: #f2f6f8;
   --md-code-fg-color: #243f52;
+  --md-code-hl-keyword-color: #2558a4;
+  --md-code-hl-string-color: #086442;
+  --md-code-hl-number-color: #ac351b;
+  --md-code-hl-function-color: #833e92;
+  --md-code-hl-special-color: #ad1950;
+  --md-code-hl-constant-color: #6048b5;
   --md-typeset-table-color: #d6dfe5;
   --md-footer-bg-color: #173844;
 }
@@ -17,10 +23,19 @@
 .md-grid { max-width: 66rem; }
 .md-header__button.md-logo img { height: 1.45rem; border-radius: .3rem; box-shadow: 0 0 0 1px #ffffff50; }
 [dir=ltr] .md-header__title { margin-left: .25rem; }
-.md-header__source { width: auto; margin-right: .6rem; }
-.md-header__source .md-source__repository { max-width: none; }
 .md-header__topic:first-child { font-size: 1.05rem; letter-spacing: -.035em; }
 .md-search__form { border-radius: .35rem; }
+.md-search-result .md-typeset { color: #354c60; font-size: .7rem; line-height: 1.5; }
+.md-search-result .md-typeset h2 { font-size: .75rem; }
+/* Keep the first matched paragraph intact, including matches near its end. */
+.md-search-result__article > p:has(mark) ~ p:has(mark) { display: none; }
+
+@media screen and (min-width: 60em) {
+  .md-nav--secondary { line-height: 1.4; }
+  .md-nav--secondary > ul > li > a { margin-top: .7rem; font-weight: 600; }
+  .md-nav--secondary .md-nav { border-left: 1px solid #d6dfe5; }
+  .md-nav--secondary .md-nav__link--active { color: var(--md-accent-fg-color); font-weight: 700; }
+}
 
 @media screen and (min-width: 76.25em) {
   .md-nav--primary .md-nav__link { margin-top: .1rem; padding: .22rem .4rem; border-radius: .25rem; }
@@ -35,20 +50,33 @@
 .md-typeset h2 { margin-top: 1.5em; font-size: 1.45em; }
 .md-typeset h3 { font-size: 1.15em; }
 .md-typeset img { height: auto; vertical-align: middle; }
+.md-typeset img[src$=".jpg"] { border: 1px solid #d6dfe5; border-radius: .35rem; }
 .md-typeset a:has(> img:only-child) { display: block; cursor: zoom-in; }
-.md-typeset pre > code { border: 1px solid #dce5e9; border-radius: .35rem; }
+.md-typeset pre {
+  border: 1px solid #dce5e9; border-radius: .35rem; background: var(--md-code-bg-color); line-height: 1.5;
+}
+/* Keep the copy button outside the horizontally scrollable code. */
+.md-typeset .md-code__nav + code { margin-right: 2rem; padding-right: .25rem; }
+.md-typeset .md-code__button { color: #405568; border-radius: .2rem; }
+.md-typeset .md-code__button:is(:hover, :focus-visible) { background: #d6ebe7; color: var(--md-accent-fg-color); }
 .md-typeset table:not([class]) { border-radius: .35rem; font-size: .7rem; }
 .md-typeset table:not([class]) th { background: #f2f6f8; white-space: nowrap; }
 .md-typeset a:not(.headerlink) { text-decoration: underline; text-underline-offset: .16em; text-decoration-color: #91c6bd; }
 .md-typeset a:hover { text-decoration-color: currentColor; }
 .md-typeset :focus-visible, .md-nav :focus-visible { outline: 2px solid #096ec8; outline-offset: 2px; }
+.md-typeset pre > code:focus-visible { outline: 2px solid #096ec8; outline-offset: -2px; }
+.md-typeset .headerlink:focus-visible { color: var(--md-accent-fg-color); opacity: 1; }
 .md-header a:focus-visible { outline: 2px solid white; }
+.md-header .md-search-result__link:focus, .md-search-result__more > summary:focus-visible {
+  outline: 2px solid #096ec8; outline-offset: -2px;
+}
 @media screen {
   [dir=ltr] .md-typeset .headerlink { display: inline; margin-left: 0; }
   .md-typeset .headerlink::before { content: "\00a0"; }
 }
 
 /* The overview's lead and two links stay ordinary Markdown on GitHub. */
+.md-content__inner:has(> #simulate-a-control-system) { max-width: 44rem; }
 #simulate-a-control-system { font-size: clamp(1.65rem, 3.1vw, 2.2rem); letter-spacing: -.04em; }
 #simulate-a-control-system + p { font-size: .92rem; color: #405568; }
 #simulate-a-control-system + p + p { display: flex; flex-wrap: wrap; gap: .45rem; margin: 1.15rem 0; }
@@ -59,8 +87,41 @@
 #simulate-a-control-system + p + p a:first-child { color: white; background: var(--md-primary-fg-color); border-color: transparent; }
 #simulate-a-control-system + p + p a:first-child:hover { background: var(--md-primary-fg-color--dark); }
 #simulate-a-control-system + p + p a:last-child:hover { background: #e7f5f1; }
+#choose-a-starting-point + ul { list-style: none; margin: 0; }
+#choose-a-starting-point + ul > li {
+  display: grid; grid-template-columns: 9rem 1fr; gap: .6rem; margin: 0;
+  border-top: 1px solid #d6dfe5; padding-block: .6rem;
+}
+#choose-a-starting-point + ul a { justify-self: start; font-weight: 600; }
+
+/* Compare the recorded levels alongside the Scope trace where both fit. */
+.md-typeset:has(> #compare-the-two-tanks) table { font-variant-numeric: tabular-nums; }
+@media (min-width: 48em) {
+  #compare-the-two-tanks + p + .md-typeset__scrollwrap { float: left; margin: 0 .2rem 0 -.8rem; }
+  .md-typeset p:has(img[src$="/tank-level.jpg"]) { display: flow-root; }
+  .md-typeset p:has(img[src$="/tank-level.jpg"]) + p { clear: both; padding-top: .5rem; }
+}
+@media (max-width: 400px) {
+  .md-typeset:has(> #compare-the-two-tanks) table :is(th, td) { padding-inline: .55em; }
+  .md-typeset:has(> #compare-the-two-tanks) th:first-child { min-width: 0; }
+}
+
+/* Only the two-column starter catalog changes to stacked rows on phones. */
+.md-typeset:has(> #block-library) .md-typeset__table { display: block; }
+.md-typeset:has(> #block-library) table { display: table; width: 100%; table-layout: fixed; }
+.md-typeset:has(> #block-library) th:first-child { width: 36%; }
+.md-typeset:has(> #block-library) td:first-child strong { display: block; }
 @media (max-width: 620px) {
   .md-main__inner { margin-top: .25rem; }
+  #choose-a-starting-point + ul > li { grid-template-columns: 1fr; gap: .1rem; }
+  .md-typeset:has(> #block-library) :is(table, tbody, tr, td) { display: block; }
+  .md-typeset:has(> #block-library) thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .md-typeset:has(> #block-library) td:first-child {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; padding: .6rem .7rem 0;
+  }
+  .md-typeset:has(> #block-library) td + td { border: 0; padding: .2rem .7rem .6rem; }
   .md-typeset img:is([src$="/pump-loop.svg"], [src$="/pilot.svg"]) {
     display: block; width: min(100%, 400px); margin-inline: auto;
   }

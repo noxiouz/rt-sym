@@ -1,26 +1,26 @@
 # Simulate a control system
 
-Build a feedback loop in the browser or Python. The rt-sym server advances the model, records each signal and lets you replay the run one sample at a time.
+A pump fills a tank while a valve drains it. The water rises from 1 m to 1.95 m in four seconds. Model the loop in the rt-sym editor or Python.
 
-[Run your first model](getting-started.md)    [Browse the blocks](blocks.md)
+[Follow the tutorial](getting-started.md) [Browse the blocks](blocks.md)
 
 [![Pump P-101 fills tank T-101 while valve XV-101 drains it. The level feeds back to both flows and rises from 1 to 1.95 metres in four seconds.](assets/pump-loop.svg)](assets/pump-loop.svg)
 
 ## Choose a starting point
 
-- **Draw a diagram.** [Wire blocks](graphical-editor.md#build-and-save-a-diagram), [group a subsystem](graphical-editor.md#group-blocks-and-reuse-a-definition) or [write an equation](graphical-editor.md#author-an-equation-block).
-- **Run a test.** [Set up an experiment](experiments.md), [plot signals in Scope](graphical-editor.md#plot-signals-with-scope) and [save a scenario](scenarios.md) to reproduce the result.
-- **Automate a run.** Use the [Python client](python-client.md) or the [HTTP API](http-api.md). A [browser observer](browser-observer.md) can watch while the script keeps control.
-- **Embed a model.** Export a [native library with a C ABI](standalone-export.md) or a [WebAssembly module](wasm-export.md).
+- [Draw a diagram](graphical-editor.md#build-and-save-a-diagram) Connect blocks, trace a signal and group a subsystem.
+- [Test a scenario](scenarios.md) Repeat a fault and check how the controller responds.
+- [Automate a run](python-client.md) Build a model and read its signals from a script.
+- [Export a model](standalone-export.md) Run a compiled model in a host application.
 
 ## Explore working examples
 
-| Model | What to look for |
+| Model | Question |
 | --- | --- |
-| [Pump and tank](hydraulics.md#fill-and-drain-a-tank) | How the water level changes the inlet and outlet flows |
-| [Motor controller](dc-motor.md) | How three feedback loops control position, speed and current |
-| [Pump drive](pump-drive.md) | How to distinguish a start command from measured motion |
-| [Pumping station](pumping-station.md) | How a standby pump responds to a supply failure |
-| [Three reservoirs](three-reservoir-station.md) | How to inspect a trip and compare two continuations of a run |
+| [Pump and tank](hydraulics.md#fill-and-drain-a-tank) | Why does the level settle at 2 m? |
+| [Motor controller](dc-motor.md) | How do three feedback loops control position, speed and current? |
+| [Pump drive](pump-drive.md) | Did the motor start when it received the command? |
+| [Pumping station](pumping-station.md) | When does the standby pump take over? |
+| [Three reservoirs](three-reservoir-station.md) | How does the station respond to two different outages? |
 
-For the numerical model, see [how the server advances time](design.md#numerical-execution) and the [CPU and GPU measurements](large-model-performance.md).
+For the calculation behind a run, see [numerical methods](design.md#numerical-execution) and [CPU and GPU measurements](large-model-performance.md).

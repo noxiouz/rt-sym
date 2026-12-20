@@ -1,6 +1,10 @@
 # Python client
 
-The `rt_sym` package supports Python 3.9 or later. Its runtime uses the Python standard library. Run it from a checkout with `PYTHONPATH=python`, or install it locally with `python3 -m pip install .`. The installation provides the `rt-sym-example` command.
+Build and save diagrams in Python. Connect to an rt-sym server to run them, read signals and [watch the same run in a browser](browser-observer.md).
+
+The `rt_sym` client uses only the standard library and requires Python 3.9 or later. If you have the source code, run the examples from the repository root with `PYTHONPATH=python`. To install the package and its `rt-sym-example` command, run `python3 -m pip install .`.
+
+You can [browse the block library](#browse-the-block-library) and save a model offline. To try a complete simulation first, [compare two tanks](getting-started.md#check-the-same-model-from-python).
 
 ## Run the integrator example
 
@@ -26,7 +30,7 @@ socket_dir=$(mktemp -d /tmp/rt-sym.XXXXXX)
 cargo run --locked --bin rt-sym-server -- --unix-socket "$socket_dir/server.sock"
 ```
 
-Use that socket path in the client terminal.
+In the client terminal, replace `/tmp/rt-sym.XXXXXX` with the directory that `mktemp` created.
 
 ```sh
 PYTHONPATH=python python3 -m rt_sym \
@@ -104,7 +108,9 @@ Use `diagram.add_mux("pack", width=2)` and `diagram.add_demux("unpack", width=2)
 
 ### Browse the block library
 
-The browser and the Python package use the same catalog. The Python library is available offline. Use `diagram.library.sections()` to list the standard and custom sections, including empty standard sections. Filter entries by section or by `kind="starter"` or `kind="definition"`. Use `get(kind, id)` for an exact identifier in the chosen namespace. Retrieved declarations are detached copies.
+Use `add_starter` to create a reusable definition from the [block catalog](blocks.md). Use `add_instance` to place a block with that definition in the diagram. In this example, the definition sets the gain to 2 and the instance overrides it with 3.
+
+The editor and Python use the same catalog. This script lists the basic blocks, connects a Constant to a Gain and a Scope, then saves the model.
 
 ```python
 from rt_sym import Diagram
@@ -124,9 +130,15 @@ diagram.root.connect(("meter", "y"), ("plot", "in1"))
 diagram.save("meter-diagram.json")
 ```
 
-Open `meter-diagram.json` in the browser. The meter uses its instance gain of 3. Another instance of the same definition starts with the definition default of 2. The third Scope input is available for wiring.
+In the editor, open `meter-diagram.json` with **File → Open JSON**. The input is 2, so the Scope reads 6 when you run the model. Another instance of `meter_gain` would use the default gain of 2. The two remaining Scope inputs are free.
 
-`add_starter` creates a fresh definition with the starter defaults. Optional `parameters` and `initial_state` mappings override declared defaults. Set a Scope's `channels` or a Mux or Demux's `width` to an integer from 1 to 1,000. Each defaults to 2. The corresponding catalog entry has its option name and bounds in `entry.count`.
+To look up a definition offline, use `diagram.library`.
+
+- `sections()` lists standard and custom sections, including empty standard sections.
+- `entries()` filters by section or by `kind="starter"` or `kind="definition"`.
+- `get(kind, id)` looks up an exact ID within that group. The returned data is a separate copy.
+
+Pass `parameters` or `initial_state` when you create the definition to override the starter defaults. Set `channels` for Scope or `width` for Mux and Demux. Each accepts integers from 1 to 1,000 and defaults to 2. Look up the option name and limits in `entry.count`.
 
 List the decision blocks with `diagram.library.entries(section="Logic", kind="starter")`. Create definitions with `diagram.add_starter("decision", "comparison", parameters={"relation": 4})` and `diagram.add_starter("route", "switch")`. Wire `a` and `b` to the comparison, then its `y` to the switch's `control` and connect both data arms. AND, OR and NOT use starter IDs `logic_and`, `logic_or` and `logic_not`. The server validates comparison codes and effective settings when compiling a run. Set the relation in the draft before creating the run. [Switch walkthrough](graphical-editor.md#switch-between-two-signals)
 
@@ -152,7 +164,7 @@ diagram.save("delayed-demand.json")
 
 Run with a step of 0.25 s to read the timer output turn on at 1.25 s. The relay and latch initial values and the timer duration are fixed after creating the run. [Sampled controls walkthrough](graphical-editor.md#hold-a-decision-or-delay-a-start)
 
-Discover the four editable hydraulic templates with `diagram.library.entries(section="Hydraulics", kind="starter")`. Create definitions with `add_starter` and wire them like other equations. The shared catalog supplies the equipment symbols and parameter defaults. Set `parameters` or `initial_state` on `add_starter` to adjust the definition, or pass them to `root.add_instance` for one placement. No server is needed to save the model. [Hydraulic units and runnable tank loop](hydraulics.md)
+List the [four hydraulic blocks](hydraulics.md) with `diagram.library.entries(section="Hydraulics", kind="starter")`. Each uses an editable equation with a symbol and parameter defaults. Set `parameters` or `initial_state` on the definition to change the defaults or on `root.add_instance` to change one placement. You can save this model offline.
 
 ### Reuse a saved definition
 

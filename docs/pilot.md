@@ -1,6 +1,6 @@
 # Pilot experiment
 
-Regulate the position of a load attached to a spring and damper. A step in the reference gives the operator a known input. A second input applies an external force, so the same diagram can demonstrate recovery from a disturbance. The apparatus and numbers below are a proposed reference case.
+How quickly does a load reach a new position, and how well does it recover from a push? This reference experiment uses a mass, a spring and a damper. A step in the setpoint tests the position controller. A separate force input tests how it responds to a disturbance.
 
 ## Diagram
 

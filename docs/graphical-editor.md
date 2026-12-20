@@ -1,6 +1,8 @@
 # Graphical editor
 
-Start the local server and open `/editor` at its printed HTTP address.
+Use the graphical editor to connect blocks, run the model and inspect its signals. If you have a running rt-sym server, append `/editor` to its HTTP address. The default local URL is `http://127.0.0.1:8080/editor`.
+
+To start a local server from a source checkout, run this command from the repository root.
 
 ```sh
 cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
@@ -8,11 +10,15 @@ cargo run --locked --bin rt-sym-server -- --listen 127.0.0.1:8080
 
 ## Build and save a diagram
 
-On an empty diagram, choose **Blocks** to open the library across the top. Choose **Constant**. The library closes so you can click anywhere on the blank canvas to place the block. Open **Blocks** again, choose **Integrator** and place it to the right. Select the Constant output `y` and then the Integrator input `u`. Drag either header to adjust its position.
+Start with a constant input feeding an integrator.
+
+1. On an empty diagram, choose **Blocks** to open the library across the top. Choose **Constant**. The library closes. Click the canvas to place the block.
+2. Open **Blocks** again, choose **Integrator** and place it to the right of the constant.
+3. Select the Constant output `y`, then the Integrator input `u`. Drag either header to adjust the position of the block.
 
 With the keyboard, press Enter or Space on a library item, then Enter on the diagram. Escape cancels placement. Use **Find** for blocks already on the diagram.
 
-Open **File** to start a new diagram, open a file or save the draft. **Save JSON** records positions at the root and inside shared subsystems. **Open JSON** restores saved positions and arranges blocks with no usable position. The editor centers the graph when you first view it.
+Choose **File → Save JSON** to save the draft, including block positions in the root diagram and shared subsystems. **File → Open JSON** restores those positions and arranges any blocks without a usable position. The editor centers the graph the first time you view it. To start an empty diagram, choose **File → New**.
 
 | To do this | Open |
 | --- | --- |
@@ -24,9 +30,13 @@ Open **File** to start a new diagram, open a file or save the draft. **Save JSON
 
 On narrow screens, choose the current workspace name to switch views. Open **View and find** for Find, Full, Compact and Names when they no longer fit on the toolbar. On phones, **File** also contains Undo and Redo. Press Escape to close an open tool and return to its button. Clicking the drawing to dismiss a tool leaves the selection and wiring alone.
 
-On phones, the commands to create or import a definition follow the results. Use **Section** to browse **Basic**, **Logic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions**, and any custom sections in the file. The Basic, Logic and Hydraulics sections contain starters. **Search blocks** searches names across sections without matching case and shows each result's section and whether it is a starter or an existing definition. Press Down Arrow or Enter from the search field to focus the first result. If filtering hides an armed block, placement is cancelled.
+In **Blocks**, use **Section** to browse **Basic**, **Logic**, **Electrical**, **Hydraulics**, **Servers**, **Document definitions** and any custom sections in the file. Basic, Logic and Hydraulics contain starters.
 
-Place a starter to create a fresh definition. Place a document definition to reuse its existing parameters, source, or subsystem graph. Use **Section** beside a definition to assign it to an existing section or type a new one, even when the definition has no instances. Section names are one line and up to 48 characters after trimming. A blank section or **Document definitions** clears the assignment. The optional `library_section` field survives a Python round trip. Changing it takes one Undo step, and leaves the retained Scope and pinned signals in place.
+**Search blocks** matches names across all sections, ignoring case. Each result shows its section and whether it is a starter or an existing definition. Press Down Arrow or Enter in the search field to focus the first result. If a filter hides the block you were about to place, the editor cancels placement. On phones, the commands to create or import a definition appear below the results.
+
+Place a starter to create a new definition. Place a document definition to reuse its existing parameters, source or subsystem graph.
+
+Use **Section** beside a definition to assign it to an existing section or type a new one, even if the definition has no instances. Section names fit on one line and can contain up to 48 characters after trimming. A blank section or **Document definitions** clears the assignment. Python preserves the optional `library_section` field when loading and saving. Changing the section takes one Undo step and preserves the retained Scope and pinned signals.
 
 The [Python block library](python-client.md#browse-the-block-library) uses the same starters, defaults, and channel and lane limits.
 
@@ -133,7 +143,7 @@ You can place a block in the space above or to the left of a centered graph. If 
 
 Choose **Compact** to work with smaller block symbols. Use **Names** to show or hide short instance names. Names also hide below 75% diagram zoom. Hover over a symbol or terminal, or focus it with Tab, to read its full name. Squares mark vector ports and circles mark scalar ports. Filled marks identify outputs.
 
-Full and Compact have separate positions. **Auto layout** and block movement apply to the current presentation. Switching presentation leaves Undo, Redo, the active run, and its Scope available. New blocks get positions in the other presentation when you first show it.
+Full and Compact have separate positions. **Edit → Auto layout** and block movement apply to the current presentation. Switching presentation leaves Undo, Redo, the active run, and its Scope available. New blocks get positions in the other presentation when you first show it.
 
 Choose **Find** and type an instance name, qualified path, or port. Results show the occurrence and, for ports, the input or output name. Use Down Arrow to move into the results, then Enter to jump. Within a subsystem, turn on **Current subtree** to narrow the search. The dialog tells you when the result limit is reached.
 
@@ -296,15 +306,21 @@ Use **Edit definition** beside the library entry or in an equation instance's in
 
 ## Select and edit blocks
 
-In a draft, click a block header to select that block and show its inspector. Shift-click a header, or use Command-click on macOS and Ctrl-click elsewhere, to toggle it in the selection. Each card also has a checkbox you can toggle with Space. Use **Select all**, or press Command+A or Ctrl+A while the diagram has focus, to select every block in the current diagram. Click blank canvas or press Escape to clear the selection. Use an ordinary click on the Scope header to open its tab. The checkbox and modifiers only change selection.
+In a draft, click a block header to select it. Open **Inspector** if it is closed. Clicking a Scope header also opens its plot.
+
+- To add or remove a block from the selection, Shift-click its header, Command-click on macOS or Ctrl-click elsewhere. You can also toggle the block’s checkbox with Space. These actions select a Scope without opening the plot.
+- To select every block in the current diagram, choose **Edit → Select all** or press Command+A or Ctrl+A with the diagram focused.
+- To clear the selection, click the blank canvas or press Escape. On a narrow screen, Escape may close the open panel first.
 
 Drag a selection rectangle on blank canvas with the mouse. Hold Shift when starting the drag to add the intersecting cards to the selection. Escape cancels the rectangle. Drag a selected header to move the selected blocks together, or drag an unselected header to move that block alone. A completed move takes one Undo step.
 
-The diagram toolbar shows the selection count. Choose **Group** and enter a subsystem name, or use **Delete** to remove the indicated blocks and their connections. Delete keeps definitions available in the library. If a selected block participates in an exposed subsystem binding, Delete identifies that block and leaves the entire selection in place.
+Open **Edit** to see the selection count. Choose **Group** to create a named subsystem, or **Delete** to remove the selected blocks and their connections. Their definitions remain in the library. If a selected block participates in an exposed subsystem binding, **Delete** identifies that block and leaves the entire selection in place.
 
 ## Copy and paste blocks
 
-Select one or more blocks and choose **Copy** in the diagram toolbar. Choose **Paste** in the current diagram or open another graph in the same draft. With focus on a diagram control, use Command+C and Command+V on macOS or Ctrl+C and Ctrl+V elsewhere. Text fields keep their usual clipboard shortcuts. Finish or cancel placement or wiring before copying or pasting.
+Finish or cancel placement or wiring before copying or pasting. Select one or more blocks and choose **Edit → Copy**. Choose **Edit → Paste** in the same diagram or another graph in the same draft.
+
+With focus on a diagram control, use Command+C and Command+V on macOS or Ctrl+C and Ctrl+V elsewhere. Text fields keep their usual clipboard shortcuts.
 
 Paste selects fresh instances with their own parameter and initial-value overrides. They share the current definitions with the originals. Their relative positions and wires between copied blocks are preserved. Wires to other blocks and exposed bindings of the source graph stay with the originals. Use **Undo** once to remove the entire paste.
 
@@ -312,9 +328,13 @@ The editor remembers the copied selection while you navigate, save, undo, or ret
 
 ## Group blocks and reuse a definition
 
-The new block takes the group's top-left position. Inside the subsystem, the grouped blocks retain their relative placement. The new block exposes a shared input when one driver feeds several internal inputs. Each internal output used outside the group has one exposed port, which can drive several destinations.
+Select the blocks to reuse. Choose **Edit → Group** and name the subsystem. The new block takes the group’s top-left position. Inside the subsystem, the blocks keep their relative positions.
 
-Select an existing subsystem and use **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings. Find the new definition in the library to place another instance. A starter selection creates a fresh definition. The document group reuses the selected definition, including imported equations and built-ins. Nested diagrams omit definitions that would create recursive nesting. Each instance has independent continuous state when the diagram runs.
+If one source feeds several internal inputs, the subsystem exposes a shared input. Each internal output used outside the group has one exposed port, which can drive several destinations.
+
+Select the subsystem and choose **Open subsystem** to edit its shared definition. Grouping inside that graph also updates its exposed bindings.
+
+To place another instance, choose the saved definition in **Blocks**. The editor reuses that definition, including imported equations and built-ins. Each instance has its own continuous state during a run. Choosing a starter creates a new definition. Inside a subsystem, the library omits definitions that would create recursive nesting.
 
 ### Make a subsystem placement independent
 
@@ -430,7 +450,11 @@ Open **Tools** and choose **Check diagram** to validate and compile the draft. I
 
 A successful check confirms that the draft compiles. **Create run** also checks the requested step and evaluates the initial state, where a numerical failure can still occur.
 
-Open **Run settings** to choose a step size and **Solver**, then select **Create run**. **Forward Euler** is selected initially. Choose **Runge–Kutta 4** to use the classical four-stage fixed-step solver. The server accepts the draft at time zero. Open **Run details** from the run number to check the solver and generation. The choice stays with that run across continuation and restart. Saving the diagram saves its model configuration. Use **Start / continue** to request a step batch. Select **Steps** to edit the step budget or set a **Run until** condition. Time, pace and **Pause run** stay in reach during the batch. In narrow windows the clock moves above the buttons. The block library is available when you return to the draft. Select a block to see its live inputs, outputs, and continuous states in the inspector. Open a subsystem in this mode to inspect a specific instance. The inspector identifies each block by its full instance path, so two controllers can expose the same state name without ambiguity.
+1. Open **Run settings** and choose a step size and **Solver**. The empty editor initially selects **Forward Euler**. Choose **Runge–Kutta 4** for the classical four-stage fixed-step solver.
+2. Choose **Create run**. The server accepts the draft at time zero. Select the run number to open **Run details** and check the solver and generation. The solver stays with the run across continuation and restart. Saving the diagram saves its model configuration.
+3. Choose **Steps** to adjust the step budget. Use **Start / continue** to request that many steps, or set a **Run until** condition and choose **Advance to target**. Time, pace and **Pause run** remain visible during the batch. In narrow windows, the clock moves above the buttons.
+
+Select a block to see its live inputs, outputs and continuous states in the inspector. Open a subsystem to inspect one instance. The inspector shows each block’s full instance path, so two controllers can use the same state name without ambiguity. Return to the draft to use the block library again.
 
 **Record continuous states** is checked by default. It saves each accepted continuous-state row for the [frame API](http-api.md#read-a-recorded-frame), with a 64 MiB state limit per run. For a large run, clear the checkbox to record outputs only. The editor keeps this choice when you switch drafts or open an example.
 
@@ -463,7 +487,9 @@ If opening a branch is unconfirmed, choose **Retry restore** to recover the same
 
 ### Schedule settings and modeled faults
 
-Use **Experiment plan** to add timed writes or open a separate plan file. Choose **Review attachment**, check the exact owners, then choose **Attach to draft**. Attachment selects **Locate events**. New or Open diagram detaches the plan. Ownership changes require another review, including after Undo or Redo. Numeric values and layout edits keep the attachment. [Experiment walkthrough](experiments.md)
+In the draft, choose **Tools → Experiment plan** to schedule parameter changes or open a plan file. Choose **Review attachment**, check the exact owners and choose **Attach to draft**. The editor selects **Locate events**.
+
+Starting a new diagram or opening another one detaches the plan. Changes in parameter ownership require another review, even after **Undo** or **Redo**. Numeric and layout edits keep the attachment. See the [experiment walkthrough](experiments.md).
 
 ### Check several cases
 
@@ -505,7 +531,7 @@ Choose **Re-enable** in the draft to restore execution from the configured initi
 
 ## Plot signals with Scope
 
-Choose **Scope** in the block library and place it on the schematic. It starts with inputs `in1` and `in2`. Set **Scope channels** before choosing the starter to create a different number of inputs. A saved Scope definition keeps its existing ports. Any input can remain unwired.
+To compare two signals, open **Blocks**, choose **Scope** and place it on the diagram. It starts with inputs `in1` and `in2`. For a different number of inputs, set **Scope channels** before choosing the starter. A saved Scope definition keeps its existing ports. You can leave any input unwired.
 
 Wire the signals you want to compare, then click the Scope block title or activate it with Enter or Space. A separate browser tab opens with the connected channels selected. Click the same Scope again to return to its existing tab. If the browser blocks the new tab, allow pop-ups for the editor and try again.
 

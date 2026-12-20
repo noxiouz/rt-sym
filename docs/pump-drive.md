@@ -1,12 +1,13 @@
 # Pump drive startup
 
-The [saved diagram](../examples/pump_drive.json) sends the same start command to two copies of **Pump drive**. **Enable A** is 1, so Drive A accelerates. **Enable B** is 0, so Drive B stays still and reports a failed start while the command remains on.
+Does a start command mean a motor is running? In the [pump drive model](../examples/pump_drive.json), two drives receive the same command. **Enable A** is 1, so Drive A accelerates. **Enable B** is 0, so Drive B stays still and reports a failed start.
 
 ## Compare both drives in Chrome
 
-1. Start the [editor](graphical-editor.md) and use **Open JSON** to load `examples/pump_drive.json`. Select **Runge–Kutta 4**, set **Step (s)** to `0.015625` and leave **Locate events** off.
-2. Choose **Create run** and open the **Speed (turns/s)** and **Status** Scope tabs. Leave **Follow editor** on. To watch the startup slowly, choose **Step interval** under **Simulation speed**, enter `50` ms and choose **Apply**. Set **Steps** to `64` and choose **Start / continue**. The target duration is 3.2 seconds for one second of model time. **Max** gives the same samples without pacing.
-3. In the editor, [seek in Playback](graphical-editor.md#play-back-accepted-frames) to `0.3125` s and then `0.5` s. At each time, step back one sample with the left arrow on the scrubber to compare the readings. Some status curves overlap. Select individual channels in Scope to separate them.
+1. In the [editor](graphical-editor.md), use **File → Open JSON** to load `pump_drive.json`. Choose **Runge–Kutta 4**, set **Step (s)** to `0.015625` and leave **Locate events** off.
+2. Choose **Create run** and open the **Speed (turns/s)** and **Status** Scope tabs. Leave **Follow editor** on.
+3. To slow down the display, choose **Step interval** under **Simulation speed**, enter `50` ms and choose **Apply**. Set **Steps** to `64` and choose **Start / continue**. One second of model time should take about 3.2 seconds. **Max** gives the same samples at full speed.
+4. In the editor, [seek in Playback](graphical-editor.md#play-back-accepted-frames) to `0.3125` s and then `0.5` s. Use the left arrow on the scrubber to compare each reading with the previous sample. If status curves overlap, select individual channels in Scope.
 
 | Index | Time (s) | A speed (turns/s) | A running | B start_failed |
 | ---: | ---: | ---: | ---: | ---: |
