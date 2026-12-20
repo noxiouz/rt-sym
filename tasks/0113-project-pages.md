@@ -1,6 +1,6 @@
 # 0113 · Publish the guides from the public rt-sym repository
 
-**Status** In progress
+**Status** Done
 
 **Dependencies** [0111](0111-documentation-site.md) and [0112](0112-public-documentation.md).
 
@@ -21,7 +21,15 @@ Publish the [documentation](../docs/index.md) at [the project address](https://n
 
 ## Acceptance criteria
 
-- [ ] A signed-out reader can open the public repository, its history, license and source links. Existing commits remain reachable. The README points to the project site.
-- [ ] A relevant push to `main` deploys successfully. Manual dispatch remains available. The strict build and artifact check cover all 20 guides, search targets and 12 byte-identical downloads at `/rt-sym/`. No generated site is committed to the source repository.
-- [ ] Open the new homepage and refresh the nested tutorial without signing in. Follow a repository file link, search for `add_starter` by keyboard, reach the Python section and download [the tank example](../examples/pump_tank.json). Check the English text and links for obsolete access instructions.
-- [ ] The old homepage and a nested bookmark such as `/rt-sym-docs/python-client/?h=add_starter#browse-the-block-library` reach their matching new pages without loops or lost query or fragment. All 12 old example URLs still return JSON.
+- [x] A signed-out reader can open the public repository, its history, license and source links. Existing commits remain reachable. The README points to the project site.
+- [x] A relevant push to `main` deploys successfully. Manual dispatch remains available. The strict build and artifact check cover all 20 guides, search targets and 12 byte-identical downloads at `/rt-sym/`. No generated site is committed to the source repository.
+- [x] Open the new homepage and refresh the nested tutorial without signing in. Follow a repository file link, search for `add_starter` by keyboard, reach the Python section and download [the tank example](../examples/pump_tank.json). Check the English text and links for obsolete access instructions.
+- [x] The old homepage and a nested bookmark such as `/rt-sym-docs/python-client/?h=add_starter#browse-the-block-library` reach their matching new pages without loops or lost query or fragment. All 12 old example URLs still return JSON.
+
+## Verification
+
+- Opened the repository, history, license and source files over anonymous HTTPS. Git advertised `main` without credentials. The existing history is intact and GitHub recognizes the MIT license.
+- A push to `main` triggered [the Pages workflow](https://github.com/noxiouz/rt-sym/actions/runs/50689496749). The build and deployment succeeded. The manual trigger remains available. The 48 published files matched the local strict build byte for byte. The checker passed on the downloaded site with 20 guides, 218 search entries and 12 models.
+- Reloaded the tutorial, opened the tank JSON and followed a link to the documentation dependencies on GitHub while signed out. Keyboard search for `add_starter` opened the Python reference with the matching heading visible below the toolbar. The repository link was visible in the desktop header and the phone menu at 320 CSS px.
+- Verified [the previous site's deployment](https://github.com/noxiouz/rt-sym-docs/actions/runs/50689856031) over HTTPS. All 20 guides point to their corresponding new URLs. All 12 original JSON files and seven images remain available. In a browser, the homepage and the Python bookmark reached the new site and Back returned to the homepage without a loop. The redirect script preserves the query and fragment. With scripting disabled, the fallback opens the matching guide at the top.
+- Locked Rust builds, Rust and standalone host tests, both WebAssembly host checks, Python client and editor tests, benchmark validation and the nine CPU and Metal trajectory comparisons passed.
