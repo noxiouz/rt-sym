@@ -23,7 +23,8 @@ import { subsystemPortEditor } from "./subsystem-ports.js";
 import { captureDraft, DraftHistory, restoreDraft } from "./history.js";
 import { arrowPoints, routeNets, wireSegments } from "./wiring.js";
 import { arrangeGraph, insertionFits, suggestInsertion } from "./layout.js";
-import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, planPlacement, stepZoom } from "./viewport.js";
+import { boundsCenter, centeredScroll, diagramPoint, fitChange, fitMargin, fitRoutingWidth, fitZoom, focusPadding,
+  panScroll, planPlacement, stepZoom } from "./viewport.js";
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel as namePath, prepareSubsystemFork,
   resolveTarget, revalidateView, sharedOccurrences, subsystemForkTarget } from "./navigation.js";
 import { advanceSignal, localSignalTrace, signalTrace } from "./signal-path.js";
@@ -131,6 +132,7 @@ let mimicVisible = false;
 const diagramVisible = () => !panelVisible && !journalVisible && !mimicVisible;
 let diagramOrigin = { x: 0, y: 0 };
 let pendingFit = false;
+let fittedView = null;
 let instruments = [];
 let panelDocument = null;
 let panelRevision = -1;
@@ -459,7 +461,10 @@ function setScope(path, view, origin = view?.origin) {
   cancelPan();
   const sameGraph = samePath(scope, path);
   if (sameGraph && !view && diagramVisible()) origin ??= viewOrigin();
-  if (!sameGraph || view) viewPadding = view?.padding ?? null;
+  if (!sameGraph || view) {
+    clearFit();
+    viewPadding = view?.padding ?? null;
+  }
   if (view) {
     presentation = view.presentation;
     namesControl.checked = view.names;
@@ -477,7 +482,7 @@ function setScope(path, view, origin = view?.origin) {
   render();
   if (!diagramVisible()) {
     if (!sameGraph) diagramOrigin = viewOrigin();
-  } else if (origin) setView(diagramZoom, viewCenter(origin), viewPadding);
+  } else if (origin) restoreOrigin(origin);
   else viewport.scrollTo(0, 0);
 }
 
@@ -509,6 +514,7 @@ function setDocument({ layout, ...document }, name, settings = null) {
   if (draft.mimic) draft.mimic = detachedMimicControls(draft);
   mimicEditor.update(true);
   fileName = name;
+  clearFit();
   diagramZoom = 1;
   presentation = "full";
   viewPadding = null;
@@ -575,7 +581,14 @@ for (const id of ["draft-project-variables", "run-project-variables"]) {
   });
 }
 
+function diagramEdited(modelChanged, topologyChanged) {
+  // Layout edits can move cards. Parameter and binding changes leave the
+  // viewport intact, and no edit should consume a pending first reveal.
+  if (!modelChanged || topologyChanged) fittedView = null;
+}
+
 function recordDraftEdit(state, label, { modelChanged = true, topologyChanged = modelChanged, path = scope, shift } = {}) {
+  diagramEdited(modelChanged, topologyChanged);
   if ((topologyChanged || modelChanged) && panelCards(draft).length) prunePanelSources(draft);
   if (topologyChanged || modelChanged) pruneMimicSources(draft);
   if (draft.mimic && (topologyChanged || modelChanged)) draft.mimic = detachedMimicControls(draft);
@@ -642,6 +655,7 @@ function changeHistory(direction) {
   if (change.presentation) {
     applyPresentation(change.state);
   } else {
+    diagramEdited(change.modelChanged, change.topologyChanged);
     const origin = shiftPlacementViews(change.shift, change.path, direction === "undo" ? -1 : 1);
     ({ draft, layouts } = restoreDraft(change.state));
     draftChanged(change.modelChanged, change.topologyChanged);
@@ -1430,6 +1444,7 @@ function updateCanvasControls() {
   updateViewControls();
   byId("auto-layout").disabled = !enabled || !byId("blocks").childElementCount;
   syncInspector();
+  if (fittedView?.deferred && !canvasGestureActive()) fitDiagram();
   byId("copy-blocks").disabled = !enabled || !selected.size;
   byId("paste-blocks").disabled = !enabled || !clipboard;
   for (const id of ["make-independent", "edit-ports"]) {
@@ -1485,8 +1500,27 @@ function applyZoom(scale) {
   surface.style.transform = scale === 1 ? "none" : `scale(${scale})`;
 }
 
-function setView(scale, center = viewCenter(), previousPadding) {
+function clearFit() {
   pendingFit = false;
+  fittedView = null;
+}
+
+function rememberFit(deferred = false) {
+  fittedView = {
+    width: viewport.clientWidth, height: viewport.clientHeight,
+    left: viewport.scrollLeft, top: viewport.scrollTop, deferred,
+  };
+}
+
+function restoreOrigin(origin) {
+  if (refitIfNeeded()) return;
+  const fitted = Boolean(fittedView);
+  setView(diagramZoom, viewCenter(origin), viewPadding);
+  if (fitted) rememberFit();
+}
+
+function setView(scale, center = viewCenter(), previousPadding) {
+  clearFit();
   applyZoom(scale);
   const { width, height } = sizeSurface();
   const offset = center ? centeredScroll(center, scale, viewport.clientWidth, viewport.clientHeight) : { left: 0, top: 0 };
@@ -1614,6 +1648,7 @@ function jumpTo(target, journalEntry = null) {
   if (!viewControlsAvailable()) return false;
   const resolved = resolveTarget(draft, target);
   if (!resolved) return false;
+  clearFit();
   tools.close();
   cancelInsertion();
   endRepeatedPlacement();
@@ -1775,6 +1810,18 @@ function diagramOverlays() {
   });
 }
 
+function refitIfNeeded() {
+  if (!diagramVisible() || (!pendingFit && fitChange(fittedView, viewport) !== "resize")) return false;
+  if (canvasGestureActive()) {
+    // Remember any clamp now, even if the viewport returns to its old size
+    // before release. Subsequent manual scrolling still takes precedence.
+    rememberFit(true);
+    return false;
+  }
+  fitDiagram();
+  return true;
+}
+
 function fitDiagram() {
   pendingFit = !diagramVisible() || !viewport.clientWidth || !viewport.clientHeight;
   if (pendingFit) return;
@@ -1786,10 +1833,11 @@ function fitDiagram() {
   const center = boundsCenter(bounds);
   // Applying zoom and focus padding can add or remove native scrollbars.
   const { clientWidth, clientHeight } = viewport;
-  setView(fitZoom(bounds, clientWidth, clientHeight, layoutMargin, diagramOverlays()), center);
+  setView(fitZoom(bounds, clientWidth, clientHeight, fitMargin, diagramOverlays()), center);
   if (viewport.clientWidth !== clientWidth || viewport.clientHeight !== clientHeight) {
-    setView(fitZoom(bounds, viewport.clientWidth, viewport.clientHeight, layoutMargin, diagramOverlays()), center);
+    setView(fitZoom(bounds, viewport.clientWidth, viewport.clientHeight, fitMargin, diagramOverlays()), center);
   }
+  rememberFit();
 }
 
 byId("fit-diagram").addEventListener("click", () => {
@@ -1808,6 +1856,7 @@ for (const control of modeControls) {
     const next = control.dataset.mode;
     if (!viewControlsAvailable() || presentation === next) return;
     cancelInsertion();
+    clearFit();
     presentation = next;
     viewPadding = null;
     render();
@@ -3025,6 +3074,7 @@ function finishPan(commit) {
   panDrag = null;
   suppressBlankClick = true;
   if (!commit) viewport.scrollTo(drag.left, drag.top);
+  else if (drag.moved) clearFit();
   if (diagramExtent.hasPointerCapture(drag.pointer)) diagramExtent.releasePointerCapture(drag.pointer);
   updatePanMode();
   updateTools();
@@ -3102,6 +3152,7 @@ function drawMarquee() {
 }
 
 viewport.addEventListener("scroll", () => {
+  if (diagramVisible() && !panDrag && fitChange(fittedView, viewport) === "scroll") clearFit();
   if (placementPress) placementPress.moved = true;
   drawMarquee();
 });
@@ -3203,6 +3254,7 @@ function translateBlocks(members, dx, dy) {
 document.addEventListener("pointermove", (event) => {
   if (panDrag?.pointer === event.pointerId) {
     viewport.scrollTo(panScroll(panDrag, { x: event.clientX, y: event.clientY }, panDrag.scale));
+    panDrag.moved ||= viewport.scrollLeft !== panDrag.left || viewport.scrollTop !== panDrag.top;
     return;
   }
   trackPlacementPress(event);
@@ -3711,7 +3763,7 @@ function sizeSurface() {
   let nearTop = false;
   for (const block of byId("blocks").children) {
     const { x, y } = layout.get(block.dataset.instance);
-    width = Math.max(width, x + block.offsetWidth + 36);
+    width = Math.max(width, x + block.offsetWidth + fitMargin.x);
     height = Math.max(height, y + block.offsetHeight + bottomMargin);
     nearLeft ||= x < 20 && Object.hasOwn(block.dataset, "leftPorts");
     nearTop ||= y < 20 && Object.hasOwn(block.dataset, "topPorts");
@@ -3728,7 +3780,7 @@ function sizeSurface() {
   height = Math.max(height, viewport.clientHeight / diagramZoom - routeInset.top);
   if (insertion?.suggested) {
     const { suggested, size } = insertion;
-    width = Math.max(width, suggested.x + size.width + 36);
+    width = Math.max(width, suggested.x + size.width + fitMargin.x);
     height = Math.max(height, suggested.y + size.height + bottomMargin);
   }
   surface.style.width = `${width}px`;
@@ -3874,10 +3926,11 @@ function drawWires() {
   }
   const reserved = moving ? [...wireViews].filter(([key]) => !moving.has(key))
     .map(([, view]) => view) : [];
-  const nets = routeNets(connections, [...cardRects.values()],
-    origin.width / scale.x, origin.height / scale.y, {
-      preview: Boolean(moving), reserved, left: -routeInset.left, top: -routeInset.top,
-    });
+  const cards = [...cardRects.values()];
+  const width = fitRoutingWidth(origin.width / scale.x, cards, diagramZoom, fittedView ? viewPadding?.left : 0);
+  const nets = routeNets(connections, cards, width, origin.height / scale.y, {
+    preview: Boolean(moving), reserved, left: -routeInset.left, top: -routeInset.top,
+  });
   const output = [];
   if (!moving) {
     wirePorts = new Map();
@@ -5271,10 +5324,7 @@ function switchWorkspace(view) {
   refreshEditorFrame();
   monitorSession();
   updateRunControls();
-  if (diagramVisible()) {
-    if (pendingFit) fitDiagram();
-    else setView(diagramZoom, viewCenter(diagramOrigin), viewPadding);
-  }
+  if (diagramVisible()) restoreOrigin(diagramOrigin);
   return true;
 }
 
@@ -5874,8 +5924,8 @@ async function loadStartupExample() {
 }
 
 new ResizeObserver(() => {
-  if (pendingFit) fitDiagram();
-  else scheduleWires();
+  if (placementPress) placementPress.moved = true;
+  if (!refitIfNeeded()) scheduleWires();
 }).observe(viewport);
 
 async function loadStarterCatalog() {

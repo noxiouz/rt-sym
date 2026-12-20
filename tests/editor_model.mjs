@@ -24,7 +24,8 @@ import { arrangeGraph, insertionFits, suggestInsertion } from "../src/bin/server
 import { coefficientList } from "../src/bin/server/editor/transfer.js";
 import { parseSampledSignal } from "../src/bin/server/editor/sampled-signal.js";
 import { arrowPoints, routeNets, wireSegments } from "../src/bin/server/editor/wiring.js";
-import { boundsCenter, centeredScroll, diagramPoint, fitZoom, focusPadding, panScroll, planPlacement, stepZoom } from "../src/bin/server/editor/viewport.js";
+import { boundsCenter, centeredScroll, diagramPoint, fitChange, fitMargin, fitRoutingWidth, fitZoom, focusPadding,
+  panScroll, planPlacement, stepZoom } from "../src/bin/server/editor/viewport.js";
 import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceLabel, prepareSubsystemFork, resolveTarget,
   revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
@@ -2124,6 +2125,19 @@ test("diagram zoom converts scrolled client coordinates and keeps the viewport c
     { left: -80, top: -38, width: 300, height: 200 }, { x: 0.5, y: 0.5 }), center);
 });
 
+test("a fitted viewport distinguishes resize and clamping from deliberate scrolling", () => {
+  const fitted = { width: 800, height: 530, left: 12.5, top: 19 };
+  const viewport = { clientWidth: 800, clientHeight: 530, scrollLeft: 12.5, scrollTop: 19 };
+  assert.equal(fitChange(null, viewport), null);
+  assert.equal(fitChange(fitted, viewport), null);
+  assert.equal(fitChange(fitted, { ...viewport, clientWidth: 0, scrollLeft: 0 }), null);
+  assert.equal(fitChange(fitted, { ...viewport, clientHeight: 0, scrollTop: 0 }), null);
+  assert.equal(fitChange(fitted, { ...viewport, clientWidth: 390, scrollLeft: 82 }), "resize");
+  assert.equal(fitChange(fitted, { ...viewport, clientHeight: 583, scrollTop: 0 }), "resize");
+  assert.equal(fitChange(fitted, { ...viewport, scrollLeft: 13 }), "scroll");
+  assert.equal(fitChange(fitted, { ...viewport, scrollTop: 20 }), "scroll");
+});
+
 test("fit uses both graph dimensions without magnifying or zooming below 25 percent", () => {
   const chain = { left: 30, top: 15, right: 3840, bottom: 130 };
   assert.deepEqual(boundsCenter(chain), { x: 1935, y: 72.5 });
@@ -2146,6 +2160,21 @@ test("Fit reserves equal routing margins even at the diagram origin", () => {
   assert.equal(fitZoom(bounds, 160, 300, margin), .25);
   assert.equal(fitZoom(bounds, 1366, 660, margin), 1);
   assert.deepEqual(boundsCenter(bounds), { x: 470, y: 172 });
+});
+
+test("the motor's outer feedback track stays inside a fitted viewport", () => {
+  const bounds = { left: 34, top: 35, right: 1172, bottom: 465 };
+  for (const [width, expected] of [[320, .26], [780, .64], [1366, 1]]) {
+    const scale = fitZoom(bounds, width, 600, fitMargin);
+    assert.equal(scale, expected);
+    const offset = centeredScroll(boundsCenter(bounds), scale, width, 600);
+    const left = Math.ceil(Math.max(0, -offset.left));
+    const surface = Math.max(bounds.right + 36, width / scale);
+    const edge = fitRoutingWidth(surface, [bounds], scale, left);
+    assert(edge >= bounds.right + 36);
+    assert(left + (edge - 4) * scale <= width);
+    assert.equal(fitRoutingWidth(surface, [bounds], scale), surface);
+  }
 });
 
 test("Fit clears a bottom tool covering a card and keeps the scale for an empty corner", () => {

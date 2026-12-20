@@ -1,10 +1,29 @@
-import { rectanglesOverlap, validPosition } from "./model.js";
+import { layoutMargin, rectanglesOverlap, validPosition } from "./model.js";
 
 const zoomSteps = [.25, .33, .5, .67, .75, 1, 1.25, 1.5, 1.75, 2];
+export const fitMargin = { x: 36, y: layoutMargin.y };
 
 export function stepZoom(scale, direction) {
   if (direction > 0) return zoomSteps.find((step) => step > scale) ?? zoomSteps.at(-1);
   return zoomSteps.findLast((step) => step < scale) ?? zoomSteps[0];
+}
+
+// A resize can clamp the native scroll position before ResizeObserver runs.
+// Only a changed position at the fitted size indicates manual navigation.
+export function fitChange(fitted, viewport) {
+  if (!fitted || !viewport.clientWidth || !viewport.clientHeight) return null;
+  if (fitted.width !== viewport.clientWidth || fitted.height !== viewport.clientHeight) return "resize";
+  if (fitted.left !== viewport.scrollLeft || fitted.top !== viewport.scrollTop) return "scroll";
+  return null;
+}
+
+// The router can use the outer edge of the surface. While fitted, the
+// padding before the origin already fills part of the available width.
+export function fitRoutingWidth(width, cards, scale, fittedPadding = 0) {
+  if (!fittedPadding) return width;
+  let right = width - fittedPadding / scale;
+  for (const card of cards) right = Math.max(right, card.right + fitMargin.x);
+  return Math.min(width, right);
 }
 
 export function fitZoom(bounds, width, height, margin = { x: 0, y: 0 }, overlays = []) {
