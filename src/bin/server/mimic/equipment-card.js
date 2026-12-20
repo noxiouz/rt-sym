@@ -23,7 +23,7 @@ function defaultSeries(item, rows) {
     ?? rows.find(row => row.source) ?? rows[0];
 }
 
-export function createEquipmentCard(root, { select, returnFocus, viewSource, seekTransition }) {
+export function createEquipmentCard(root, { select, returnFocus, viewSource, seekTransition, seekStop }) {
   root.innerHTML = `
     <header class="mimic-card-header">
       <div><h2 id="mimic-card-title" tabindex="-1"></h2><p id="mimic-card-basis"></p></div>
@@ -38,10 +38,10 @@ export function createEquipmentCard(root, { select, returnFocus, viewSource, see
       <p id="mimic-card-chart-empty" hidden></p>
       <p id="mimic-card-window" hidden></p>
       <p id="mimic-card-endpoint" hidden><span></span><span class="mimic-card-quantity"></span></p>
-      <button id="mimic-card-retry" type="button" hidden>Retry trend</button>
+      <button id="mimic-card-retry" type="button" hidden>Retry history</button>
     </div>`;
   const get = id => root.querySelector(`#mimic-${id}`);
-  const diagnostics = createPumpDiagnosticsView(get("pump-diagnostics"), { viewSource, seekTransition });
+  const diagnostics = createPumpDiagnosticsView(get("pump-diagnostics"), { viewSource, seekTransition, seekStop });
   const chart = get("card-chart");
   const empty = get("card-chart-empty");
   const series = get("card-series");

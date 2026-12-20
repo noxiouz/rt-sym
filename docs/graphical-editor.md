@@ -333,7 +333,11 @@ To configure a card, select the item in the draft Mimic and expand **Equipment c
 
 ### Explain pump conditions
 
-Open a pump card with configured diagnostics to see its command and measured operation. When it is stopped and the command is off, the summary shows the first confirmed block in check order. If an earlier check is unavailable, the summary labels the result **Reported block**. **Why stopped?** lists each check with its exact output, value and any contextual reading. The confirmed current conditions may include an interlock that became active after the pump stopped.
+Open a pump card with configured diagnostics. **Current conditions** shows the command and measured operation in Live or at the selected Playback frame. When the pump is stopped and the command is off, the summary shows the first confirmed block in check order. If an earlier check is unavailable, the summary labels the result **Reported block**. Expand **Permissive checks** for each check's exact output, value and any contextual reading.
+
+**Last measured stop** uses the pump's running output even when the trend shows a different quantity. **Seek to stop** opens the first accepted sample below the running threshold after a sample at or above it. Compare the preceding sample and the checks at both positions. An interlock active now may have changed later than the measured stop.
+
+The search covers up to 512 accepted rows of this run through the confirmed Live head or Playback position. A branch starts with its own first row. A paused Live edit changes no accepted rows. A complete window with no falling edge only rules out a measured stop between the rows shown. Incomplete readings, an inactive or missing output and a state-only running source can leave the evidence unavailable.
 
 In a draft, select a Pump and expand **Pump diagnostics**. Choose **Add check**, enter its label and optional **Blocked summary**, and set **Pass at** to 0 or 1. Under **Bind output for**, choose **Pump command** or **Check**. Search for the exact output or vector lane, select a result, then choose **Use selected source**. A check can also have a **Prerequisite** with a required value or a **Contextual reading** with its own label and unit. Only exact 0 and 1 confirm the command, check or prerequisite. Use **Move up** and **Move down** to set the check order, then choose **Save diagnostics**. You can save up to five checks. A deleted source leaves its check visible and unbound.
 

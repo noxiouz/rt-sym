@@ -13,8 +13,20 @@ function observation(reading, confirmed, unit = "") {
   return formatMimicNumber(reading.value) + (unit ? ` ${unit}` : "");
 }
 
-export function createPumpDiagnosticsView(root, { viewSource, seekTransition }) {
+function stopStatus({ confirmed, plan, stop }) {
+  if (!confirmed) return "Waiting for confirmation";
+  if (plan.runningSource?.kind === "state") return "Unavailable · Running history requires an output.";
+  if (stop?.status === "pending") return "Reading accepted history…";
+  if (stop?.status === "found") return `Index ${stop.index} · ${stop.time} s`;
+  if (stop?.status === "none") return stop.first === stop.last
+    ? `Only one accepted row (index ${stop.first}). A stop needs two readings.`
+    : `No stop in accepted rows ${stop.first}–${stop.last}.`;
+  return "Unavailable";
+}
+
+export function createPumpDiagnosticsView(root, { viewSource, seekTransition, seekStop }) {
   root.innerHTML = `
+    <h3 id="mimic-pump-conditions">Current conditions</h3>
     <p id="mimic-pump-summary" tabindex="-1"></p>
     <p id="mimic-pump-observed"></p>
     <p id="mimic-pump-context" hidden></p>
@@ -23,12 +35,22 @@ export function createPumpDiagnosticsView(root, { viewSource, seekTransition }) 
       <div class="mimic-check-observed"></div>
       <ol></ol>
       <p id="mimic-diagnostics-notice" role="status"></p>
-    </details>`;
+    </details>
+    <section id="mimic-pump-stop" aria-labelledby="mimic-pump-stop-title">
+      <h3 id="mimic-pump-stop-title" tabindex="-1">Last measured stop</h3>
+      <p id="mimic-pump-stop-source"></p>
+      <div>
+        <p id="mimic-pump-stop-status"></p>
+        <button id="mimic-pump-seek-stop" type="button" hidden>Seek to stop</button>
+      </div>
+    </section>`;
   const get = id => root.querySelector(`#mimic-${id}`);
   const summary = get("pump-summary");
   const details = get("pump-checks");
   const list = details.querySelector("ol");
   const observed = details.querySelector(".mimic-check-observed");
+  const stopAction = get("pump-seek-stop");
+  stopAction.addEventListener("click", () => seekStop?.());
   let plan;
   let rows = [];
   let command;
@@ -60,7 +82,9 @@ export function createPumpDiagnosticsView(root, { viewSource, seekTransition }) 
     observed.replaceChildren();
     details.open = false;
     notice("");
+    stopAction.hidden = true;
     if (!plan) return;
+    set(get("pump-stop-source"), plan.runningSource ? mimicSourceLabel(plan.runningSource) : "Unbound source");
     command = displaySource(observed, "Command", plan.command);
     measured = displaySource(observed, "Measured operation", plan.runningSource);
     rows = plan.checks.map((check, index) => {
@@ -101,7 +125,10 @@ export function createPumpDiagnosticsView(root, { viewSource, seekTransition }) 
     const context = get("pump-context");
     set(context, result.context);
     context.hidden = !result.context;
-    set(details.firstElementChild, result.running === 0 ? "Why stopped?" : "Permissive checks");
+    set(get("pump-stop-status"), stopStatus(result));
+    const canSeek = result.stop?.status === "found";
+    if (!canSeek && document.activeElement === stopAction) get("pump-stop-title").focus({ preventScroll: true });
+    stopAction.hidden = !canSeek;
     set(command, observation(result.command, confirmed));
     set(measured, observation(result.measured, confirmed));
     result.checks.forEach((check, index) => {

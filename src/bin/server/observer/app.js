@@ -53,6 +53,7 @@ const panelReadback = createPanelReadback(operatorView.update);
 const mimicView = createMimicView(byId("mimic-preview"), {
   inspect: (selection, retry) => mimicReadback.select(selection, retry),
   seekTransition: index => mimicReadback.seekTransition(index),
+  seekStop: () => mimicReadback.seekStop(),
 });
 const traceWorkspace = session => !session?.panelVisible && !session?.journalVisible && !session?.mimicVisible;
 const emptyCapabilities = new Map();

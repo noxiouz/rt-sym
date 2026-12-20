@@ -318,7 +318,184 @@ test("Mimic motion shares qualified Playback sources with artwork and cards", as
   assert.equal(motions, undefined);
   assert.equal(requests.length, 1);
 });
-import { createEquipmentHistory, equipmentHistoryPage } from "../src/bin/server/mimic/equipment-history.js";
+import { createEquipmentHistory, equipmentHistoryPage, lastMeasuredStop } from "../src/bin/server/mimic/equipment-history.js";
+
+test("Measured pump stops use the last consecutive threshold fall on the exact running lane", () => {
+  const running = { instance: ["Line / 1", "Pump"], member: "y[2]" };
+  const trend = { ...running, member: "y[1]" };
+  const body = { generation: 2, index: 188, limit: 512, signals: [trend, running] };
+  const samples = Array.from({ length: body.limit }, (_, i) => ({
+    index: body.index + i, time: 4 + i ** 2 / 4096,
+    signals: [
+      { ...running, instance: ["Line", "1 / Pump"], value: 1 },
+      { ...running, value: 0 }, { ...trend, value: i === 510 ? 1 : 0 },
+    ],
+  }));
+  const page = { reset: false, generation: 2, next_index: 700, samples };
+  const scan = () => lastMeasuredStop(equipmentHistoryPage(page, body, running), .75);
+  assert.deepEqual(scan(), { status: "none", first: 188, last: 699 });
+  samples[0].signals[1].value = .75;
+  assert.deepEqual(scan(), { status: "found", index: 189, time: samples[1].time });
+  samples[420].signals[1].value = .75;
+  samples[421].signals[1].value = .75;
+  samples[422].signals[1].value = .749;
+  samples[420].signals.pop(); // A gap in the chart does not hide a measured stop.
+  samples[15].signals.splice(1, 1);
+  assert.deepEqual(scan(), { status: "found", index: 610, time: samples[422].time });
+  samples[499].signals.splice(1, 1);
+  assert.equal(scan(), null);
+  samples[500].index += 1;
+  assert.throws(scan, /inconsistent history positions/);
+});
+
+test("A station pump seeks separately to the measured stop and the blocked relay, regardless of trend", async t => {
+  const document = stationScenario().model;
+  const scene = document.mimic;
+  const item = scene.items.find(item => item.id === "standby-pump");
+  item.details.push({ label: "Depth", source: { kind: "state", path: ["Receiving reservoir", "Tank"], member: "h" } });
+  const running = { instance: ["Standby pump"], member: "running" };
+  const flow = { ...running, member: "q" };
+  const relay = { instance: ["Station control", "Receiver high relay"], member: "y" };
+  const session = {};
+  const snapshot = { generation: 3, time: 4, sample_count: 258, state: [], signals: [
+    { ...running, value: 0 }, { ...relay, value: 1 }, { instance: ["Station control"], member: "standby_run", value: 0 },
+    { instance: ["Station control"], member: "enabled", value: 1 },
+  ] };
+  const context = { session, scene, document, snapshot, visible: true, view: { mode: "live", session } };
+  const trip = 3.5001005036756396;
+  const requests = [], seeks = [];
+  let result, chart, clock = 0, journals = 0, paints = 0;
+  t.mock.method(performance, "now", () => clock);
+  const readback = createMimicReadback({
+    publish() { paints += 1; },
+    publishCard: (_, __, diagnostics) => { result = diagnostics; },
+    publishHistory: rows => { chart = rows; },
+    seek: (...args) => seeks.push(args),
+    read: (_, body) => ({ ...body, time: 1, signals: [{ ...running, value: 1 }], states: [] }),
+    readHistory(_, body) {
+      requests.push(body);
+      return { generation: 3, reset: false, next_index: body.limit, samples: Array.from({ length: body.limit }, (_, i) => ({
+        index: i, time: i < 225 ? i / 64 : i === 257 ? 4 : trip + (i - 225) / 64,
+        signals: body.signals.map(signal => ({ ...signal, value: signal.member === "q" ? 2 : Number(i >= 64 && i < 160) })),
+      })) };
+    },
+    readJournal() {
+      journals += 1;
+      return { generation: 3, reset: false, oldest_sequence: 0, next_sequence: 1, head_sequence: 1,
+        records: [{ ...relayEvent(0, 225), time: trip, targets: [relay] }] };
+    },
+  });
+  const stop = { status: "found", index: 160, time: 2.5 };
+  readback.update(context);
+  for (const [reading, signals] of [["detail-0", [flow, running]], ["primary", [running]], ["detail-1", [running]]]) {
+    clock += 250;
+    readback.select({ item: item.id, reading });
+    const beforeHistory = paints;
+    await new Promise(setImmediate);
+    assert.equal(paints, beforeHistory);
+    assert.deepEqual(requests.at(-1), { generation: 3, index: 0, limit: 258, signals });
+    assert.equal(result.summary, "Receiver high interlock");
+    assert.deepEqual(result.stop, stop);
+    assert.equal(chart?.at(-1).value, reading === "detail-0" ? 2 : reading === "primary" ? 0 : undefined);
+  }
+  assert.equal(requests.length, 3);
+  readback.seekStop();
+  assert.equal(journals, 0);
+  await readback.seekTransition(1);
+  assert.deepEqual(seeks, [[session, 3, 160], [session, 3, 225]]);
+  clock += 250;
+  readback.update({ ...context, snapshot: { ...snapshot, sample_count: 259 } });
+  assert.equal(result.stop.status, "pending");
+  readback.seekStop();
+  readback.update({ ...context, stale: true });
+  assert.equal(result.stop, null);
+  readback.seekStop();
+  clock += 250;
+  const view = { mode: "playback", session, frame: { generation: 3, time: 1, index: 64 } };
+  readback.update({ ...context, view: { ...view, pending: { index: 64 } } });
+  readback.seekStop();
+  readback.update({ ...context, view });
+  await new Promise(setImmediate);
+  assert.equal(requests.at(-1).limit, 65);
+  assert.deepEqual(result.stop, { status: "none", first: 0, last: 64 });
+  readback.update({ ...context, snapshot: null });
+  readback.seekStop();
+  assert.equal(result.stop, null);
+  assert.equal(seeks.length, 2);
+});
+
+test("Pump cards discard delayed histories across cards and runs, and never append a paused edit", async t => {
+  const document = emptyDocument();
+  document.definitions.motor = { kind: "equation", inputs: [], outputs: ["y"], initial_state: { x: 0 },
+    parameters: {}, source: "x' = 0\ny = x" };
+  document.root.instances.motor = instance("motor");
+  const source = { kind: "output", path: ["motor"], port: "y" };
+  const selector = { instance: source.path, member: "y" };
+  const state = { kind: "state", path: source.path, member: "x" };
+  const pump = { id: "a", kind: "pump", source, threshold: "0.5",
+    diagnostics: { checks: [{ label: "Permit", source, pass_value: 1 }] } };
+  const scene = { items: [pump, { ...pump, id: "b" }, { ...pump, id: "state", source: state },
+    { ...pump, id: "missing", source: { ...source, port: "missing" } }, { ...pump, id: "unbound", source: undefined }] };
+  const snapshot = { generation: 0, time: 4, sample_count: 2, signals: [{ ...selector, value: 1 }], state: [] };
+  const context = { session: {}, scene, document, snapshot, visible: true, view: { mode: "live" } };
+  let result, clock = 0;
+  const starts = [], seeks = [];
+  t.mock.method(performance, "now", () => clock);
+  const readback = createMimicReadback({
+    publish() {},
+    publishCard: (_, __, diagnostics) => { result = diagnostics; },
+    seek: (...args) => seeks.push(args),
+    readHistory: (session, body, signal) => new Promise(resolve => {
+      starts.push({ session, body, signal, complete: values => resolve({
+        generation: body.generation, reset: false, next_index: values.length,
+        samples: values.map((value, index) => ({ index, time: 4 + index + 1 - values.length,
+          signals: [{ ...selector, value }] })),
+      }) });
+    }),
+  });
+  const turn = async () => { await new Promise(setImmediate); clock += 250; };
+  readback.update(context);
+  readback.select({ item: "a", reading: "primary" });
+  await turn();
+  readback.select({ item: "b", reading: "primary" });
+  assert(starts[0].signal.aborted);
+  starts[0].complete([1, 0]);
+  await turn();
+  assert.equal(result.stop.status, "pending");
+  readback.seekStop();
+  starts[1].complete([1, 1]);
+  await turn();
+  readback.update({ ...context, snapshot: { ...snapshot, signals: [{ ...selector, value: 0 }] } });
+  assert.equal(result.running, 0);
+  assert.deepEqual(result.stop, { status: "none", first: 0, last: 1 });
+  assert.equal(starts.length, 2);
+  readback.update({ ...context, snapshot: { ...snapshot, generation: 1 } });
+  await turn();
+  const branch = { ...context, session: {}, snapshot: { ...snapshot, generation: 1, sample_count: 1 } };
+  readback.update(branch);
+  assert(starts[2].signal.aborted);
+  starts[2].complete([1, 0]);
+  await turn();
+  readback.seekStop();
+  assert.equal(starts[3].session, branch.session);
+  starts[3].complete([0]);
+  await turn();
+  assert.deepEqual(result.stop, { status: "none", first: 0, last: 0 });
+  readback.update({ ...branch, snapshot: { ...branch.snapshot, disabled_paths: [{ path: source.path, mode: "zero" }] } });
+  await turn();
+  starts[4].complete([0]); // An effective boundary output may still supply a trend.
+  await turn();
+  assert.equal(result.stop, null);
+  readback.update(branch);
+  for (const item of ["state", "missing", "unbound"]) {
+    readback.select({ item, reading: "primary" });
+    await turn();
+    assert.equal(result.stop, null);
+    readback.seekStop();
+  }
+  assert.equal(starts.length, 5);
+  assert.deepEqual(seeks, []);
+});
 
 test("Mimic equipment cards carry supplemental selectors through grouping, rename and detach", () => {
   const document = emptyDocument();

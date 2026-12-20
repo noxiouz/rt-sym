@@ -196,7 +196,7 @@ export function createMimicEditor(root, context, commit, commands = {}) {
   const listNodes = new Map();
   const art = createMimicView(get("preview"), { interactive: true, select, start,
     applyControl: commands.apply, retryControl: commands.retry, inspect: commands.inspect,
-    viewSource: commands.viewSource, seekTransition: commands.seekTransition });
+    viewSource: commands.viewSource, seekTransition: commands.seekTransition, seekStop: commands.seekStop });
   const ruleEditor = createRuleEditor(get("presentation"), {
     documentNow: () => context().document,
     commit(bindings, label) {

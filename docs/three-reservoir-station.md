@@ -21,11 +21,20 @@ At ×1 the marked impeller turns while its pump is running. P-101 stops at 0.5 s
 
 ### Inspect pump permissives
 
-In the station Mimic, inspect P-102 before advancing and expand **Why stopped?**. Standby is in reserve and its delay check is **Not applicable**. With the baseline plan, look at 0.5 or 0.75 s to see the primary unavailable and the standby delay still unqualified. P-102 reports running at 1 s. Standby returns to reserve when the primary recovers at 2.5 s.
+In the station Mimic, inspect P-102 before advancing and expand **Permissive checks**. Standby is in reserve and its delay check is **Not applicable**. With the baseline plan, look at 0.5 or 0.75 s to see the primary unavailable and the standby delay still unqualified. P-102 reports running at 1 s. Standby returns to reserve when the primary recovers at 2.5 s.
 
-At the accepted 4 s boundary, both pump cards report **Receiver high interlock** and a receiver level near 1.63035 m. The check shows the latched relay output of 1, with configured thresholds of 1.7 and 1.55. Standby had already stopped at 2.5 s. This card shows which blocks are active at the selected position.
+At 4 s, **Current conditions** on both pump cards reports **Receiver high interlock** and a receiver level near 1.63035 m. The check shows the latched relay output of 1, with configured thresholds of 1.7 and 1.55. On P-102, use **Seek to stop** under **Last measured stop**. Step back one sample to compare the running output with the primary fault and the receiver trip.
 
-Under **Receiver interlock clear**, choose **Seek to recorded transition**. At the nominal RK4 step this goes to accepted index 225 near 3.5001005034 s. Seek to 3.5 s with the Playback time field to compare index 224. In the editor, **View source** selects the specific relay output in **Station control**. The standalone read-only observer can open the same cards and seek without moving the editor's cursor. A branch made at 4 s inherits the latched condition and starts its own journal. [Configure diagnostic checks](graphical-editor.md#explain-pump-conditions)
+Return to 4 s. Under **Receiver interlock clear**, choose **Seek to recorded transition**. With event-aware RK4 at 1/64 s, the four accepted samples show why the two actions open different frames.
+
+| Index | Time (s) | P-102 running | Primary fault | Receiver high |
+| ---: | ---: | ---: | ---: | ---: |
+| 159 | 2.484375 | 1 | 1 | 0 |
+| 160 | 2.5 | 0 | 0 | 0 |
+| 224 | 3.5 | 0 | 0 | 0 |
+| 225 | ≈3.500100504 | 0 | 0 | 1 |
+
+In the editor, **View source** selects the specific relay output in **Station control**. The standalone read-only observer can open the same cards and seek without moving the editor's cursor. A branch made at 4 s inherits the latched condition and starts its own history. Its first row alone cannot establish an earlier stop. [Configure diagnostic checks](graphical-editor.md#explain-pump-conditions)
 
 ## Follow the process in the editor
 

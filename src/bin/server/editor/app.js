@@ -218,6 +218,7 @@ const mimicEditor = createMimicEditor(byId("mimic-workspace"), () => ({
     if (switchWorkspace("diagram")) jumpTo(target);
   },
   seekTransition: index => mimicReadback.seekTransition(index),
+  seekStop: () => mimicReadback.seekStop(),
   create: (item, origin) => instrumentEditor.open(undefined, origin, { mimicItemId: item.id, label: item.name }),
   apply: (id, setting, expected) => mimicVisible && !isPlayback() && !run?.restartPending
     && controlClient.apply(id, setting, expected),

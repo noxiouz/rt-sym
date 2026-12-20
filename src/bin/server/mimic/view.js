@@ -91,7 +91,7 @@ export function createMimicView(root, hooks = {}) {
       if (fitting) fit();
       hooks.inspect?.(next, retry);
     },
-    viewSource: hooks.viewSource, seekTransition: hooks.seekTransition,
+    viewSource: hooks.viewSource, seekTransition: hooks.seekTransition, seekStop: hooks.seekStop,
     returnFocus(origin) {
       const element = origin?.isConnected && !origin.hidden ? origin
         : !get("equipment-nav").hidden ? get("equipment-select") : get("fit");

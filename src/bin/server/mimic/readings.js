@@ -57,6 +57,7 @@ export function createMimicReadback({ read, publish, rejected, readHistory, read
   let cardPosition;
   let cardPlan = [];
   let diagnostics;
+  let measuredStop;
   let evidence;
   let lookup;
   let observedSnapshot;
@@ -77,7 +78,14 @@ export function createMimicReadback({ read, publish, rejected, readHistory, read
   }
   const projection = projected(artwork);
   const cardProjection = projected(details);
-  const history = readHistory && createEquipmentHistory({ read: readHistory, publish: publishHistory, rejected });
+  const history = readHistory && createEquipmentHistory({
+    read: readHistory, rejected,
+    publish(rows, pending, error, stop) {
+      measuredStop = stop;
+      publishHistory(rows, pending, error);
+      if (!updating && cardPosition && diagnostics) showCard();
+    },
+  });
 
   function valueFor(entry, result) {
     const { snapshot, historical, frame, stale, waitingFrame } = context;
@@ -103,10 +111,7 @@ export function createMimicReadback({ read, publish, rejected, readHistory, read
       publishCard(new Map(), "");
       return;
     }
-    const { snapshot, historical, frame, stale } = context;
-    const basis = historical
-      ? frame ? `Playback · Index ${frame.index} · ${frame.time} s` : "Playback · Waiting for an accepted frame"
-      : snapshot ? `Live · ${snapshot.time} s${stale ? " · Stale" : ""}` : "Live · Waiting for confirmation";
+    const { snapshot, historical, frame, basis } = context;
     if (snapshot !== observedSnapshot) {
       observedSnapshot = snapshot;
       observations = snapshot ? context.observations ?? indexObservation(snapshot) : null;
@@ -125,15 +130,21 @@ export function createMimicReadback({ read, publish, rejected, readHistory, read
     }
     const selected = card;
     publish(values, basis, rules, historical ? frame?.time ?? null : snapshot?.time ?? null, motion);
-    if (selected !== card || !card) return;
+    if (selected === card && card) showCard();
+  }
+
+  function showCard() {
+    const { snapshot, historical, frame, stale, basis } = context;
     const readings = new Map(cardPlan.map(entry => [
       entry.id, valueFor(entry, artKeys.has(entry.namespace + entry.key) ? artwork : details),
     ]));
     const index = historical ? frame?.index : snapshot?.sample_count - 1;
     const confirmed = Boolean(snapshot && (historical ? frame && !artwork.pending && !details.pending : !stale));
     const result = diagnostics && evaluatePumpDiagnostics(diagnostics, readings, snapshot?.disabled_paths ?? [], confirmed);
+    if (result) result.stop = confirmed ? measuredStop : null;
     setEvidence(result && confirmed && Number.isSafeInteger(index) && index >= 0
-      ? { session: context.session, generation: snapshot.generation, index, historical, item: cardPosition, checks: result.checks }
+      ? { session: context.session, generation: snapshot.generation, index, historical, item: cardPosition,
+        checks: result.checks, stop: result.stop }
       : null);
     publishCard(readings, basis, result);
   }
@@ -192,7 +203,10 @@ export function createMimicReadback({ read, publish, rejected, readHistory, read
     const waitingFrame = Boolean(view?.pending && !view.pending.automatic);
     const frame = visible && session && historical && !waitingFrame && snapshot && view.session === session
       && view.frame?.generation === snapshot.generation ? view.frame : null;
-    context = { ...next, historical, frame, waitingFrame };
+    const basis = historical
+      ? frame ? `Playback · Index ${frame.index} · ${frame.time} s` : "Playback · Waiting for an accepted frame"
+      : snapshot ? `Live · ${snapshot.time} s${next.stale ? " · Stale" : ""}` : "Live · Waiting for confirmation";
+    context = { ...next, historical, frame, waitingFrame, basis };
     const item = visible && session && card && scene?.items.find(item => item.id === card.item);
     if (item !== cardPosition) {
       cardPosition = item;
@@ -209,21 +223,28 @@ export function createMimicReadback({ read, publish, rejected, readHistory, read
     projection.update(visible ? session : null, art.keys.size ? frame : null, planVersion, art.selectors);
     cardProjection.update(visible ? session : null, extra.keys.size ? frame : null,
       cardPosition, extra.selectors);
-    updating = false;
 
     const series = cardPlan.find(entry => entry.id === card?.reading);
+    const trend = series?.selector && !series.state && !inactive(series, disabled) ? series : null;
+    const primary = diagnostics && cardPlan.find(entry => entry.id === "primary");
+    const running = primary?.selector && !primary.state && !disabledMembership(disabled, primary.selector.instance)
+      ? primary : null;
     const index = historical ? frame?.index : snapshot?.sample_count - 1;
     const generation = snapshot?.generation;
-    history?.update(item && series?.selector && !series.state && !inactive(series, disabled)
+    history?.update(item && (trend || running)
       && Number.isSafeInteger(index) && index >= 0 && Number.isSafeInteger(generation)
-      ? { session, generation, index, selector: series.selector,
-        key: JSON.stringify([item.id, series.id, series.key, historical]) } : null);
+      ? { session, generation, index, selector: trend?.selector, running: running?.selector, threshold: diagnostics?.runningThreshold,
+        key: JSON.stringify([item.id, series?.id, trend?.key, running?.key, diagnostics?.runningThreshold, historical]) } : null);
+    updating = false;
     show();
   }
 
   return {
     update,
     seekTransition,
+    seekStop() {
+      if (evidence?.stop?.status === "found") seek(evidence.session, evidence.generation, evidence.stop.index);
+    },
     select(next, retry = false) {
       if (next?.item !== card?.item) setEvidence(null);
       card = next;

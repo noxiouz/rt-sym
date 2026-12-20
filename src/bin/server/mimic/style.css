@@ -441,6 +441,11 @@
   border-radius: 6px;
 }
 #mimic-pump-diagnostics p { margin: 0; }
+#mimic-pump-diagnostics h3 { margin: 0 0 3px; color: #3f5661; font-size: .84rem; }
+#mimic-pump-stop { border-top: 1px solid #cddce1; margin-top: 6px; padding-top: 8px; font-size: .82rem; }
+#mimic-pump-stop-source { color: #425c69; }
+#mimic-pump-stop > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 4px; }
+#mimic-pump-stop-status { font-weight: 650; font-variant-numeric: tabular-nums; }
 #mimic-pump-summary { font-size: 1.025rem; line-height: 1.3; font-weight: 750; }
 #mimic-pump-summary[data-tone="block"] { color: #853320; }
 #mimic-pump-summary[data-tone="pass"] { color: #205b47; }
