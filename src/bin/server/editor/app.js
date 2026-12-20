@@ -1,6 +1,6 @@
 import { createJournalView } from "/journal/view.js";
 import { createFrameProjection, createPlayback, readPlayback } from "/playback/cursor.js";
-import { mountPlaybackTransport, simulationSpeedLabel } from "/playback/transport.js";
+import { mountPlaybackTransport } from "/playback/transport.js";
 import {
   applyDefinitionImport, availableName, branchInsertionContext, bypassUnavailable, canBindEquipment, canFreezeDefinition, coefficientEntries, commitInputEdit, copyBlocks, disabledMembership, documentLibrarySection, draftDisabledMembership, emptyDocument, endpoint, endpointKey, entries,
   effectiveParameters, equipmentBinding, equipmentReading, equipmentSymbol, equipmentSymbols, equipmentTag, equipmentTagValue, group, identifierLabel,
@@ -34,6 +34,7 @@ import { createPanelView } from "../panel/view.js";
 import { createInstrumentEditor } from "../panel/editor.js";
 import { createControlClient } from "../panel/control-client.js";
 import { createRunUntil } from "./run-until.js";
+import { createSimulationSpeed } from "./simulation-speed.js";
 import { createExperimentEditor, preparePumpingStationExperiment, prepareThreeReservoirExperiment, reflectScheduledParameters } from "./experiment.js";
 import { createCheckpointTools, createLeafReadback } from "./checkpoints.js";
 import { createMimicEditor } from "../mimic/editor.js";
@@ -5147,38 +5148,10 @@ function monitorSession() {
 
 monitor.addEventListener("load", monitorSession);
 
-const simulationSpeed = byId("simulation-speed");
-function updateSimulationSpeed() {
-  const speed = run?.snapshot.speed ?? "max";
-  const setting = run?.speedRequested ?? speed;
-  simulationSpeed.disabled = !run || busy || isPlayback() || run.restartPending ||
-    run.equipmentStale || Boolean(run.speedUncertain);
-  simulationSpeed.value = String(setting);
-  const confirmed = byId("simulation-speed-confirmed");
-  const text = `Confirmed ${simulationSpeedLabel(speed)}`;
-  if (confirmed.textContent !== text) confirmed.textContent = text;
-  const pending = byId("simulation-speed-pending");
-  const notice = run?.speedUncertain ? "Checking current speed…"
-    : run?.speedRequested !== undefined && setting !== speed ? `Applying ${simulationSpeedLabel(setting)}…` : "";
-  if (pending.textContent !== notice) pending.textContent = notice;
-  pending.hidden = !notice;
-}
-
-simulationSpeed.addEventListener("change", async () => {
-  const current = run;
-  if (!current || simulationSpeed.disabled) return;
-  const speed = simulationSpeed.value === "max" ? "max" : Number(simulationSpeed.value);
-  if (speed === (current.snapshot.speed ?? "max")) return;
-  current.speedRequested = speed;
-  try {
-    await command("speed", { generation: current.snapshot.generation, speed }, undefined, error => {
-      current.speedUncertain = !(error instanceof RequestRejected) || error.status === 409;
-    });
-  } finally {
-    current.speedRequested = undefined;
-    if (current === run) updateSimulationSpeed();
-  }
-});
+const updateSimulationSpeed = createSimulationSpeed((session, request) =>
+  command("speed", request, undefined, error => {
+    session.speedUncertain = !(error instanceof RequestRejected) || error.status === 409;
+  }));
 
 function updateRunControls() {
   const mode = run?.snapshot.mode;
@@ -5196,7 +5169,7 @@ function updateRunControls() {
   for (const control of library.querySelectorAll("button")) control.disabled = !canEdit();
   surface.classList.toggle("placing", Boolean(placement) && canEdit());
   byId("run-tools").hidden = run === null;
-  updateSimulationSpeed();
+  updateSimulationSpeed(run, locked);
   checkpointTools.update();
   leafReadback.update();
   runUntil.update(run, locked);
@@ -5242,7 +5215,7 @@ function markEquipmentStale(current) {
   clearTimeout(current.equipmentTimer);
   current.equipmentTimer = null;
   current.equipmentStale = true;
-  updateSimulationSpeed();
+  updateSimulationSpeed(run, true);
   updateEquipmentStates();
   updateMimicReadback();
   updatePanel();

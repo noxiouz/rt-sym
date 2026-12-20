@@ -71,9 +71,24 @@
       <div id="simulation-pacing" class="actions">
         <label for="simulation-speed">Simulation speed</label>
         <select id="simulation-speed" aria-describedby="simulation-speed-confirmed simulation-speed-pending">
-          <option value="0.1">×0.1</option><option value="1">×1</option><option value="10">×10</option>
           <option value="max" selected>Max</option>
+          <option value="0.1">×0.1</option><option value="1">×1 (real time)</option><option value="10">×10</option>
+          <option value="custom">Custom rate</option>
+          <option value="interval">Step interval</option>
         </select>
+        <form id="simulation-speed-form" class="actions" novalidate hidden>
+          <div id="simulation-rate-fields" class="actions">
+            <label for="simulation-rate" id="simulation-rate-label">Rate (×)</label>
+            <input id="simulation-rate-slider" type="range" min="0.01" max="10" step="0.01" aria-labelledby="simulation-rate-label">
+            <input id="simulation-rate" type="number" min="0.01" max="10" step="any" required aria-describedby="simulation-speed-preview">
+          </div>
+          <label id="simulation-interval-field" class="actions" hidden>Interval (ms)
+            <input id="simulation-interval" type="number" min="1" max="60000" step="1" required aria-describedby="simulation-speed-preview">
+          </label>
+          <button type="submit" id="simulation-speed-apply">Apply</button>
+          <button type="button" id="simulation-speed-cancel">Cancel</button>
+          <span id="simulation-speed-preview" role="status"></span>
+        </form>
         <span id="simulation-speed-confirmed" role="status"></span>
         <span id="simulation-speed-pending" role="status" hidden></span>
       </div>

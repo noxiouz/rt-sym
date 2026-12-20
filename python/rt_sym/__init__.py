@@ -23,6 +23,7 @@ from .client import (
     Sample,
     SamplePage,
     Snapshot,
+    StepInterval,
     StopReason,
     TraceResetError,
 )
@@ -39,5 +40,5 @@ __all__ = [
     "JournalGap", "JournalPage", "JournalRecord", "JournalTarget",
     "LibraryEntry", "Observer", "ParameterOwner", "ParameterReading", "ParameterTarget",
     "ProjectVariableBlocker", "ProtocolError", "QualifiedName", "RecordedFrame", "RunFailed", "RunUntilResult", "Sample",
-    "SamplePage", "ServerError", "Snapshot", "StarterCount", "StopReason", "TraceResetError", "TransportError",
+    "SamplePage", "ServerError", "Snapshot", "StarterCount", "StepInterval", "StopReason", "TraceResetError", "TransportError",
 ]

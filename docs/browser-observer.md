@@ -8,7 +8,7 @@ For an editor-owned run, choose **Open read-only observer** in the editor header
 
 The readout shows the solver chosen when the run was created. Use `solver="rk4"` in the Python create call to follow Runge–Kutta 4, or `solver="dopri5"` for adaptive Dormand–Prince 5(4). Adaptive runs also show the last accepted width and rejected-step count. Their plotted points use the actual recorded times.
 
-The run status shows the server's confirmed speed and any final pacing wait. During that wait the last accepted row is readable and the server still reports the batch as running. The observer's own Playback speed only changes the local cursor. [Live speed API](http-api.md#pace-live-simulation)
+The run status shows the server's confirmed pace. **Max** runs without pacing. **×2.5 target** means 2.5 model seconds per wall second. **500 ms/step · 2 steps/s target** means one interval per accepted step, even when model steps differ in width. Solver cost and scheduling can slow execution. During **Final pacing wait**, the last accepted row is readable and the server still reports the batch as running. Only the controller can change the [live simulation speed](graphical-editor.md#set-the-live-simulation-speed). The observer's **Playback speed** changes its local cursor. [Live speed API](http-api.md#pace-live-simulation)
 
 Select the signals to plot, such as `reference / y` and `plant / q` for the pilot diagram. In **Live**, the table shows current values and the latest loaded accepted values separately. A paused edit can change the live observation while the accepted sample stays fixed. The continuous state table lists states by exact block path and name, including states without output signals.
 

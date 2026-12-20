@@ -1,7 +1,18 @@
 const keyboard = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 const scale = 1_000_000;
 
-export const simulationSpeedLabel = speed => speed === "max" || speed === undefined ? "Max" : `×${speed}`;
+export function simulationSpeedLabel(speed) {
+  if (speed === "max" || speed === undefined) return "Max";
+  return typeof speed === "number" ? `×${speed}` : `${speed.step_interval_ms} ms/step`;
+}
+
+export function simulationSpeedTarget(speed) {
+  const label = simulationSpeedLabel(speed);
+  if (speed === "max" || speed === undefined) return label;
+  if (typeof speed === "number") return `${label} target`;
+  const rate = Number((1000 / speed.step_interval_ms).toPrecision(4));
+  return `${label} · ${rate} ${rate === 1 ? "step" : "steps"}/s target`;
+}
 
 export function mountPlaybackTransport(root, cursor, { onFollow, showOrigin = true } = {}) {
   root.innerHTML = `
@@ -97,7 +108,7 @@ export function mountPlaybackTransport(root, cursor, { onFollow, showOrigin = tr
     wording("mode", playback ? "Playback" : "Live");
     wording("position", position);
     wording("server-status", snapshot
-      ? `Run ${snapshot.mode === "running" ? "running" : "paused"} at ${snapshot.time} s · ${simulationSpeedLabel(snapshot.speed)}${snapshot.pace_pending ? " · Final pacing wait" : ""}`
+      ? `Run ${snapshot.mode === "running" ? "running" : "paused"} at ${snapshot.time} s · ${simulationSpeedTarget(snapshot.speed)}${snapshot.pace_pending ? " · Final pacing wait" : ""}`
       : "Waiting for run status");
     const origin = showOrigin && snapshot?.origin;
     el("origin").hidden = !origin;

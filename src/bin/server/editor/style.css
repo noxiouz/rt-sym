@@ -517,8 +517,13 @@ label { font-size: .84rem; font-weight: 600; }
 #playback-transport { margin-block: 0 10px; }
 .recorded-playback :is(#run-until-form, #run-until-status, #experiment-progress) { display: none; }
 .run-confirmation-pending :is(#run-summary, #run-adaptive-summary, #run-until-form, #run-until-status, #experiment-progress) { display: none; }
-#simulation-pacing { gap: 5px 8px; }
-#simulation-speed-confirmed, #simulation-speed-pending { color: var(--muted); font-size: .83rem; }
+#simulation-pacing, #simulation-speed-form { gap: 5px 8px; }
+#simulation-pacing:has(form:not([hidden])) { flex-basis: 100%; }
+#simulation-rate-slider { width: 106px; min-width: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+#simulation-rate, #simulation-interval { width: 96px; font: inherit; font-weight: 400; font-variant-numeric: tabular-nums; }
+#simulation-pacing span { color: var(--muted); font-size: .83rem; overflow-wrap: anywhere; }
+#simulation-pacing #simulation-speed-confirmed { padding: 2px 7px; color: var(--accent); background: #edf5f3; border-radius: 4px; }
+#simulation-pacing [data-error] { color: #a73727; }
 .run-confirmation-pending #simulation-pacing { display: none; }
 #checkpoint-tools { padding: 9px 13px; margin-block: 10px; min-width: 0; }
 #checkpoint-tools[hidden], #checkpoint-tools [hidden], #checkpoint-markers[hidden] { display: none; }

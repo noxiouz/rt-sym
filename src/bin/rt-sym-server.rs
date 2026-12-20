@@ -1200,8 +1200,8 @@ struct Observation<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<&'a checkpoints::Origin>,
     solver: Solver,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    speed: Option<f64>,
+    #[serde(skip_serializing_if = "Speed::is_max")]
+    speed: Speed,
     #[serde(skip_serializing_if = "is_false")]
     pace_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1272,7 +1272,7 @@ impl BatchEndpoint {
             trace_start_time: self.trace_start_time,
             origin,
             solver: self.solver,
-            speed: self.speed.rate(),
+            speed: self.speed,
             pace_pending: false,
             adaptive: self.adaptive,
             events: self.events,
@@ -1319,15 +1319,8 @@ impl Execution {
         if run.trace_generation() != generation {
             return DriveStep::Done;
         }
-        if let Some((pacer, rate)) = batch.pacing.as_mut().zip(speed.rate()) {
-            let previous = matches!(batch.status, BatchStatus::Active { .. }).then(|| {
-                run.trace()
-                    .iter()
-                    .rev()
-                    .nth(1)
-                    .map_or(0.0, |row| run.time() - row.time)
-            });
-            if let Some(delay) = pacer.wait(now(), run.time(), rate, previous) {
+        if let Some(pacer) = &mut batch.pacing {
+            if let Some(delay) = pacer.wait(now(), run.time(), *speed) {
                 return DriveStep::Wait(delay);
             }
         }
@@ -1412,15 +1405,13 @@ impl Execution {
         let previous = std::mem::replace(&mut self.speed, speed);
         if let Some(batch) = self.batch.as_mut().filter(|batch| batch.status.in_flight()) {
             let boundary = self.run.time();
-            batch.pacing = speed
-                .rate()
-                .map(|_| match batch.pacing.take().zip(previous.rate()) {
-                    Some((mut pacing, previous_rate)) => {
-                        pacing.retime(now, boundary, previous_rate);
-                        pacing
-                    }
-                    None => Pacer::new(now, boundary),
-                });
+            if speed.is_max() {
+                batch.pacing = None;
+            } else if let Some(pacing) = &mut batch.pacing {
+                pacing.retime(now, boundary, previous, speed);
+            } else {
+                batch.pacing = Some(Pacer::new(now, boundary));
+            }
         }
         true
     }
@@ -1471,7 +1462,7 @@ impl Execution {
             trace_start_time: self.run.trace()[0].time,
             origin: self.origin.as_deref(),
             solver: *self.run.stepper(),
-            speed: self.speed.rate(),
+            speed: self.speed,
             pace_pending: self
                 .batch
                 .as_ref()

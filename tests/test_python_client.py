@@ -13,6 +13,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import FrozenInstanceError
 from importlib import resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,11 +34,13 @@ from rt_sym import (
     FrameReading,
     Graph,
     LibraryEntry,
+    ProtocolError,
     RecordedFrame,
     RunFailed,
     ServerError,
     Snapshot,
     StarterCount,
+    StepInterval,
     TraceResetError,
     TransportError,
 )
@@ -1937,34 +1940,68 @@ class TestSimulationSpeed(unittest.TestCase):
             time.sleep(0.005)
         self.fail("no final pacing wait appeared")
 
+    def test_speed_settings_round_trip_and_reject_invalid_writes_before_lookup(self):
+        for bad in (True, False, "500", 0, -1, 0.5, 500.0, 60_001, None):
+            with self.subTest(milliseconds=bad), self.assertRaises(ValueError):
+                StepInterval(bad)
+        with server() as address:
+            run = Client(base_url=address).create_run(build_pilot(), 0.001)
+            observer = run.observer()
+            legacy = observer._request("GET", "snapshot")
+            self.assertNotIn("speed", legacy)
+            self.assertNotIn("pace_pending", legacy)
+            self.assertEqual((observer.snapshot().speed, observer.snapshot().pace_pending), ("max", False))
+            with patch.object(run, "snapshot", wraps=run.snapshot) as current:
+                for speed in (True, False, "1", "Max", 0, -1, 0.009, 10.01, None, [], math.nan,
+                              math.inf, {"step_interval_ms": 500}):
+                    with self.subTest(speed=speed), self.assertRaises(ValueError):
+                        run.set_speed(speed)
+                current.assert_not_called()
+                for count, speed in enumerate((0.01, 0.1, 1, 2, 2.3456, 10, "max",
+                                               StepInterval(1), StepInterval(60_000)), 1):
+                    with self.subTest(speed=speed):
+                        self.assertEqual(run.set_speed(speed).speed, speed)
+                        self.assertEqual(run.set_speed(speed, generation=0).speed, speed)
+                        self.assertEqual(current.call_count, count)
+                        self.assertEqual(observer.snapshot().speed, speed)
+                        wire = observer._request("GET", "snapshot")
+                        if isinstance(speed, StepInterval):
+                            self.assertEqual(wire["speed"], {"step_interval_ms": speed.milliseconds})
+                        elif speed == "max":
+                            self.assertNotIn("speed", wire)
+                        else:
+                            self.assertEqual(wire["speed"], speed)
+            confirmed = observer.snapshot()
+            with self.assertRaises(FrozenInstanceError):
+                confirmed.speed.milliseconds = 500
+            with self.assertRaises(ServerError) as rejected:
+                observer._request("POST", "speed", data={"generation": 0, "speed": {"step_interval_ms": 1}})
+            self.assertEqual(rejected.exception.status, 403)
+            with self.assertRaises(ServerError) as stale:
+                run.set_speed(StepInterval(1), generation=1)
+            self.assertEqual(stale.exception.status, 409)
+            bad_values = [None, True, False, 0.009, 10.01, "10", [], [1], {},
+                          {"step_interval_ms": 1, "rate": 2}, {"other": 5}]
+            bad_values.extend({"step_interval_ms": ms} for ms in (None, True, 0, -1, "1", 1.0, 2.5, 60_001))
+            for bad in ([], [0, 1], {"speed": 1}, {"generation": 0}, {"generation": 0, "speed": "max", "extra": 0},
+                        {"generation": 0, "speed": 1, "step_interval_ms": 50},
+                        *({"generation": 0, "speed": value} for value in bad_values)):
+                with self.subTest(bad=bad), self.assertRaises(ServerError) as rejected:
+                    run._request("POST", "speed", data=bad)
+                self.assertEqual(rejected.exception.status, 422)
+            self.assertEqual(observer.snapshot(), confirmed)
+            for bad in bad_values:
+                with self.subTest(response=bad), patch.object(observer, "_request", return_value={**legacy, "speed": bad}):
+                    with self.assertRaises(ProtocolError):
+                        observer.snapshot()
+
     def test_final_wait_keeps_active_authority_and_captures_an_immutable_endpoint(self):
         model = Diagram.load(ROOT / "examples" / "operator_panel.json")
         with server() as address:
             client = Client(base_url=address)
             run = client.create_run(model, 1)
             observer = run.observer()
-            self.assertEqual(run.snapshot().speed, "max")
-            self.assertNotIn("speed", observer._request("GET", "snapshot"))
-            self.assertNotIn("pace_pending", observer._request("GET", "snapshot"))
-            with patch.object(run, "snapshot", wraps=run.snapshot) as current:
-                for speed in (True, False, "1", "Max", 0, -1, 2, None, [], math.nan, math.inf):
-                    with self.subTest(speed=speed), self.assertRaises(ValueError):
-                        run.set_speed(speed)
-                current.assert_not_called()
-                self.assertEqual(run.set_speed(0.1).speed, 0.1)
-                self.assertEqual(current.call_count, 1)
-                self.assertEqual(run.set_speed(0.1, generation=0).speed, 0.1)
-                self.assertEqual(current.call_count, 1)
-            with self.assertRaises(ServerError) as rejected:
-                observer._request("POST", "speed", data={"generation": 0, "speed": 1})
-            self.assertEqual(rejected.exception.status, 403)
-            for bad in ([], [0, 1], {"speed": 1}, {"generation": 0, "speed": None},
-                        {"generation": 0, "speed": True}, {"generation": 0, "speed": "10"},
-                        {"generation": 0, "speed": "max", "extra": 0}):
-                with self.subTest(bad=bad), self.assertRaises(ServerError) as rejected:
-                    run._request("POST", "speed", data=bad)
-                self.assertEqual(rejected.exception.status, 422)
-
+            run.set_speed(0.1)
             immediate = run.run_until(time=0, timeout=0.5)
             self.assertEqual(immediate.stop_reason.basis, "live")
             self.assertEqual(immediate.endpoint.sample_count, 1)
@@ -2008,9 +2045,11 @@ class TestSimulationSpeed(unittest.TestCase):
             self.assertEqual(run.set_speed(10).speed, 10)
             self.assertEqual(run.wait(batch), finished)
 
-            run.set_speed(0.1)
+            interval = StepInterval(60_000)
+            run.set_speed(interval)
             interrupted = run._start_batch({"steps": 4, "generation": 0, "until": {"time": 1.25}})
             self.assertEqual(self.final_wait(run).time, 1.25)
+            self.assertEqual(observer.sample(2, generation=0).time, 1.25)
             self.assertEqual(run.pause().time, 1.25)
             paused_path = f"batches/{interrupted.batch_id}?{urlencode({'run_scope': interrupted.run_scope})}"
             self.assertEqual(observer._request("GET", paused_path), {
@@ -2019,21 +2058,30 @@ class TestSimulationSpeed(unittest.TestCase):
             })
             with self.assertRaises(BatchInterrupted):
                 run.wait(interrupted)
+            checkpoint = run.save_checkpoint("Interval", generation=0, index=2)
             superseded = run.start(1)
             self.assertEqual(self.final_wait(run).time, 2.25)
             previous = observer._request("GET", paused_path)
             self.assertEqual(previous["status"], "superseded")
             self.assertNotIn("interrupted_at", previous)
             reset = run.restart()
-            self.assertEqual((reset.time, reset.generation, reset.speed), (0, 1, 0.1))
+            self.assertEqual((reset.time, reset.generation, reset.speed), (0, 1, interval))
             with self.assertRaises(BatchSuperseded):
                 run.wait(superseded)
             with self.assertRaises(ServerError) as stale:
                 run.set_speed(10, generation=0)
             self.assertEqual(stale.exception.status, 409)
-            self.assertEqual(observer.snapshot().speed, 0.1)
+            self.assertEqual(observer.snapshot().speed, interval)
             run.set_speed("max")
             self.assertEqual(run.advance(1).sample_count, 2)
+            branch = run.restore_checkpoint(checkpoint.checkpoint_id, attempt_id="interval")
+            self.assertEqual(branch.observer().snapshot().speed, interval)
+            batch = branch.start(1)
+            self.assertEqual(self.final_wait(branch).time, 2.25)
+            with self.assertRaises(TimeoutError):
+                branch.wait(batch, timeout=0.03)
+            branch.set_speed("max")
+            self.assertEqual(branch.wait(batch, timeout=2).speed, interval)
 
     def test_failed_restart_keeps_the_current_final_wait(self):
         high = float.fromhex("0x1p+1023")
@@ -2044,7 +2092,7 @@ class TestSimulationSpeed(unittest.TestCase):
             run = Client(base_url=address).create_run(Diagram.from_dict(model), 0.5)
             run.advance(1)
             run.edit_parameter(("actuator", "limit"), "upper", -high)
-            run.set_speed(0.1)
+            run.set_speed(StepInterval(5000))
             batch = run.start(1)
             accepted = self.final_wait(run)
             self.assertEqual((accepted.generation, accepted.time, accepted.sample_count), (0, 1, 3))
@@ -2054,7 +2102,22 @@ class TestSimulationSpeed(unittest.TestCase):
             self.assertEqual(run.snapshot(), accepted)
             run.set_speed("max")
             completed = run.wait(batch, timeout=2)
-            self.assertEqual((completed.generation, completed.time, completed.speed), (0, 1, 0.1))
+            self.assertEqual((completed.generation, completed.time, completed.speed), (0, 1, StepInterval(5000)))
+
+    def test_live_target_and_failed_attempt_complete_without_a_charge(self):
+        diagram = Diagram()
+        diagram.add_equation("guard", "x' = -1/x", initial_state={"x": 1})
+        diagram.root.add_instance("guard", "guard")
+        with server() as address:
+            run = Client(base_url=address).create_run(diagram, 1)
+            for speed in (0.01, StepInterval(60_000)):
+                run.set_speed(speed)
+                result = run.run_until(time=0, timeout=1)
+                self.assertEqual((result.stop_reason.basis, result.endpoint.speed), ("live", speed))
+                with self.assertRaisesRegex(RunFailed, "division by zero"):
+                    run.advance(1, timeout=1)
+                current = run.snapshot()
+                self.assertEqual((current.time, current.sample_count, current.pace_pending), (0, 1, False))
 
     def test_paced_fixed_and_adaptive_traces_match_max_with_events_and_scheduled_writes(self):
         from rt_sym import ExperimentPlan
@@ -2079,7 +2142,7 @@ class TestSimulationSpeed(unittest.TestCase):
                      ("dopri5", True, {"abs_tol": 1e-8, "rel_tol": 1e-6, "max_step": 0.02}))
             for solver, events, adaptive in cases:
                 reference = None
-                for speed in ("max", 0.1, 1, 10):
+                for speed in ("max", 0.1, 1, 2.3456, 10, StepInterval(2)):
                     with self.subTest(solver=solver, speed=speed):
                         run = client.create_run(model, 0.0125, solver=solver, events=events,
                                                 experiment=plan if events else None, **adaptive)

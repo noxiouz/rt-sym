@@ -303,13 +303,23 @@ The rows are `(0, 0)`, `(0.375, 1)` and `(1.375, 1)`. Use the recorded times whe
 
 ### Set the simulation speed
 
-`run.set_speed(1)` paces the server at one model second per wall second. The other settings are `0.1`, `10` and `"max"`. The default is Max. The command works while paused or running, and the setting survives Restart. Pass `generation=...` to use a previously confirmed generation. Omitting it reads the current snapshot first. Controller and observer snapshots expose `speed` and `pace_pending`. Missing fields on an older server decode as `"max"` and false.
+`run.set_speed(2.5)` targets 2.5 model seconds per wall second. Supply a finite number from 0.01 through 10, `StepInterval(milliseconds)` with an integer from 1 through 60,000, or `"max"` for unrestricted execution. New runs start at Max.
 
 ```python
-run.set_speed(0.1)
-batch = run.start(3000)
-finished = run.wait(batch, timeout=40)
+from rt_sym import StepInterval
+
+current = run.set_speed(2.5)
+run.advance(100)
+run.set_speed(StepInterval(500), generation=current.generation)
+batch = run.start(4)
+finished = run.wait(batch, timeout=15)
+assert finished.speed == StepInterval(500)
+run.set_speed("max")
 ```
+
+At 500 ms per step the server targets two accepted steps per second, even if the model durations differ. Computation counts toward each interval. Solver work and scheduling can slow the run even at ×1. The setting is independent of each viewer's Playback speed.
+
+The command works while paused or running, including during the final wait. The setting survives Restart. A restored checkpoint uses its saved setting. Pass `generation=...` to use a previously confirmed generation. Omitting it reads the current snapshot after validating the requested speed. Controller and observer snapshots expose `speed` as a number, a frozen `StepInterval` or `"max"`. Missing `speed` and `pace_pending` fields on an older server decode as `"max"` and `False`.
 
 At a paced batch's last accepted boundary, `pace_pending` can be true even though `remaining_steps` is zero. The observer can read that accepted sample while the receipt is still active. `wait`, `advance` and `run_until` default to a 10 s timeout. Pass a longer timeout for longer waits. A timeout leaves the server batch running. Keep the `Batch` returned by `start` to wait for that same result later. [Live speed API](http-api.md#pace-live-simulation)
 

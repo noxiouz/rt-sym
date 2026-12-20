@@ -27,6 +27,8 @@ import { commitSubsystemFork, diagramDiagnosticTargets, findTargets, occurrenceL
   revalidateView, sharedOccurrences, subsystemForkTarget } from "../src/bin/server/editor/navigation.js";
 import { advanceSignal, localSignalTrace, signalKey, signalTrace } from "../src/bin/server/editor/signal-path.js";
 import { createFrameProjection, createPlayback, frameKey } from "../src/bin/server/playback/cursor.js";
+import { simulationSpeedLabel, simulationSpeedTarget } from "../src/bin/server/playback/transport.js";
+import { speedChoice, speedPreview } from "../src/bin/server/editor/simulation-speed.js";
 import { interruptedNotice } from "../src/bin/server/editor/run-until.js";
 import { equipmentReadings, validateMimic, validateMimicBinding, validateMimicSymbol } from "../src/bin/server/mimic/model.js";
 import { mimicItemGeometry } from "../src/bin/server/mimic/editor.js";
@@ -3340,6 +3342,37 @@ function recordedRows(times, generation = 0) {
       last_index: times.length - 1, last_time: times.at(-1) };
   };
 }
+
+test("live speed choices preserve exact rates and distinguish targets from measured speed", () => {
+  for (const speed of [undefined, "max"]) {
+    assert.equal(speedChoice(speed), "max");
+    assert.equal(simulationSpeedTarget(speed), "Max");
+  }
+  for (const speed of [0.1, 1, 10]) assert.equal(speedChoice(speed), String(speed));
+  for (const speed of [0.01, 2, 2.3456, 10]) {
+    assert.equal(speedPreview("custom", speed).speed, speed);
+    assert.equal(simulationSpeedTarget(speed), `×${speed} target`);
+  }
+  assert.equal(speedChoice(2.3456), "custom");
+  assert.equal(simulationSpeedLabel(2.3456), "×2.3456");
+  for (const value of [NaN, Infinity, "1", true, 0.0099, 10.0001]) {
+    assert.match(speedPreview("custom", value).error, /0.01 to 10/);
+  }
+});
+
+test("step interval previews use whole wall milliseconds per accepted step", () => {
+  for (const [ms, target] of [[1, "1000 steps/s"], [500, "2 steps/s"], [1000, "1 step/s"], [60000, "0.01667 steps/s"]]) {
+    const preview = speedPreview("interval", ms);
+    assert.deepEqual(preview.speed, { step_interval_ms: ms });
+    assert.equal(speedChoice(preview.speed), "interval");
+    assert.equal(simulationSpeedLabel(preview.speed), `${ms} ms/step`);
+    assert.equal(preview.target, `${ms} ms/step · ${target} target`);
+    assert.equal(preview.target, simulationSpeedTarget(preview.speed));
+  }
+  for (const value of [NaN, Infinity, "1", true, 0, 1.5, 60001]) {
+    assert.match(speedPreview("interval", value).error, /whole milliseconds/);
+  }
+});
 
 test("playback follows elapsed model time and stops at the end captured at Play", async () => {
   const times = [0, 0.25, 0.25000000000000006, 0.7, 1, 1.5];

@@ -209,11 +209,21 @@ curl -fsS "$base/v1/runs/$run_id/snapshot" \
 
 ### Pace live simulation
 
-New runs start at Max. Send `POST /speed` with the current `generation` and one of the numbers `0.1`, `1` or `10`, or the string `"max"`. Invalid fields or values return HTTP 422, a stale generation returns HTTP 409, and an observer credential returns HTTP 403. A repeated setting preserves the pacing clock. The setting survives Pause, continuation and Restart. Current observations include a numeric `speed` for paced runs. The field is omitted at Max.
+Send `POST /speed` with the current `generation` and one `speed` value. The command works while paused or running. New runs start at Max.
 
-At ×1, one elapsed wall second pays for one model second. The clock determines when to admit each step using the current accepted timestamp. The accepted row can lead the wall target by one interval. Fixed, adaptive and event-aware integration all use their normal step and acceptance rules. Switching between paced rates preserves elapsed credit up to the current accepted time. Max releases any pending pacing wait.
+| Example body | Effect |
+| --- | --- |
+| `{"generation":0,"speed":"max"}` | Release any wait and run as fast as the server allows. Observations omit `speed`. |
+| `{"generation":0,"speed":2.5}` | Target 2.5 model seconds per wall second. Supply a finite number from 0.01 through 10. Observations return the number. |
+| `{"generation":0,"speed":{"step_interval_ms":500}}` | Target one step every 500 ms. Supply exactly this one field with an integer from 1 through 60,000. Observations return the object. |
 
-The final accepted row is readable immediately. Until its interval is charged, the observation shows `mode: "running"`, `remaining_steps: 0` and `pace_pending: true`. Its receipt stays `active` with a null endpoint. Start and paused-only writes return HTTP 409 during this wait. Freeze, supported panel writes and speed changes remain available. Completion publishes the endpoint captured at acceptance, including the speed at that boundary. Pause interrupts a finishing batch and retains its accepted row. A successful Restart supersedes the batch. A live target already satisfied at admission and a failed attempted step need no additional wait. [Track a batch](#track-a-batch)
+Invalid fields or values return HTTP 422, a stale generation returns HTTP 409, and an observer credential returns HTTP 403. These requests leave the current setting unchanged. Pause, continuation and Restart retain the setting. A restored checkpoint uses the captured setting. Each new batch starts with a fresh clock.
+
+The first step can start immediately. At a numeric rate the server uses each accepted step's actual model duration divided by the rate. At a fixed interval the server times each step from its actual start to the next start or final completion. Computation counts toward that interval. An overrun permits the next step immediately and starts a fresh interval. A shortened or localized step still gets the full interval. Rejected trials add no separate wait. Solver work and scheduling can prevent real-time execution even at ×1. Viewer Playback is independent.
+
+Repeating a setting preserves its deadline. Switching between rates keeps the remaining model duration. A change to or from a fixed interval carries the unpaid fraction of the last accepted step into its new duration. For example, 100 ms into a 0.25 s step at ×1, switching to 500 ms per step leaves 300 ms. Switching to ×2 after another 100 ms leaves 50 ms. Late credit is discarded. Leaving Max charges only future steps.
+
+The final accepted row is readable immediately. Until its interval is charged, the observation shows `mode: "running"`, `remaining_steps: 0` and `pace_pending: true`. Its receipt stays `active` with a null endpoint. Start and paused-only writes return HTTP 409 during this wait. Freeze, supported panel writes and speed changes remain available. Completion publishes the endpoint captured at acceptance, including the speed at that boundary. Pause interrupts a finishing batch and retains its accepted row. A successful Restart supersedes the batch. A failed Restart preserves its wait. A live target already satisfied at admission and a failed attempted step need no additional wait. [Track a batch](#track-a-batch)
 
 ### Operator panel metadata
 

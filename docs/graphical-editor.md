@@ -382,9 +382,18 @@ Choose **Dormand–Prince 5(4)** to let the solver vary the width of accepted st
 
 The trace panel uses the read-only observer for accepted samples. Select signals and copy the zero-based sample index to compare values with Python. Pause before editing a runtime parameter on the selected block. The change applies to that qualified instance for this run and preserves the accepted trace. If the edit response is lost, the field is unconfirmed. Enter the desired value while paused to confirm it. **Restart** starts a new generation at time zero with the run's effective parameters and configured initial state.
 
-**Simulation speed** sets the server's live pace. Choose ×0.1, ×1, ×10 or Max before or during a batch. At ×1, one wall second advances the pacing clock by one model second. Max runs without pacing and is selected for a new run. The confirmed setting stays visible while a speed request is pending. The editor and observer show **Final pacing wait** when the last accepted row is already available and its interval is still being charged. **Pause run** can interrupt that wait and retain the row. **Playback speed** controls the local viewer. Choose **Go Live** to change the server's speed from Playback. [Live speed API](http-api.md#pace-live-simulation)
-
 **Return to draft** pauses the run at an acknowledged boundary. The server retains its state and trace. Make topology or initial-value changes in the draft and choose **Create run** again to launch a separate run. For a Python-controlled run, open the separate [read-only observer](browser-observer.md) and use its observer credential.
+
+### Set the live simulation speed
+
+Use **Simulation speed** in Live while paused or during a batch. New runs start at **Max**, which runs without pacing. Selecting **Max**, **×0.1**, **×1 (real time)** or **×10** changes the server setting immediately.
+
+- **Custom rate** sets model seconds per wall second. Move the **Rate (×)** slider or type an exact value from 0.01 through 10. At ×2.5, accepted steps of 0.125 and 0.375 model seconds take 50 and 150 ms on the pacing clock.
+- **Step interval** sets wall time per accepted step. Enter 1 through 60,000 whole milliseconds in **Interval (ms)**. At 500 ms/step, the target is two steps per second regardless of their model widths. Computation counts toward the interval.
+
+Use **Apply** or Enter to send the preview. **Cancel** or Escape restores the confirmed setting. The confirmed value stays visible while the server processes a change. Solver cost and scheduling can slow execution even at ×1. The displayed rates are targets.
+
+The first step can start immediately. During **Final pacing wait**, the last accepted row is readable and the batch is still running. **Pause run** interrupts the wait and retains the row. **Playback speed** controls the local cursor. Choose **Go Live** to change the server setting. [Live speed API](http-api.md#pace-live-simulation)
 
 ### Save and branch from an accepted boundary
 

@@ -190,6 +190,34 @@ class CheckpointOrigin(Checkpoint):
 
 
 @dataclass(frozen=True)
+class StepInterval:
+    """Target wall time between successive accepted step starts."""
+
+    milliseconds: int
+
+    def __post_init__(self) -> None:
+        if type(self.milliseconds) is not int or not 1 <= self.milliseconds <= 60_000:
+            raise ValueError("milliseconds must be an integer between 1 and 60000")
+
+
+_Speed = Union[float, Literal["max"], StepInterval]
+
+
+def _rate_or_max(value) -> Union[float, Literal["max"]]:
+    if type(value) in (int, float) and 0.01 <= value <= 10:
+        return value
+    if type(value) is str and value == "max":
+        return value
+    raise ValueError('speed must be a rate between 0.01 and 10, "max" or a StepInterval')
+
+
+def _parse_speed(value) -> _Speed:
+    if type(value) is dict and value.keys() == {"step_interval_ms"}:
+        return StepInterval(value["step_interval_ms"])
+    return _rate_or_max(value)
+
+
+@dataclass(frozen=True)
 class Snapshot:
     time: float
     mode: str
@@ -209,7 +237,7 @@ class Snapshot:
     events: bool = False
     experiment: Optional[ExperimentProgress] = None
     record_states: bool = False
-    speed: Union[float, Literal["max"]] = "max"
+    speed: _Speed = "max"
     pace_pending: bool = False
     trace_start_time: float = 0
     origin: Optional[CheckpointOrigin] = None
@@ -229,6 +257,9 @@ class Snapshot:
         adaptive = payload.get("adaptive")
         experiment = payload.get("experiment")
         origin = payload.get("origin")
+        pace_pending = payload.get("pace_pending", False)
+        if type(pace_pending) is not bool:
+            raise ValueError("pace_pending must be a boolean")
         return cls(
             time=payload["time"],
             mode=payload["mode"],
@@ -255,8 +286,8 @@ class Snapshot:
             events=payload.get("events", False),
             experiment=None if experiment is None else ExperimentProgress._parse(experiment),
             record_states=payload.get("record_states", False),
-            speed=payload.get("speed", "max"),
-            pace_pending=payload.get("pace_pending", False),
+            speed=_parse_speed(payload.get("speed", "max")),
+            pace_pending=pace_pending,
             trace_start_time=payload.get("trace_start_time", 0),
             origin=None if origin is None else CheckpointOrigin._parse(origin),
         )
@@ -649,17 +680,18 @@ class Controller(Observer):
         return self._control("pause")
 
     def set_speed(
-        self, speed: Union[float, Literal["max"]], *, generation: Optional[int] = None,
+        self, speed: _Speed, *, generation: Optional[int] = None,
     ) -> Snapshot:
         """Set the server's simulation speed at a confirmed run generation."""
-        if not ((type(speed) in (int, float) and speed in (0.1, 1, 10))
-                or (type(speed) is str and speed == "max")):
-            raise ValueError('speed must be 0.1, 1, 10 or "max"')
+        if isinstance(speed, StepInterval):
+            setting = {"step_interval_ms": speed.milliseconds}
+        else:
+            setting = _rate_or_max(speed)
         if generation is None:
             generation = self.snapshot().generation
         if type(generation) is not int or generation < 0:
             raise ValueError("generation must be a nonnegative integer")
-        return self._control("speed", {"speed": speed, "generation": generation})
+        return self._control("speed", {"speed": setting, "generation": generation})
 
     def edit_parameter(self, path: Path, member: str, value: float,
                        *, generation: Optional[int] = None) -> Snapshot:
